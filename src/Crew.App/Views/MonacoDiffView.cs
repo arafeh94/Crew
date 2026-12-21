@@ -396,7 +396,8 @@ internal sealed class MonacoDiffView
             var core = web.CoreWebView2;
             var s = core.Settings;
             s.AreDevToolsEnabled = false;
-            s.AreDefaultContextMenusEnabled = false; // Monaco has its own (Copy, Find…)
+            // Monaco has its own menu (Copy, Find…, the AI group); the comment boxes get the browser's, with the AI group at the top.
+            s.AreDefaultContextMenusEnabled = true;
             s.IsZoomControlEnabled = false; // Ctrl + wheel and Ctrl +/− size the code through Crew (DiffText)
             s.AreBrowserAcceleratorKeysEnabled = false; // no reload, print or the browser's find bar; copy still works
             s.IsStatusBarEnabled = false;
@@ -407,6 +408,7 @@ internal sealed class MonacoDiffView
                 core.SetVirtualHostNameToFolderMapping(HandlersHost, handlers, CoreWebView2HostResourceAccessKind.Allow);
             }
             MapRepo(core);
+            TextAssistUi.AttachWeb(web, core, onlyText: true);
             core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.WebMessageReceived += (_, e) => Received(web, e.WebMessageAsJson);
@@ -518,6 +520,12 @@ internal sealed class MonacoDiffView
                 }
                 case "fixes": AnswerFixes(I("req"), S("line"), I("caret"), S("name"), B("left"), S("from"), S("text")); break;
                 case "learn": _ = Spelling.AddAsync(S("word")); break;
+                case "assist" when TextAssist.Find(S("action")) is { } action && _web is { } view:
+                    var req = I("req");
+                    _ = TextAssistUi.RunAsync(view, new Windows.Foundation.Point(I("x"), I("y")), action, S("text"), S("language"),
+                        text => { Post(Json(new { type = "assistPut", req, text })); return true; }); // the page says when it couldn't
+                    break;
+                case "toast" when _web is { } on: WindowHelpers.Toast(on, S("text"), B("error")); break;
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case "key": Key?.Invoke(S("key")); break;

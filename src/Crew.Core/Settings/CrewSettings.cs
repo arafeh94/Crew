@@ -251,6 +251,9 @@ public class CrewSettings
     /// <summary>The model that writes the daily brief and scores the monthly report. Null = Relay's default.</summary>
     public Ai.ModelRef? ReportModel { get; set; }
 
+    /// <summary>The model that corrects, improves and summarizes selected text (right-click). Null = Relay's default.</summary>
+    public Ai.ModelRef? GrammarModel { get; set; }
+
     /// <summary>The model picked for <paramref name="job"/> in Settings → Models; null when it uses Relay's default.</summary>
     public Ai.ModelRef? JobModel(Ai.AiJob job) => job switch
     {
@@ -259,6 +262,7 @@ public class CrewSettings
         Ai.AiJob.Conflict => ConflictModel,
         Ai.AiJob.Review => ReviewModel,
         Ai.AiJob.Report => ReportModel,
+        Ai.AiJob.Grammar => GrammarModel,
         _ => null,
     } is { IsAuto: false } picked ? picked : null;
 
@@ -272,6 +276,7 @@ public class CrewSettings
             case Ai.AiJob.Conflict: ConflictModel = model; break;
             case Ai.AiJob.Review: ReviewModel = model; break;
             case Ai.AiJob.Report: ReportModel = model; break;
+            case Ai.AiJob.Grammar: GrammarModel = model; break;
         }
     }
 

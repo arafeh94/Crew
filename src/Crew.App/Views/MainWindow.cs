@@ -70,6 +70,7 @@ public sealed partial class MainWindow : Window
         {
             root.RequestedTheme = Theme.ElementTheme;
             TextFixes.Attach(root); // Alt+Enter in a text box: spelling fixes for the word at the caret
+            TextAssistUi.Start(); // right-click on selected text: Correct, Improve, Summarize (code: Optimize, Validate, Explain)
         }
         ThemeCaptionButtons(this);
         _host.Polled += OnPolled;

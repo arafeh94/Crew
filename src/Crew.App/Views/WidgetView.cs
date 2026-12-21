@@ -203,6 +203,7 @@ public sealed class WidgetView : Grid
                 items.Insert(0, core.Environment.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
             items.Insert(0, reload);
         };
+        TextAssistUi.AttachWeb(_web, core); // after Reload's: the AI group goes above it
 
         core.WebMessageReceived += async (_, e) =>
         {

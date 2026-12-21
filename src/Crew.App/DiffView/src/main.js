@@ -293,6 +293,7 @@ function oneEditor() {
   one.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Enter, () => codeFixes(one)); // what can be done here (PyCharm's key)
   one.onDidFocusEditorText(() => { navEd = one; });
   addFileActions(one);
+  addAssist(one);
   return one;
 }
 
@@ -560,7 +561,7 @@ function showDoc(path, view, at) {
     }
     ed.updateOptions({ readOnly: d.readOnly });
     applyBlame(d);
-    if (!landPending('doc', path) && at) revealDoc(at);
+    if (!landPending('doc', path) && at) { revealDoc(at); flashPending(ed, d.file?.path ?? path); }
   }
   closeBlameCard();
   showTools(d);
@@ -917,6 +918,7 @@ function reveal(line, left) {
   ed.setPosition({ lineNumber: n, column: 1 }); // unfolds the line if it sat in a folded stretch
   ed.revealLineInCenter(n, monaco.editor.ScrollType.Immediate);
   ed.focus();
+  flashPending(ed, currentPath);
 }
 
 // The side headers line up with each side's text.
@@ -1021,7 +1023,8 @@ function highlightOccurrences(from) {
       range: f.range,
       options: {
         className: ed === from && f.range.equalsRange(sel) ? 'occurrence on' : 'occurrence',
-        overviewRuler: { color: themeData?.accent ?? '#3574F0', position: monaco.editor.OverviewRulerLane.Center },
+        // Grey, not the accent: an orange or green tick in the scroll bar reads as a change.
+        overviewRuler: { color: themeData?.text3 ?? '#8C8C8C', position: monaco.editor.OverviewRulerLane.Center },
         stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
       },
     })));
@@ -1198,6 +1201,8 @@ monaco.editor.registerEditorOpener({
     // definition shown over the diff: Back closes that.
     if (resource.scheme !== 'crewdef') {
       if (source !== peekEditor) remember(source);
+      // Monaco moves the cursor there itself, after this: the name is lit once it has.
+      if (selection && source?.getModel()?.uri.toString() === resource.toString()) setTimeout(() => flash(source, selection), 0);
       return false;
     }
     const info = defInfo.get(resource.toString());
@@ -1205,6 +1210,7 @@ monaco.editor.registerEditorOpener({
     const line = selection?.startLineNumber ?? selection?.lineNumber ?? info.line;
     if (info.inDiff && !info.left && source !== peekEditor) {
       remember(source);
+      pendingFlash = { path: info.path, range: selection ?? { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 }, name: info.name, at: Date.now() };
       send({ type: 'openFile', path: info.path, line });
     } else showPeek(resource, line, info);
     return true;
@@ -1260,6 +1266,127 @@ monaco.languages.registerCompletionItemProvider('*', {
     return { suggestions: out, incomplete: w.word.length > 0 };
   },
 });
+
+// ---------------------------------------------------------------- where a Ctrl+click lands, lit
+
+/*
+ * The line a jump lands on (Ctrl+click to a definition or a usage) is lit, and the name on it, for a moment, so the eye
+ * finds it: at once in the same file, once Crew has opened the other file for one there (reveal / the doc shown).
+ */
+const flashMarks = new Map(); // editor → its decorations
+let flashTimer = 0;
+let flashLine = null; // { ed, line }: the cursor leaving it puts the light out
+let pendingFlash = null; // { path, range, at }: a jump to another file, lit when it shows
+
+function flash(ed, range, name = null) {
+  const model = ed?.getModel();
+  if (!model || !range) return;
+  const line = Math.min(Math.max(1, range.startLineNumber), model.getLineCount());
+  const marks = [{ range: new monaco.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'jump-line' } }];
+  // Monaco hands the jump over as a point at the name's start: the name is the word there. One looked up in another
+  // file is lit where the line has it (not at all when it doesn't: the line alone then).
+  const at = name ? model.getLineContent(line).search(new RegExp(`\\b${name.replace(/[^\w$]/g, '')}\\b`)) : -1;
+  const word = name ? (at >= 0 ? { startColumn: at + 1, endColumn: at + 1 + name.length } : null)
+    : range.endLineNumber === range.startLineNumber && range.endColumn > range.startColumn
+      ? { startColumn: range.startColumn, endColumn: range.endColumn }
+      : model.getWordAtPosition({ lineNumber: line, column: Math.max(1, range.startColumn) });
+  if (word) marks.push({ range: new monaco.Range(line, word.startColumn, line, word.endColumn), options: { inlineClassName: 'jump-word' } });
+  for (const c of flashMarks.values()) c.clear();
+  if (!flashMarks.has(ed)) {
+    flashMarks.set(ed, ed.createDecorationsCollection());
+    ed.onDidChangeCursorPosition((e) => { if (flashLine?.ed === ed && e.position.lineNumber !== flashLine.line) unflash(); });
+    ed.onDidChangeModel(() => { if (flashLine?.ed === ed) unflash(); });
+  }
+  flashMarks.get(ed).set(marks);
+  flashLine = { ed, line };
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(unflash, 2500);
+}
+
+function unflash() {
+  clearTimeout(flashTimer);
+  flashLine = null;
+  for (const c of flashMarks.values()) c.clear();
+}
+
+/** The jump to another file waited for this one: it's lit now. */
+function flashPending(ed, path) {
+  const f = pendingFlash;
+  if (!f || Date.now() - f.at > 8000) { pendingFlash = null; return; }
+  if (f.path !== path) return;
+  pendingFlash = null;
+  flash(ed, f.range, f.name);
+}
+
+// ---------------------------------------------------------------- the AI group in the code editors' right-click menu
+
+/*
+ * Selected code: Optimize (in place, when the file can be changed), Validate and Explain (answered in a card under the
+ * selection). Selected words (a Markdown or text file): Correct, Improve, Summarize. Crew runs them (TextAssistUi, the
+ * Grammar and Git models in Settings → Models) and sends a new text back here, put in place as one undo step.
+ */
+const PROSE = new Set(['markdown', 'plaintext', 'restructuredtext']);
+const ASSIST = [
+  { id: 'correct', label: 'Correct', prose: true, replaces: true },
+  { id: 'improve', label: 'Improve', prose: true, replaces: true },
+  { id: 'summarize', label: 'Summarize', prose: true, replaces: true },
+  { id: 'optimize', label: 'Optimize', prose: false, replaces: true },
+  { id: 'validate', label: 'Validate', prose: false, replaces: false },
+  { id: 'explain', label: 'Explain', prose: false, replaces: false },
+];
+let assistReq = 0;
+const assisting = new Map(); // req → { ed, model, range, text }: where a new text goes
+
+function addAssist(ed) {
+  const prose = ed.createContextKey('crewProse', false);
+  const set = () => prose.set(PROSE.has(ed.getModel()?.getLanguageId() ?? ''));
+  set();
+  ed.onDidChangeModel(set);
+  ed.onDidChangeModelLanguage(set);
+  ASSIST.forEach((a, i) => ed.addAction({
+    id: `crew.assist.${a.id}`,
+    label: a.label,
+    contextMenuGroupId: '0_ai', // its own section, after Go to Definition, above Git Blame and Cut/Copy
+    contextMenuOrder: i,
+    precondition: `editorHasSelection && ${a.prose ? '' : '!'}crewProse${a.replaces ? ' && !editorReadonly' : ''}`,
+    run: () => assist(ed, a),
+  }));
+}
+
+function assist(ed, a) {
+  const model = ed.getModel();
+  const range = ed.getSelection();
+  if (!model || !range || range.isEmpty()) return;
+  const text = model.getValueInRange(range);
+  // The card shows under the selection's end, in the page's coordinates.
+  const end = ed.getScrolledVisiblePosition(range.getEndPosition());
+  const box = ed.getDomNode().getBoundingClientRect();
+  const x = Math.round(Math.min(Math.max(0, box.left + (end?.left ?? 0)), innerWidth - 40));
+  const y = Math.round(Math.min(Math.max(0, box.top + (end ? end.top + end.height : 0) + 4), innerHeight - 40));
+  const req = ++assistReq;
+  if (a.replaces) assisting.set(req, { ed, model, range, text });
+  send({ type: 'assist', req, action: a.id, text, language: model.getLanguageId(), x, y });
+}
+
+function assistPut(m) {
+  const p = assisting.get(m.req);
+  assisting.delete(m.req);
+  if (!p) return;
+  const { ed, model, range, text } = p;
+  if (ed.getModel() !== model || model.getValueInRange(range) !== text) {
+    send({ type: 'toast', text: 'The text changed meanwhile: select it again.', error: true });
+    return;
+  }
+  const put = String(m.text).replace(/\r?\n/g, model.getEOL());
+  ed.pushUndoStop();
+  ed.executeEdits('crew-assist', [{ range, text: put, forceMoveMarkers: true }]);
+  ed.pushUndoStop();
+  const start = range.getStartPosition();
+  ed.setSelection(monaco.Range.fromPositions(start, model.getPositionAt(model.getOffsetAt(start) + put.length))); // what changed
+  ed.revealRangeInCenterIfOutsideViewport(ed.getSelection());
+  ed.focus();
+}
+for (const ed of sides()) addAssist(ed);
 
 // ---------------------------------------------------------------- Back and Forward (the mouse's thumb buttons)
 
@@ -2366,6 +2493,7 @@ host?.addEventListener('message', (e) => {
     case 'languages': setLanguages(m.packs); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
     case 'fixes': fixWaiting.get(m.req)?.(m); fixWaiting.delete(m.req); break;
+    case 'assistPut': assistPut(m); break;
   }
 });
 

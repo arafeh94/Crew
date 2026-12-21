@@ -57,6 +57,7 @@ public sealed class DiscordPage
             await _web.EnsureCoreWebView2Async(env);
             var core = _web.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = true;
+            TextAssistUi.AttachWeb(_web, core); // selected text: Correct, Improve, Summarize at the top of the menu
             core.Settings.IsStatusBarEnabled = false;
             core.PermissionRequested += (_, e) =>
             {

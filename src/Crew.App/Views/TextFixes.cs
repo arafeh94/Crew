@@ -76,7 +76,7 @@ public static class TextFixes
     }
 
     /// <summary>Just under the caret, in the box's coordinates.</summary>
-    private static Point Under(TextBox box, string text, int caret)
+    internal static Point Under(TextBox box, string text, int caret)
     {
         if (text.Length == 0) return new Point(8, box.ActualHeight);
         try

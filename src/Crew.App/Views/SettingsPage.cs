@@ -55,11 +55,12 @@ public sealed partial class SettingsPage
     /// <summary>Settings → Models: the jobs that get a model each, in the order shown.</summary>
     private static readonly (AiJob Job, string Title, string Help)[] Jobs =
     [
-        (AiJob.Git, "Git AI", "Answers, explains and writes in the Git tab"),
+        (AiJob.Git, "Git AI", "Answers, explains and writes in the Git tab; Optimize, Validate and Explain on code you select (right-click)"),
         (AiJob.Vision, "Vision AI", "Reads, edits and makes images in the image viewer"),
         (AiJob.Conflict, "Conflict AI", "Resolves a pull request's conflicts in a terminal (Auto resolve): a Claude Code, OpenCode, Codex or Antigravity model"),
         (AiJob.Review, "Review AI", "Reviews code changes and answers in their threads (Discuss)"),
         (AiJob.Report, "Reporting AI", "Writes the daily brief and scores the monthly performance report"),
+        (AiJob.Grammar, "Grammar AI", "Corrects, improves and summarizes text you select, in any box (right-click)"),
     ];
 
     /// <summary>Each job's picker (Vision's is <see cref="_imageModel"/>, which onboarding shows too).</summary>

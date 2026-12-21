@@ -299,3 +299,7 @@ body { display: flex; flex-direction: column; }
 
 /* A bookmark (F11) in an open file's gutter. */
 .monaco-editor .bookmark { color: var(--accent); font-size: 14px !important; display: flex !important; align-items: center; justify-content: center; }
+
+/* Where a Ctrl+click lands: its line and the name on it, lit for a moment (main.js flash). */
+.jump-line { background: var(--occ); box-shadow: inset 3px 0 var(--accent); }
+.jump-word { background: var(--occ-on); border-radius: 3px; }
