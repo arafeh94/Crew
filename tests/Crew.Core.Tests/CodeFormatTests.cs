@@ -99,4 +99,32 @@ public class CodeFormatTests
         Assert.Equal("{\"a\": }", text);
         Assert.NotEmpty(error);
     }
+
+    private static Formatter? Imports(string rel, string[]? files = null, string[]? onPath = null) =>
+        CodeFormat.Imports(Repo, rel,
+            f => files?.Contains(f) == true,
+            name => onPath?.Contains(name) == true ? $@"C:\tools\{name}.exe" : null);
+
+    [Fact]
+    public void Optimize_imports_runs_ruff_s_import_fixes_and_only_on_python()
+    {
+        var f = Imports("app/main.py", onPath: ["ruff", "isort"]);
+
+        Assert.Equal("ruff", f?.Name);
+        Assert.Equal(["check", "--fix-only", "--select", "I,F401", "--stdin-filename", "app/main.py", "-"], f!.Args);
+        Assert.Null(Imports("app/main.ts", onPath: ["ruff"]));
+    }
+
+    [Fact]
+    public void Optimize_imports_takes_the_venv_s_tool_then_isort_then_uvx()
+    {
+        var local = Path.Combine(Repo, ".venv", "Scripts", "isort.exe");
+
+        Assert.Equal(local, Imports("main.py", files: [local], onPath: ["uvx"])?.Exe);
+        Assert.Equal(["--filename", "main.py", "-"], Imports("main.py", files: [local])!.Args);
+        var uvx = Imports("main.py", onPath: ["uvx"]);
+        Assert.True(uvx!.Downloads);
+        Assert.Equal("ruff", uvx.Args[0]);
+        Assert.Null(Imports("main.py"));
+    }
 }

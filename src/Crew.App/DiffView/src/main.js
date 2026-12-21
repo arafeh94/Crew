@@ -26,6 +26,8 @@ import 'monaco-editor/features/hover/register'; // Ctrl+hover: the definition's 
 import 'monaco-editor/languages/definitions/register.all';
 import * as Suggest from './suggest.js'; // the code editor's suggestions: matching, order, a file's names, members
 import { hasService, serviceSuggestions, warmService } from './services.js'; // Monaco's TS, CSS, HTML, JSON services
+// The standard editing keys and behaviours (PyCharm's keymap, VS Code's where free): see editing.js and keymap.js.
+import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
 
 self.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
@@ -262,6 +264,7 @@ const docs = new Map();
 let docOn = null;
 let one = null;
 let wrap = true;
+setupEditing({ docs, one: () => one, filesShown, send, askUsages: (model, name) => askCrew(model, { type: 'usages', name, owner: '' }) });
 
 function oneEditor() {
   if (one) return one;
@@ -300,6 +303,7 @@ function oneEditor() {
     wordBasedSuggestions: 'off',
     suggest: { showSnippets: false, preview: false, filterGraceful: false, localityBonus: false, matchOnWordStartOnly: true },
   });
+  editFile(one);
   one.onDidChangeModelContent(markDirty);
   one.onDidChangeCursorPosition(cursorSoon);
   one.onKeyDown(indentBlankLine);
@@ -332,7 +336,7 @@ function addFileActions(ed) {
   ed.addAction({ ...run, id: 'crew.runTests', label: 'Run Tests', precondition: "crewRun == 'test'", contextMenuOrder: 1 });
   ed.addAction({
     id: 'crew.format', label: 'Format Document', precondition: 'crewFormat', contextMenuGroupId: '0_crew', contextMenuOrder: 2,
-    keybindings: [KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn),
+    keybindings: [KeyMod.Shift | KeyMod.Alt | KeyCode.KeyF, KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn), // the last is shown
   });
   ed.addAction({ id: 'crew.blame', label: 'Git Blame', contextMenuGroupId: '0_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
   addRunWith(ed);
@@ -520,7 +524,7 @@ function blankIndent(model, line, typed) {
     return indentOf(above) + (o.insertSpaces ? ' '.repeat(o.indentSize || o.tabSize) : '\t');
   }
   const below = near(+1);
-  const a = indentOf(above);
+  const a = indentOutAfter(model, above) ?? indentOf(above); // Python: after return / pass / raise …, a level out
   return below !== null && indentOf(below).length < a.length ? indentOf(below) : a;
 }
 
@@ -636,6 +640,7 @@ function saveDoc(path, auto = false) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
   if (!auto) d.hold = false;
+  beforeSave(d); // .editorconfig's trailing spaces and final line end, when it asks
   clearTimeout(d.autoTimer);
   d.saving = d.model.getAlternativeVersionId();
   send({ type: 'docSave', path, text: d.model.getValue() });
@@ -648,7 +653,9 @@ function saveDoc(path, auto = false) {
 function formatDoc(path) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
-  send({ type: 'docFormat', path, text: d.model.getValue(), version: d.model.getAlternativeVersionId() });
+  const version = d.model.getAlternativeVersionId();
+  d.formatLines = { version, lines: one?.getModel() === d.model ? formatScope(one) : null }; // a selection: its lines only
+  send({ type: 'docFormat', path, text: d.model.getValue(), version });
 }
 
 /**
@@ -658,6 +665,12 @@ function formatDoc(path) {
 function formatted(path, text, version) {
   const d = docs.get(path);
   if (!d?.model || d.model.getAlternativeVersionId() !== version) return;
+  const lines = d.formatLines?.version === version ? d.formatLines.lines : null;
+  d.formatLines = null;
+  if (lines) {
+    text = onlyLines(d.model, text, lines);
+    if (text === null) { send({ type: 'toast', text: 'The selected lines are formatted already' }); return; }
+  }
   if (putText(d.model, text)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
 }
 
@@ -2600,6 +2613,7 @@ function setTheme(t) {
       'pickerGroup.foreground': t.text2,
       'widget.shadow': '#00000059',
       'editorGlyphMargin.background': t.card,
+      ...editingColours(t),
     },
   });
   monaco.editor.setTheme('crew');
@@ -2837,6 +2851,7 @@ host?.addEventListener('message', (e) => {
     case 'docFormatNow': formatDoc(m.path); break;
     case 'docTools': setTools(m.path, m.run, m.format); break;
     case 'docSel': sendSelection(m); break;
+    case 'docRules': setRules(m.path, m.rules); break;
     case 'docBlame': setBlame(m.path, m.blame); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
@@ -2846,6 +2861,9 @@ host?.addEventListener('message', (e) => {
     case 'assistPut': assistPut(m); break;
   }
 });
+
+/** The open file's code has the keys: Ctrl+W, Ctrl+- and Ctrl+= are its own there (extend selection, fold, unfold). */
+const codeKeys = () => !!one?.hasTextFocus();
 
 /** The open file's selected text (one line), for Ctrl+Shift+F to search. */
 function selectedText() {
@@ -2869,7 +2887,7 @@ window.addEventListener('keydown', (e) => {
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveDoc(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyL') { formatDoc(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && e.key === 'F10') key = 'runFile';
-  else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W')) key = 'closeTab';
+  else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W') && !codeKeys()) key = 'closeTab';
   else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
   else if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'n' || e.key === 'N')) key = 'newFile'; // Files: a new file (Crew knows if Files shows), never a browser window
   else if (e.key === 'Escape' && blameCard) { closeBlameCard(); key = 'handled'; }
@@ -2879,10 +2897,10 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowLeft') goBack(); else goForward(); // PyCharm's Back and Forward, as the mouse's thumb buttons
     key = 'handled';
   }
-  else if (!typing && e.altKey && e.key === 'ArrowRight') key = 'nextFile';
-  else if (!typing && e.altKey && e.key === 'ArrowLeft') key = 'prevFile';
-  else if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) key = 'zoomIn';
-  else if (e.ctrlKey && (e.key === '-' || e.code === 'NumpadSubtract')) key = 'zoomOut';
+  else if (!typing && e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowRight') key = tabs ? 'nextTab' : 'nextFile'; // Files: PyCharm's next tab
+  else if (!typing && e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft') key = tabs ? 'prevTab' : 'prevFile';
+  else if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd') && !codeKeys()) key = 'zoomIn';
+  else if (e.ctrlKey && (e.key === '-' || e.code === 'NumpadSubtract') && !codeKeys()) key = 'zoomOut';
   if (!key) return;
   e.preventDefault();
   e.stopPropagation();

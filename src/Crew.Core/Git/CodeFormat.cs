@@ -70,6 +70,24 @@ public static class CodeFormat
         return null;
     }
 
+    /// <summary>
+    /// Optimize Imports (Ctrl+Alt+O) for <paramref name="rel"/>, or null when Crew has nothing for its type (Python
+    /// only): ruff sorting them as isort does and dropping the unused ones (its I and F401 fixes, with the project's own
+    /// settings), else isort; the .venv's first, then PATH's, then ruff through uvx. Text in on stdin, out on stdout,
+    /// as a <see cref="Formatter"/>.
+    /// </summary>
+    public static Formatter? Imports(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath)
+    {
+        if (Path.GetExtension(rel).ToLowerInvariant() is not (".py" or ".pyi")) return null;
+        string[] RuffArgs() => ["check", "--fix-only", "--select", "I,F401", "--stdin-filename", rel, "-"];
+        string? Find(string tool) => new[] { ".venv", "venv", "env" }
+            .Select(v => Path.Combine(repo, v, "Scripts", tool + ".exe")).FirstOrDefault(exists) ?? onPath(tool);
+        if (Find("ruff") is { } ruff) return new Formatter("ruff", ruff, RuffArgs());
+        if (Find("isort") is { } isort) return new Formatter("isort", isort, ["--filename", rel, "-"]);
+        if (onPath("uvx") is { } uvx) return new Formatter("ruff", uvx, ["ruff", .. RuffArgs()], Downloads: true);
+        return null;
+    }
+
     /// <summary>A program on PATH: its .exe, .cmd or .bat (null when there's none).</summary>
     public static string? OnPath(string name)
     {

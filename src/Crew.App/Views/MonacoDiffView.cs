@@ -116,6 +116,8 @@ internal sealed class MonacoDiffView
     private readonly Dictionary<string, DocState> _docs = new(StringComparer.Ordinal);
     /// <summary>Each open file's right-click extras (<see cref="DocTools"/>), sent again to a new browser.</summary>
     private readonly Dictionary<string, (string Run, bool Format)> _tools = new(StringComparer.Ordinal);
+    /// <summary>Each open file's .editorconfig rules (<see cref="DocRules"/>), sent again to a new browser.</summary>
+    private readonly Dictionary<string, object> _rules = new(StringComparer.Ordinal);
     private (string Path, string View)? _docOn;
     /// <summary>Where the shown file was last put (a search result), for a browser that starts after it was sent.</summary>
     private object? _docReveal;
@@ -128,6 +130,8 @@ internal sealed class MonacoDiffView
     public event Action<string, string>? DocSave;
     /// <summary>Ctrl+Alt+L: format this file's text (path, text, the page's version of it).</summary>
     public event Action<string, string, int>? DocFormat;
+    /// <summary>Ctrl+Alt+O: optimize this file's imports (path, text, version); the answer goes back through <see cref="Formatted"/>.</summary>
+    public event Action<string, string, int>? DocImports;
     /// <summary>The cursor in the open file: line, column, language, line endings (0 and "": a viewer shows).</summary>
     public event Action<int, int, string, string>? DocCursor;
     /// <summary>A viewer's link to another file of the repo (path from the top, line or 0).</summary>
@@ -169,6 +173,7 @@ internal sealed class MonacoDiffView
     {
         _docs.Remove(path);
         _tools.Remove(path);
+        _rules.Remove(path);
         if (_docOn?.Path == path) _docOn = null;
         Post(Json(new { type = "docClose", path }));
     }
@@ -177,6 +182,7 @@ internal sealed class MonacoDiffView
     public void RenameDoc(string from, string to)
     {
         if (_docs.Remove(from, out var d)) _docs[to] = d;
+        if (_rules.Remove(from, out var r)) _rules[to] = r;
         if (_docOn is { } on && on.Path == from) _docOn = (to, on.View);
         Post(Json(new { type = "docRename", from, to }));
     }
@@ -221,6 +227,17 @@ internal sealed class MonacoDiffView
     {
         _tools[path] = (run, format);
         Post(Json(new { type = "docTools", path, run, format }));
+    }
+
+    /// <summary>
+    /// The file's own editing rules from .editorconfig ({ indentStyle, indentSize, tabWidth, endOfLine,
+    /// trimTrailingWhitespace, insertFinalNewline, maxLineLength }): its indent, a new file's line ends, what a save
+    /// tidies, the ruler.
+    /// </summary>
+    public void DocRules(string path, object rules)
+    {
+        _rules[path] = rules;
+        Post(Json(new { type = "docRules", path, rules }));
     }
 
     /// <summary>The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since.</summary>
@@ -511,11 +528,14 @@ internal sealed class MonacoDiffView
                             Post(Json(new { type = "doc", path = on.Path, text = shown.Text, readOnly = shown.ReadOnly, view = on.View, viewer = shown.Viewer, file = shown.File, bookmarks = shown.Bookmarks, reveal = _docReveal, fontSize = _font }));
                         foreach (var (path, (run, format)) in _tools)
                             if (_docs.ContainsKey(path)) Post(Json(new { type = "docTools", path, run, format }));
+                        foreach (var (path, rules) in _rules)
+                            if (_docs.ContainsKey(path)) Post(Json(new { type = "docRules", path, rules }));
                     }
                     break;
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
                 case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
                 case "docFormat": DocFormat?.Invoke(S("path"), S("text"), I("version")); break;
+                case "docImports": DocImports?.Invoke(S("path"), S("text"), I("version")); break;
                 case "blame": Blame?.Invoke(S("path")); break;
                 case "blameOff": BlameOff?.Invoke(S("path")); break;
                 case "blameCommit": BlameCommit?.Invoke(S("path"), S("hash"), S("action")); break;

@@ -303,3 +303,6 @@ body { display: flex; flex-direction: column; }
 /* Where a Ctrl+click lands: its line and the name on it, lit for a moment (main.js flash). */
 .jump-line { background: var(--occ); box-shadow: inset 3px 0 var(--accent); }
 .jump-word { background: var(--occ-on); border-radius: 3px; }
+
+/* Rename (Shift+F6): Monaco colours the box, but a text box keeps the browser's black unless told to take it. */
+.monaco-editor .rename-box .rename-input { color: inherit; caret-color: var(--accentText, currentColor); }

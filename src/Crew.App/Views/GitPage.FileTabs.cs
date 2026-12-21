@@ -205,6 +205,7 @@ internal sealed partial class GitPage
         };
         _fileCode.DocSave += (key, text) => _ = SaveAsync(key, text);
         _fileCode.DocFormat += (key, text, version) => _ = FormatAsync(key, text, version);
+        _fileCode.DocImports += (key, text, version) => _ = FormatAsync(key, text, version, imports: true);
         _fileCode.Blame += key => { if (TabOf(key) is { Diff: false } t) _ = BlameAsync(t, quiet: false); };
         _fileCode.BlameOff += key => _blamed.Remove(key);
         _fileCode.BlameCommit += (key, hash, action) => { if (TabOf(key) is { } t) _ = BlameCommitAsync(t, hash, action); };
@@ -234,6 +235,9 @@ internal sealed partial class GitPage
                 case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
                 case "searchEverywhere": SearchEverywhere(); break;
                 case "newFile": NewFileByKey(); break;
+                case "goToFile": OpenFind(kind: FindKind.Files); break; // Ctrl+Shift+N, Ctrl+P, Ctrl+E
+                case "goToClass": OpenFind(kind: FindKind.Classes); break; // Ctrl+T (Ctrl+N is New file)
+                case "goToSymbol": OpenFind(kind: FindKind.All); break; // Ctrl+Shift+Alt+N
             }
         };
         _fileCode.RunWith += ShowRunWithAt;
@@ -281,7 +285,7 @@ internal sealed partial class GitPage
             case VirtualKey.F11: e.Handled = true; OpenFind(kind: FindKind.Bookmarks); break;
             case VirtualKey.S when t is { Diff: false }: e.Handled = true; SaveAny(t); break;
             case VirtualKey.F10 when t is { Runs: true } && Down(VirtualKey.Shift): e.Handled = true; t.Configs!.RunPicked(); break;
-            case VirtualKey.W when t is not null: e.Handled = true; _ = CloseTabAsync(t, ask: true); break;
+            case VirtualKey.W or VirtualKey.F4 when t is not null: e.Handled = true; _ = CloseTabAsync(t, ask: true); break;
             case VirtualKey.Tab or VirtualKey.PageDown: e.Handled = true; NextTab(Down(VirtualKey.Shift) ? -1 : +1); break;
             case VirtualKey.PageUp: e.Handled = true; NextTab(-1); break;
         }
@@ -666,6 +670,19 @@ internal sealed partial class GitPage
         var formatter = await Task.Run(() => CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null));
         if (t.Path != path) return; // renamed meanwhile: its new name is read when it loads
         t.Formatter = formatter;
+        // .editorconfig: the editor's indent, ruler and what a save tidies; a file with nothing in it yet is saved in
+        // the charset it asks for (one with text keeps the encoding it was read in).
+        var rules = await Task.Run(() => EditorConfig.For(repo, path, f => File.Exists(f) ? File.ReadAllText(f) : null));
+        if (t.Path != path) return;
+        if (!rules.IsEmpty)
+        {
+            _fileCode.DocRules(t.Key, new
+            {
+                indentStyle = rules.IndentStyle, indentSize = rules.IndentSize, tabWidth = rules.TabWidth, endOfLine = rules.EndOfLine,
+                trimTrailingWhitespace = rules.TrimTrailingWhitespace, insertFinalNewline = rules.InsertFinalNewline, maxLineLength = rules.MaxLineLength,
+            });
+            if (t.Size == 0 && EditorConfig.EncodingOf(rules.Charset) is { } charset) t.Encoding = charset;
+        }
         ShowRunTools(t);
         if (t == _activeTab) ShowActions();
     }
@@ -877,31 +894,33 @@ internal sealed partial class GitPage
     /// <summary>
     /// Ctrl+Alt+L: formats the file with its language's standard tool and the project's own settings (black or ruff
     /// for Python, Prettier for web files, rustfmt, gofmt), run in the repo's folder; the page applies the result as
-    /// one undoable edit. A formatter that has to be fetched first (uvx, npx) says so.
+    /// one undoable edit. A formatter that has to be fetched first (uvx, npx) says so. <paramref name="imports"/>:
+    /// Ctrl+Alt+O, Optimize Imports (ruff's import fixes, or isort), applied the same way.
     /// </summary>
-    private async Task FormatAsync(string key, string text, int version)
+    private async Task FormatAsync(string key, string text, int version, bool imports = false)
     {
         if (TabOf(key) is not { } t || !_formatting.Add(key)) return;
         var name = RepoFileOps.NameOf(t.Path);
         try
         {
-            var formatter = await Task.Run(() => CodeFormat.For(t.Repo, t.Path, File.Exists, CodeFormat.OnPath,
-                f => File.Exists(f) ? File.ReadAllText(f) : null));
+            var formatter = await Task.Run(() => imports
+                ? CodeFormat.Imports(t.Repo, t.Path, File.Exists, CodeFormat.OnPath)
+                : CodeFormat.For(t.Repo, t.Path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null));
             if (formatter is null)
             {
-                Toast(_root, $"No formatter for {System.IO.Path.GetExtension(t.Path)} files", error: true);
+                Toast(_root, imports ? "Optimize Imports needs ruff or isort" : $"No formatter for {System.IO.Path.GetExtension(t.Path)} files", error: true);
                 return;
             }
             if (formatter.Downloads) Toast(_root, $"Getting {formatter.Name} (first time only)…");
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var (ok, done, error) = await Task.Run(() => CodeFormat.RunAsync(formatter, text, t.Repo, CancellationToken.None));
-            Log.Write($"timing: {formatter.Name} formatted {t.Path} in {watch.ElapsedMilliseconds} ms ({(ok ? "ok" : error)})");
+            Log.Write($"timing: {formatter.Name} {(imports ? "sorted the imports of" : "formatted")} {t.Path} in {watch.ElapsedMilliseconds} ms ({(ok ? "ok" : error)})");
             if (!ok)
             {
                 Toast(_root, $"{formatter.Name}: {First(error)}", error: true);
                 return;
             }
-            if (done == text) Toast(_root, $"{name} is already formatted");
+            if (done == text) Toast(_root, imports ? $"{name}'s imports are in order" : $"{name} is already formatted");
             else _fileCode.Formatted(key, done, version);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
