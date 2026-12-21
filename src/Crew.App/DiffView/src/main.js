@@ -907,6 +907,56 @@ function alignHeaders() {
 }
 for (const ed of sides()) ed.onDidLayoutChange(alignHeaders);
 
+// Resizing keeps the line you're on where it was. Lines wrap, so a wider or narrower diff changes the height of every
+// line above the view, while Monaco keeps each side's top line on its own, one side after the other, and the scroll they
+// share follows whichever moved last: the view landed hundreds of lines away. The cursor's line (when it's on screen,
+// on the side last clicked; else the top line) stays at its place in the view while the new size settles.
+(() => {
+  let anchor = null; // { ed, line, y, size }: the line, how far below the view's top it sat, and the sizes then
+  let lastSide = null;
+  let settleUntil = 0;
+  let frame = 0;
+  const settling = () => performance.now() < settleUntil;
+  // Both sides' widths and the page's size: a scroll while they differ from the anchor's is the resize's, not the user's.
+  const size = () => {
+    const [o, m] = sides();
+    return `${o.getLayoutInfo().width}:${m.getLayoutInfo().width}:${$('editor').clientWidth}x${$('editor').clientHeight}`;
+  };
+
+  function settle() {
+    settleUntil = performance.now() + 400;
+    if (!frame) frame = requestAnimationFrame(hold);
+  }
+
+  function capture(force = false) {
+    if (!force && anchor && (settling() || anchor.size !== size())) { settle(); return; }
+    const ed = lastSide ?? diff.getModifiedEditor();
+    const ranges = ed.getModel() ? ed.getVisibleRanges() : [];
+    if (ranges.length === 0) { anchor = null; return; }
+    const first = ranges[0].startLineNumber;
+    const last = ranges[ranges.length - 1].endLineNumber;
+    const at = ed.getPosition()?.lineNumber;
+    const line = at && at >= first && at <= last ? at : first;
+    anchor = { ed, line, y: ed.getTopForLineNumber(line) - ed.getScrollTop(), size: size() };
+  }
+
+  // Every frame until it settles: the sides line up again a moment after the resize (Monaco's alignment runs on a timer).
+  function hold() {
+    if (anchor) anchor.ed.setScrollTop(Math.max(0, anchor.ed.getTopForLineNumber(anchor.line) - anchor.y));
+    if (settling()) { frame = requestAnimationFrame(hold); return; }
+    frame = 0;
+    if (anchor) capture(true); // settled: the new size is the one to compare with
+  }
+
+  for (const ed of sides()) {
+    ed.onDidFocusEditorText(() => { lastSide = ed; capture(); });
+    ed.onDidChangeCursorPosition(() => capture());
+    ed.onDidScrollChange((e) => { if (e.scrollTopChanged) capture(); });
+    ed.onDidLayoutChange(() => { if (anchor) settle(); });
+  }
+  diff.onDidChangeModel(() => { anchor = null; settleUntil = 0; }); // another file: nothing to keep
+})();
+
 // The line between the sides: where it's dropped is kept; a double-click puts it back in the middle.
 const onSplit = (e) => e.target instanceof Element && e.target.closest('#editor .monaco-diff-editor > .monaco-sash.vertical');
 $('editor').addEventListener('pointerdown', (e) => {
