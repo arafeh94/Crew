@@ -459,6 +459,26 @@ public sealed class WidgetStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_gallery_update_brings_a_new_icon_and_name_unless_the_owner_changed_them()
+    {
+        var gallery = Path.Combine(_root + "-gallery", "game");
+        Directory.CreateDirectory(gallery);
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v1");
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Game","icon":"pad"}""");
+        var item = new GalleryItem("game", "Game", "pad", "", gallery);
+        var plain = _store.Install(gallery).Id;
+        var mine = _store.Install(gallery).Id;
+        _store.Put(_store.Get(mine) with { Name = "My game", Icon = "star" });
+
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v2");
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Chess","icon":"knight"}""");
+        Assert.Equal(new[] { plain, mine }.Order(), _store.UpdateFromGallery([item]).Order());
+
+        Assert.Equal(("Chess", "knight"), (_store.Get(plain).Name, _store.Get(plain).Icon));
+        Assert.Equal(("My game", "star"), (_store.Get(mine).Name, _store.Get(mine).Icon));
+    }
+
+    [Fact]
     public void Reinstall_replaces_the_files_and_keeps_data_and_folders()
     {
         var gallery = Path.Combine(_root, "_gallery", "music");

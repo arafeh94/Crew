@@ -205,10 +205,17 @@ public sealed partial class WidgetStore(string root)
             if (mine == shipped) { if (info.GalleryHash != shipped) Put(info with { GalleryHash = shipped }); continue; }
             var untouched = info.GalleryHash is { } h ? h == mine : saved == 1;
             if (!untouched) continue;
+            // The name and icon the gallery shipped before (the saved files are that copy): still those, they follow
+            // the new gallery's (a new icon reaches everyone); changed by the owner (renamed), theirs stay.
+            var (wasName, wasIcon, _) = Meta.Read(Path.Combine(savedDir, "meta.json"));
             DropAbove(id, saved); // an unsaved round left over is dropped at start anyway
             Put(info with { Round = saved });
             var done = Reinstall(id, item.Dir);
-            Put(done with { Name = info.Name, Icon = info.Icon }); // a renamed widget keeps its name
+            Put(done with
+            {
+                Name = info.Name == wasName ? done.Name : info.Name,
+                Icon = info.Icon == wasIcon ? done.Icon : info.Icon,
+            });
             updated.Add(id);
         }
         return updated;

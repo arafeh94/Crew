@@ -82,6 +82,9 @@ public sealed class WidgetLauncher
     private string? _mergeTarget;
     private string? _dwellOn;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _dwell;
+    /// <summary>Resting at an edge: where the others make room (in the order without the dragged tile), after a moment.</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _place;
+    private int _placeAt = -1;
     private int _dropAt = -1;
     private bool _eatClick;
     private Point _pointer;
@@ -212,6 +215,10 @@ public sealed class WidgetLauncher
         _dwell.Interval = TimeSpan.FromMilliseconds(400);
         _dwell.IsRepeating = false;
         _dwell.Tick += (_, _) => MergeReady();
+        _place = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _place.Interval = TimeSpan.FromMilliseconds(250);
+        _place.IsRepeating = false;
+        _place.Tick += (_, _) => PlaceReady();
         _grid.LayoutUpdated += (_, _) => Follow();
         _folderGrid.LayoutUpdated += (_, _) => Follow();
 
@@ -698,18 +705,22 @@ public sealed class WidgetLauncher
             var inPanel = grid.TransformToVisual(_folderPanel).TransformPoint(_pointer);
             if (inPanel.X < 0 || inPanel.Y < 0 || inPanel.X > _folderPanel.ActualWidth || inPanel.Y > _folderPanel.ActualHeight)
             {
+                StopPlace();
                 _dropAt = -2;
                 _folderPanel.Opacity = 0.6;
                 return;
             }
             _folderPanel.Opacity = 1;
-            Reorder([.. _layout.Items(folder)], drag, grid.IndexAt(_pointer).Index);
-            return;
+            if (_dropAt == -2) _dropAt = -1; // back in the panel: it stays in the folder
         }
-        var (at, middle) = grid.IndexAt(_pointer);
+        // As Launchpad: passing over tiles moves nothing. Resting on a tile's middle puts the dragged one into it (a
+        // folder); resting at a tile's edge or in a gap makes room there. The shown order changes only at edges, so
+        // the tile under the pointer's middle is always a real one, never the dragged tile's own preview.
+        var (at, middle, left) = grid.IndexAt(_pointer);
         var over = at >= 0 && at < _order.Count ? _order[at] : null;
-        if (middle && over is not null && over != drag && over != LauncherTiles.Marketplace && !LauncherLayout.IsFolder(drag))
+        if (_openFolder is null && middle && over is not null && over != drag && over != LauncherTiles.Marketplace && !LauncherLayout.IsFolder(drag))
         {
+            StopPlace();
             if (_dwellOn == over) return;
             Unmerge();
             _dwellOn = over;
@@ -720,7 +731,28 @@ public sealed class WidgetLauncher
         _dwellOn = null;
         _dwell.Stop();
         Unmerge();
-        Reorder([.. _layout.Top], drag, at);
+        if (over == drag) { StopPlace(); return; } // on its own place: it stays there
+        var others = (_openFolder is { } f ? _layout.Items(f) : _layout.Top).Where(id => id != drag).ToList();
+        var insert = over is null || over == LauncherTiles.Marketplace || others.IndexOf(over) < 0
+            ? others.Count
+            : others.IndexOf(over) + (left ? 0 : 1);
+        if (insert == _placeAt) return;
+        _placeAt = insert;
+        _place.Stop();
+        _place.Start();
+    }
+
+    /// <summary>Rested at an edge or in a gap: the others make room there.</summary>
+    private void PlaceReady()
+    {
+        if (_drag is not { } drag || _layout is null || _placeAt < 0) return;
+        Reorder(_openFolder is { } f ? [.. _layout.Items(f)] : [.. _layout.Top], drag, _placeAt);
+    }
+
+    private void StopPlace()
+    {
+        _place.Stop();
+        _placeAt = -1;
     }
 
     /// <summary>Shows <paramref name="items"/> with the dragged tile at <paramref name="at"/> (the Marketplace stays last).</summary>
@@ -804,6 +836,7 @@ public sealed class WidgetLauncher
         _dwell.Stop();
         _dwellOn = null;
         Unmerge();
+        StopPlace();
         _dropAt = -1;
         _folderPanel.Opacity = 1;
         _eatClick = true;
@@ -895,7 +928,7 @@ public sealed class WidgetLauncher
         /// The place in the order under <paramref name="at"/> (the grid's own coordinates; past a row's end, its last;
         /// below the tiles, after them), and whether it's over the middle of the cell (its icon), not between tiles.
         /// </summary>
-        public (int Index, bool Middle) IndexAt(Point at)
+        public (int Index, bool Middle, bool Left) IndexAt(Point at)
         {
             var cols = Math.Max(1, Columns);
             var col = Math.Clamp((int)Math.Floor((at.X - _left) / (CellWidth + Gap)), 0, cols - 1);
@@ -903,7 +936,7 @@ public sealed class WidgetLauncher
             var dx = at.X - _left - col * (CellWidth + Gap);
             var dy = at.Y - row * (CellHeight + Gap);
             var middle = dx > CellWidth * 0.22 && dx < CellWidth * 0.78 && dy > CellHeight * 0.08 && dy < CellHeight * 0.66;
-            return (Math.Min(row * cols + col, _order.Count), middle);
+            return (Math.Min(row * cols + col, _order.Count), middle, dx < CellWidth / 2);
         }
 
         private int Fit(double width) =>
