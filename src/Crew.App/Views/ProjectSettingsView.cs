@@ -34,18 +34,6 @@ internal sealed class ProjectSettingsView : ITabPage
         public required Action Saved { get; init; }
     }
 
-    /// <summary>A variable as edited (<see cref="VariableEdit"/>: the name its secret is kept under now, a secret value typed) and its row.</summary>
-    private sealed class VarRow
-    {
-        public required VariableEdit Edit;
-        public ProjectVariable Var => Edit.Var;
-        public string? Kept { get => Edit.Kept; set => Edit.Kept = value; }
-        public string? Typed { get => Edit.Typed; set => Edit.Typed = value; }
-        public FrameworkElement Root = null!;
-        public TextBox NameBox = null!;
-        public Action Show = () => { };
-    }
-
     private readonly string _repo;
     /// <summary>The folder's name: the project's name in Settings (its colour is kept under it).</summary>
     private readonly string _name;
@@ -58,7 +46,8 @@ internal sealed class ProjectSettingsView : ITabPage
     private string _runSaved = "", _run = "";
     private string? _colourSaved, _colour;
     private List<string> _hiddenSaved = [], _hidden = [];
-    private readonly List<VarRow> _vars = [];
+    /// <summary>The variables as edited (the environment editor's rows).</summary>
+    private readonly List<VariableEdit> _vars = [];
     /// <summary>Secret names to take out of Credential Manager at the next Save (a removed variable's), until done.</summary>
     private readonly HashSet<string> _gone = new(ProjectSecrets.Names);
     private bool _dirty, _filling, _looked, _saving;
@@ -83,7 +72,7 @@ internal sealed class ProjectSettingsView : ITabPage
     private readonly StackPanel _column = new() { MaxWidth = 820, Padding = new Thickness(28, 4, 28, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly List<Action> _fills = [];
     private readonly Dictionary<string, FrameworkElement> _sections = new(StringComparer.OrdinalIgnoreCase);
-    private readonly StackPanel _varsPanel = new() { Spacing = 6, Padding = new Thickness(18, 0, 18, 12) };
+    private EnvEditor? _env;
 
     public Grid Root { get; } = new();
     public bool Dirty => _dirty;
@@ -189,7 +178,7 @@ internal sealed class ProjectSettingsView : ITabPage
         _saved = _store.For(_repo).Project.Copy();
         _edit = _saved.Copy();
         _vars.Clear();
-        foreach (var v in _edit.Variables) _vars.Add(new VarRow { Edit = new VariableEdit { Var = v, Kept = v.Secret ? v.Name : null } });
+        foreach (var v in _edit.Variables) _vars.Add(new VariableEdit { Var = v, Kept = v.Secret ? v.Name : null });
         LoadOutside();
     }
 
@@ -309,35 +298,16 @@ internal sealed class ProjectSettingsView : ITabPage
         return box;
     }
 
-    /// <summary>A list as chips (the shared ChipList) with Browse for a folder or file in the repo.</summary>
-    private UIElement[] Chips(string placeholder, Func<List<string>> read, Action<List<string>> write, bool folder)
+    /// <summary>Paths as chips with Browse (the shared <see cref="PathChips"/>), shown again by <see cref="Fill"/>.</summary>
+    private UIElement[] Paths(string placeholder, bool outside, Func<List<string>> read, Action<List<string>> write)
     {
-        var backing = new TextBox();
-        var chips = new ChipList(backing, placeholder, width: 300);
-        backing.TextChanged += (_, _) =>
+        var chips = new PathChips(_repo, placeholder, folder: true, outside, read, v =>
         {
-            var list = backing.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (list.SequenceEqual(read())) return;
-            write(list);
+            write(v);
             Changed();
-        };
-        _fills.Add(() =>
-        {
-            var text = string.Join(", ", read());
-            if (backing.Text != text) backing.Text = text;
-        });
-        var browse = InterpreterPicker.BrowseButton("Browse", async () =>
-        {
-            var path = folder ? await InterpreterPicker.PickFolderAsync() : await InterpreterPicker.PickFileAsync(["*"]);
-            if (path is null) return;
-            if (RepoFileOps.Rel(_repo, path) is not { Length: > 0 } rel)
-            {
-                Toast(Root, "Pick one inside the repository", error: true);
-                return;
-            }
-            backing.Text = string.Join(", ", read().Append(rel).Distinct(StringComparer.OrdinalIgnoreCase));
-        });
-        return [chips.Root, browse];
+        }, Root);
+        _fills.Add(chips.Fill);
+        return chips.Controls;
     }
 
     // ---- Run -----------------------------------------------------------------------------------------------------
@@ -433,8 +403,16 @@ internal sealed class ProjectSettingsView : ITabPage
 
     private UIElement[] EnvironmentRows()
     {
-        var files = Row(".env files", _envFound.Count > 0 ? "Found " + string.Join(", ", _envFound) : "Read in order, later ones win",
-            Chips("Add file", () => _edit.EnvFiles, v => _edit.EnvFiles = v, folder: false));
+        // The shared environment editor (a run configuration's too), with the lock: a secret stays in Credential Manager.
+        var env = _env = new EnvEditor(_repo, Root, () => _edit.EnvFiles, v => _edit.EnvFiles = v, _vars, () =>
+            {
+                _edit.Variables = _vars.Select(r => r.Var).ToList();
+                Changed();
+            },
+            filesHelp: _envFound.Count > 0 ? "Found " + string.Join(", ", _envFound) : null,
+            variablesHelp: "After the files; a locked one stays in Credential Manager",
+            secret: name => _store.ProjectSecret(_repo, name), gone: _gone);
+        _fills.Add(env.Fill);
         var addFound = CrewButton("\uE710", "Add found", text: true);
         addFound.Click += (_, _) =>
         {
@@ -443,21 +421,8 @@ internal sealed class ProjectSettingsView : ITabPage
             Fill();
         };
         _fills.Add(() => addFound.Visibility = _envFound.Any(f => !_edit.EnvFiles.Contains(f, StringComparer.OrdinalIgnoreCase)) ? Visibility.Visible : Visibility.Collapsed);
-        files.Under(addFound);
+        env.Files.Under(addFound);
         addFound.HorizontalAlignment = HorizontalAlignment.Left;
-
-        var add = CrewButton("\uE710", "Add");
-        add.Click += (_, _) =>
-        {
-            var v = new ProjectVariable();
-            _edit.Variables.Add(v);
-            var row = AddVarRow(new VarRow { Edit = new VariableEdit { Var = v } });
-            Changed();
-            row.NameBox.Focus(FocusState.Programmatic);
-        };
-        var variables = Row("Variables", "After the files; a locked one stays in Credential Manager", add);
-        foreach (var r in _vars) AddVarRow(r);
-        var varsBlock = new StackPanel { Children = { variables.Root, _varsPanel } };
 
         var folder = Box("Working folder", 300, () => _edit.WorkDir, v => _edit.WorkDir = v, () => "Repository");
         var browse = InterpreterPicker.BrowseButton("Browse", async () =>
@@ -466,95 +431,7 @@ internal sealed class ProjectSettingsView : ITabPage
             folder.Text = RepoFileOps.Rel(_repo, path) ?? path;
         });
         var work = Row("Working folder", "Where ▶, Run tests and runs start", folder, browse);
-        return [files.Root, varsBlock, work.Root];
-    }
-
-    /// <summary>A variable's row: name, value (hidden), lock (kept in Credential Manager), remove. Built once, kept.</summary>
-    private VarRow AddVarRow(VarRow r)
-    {
-        var p = Theme.Current;
-        if (!_vars.Contains(r)) _vars.Add(r);
-        var name = new TextBox { Text = r.Var.Name, PlaceholderText = "NAME", FontFamily = SettingsKit.Mono, Width = 200 };
-        Named(name, "Variable name");
-        r.NameBox = name;
-        var value = new PasswordBox { PasswordRevealMode = PasswordRevealMode.Peek, MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
-        Named(value, "Value");
-        var lockIcon = new FontIcon { FontSize = 13 };
-        var lockButton = ToolButton(lockIcon, "Secret");
-        var remove = ToolButton("\uE74D", "Remove");
-
-        r.Show = () =>
-        {
-            var was = _filling;
-            _filling = true;
-            try
-            {
-                var shown = r.Var.Secret ? r.Typed ?? "" : r.Var.Value;
-                if (value.Password != shown) value.Password = shown;
-                value.PlaceholderText = r.Var.Secret && r.Kept is not null && r.Typed is null ? "Saved" : "Value";
-            }
-            finally { _filling = was; }
-            lockIcon.Glyph = r.Var.Secret ? "\uE72E" : "\uE785";
-            lockIcon.Foreground = Theme.B(r.Var.Secret ? p.AccentText : p.Text2);
-            Named(lockButton, r.Var.Secret ? "Secret: in Credential Manager" : "Keep in Credential Manager");
-        };
-        name.TextChanged += (_, _) =>
-        {
-            if (name.Text == r.Var.Name) return;
-            r.Var.Name = name.Text;
-            Changed();
-        };
-        value.PasswordChanged += (_, _) =>
-        {
-            if (_filling) return;
-            if (r.Var.Secret) r.Typed = value.Password.Length > 0 ? value.Password : null; // cleared: the saved one stays
-            else r.Var.Value = value.Password;
-            r.Show();
-            Changed();
-        };
-        lockButton.Click += (_, _) =>
-        {
-            if (!r.Var.Secret)
-            {
-                // Into the locker at Save; the settings file keeps no value.
-                r.Typed = r.Var.Value.Length > 0 ? r.Var.Value : null;
-                r.Var.Value = "";
-                r.Var.Secret = true;
-            }
-            else
-            {
-                r.Var.Value = r.Typed ?? (r.Kept is { } kept ? _store.ProjectSecret(_repo, kept) ?? "" : "");
-                r.Typed = null;
-                r.Var.Secret = false;
-            }
-            r.Show();
-            Changed();
-        };
-        remove.Click += (_, _) =>
-        {
-            if (r.Kept is { } kept) _gone.Add(kept); // its secret goes at Save
-            _vars.Remove(r);
-            _edit.Variables.Remove(r.Var);
-            _varsPanel.Children.Remove(r.Root);
-            Changed();
-        };
-
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(name);
-        Grid.SetColumn(value, 1);
-        grid.Children.Add(value);
-        Grid.SetColumn(lockButton, 2);
-        grid.Children.Add(lockButton);
-        Grid.SetColumn(remove, 3);
-        grid.Children.Add(remove);
-        r.Root = grid;
-        r.Show();
-        _varsPanel.Children.Add(grid);
-        return r;
+        return [env.Files.Root, env.Variables, work.Root];
     }
 
     // ---- Terminal, Format, Code ------------------------------------------------------------------------------------
@@ -608,14 +485,14 @@ internal sealed class ProjectSettingsView : ITabPage
 
     private UIElement SourceRow() =>
         Row("Source folders", _ideaRoots.Count > 0 ? "On PYTHONPATH, with PyCharm's " + string.Join(", ", _ideaRoots.Select(r => RepoFileOps.Rel(_repo, r) ?? r)) : "On PYTHONPATH for runs",
-            Chips("Add folder", () => _edit.SourceFolders, v => _edit.SourceFolders = v, folder: true)).Root;
+            Paths("Add folder", outside: true, () => _edit.SourceFolders, v => _edit.SourceFolders = v)).Root;
 
     // ---- Files -----------------------------------------------------------------------------------------------------
 
     private UIElement HiddenRow()
     {
         var row = Row("Hidden", "Left out of Files and search",
-            Chips("Add folder", () => _hidden, v => _hidden = [.. v.Order(StringComparer.Ordinal)], folder: true));
+            Paths("Add folder", outside: false, () => _hidden, v => _hidden = [.. v.Order(StringComparer.Ordinal)]));
         if (_suggest.Count > 0)
         {
             var suggestions = new PullRequestsPage.WrapRow { Spacing = 4, LineSpacing = 4 };
@@ -693,8 +570,7 @@ internal sealed class ProjectSettingsView : ITabPage
     {
         var rows = _vars.Where(r => r.Var.Name.Trim().Length > 0).ToList();
         foreach (var r in rows) r.Var.Name = r.Var.Name.Trim();
-        if (ProjectSecrets.Twice(rows.Select(r => r.Var.Name)) is { } twice) // in any case: Windows and the locker take TOKEN and token as one
-            return $"Two variables are named {twice}";
+        if (EnvEditor.Problem(rows) is { } problem) return problem; // names in any case: Windows and the locker take TOKEN and token as one
 
         var next = _edit.Copy();
         next.Variables = rows.Select(r => r.Var.Copy()).ToList();
@@ -720,7 +596,7 @@ internal sealed class ProjectSettingsView : ITabPage
         // 2. Secret values, in Credential Manager (a renamed one moves; one no longer secret, or gone, is removed).
         try
         {
-            ProjectSecrets.Keep(_store, _repo, _vars.Select(r => r.Edit).ToList(), _gone);
+            ProjectSecrets.Keep(_store, _repo, _vars, _gone);
         }
         catch (Exception ex)
         {
@@ -758,14 +634,10 @@ internal sealed class ProjectSettingsView : ITabPage
         _hidden = [.. _hiddenSaved];
 
         // All kept: what shows is what's saved.
-        foreach (var r in _vars.Where(r => r.Var.Name.Trim().Length == 0).ToList())
-        {
-            _vars.Remove(r);
-            _varsPanel.Children.Remove(r.Root);
-        }
+        if (_env is not null) _env.Saved(); // rows with no name go, a secret kept shows as Saved
+        else _vars.RemoveAll(r => r.Var.Name.Trim().Length == 0);
         _edit = next.Copy();
         _edit.Variables = _vars.Select(r => r.Var).ToList();
-        foreach (var r in _vars) r.Show();
         Fill();
         SetDirty(false);
         _host.Saved();

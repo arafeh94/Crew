@@ -285,7 +285,8 @@ internal sealed class SettingRow
 /// <summary>
 /// A comma-separated list shown as chips with an inline box to add one (project keys, base branches). The list is
 /// kept in <c>backing</c>'s text, so everything that reads it (Save, the first-run steps) stays the same. With
-/// <c>joiner</c> the chips read in order ("app → uat → dev") and a click on one moves it or removes it.
+/// <c>joiner</c> the chips read in order ("app → uat → dev") and a click on one moves it or removes it. Paths, which
+/// may hold commas, take <c>separator</c> ';' as PATH does (new lines always separate too).
 /// </summary>
 internal sealed class ChipList
 {
@@ -294,16 +295,18 @@ internal sealed class ChipList
     private readonly TextBox _input;
     private readonly bool _upper;
     private readonly string? _joiner;
+    private readonly char _separator;
     private bool _writing;
 
     public Border Root { get; }
 
-    public ChipList(TextBox backing, string placeholder, bool upper = false, string? joiner = null, double width = 300)
+    public ChipList(TextBox backing, string placeholder, bool upper = false, string? joiner = null, double width = 300, char separator = ',')
     {
         var p = Theme.Current;
         _backing = backing;
         _upper = upper;
         _joiner = joiner;
+        _separator = separator;
         _input = new TextBox
         {
             PlaceholderText = placeholder,
@@ -321,7 +324,7 @@ internal sealed class ChipList
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_input, placeholder);
         _input.KeyDown += (_, e) =>
         {
-            if (e.Key is Windows.System.VirtualKey.Enter or (Windows.System.VirtualKey)188) // Enter or ","
+            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == (_separator == ';' ? (Windows.System.VirtualKey)186 : (Windows.System.VirtualKey)188)) // Enter or the separator
             {
                 e.Handled = Take();
             }
@@ -350,16 +353,16 @@ internal sealed class ChipList
     }
 
     private List<string> Values() =>
-        _backing.Text.Split([',', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        _backing.Text.Split([_separator, '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>Adds what's typed; true when there was something.</summary>
     private bool Take()
     {
-        var typed = _input.Text.Trim().Trim(',');
+        var typed = _input.Text.Trim().Trim(_separator);
         if (typed.Length == 0) return false;
         var list = Values();
-        foreach (var part in typed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var part in typed.Split([_separator, '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var v = _upper ? part.ToUpperInvariant() : part;
             if (!list.Contains(v, StringComparer.OrdinalIgnoreCase)) list.Add(v);
@@ -372,7 +375,7 @@ internal sealed class ChipList
     private void Write(List<string> list)
     {
         _writing = true;
-        _backing.Text = string.Join(", ", list);
+        _backing.Text = string.Join(_separator + " ", list);
         _writing = false;
         Render();
         _input.Focus(FocusState.Programmatic);

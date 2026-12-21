@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Projects;
 using Crew.Core.Runs;
 using Crew.Core.Sql;
 using Microsoft.UI.Text;
@@ -69,6 +70,8 @@ internal sealed class RunConfigView : ITabPage
 
     private readonly Dictionary<string, Row> _rows = [];
     private readonly Dictionary<string, Form> _forms = [];
+    /// <summary>A program configuration's environment editor and its variables' rows, by configuration (its form's).</summary>
+    private readonly Dictionary<string, (EnvEditor Editor, List<VariableEdit> Rows)> _envs = [];
     private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(8, 0, 8, 12) };
     private readonly Border _formHost = new();
     /// <summary>The list's header (Configurations, New …): where a close that couldn't save asks when no form shows.</summary>
@@ -255,6 +258,8 @@ internal sealed class RunConfigView : ITabPage
     /// <summary>Save's work: null when it's all kept, else what went wrong (one line).</summary>
     private string? SaveCore()
     {
+        foreach (var c in _configs)
+            if (_envs.TryGetValue(c.Id, out var e) && EnvEditor.Problem(e.Rows) is { } problem) return $"{c.Name}: {problem}";
         var runs = _store.For(_repo);
         // What the store had: back in it when the file can't be written (so a close that then discards leaves it so).
         var (configsWere, connectionsWere) = (runs.Configs.ToList(), runs.Connections.ToList());
@@ -299,6 +304,7 @@ internal sealed class RunConfigView : ITabPage
         }
         _passwords.Clear();
         _removed.Clear();
+        foreach (var (editor, _) in _envs.Values) editor.Saved(); // rows with no name go
         SetDirty(false);
         FillPicked(); // a password now saved shows as Saved
         Saved?.Invoke();
@@ -383,6 +389,7 @@ internal sealed class RunConfigView : ITabPage
         _configs.RemoveAt(at);
         if (_rows.Remove(c.Id, out var row)) _list.Children.Remove(row.Root);
         _forms.Remove(c.Id);
+        _envs.Remove(c.Id);
         _picked = _configs.Count == 0 ? null : _configs[Math.Min(at, _configs.Count - 1)].Id;
         ShowPicked();
         SetDirty(true);
@@ -615,65 +622,29 @@ internal sealed class RunConfigView : ITabPage
             if (await PickFolderAsync() is { } path) folder.Text = InRepo(path);
         })).Root);
 
-        // .env files: chips over a hidden box (the shared ChipList), in order.
-        var envBacking = new TextBox();
-        var chips = new ChipList(envBacking, "Add file", width: 300);
-        envBacking.TextChanged += (_, _) =>
+        // .env files and variables: the shared environment editor (Project settings' too), without the lock (a run
+        // configuration's values are kept in its file; secrets go in an .env file or Project settings).
+        var vars = c.Env.Select(kv => new VariableEdit { Var = new ProjectVariable { Name = kv.Key, Value = kv.Value } }).ToList();
+        var env = new EnvEditor(_repo, Root, () => c.EnvFiles, v => c.EnvFiles = v, vars, () =>
         {
-            var files = envBacking.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-            if (_filling || files.SequenceEqual(c.EnvFiles)) return;
-            c.EnvFiles = files;
+            c.Env = EnvOf(vars);
             Changed(c);
-        };
-        fills.Add(() =>
-        {
-            var text = string.Join(", ", c.EnvFiles);
-            if (envBacking.Text != text) envBacking.Text = text;
         });
-        rows.Add(RowOf(".env files", chips.Root, BrowseButton("Browse", async () =>
-        {
-            if (await PickFileAsync(["*"]) is { } path)
-                envBacking.Text = string.Join(", ", c.EnvFiles.Append(InRepo(path)).Distinct(StringComparer.OrdinalIgnoreCase));
-        })).Root);
-
-        var vars = new TextBox
-        {
-            PlaceholderText = "NAME=value",
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.NoWrap,
-            Width = 360,
-            MinHeight = 76,
-            FontFamily = SettingsKit.Mono,
-        };
-        AutomationName(vars, "Variables");
-        string VarsText() => string.Join("\r", c.Env.Select(kv => kv.Key + "=" + kv.Value));
-        vars.TextChanged += (_, _) =>
-        {
-            if (_filling) return;
-            var env = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var line in vars.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-            {
-                var eq = line.IndexOf('=');
-                if (eq > 0) env[line[..eq].Trim()] = line[(eq + 1)..];
-            }
-            if (env.OrderBy(k => k.Key).SequenceEqual(c.Env.OrderBy(k => k.Key))) return;
-            c.Env = env;
-            Changed(c);
-        };
-        fills.Add(() =>
-        {
-            // Only when it says something else (typing keeps its own text, a half-typed line included).
-            var now = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var line in vars.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-                if (line.IndexOf('=') is > 0 and var eq) now[line[..eq].Trim()] = line[(eq + 1)..];
-            if (!now.OrderBy(k => k.Key).SequenceEqual(c.Env.OrderBy(k => k.Key))) vars.Text = VarsText();
-        });
-        var varsRow = RowOf("Variables", vars);
-        Hint(varsRow.Root, "Saved as plain text: keep secrets in an .env file");
-        rows.Add(varsRow.Root);
+        _envs[c.Id] = (env, vars);
+        fills.Add(env.Fill);
+        rows.Add(env.Files.Root);
+        rows.Add(env.Variables);
 
         column.Children.Add(SettingsKit.SectionLabel("Run"));
         column.Children.Add(SettingsKit.Group([.. rows]));
+    }
+
+    /// <summary>The variables' rows as a configuration keeps them: by name (trimmed), the ones with no name left out.</summary>
+    private static Dictionary<string, string> EnvOf(IEnumerable<VariableEdit> rows)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var r in rows) if (r.Var.Name.Trim() is { Length: > 0 } name) env[name] = r.Var.Value;
+        return env;
     }
 
     /// <summary>
