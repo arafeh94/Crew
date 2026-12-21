@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The Crew chat relay: Graph's change notifications for Teams chats in, each Crew's WebSocket out. README.md. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Crew.ChatRelay</RootNamespace>
+    <AssemblyName>ChatRelay</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- What Crew and the relay say to each other: the same file Crew compiles, so the two ends can't drift apart. -->
+    <Compile Include="..\..\src\Crew.Core\Teams\ChatRelayWire.cs" Link="Shared\ChatRelayWire.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Checks the Microsoft sign-in tokens Crew connects with against Microsoft's published keys. -->
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.16.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ChatRelay.Tests" />
+  </ItemGroup>
+
+</Project>

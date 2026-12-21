@@ -97,6 +97,8 @@ public enum ChatProblem
     SignedOut,
     /// <summary>404: no such chat (or the user is no longer in it).</summary>
     NotFound,
+    /// <summary>409: Graph has one already (a second subscription to the same chats, from Crew on another PC).</summary>
+    Conflict,
     /// <summary>No token for chat yet (Crew's own check, before Graph): the user allows chat once, or connects Microsoft.</summary>
     NeedsSignIn,
     /// <summary>Anything else: Teams' error, a request Crew won't send (an empty message), or Teams couldn't be reached.</summary>
@@ -129,7 +131,7 @@ public sealed record ChatResult<T>(T? Value, ChatProblem Problem = ChatProblem.N
 /// refuses chat costs only chat).</param>
 /// <param name="myUserId">The signed-in user's Graph id: tells the user's own messages from the others'.</param>
 /// <param name="meetingToken">A token with OnlineMeetings.ReadWrite, asked for only when a meeting is started.</param>
-public class ChatClient(HttpClient http, Func<CancellationToken, Task<string>> token, string myUserId,
+public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<string>> token, string myUserId,
     Func<CancellationToken, Task<string>>? meetingToken = null)
 {
     public const string Graph = ShiftsClient.Graph;
@@ -629,6 +631,7 @@ public class ChatClient(HttpClient http, Func<CancellationToken, Task<string>> t
                 403 => ChatProblem.Forbidden,
                 404 => ChatProblem.NotFound,
                 429 => ChatProblem.Throttled,
+                409 => ChatProblem.Conflict,
                 _ => ChatProblem.Failed,
             };
             TimeSpan? retry = problem == ChatProblem.Throttled ? RetryAfter(response.Headers.RetryAfter, DateTimeOffset.UtcNow) : null;

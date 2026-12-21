@@ -1,0 +1,7 @@
+# The build needs only these (the context is the repository's root).
+*
+!Directory.Build.props
+!src/Crew.Core/Teams/ChatRelayWire.cs
+!server/ChatRelay/
+server/ChatRelay/bin/
+server/ChatRelay/obj/

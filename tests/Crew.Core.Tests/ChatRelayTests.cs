@@ -1,0 +1,590 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.WebSockets;
+using System.Text.Json.Nodes;
+using Crew.Core.Settings;
+using Crew.Core.Teams;
+using Crew.Core.Tests.Fakes;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Crew.Core.Tests;
+
+public class ChatRelayWireTests
+{
+    [Fact]
+    public void Frames_read_back_as_written()
+    {
+        var hello = ChatRelayWire.Read(ChatRelayWire.Hello([new("sub-1", ChatRelayWire.Hash("secret"))]))!;
+        Assert.Equal("hello", hello.Type);
+        Assert.Equal([new ChatRelayWire.Registration("sub-1", ChatRelayWire.Hash("secret"))], hello.Subscriptions!);
+
+        var notice = new ChatRelayWire.Notice("sub-1", "19:a@thread.v2", "created", null);
+        Assert.Equal(notice, ChatRelayWire.Read(ChatRelayWire.NoticeFrame(notice))!.Notice);
+        Assert.Equal("t0k", ChatRelayWire.Read(ChatRelayWire.TokenFrame("t0k"))!.Token);
+        Assert.Equal("ping", ChatRelayWire.Read(ChatRelayWire.Ping())!.Type);
+        Assert.Equal("nope", ChatRelayWire.Read(ChatRelayWire.Error("nope"))!.Message);
+        Assert.Null(ChatRelayWire.Read("not json"));
+        Assert.Null(ChatRelayWire.Read("""{"type":"hello","subscriptions":[1]}"""));
+        Assert.Null(ChatRelayWire.Read("""{"type":"notice"}"""));
+        Assert.DoesNotContain("secret", ChatRelayWire.Hello([new("sub-1", ChatRelayWire.Hash("secret"))]));
+    }
+
+    [Fact]
+    public void A_client_state_matches_only_its_own_hash()
+    {
+        var hash = ChatRelayWire.Hash("Zp8-secret");
+        Assert.True(ChatRelayWire.Matches("Zp8-secret", hash));
+        Assert.False(ChatRelayWire.Matches("Zp8-secreT", hash));
+        Assert.False(ChatRelayWire.Matches(null, hash));
+        Assert.False(ChatRelayWire.Matches("Zp8-secret", "not base64!"));
+    }
+
+    [Theory]
+    [InlineData("chats('19:8ea0e38b-efb3_97f62344@unq.gbl.spaces')/messages('1612289765949')", "19:8ea0e38b-efb3_97f62344@unq.gbl.spaces")]
+    [InlineData("chats('19%3Aabc%40thread.v2')/messages('1')", "19:abc@thread.v2")]
+    [InlineData("/chats/19:abc@thread.v2/messages/1", "19:abc@thread.v2")]
+    [InlineData("teams('t')/channels('19:c@thread.tacv2')/messages('1')", null)]
+    [InlineData("/users/u/chats/getAllMessages", null)]
+    [InlineData(null, null)]
+    public void The_chat_comes_from_the_notices_resource(string? resource, string? chat) => Assert.Equal(chat, ChatRelayWire.ChatOf(resource));
+
+    [Fact]
+    public void The_relay_address_is_https_and_crew_listens_over_wss()
+    {
+        Assert.Equal(new Uri("wss://chat-relay.example.com/listen"), ChatRelaySignal.ListenUri("https://chat-relay.example.com/"));
+        Assert.Equal(new Uri("wss://example.com/relay/listen"), ChatRelaySignal.ListenUri("https://example.com/relay"));
+        Assert.Equal(new Uri("ws://localhost:8080/listen"), ChatRelaySignal.ListenUri("http://localhost:8080"));
+        Assert.Null(ChatRelaySignal.UrlError("https://chat-relay.example.com"));
+        Assert.Null(ChatRelaySignal.UrlError("http://localhost:8080"));
+        Assert.NotNull(ChatRelaySignal.UrlError("http://chat-relay.example.com"));
+        Assert.NotNull(ChatRelaySignal.UrlError("chat-relay.example.com"));
+        Assert.NotNull(ChatRelaySignal.UrlError("https://chat-relay.example.com/?key=1"));
+    }
+
+    [Fact]
+    public void Connecting_again_waits_longer_each_time_up_to_five_minutes()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1), ChatRelaySignal.Backoff(0, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(8), ChatRelaySignal.Backoff(3, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(6.4), ChatRelaySignal.Backoff(3, 0));
+        Assert.Equal(ChatRelaySignal.BackoffMax, ChatRelaySignal.Backoff(12, 1));
+        Assert.Equal(ChatRelaySignal.BackoffMax, ChatRelaySignal.Backoff(100, 0.5));
+    }
+}
+
+public class ChatSubscriptionTests
+{
+    internal const string Me = "8ea0e38b-efb3-4757-924a-5f94061cf8c2";
+    internal const string Relay = "https://chat-relay.example.com";
+    internal static readonly DateTimeOffset Now = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
+
+    internal static string Made(string id, DateTimeOffset expires) =>
+        $$"""{"id":"{{id}}","resource":"/users/{{Me}}/chats/getAllMessages","changeType":"created,updated,deleted","expirationDateTime":"{{expires.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}}"}""";
+
+    private static (ChatSubscription Sub, FakeHttpHandler Http, FakeSecrets Secrets, FakeTimeProvider Time) Make()
+    {
+        var http = new FakeHttpHandler();
+        var time = new FakeTimeProvider(Now);
+        var secrets = new FakeSecrets();
+        var chat = new ChatClient(new HttpClient(http), _ => Task.FromResult("tok"), Me);
+        return (new ChatSubscription(_ => Task.FromResult(chat), secrets, time), http, secrets, time);
+    }
+
+    private static string Call(FakeHttpHandler http, int i) => $"{http.Requests[i].Method} {Uri.UnescapeDataString(http.Requests[i].RequestUri!.AbsoluteUri)}";
+
+    [Fact]
+    public async Task The_first_check_subscribes_to_all_the_users_chat_messages_at_the_relay_and_keeps_the_secret_out_of_sight()
+    {
+        var (sub, http, secrets, _) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+
+        var result = await sub.EnsureAsync(Relay + "/", CancellationToken.None);
+
+        Assert.True(result.Ok);
+        Assert.Equal("POST https://graph.microsoft.com/v1.0/subscriptions", Call(http, 0));
+        var body = JsonNode.Parse(http.Bodies[0]!)!;
+        Assert.Equal("created,updated,deleted", (string?)body["changeType"]);
+        Assert.Equal($"/users/{Me}/chats/getAllMessages", (string?)body["resource"]);
+        Assert.Equal("https://chat-relay.example.com/graph/notify", (string?)body["notificationUrl"]);
+        Assert.Equal("https://chat-relay.example.com/graph/lifecycle", (string?)body["lifecycleNotificationUrl"]);
+        Assert.False((bool)body["includeResourceData"]!);
+        Assert.Equal("2026-12-24T08:30:00.000Z", (string?)body["expirationDateTime"]); // 4,290 minutes: Graph's 4,320 less half an hour
+        var clientState = (string)body["clientState"]!;
+        Assert.Equal(43, clientState.Length);
+
+        var state = result.Value!;
+        Assert.Equal(("sub-1", clientState, Me), (state.Id, state.ClientState, state.UserId));
+        Assert.Equal(ChatRelayWire.Hash(clientState), state.Registration.ClientStateHash);
+        Assert.Contains(clientState, secrets.Values[SecretNames.TeamsChatRelay]); // in Credential Manager, nowhere else
+        Assert.Equal("sub-1", sub.Current?.Id);
+    }
+
+    [Fact]
+    public async Task It_is_kept_while_it_has_more_than_a_third_left_then_renewed_and_made_again_when_graph_lost_it()
+    {
+        var (sub, http, _, time) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        var first = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+
+        time.Advance(TimeSpan.FromHours(47));
+        Assert.Equal("sub-1", (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!.Id);
+        Assert.Single(http.Requests); // nothing asked
+
+        time.Advance(TimeSpan.FromHours(2)); // past two-thirds
+        http.Respond($$"""{"id":"sub-1","expirationDateTime":"2026-12-26T08:30:00Z"}""");
+        var renewed = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+        Assert.Equal("PATCH https://graph.microsoft.com/v1.0/subscriptions/sub-1", Call(http, 1));
+        Assert.Contains("expirationDateTime", http.Bodies[1]);
+        Assert.Equal(first.ClientState, renewed.ClientState);
+        Assert.Equal(new DateTimeOffset(2026, 12, 26, 8, 30, 0, TimeSpan.Zero), renewed.Expires);
+
+        time.Advance(TimeSpan.FromHours(49));
+        http.Respond("""{"error":{"code":"ResourceNotFound","message":"The object was not found."}}""", HttpStatusCode.NotFound);
+        http.Respond(Made("sub-2", time.GetUtcNow() + ChatSubscription.Life), HttpStatusCode.Created);
+        var again = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+        Assert.Equal("sub-2", again.Id);
+        Assert.NotEqual(first.ClientState, again.ClientState);
+    }
+
+    [Fact]
+    public async Task A_renewal_that_fails_for_a_passing_reason_keeps_the_running_one()
+    {
+        var (sub, http, _, time) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        await sub.EnsureAsync(Relay, CancellationToken.None);
+        time.Advance(TimeSpan.FromHours(50));
+        http.Respond("{}", HttpStatusCode.ServiceUnavailable);
+
+        var result = await sub.EnsureAsync(Relay, CancellationToken.None);
+
+        Assert.True(result.Ok);
+        Assert.Equal("sub-1", result.Value!.Id);
+        Assert.Equal(2, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Another_relay_replaces_the_subscription_and_one_left_by_another_pc_is_deleted_first()
+    {
+        var (sub, http, _, _) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        await sub.EnsureAsync(Relay, CancellationToken.None);
+
+        http.Respond("", HttpStatusCode.NoContent); // delete sub-1
+        http.Respond("""{"error":{"code":"ExtensionError","message":"Subscription Id sub-x already exists for the requested combination"}}""", HttpStatusCode.Conflict);
+        http.Respond($$"""{"value":[{"id":"sub-x","resource":"/users/{{Me}}/chats/getAllMessages"},{"id":"other","resource":"/me/events"}]}""");
+        http.Respond("", HttpStatusCode.NoContent); // delete sub-x
+        http.Respond(Made("sub-2", Now + ChatSubscription.Life), HttpStatusCode.Created);
+
+        var result = await sub.EnsureAsync("https://new-relay.example.com", CancellationToken.None);
+
+        Assert.Equal("sub-2", result.Value!.Id);
+        Assert.Equal("https://new-relay.example.com", result.Value.RelayUrl);
+        Assert.Equal(
+            ["POST https://graph.microsoft.com/v1.0/subscriptions", "DELETE https://graph.microsoft.com/v1.0/subscriptions/sub-1",
+             "POST https://graph.microsoft.com/v1.0/subscriptions", "GET https://graph.microsoft.com/v1.0/subscriptions",
+             "DELETE https://graph.microsoft.com/v1.0/subscriptions/sub-x", "POST https://graph.microsoft.com/v1.0/subscriptions"],
+            Enumerable.Range(0, http.Requests.Count).Select(i => Call(http, i)));
+        Assert.Contains("new-relay.example.com/graph/notify", http.Bodies[5]);
+    }
+
+    [Fact]
+    public async Task Lifecycle_events_renew_or_subscribe_again_and_forget_deletes_it()
+    {
+        var (sub, http, secrets, _) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        await sub.EnsureAsync(Relay, CancellationToken.None);
+
+        http.Respond("""{"id":"sub-1","expirationDateTime":"2026-12-24T08:30:00Z"}""");
+        Assert.Equal("sub-1", (await sub.LifecycleAsync(ChatRelayWire.ReauthorizationRequired, Relay, CancellationToken.None)).Value!.Id);
+        Assert.Equal("PATCH https://graph.microsoft.com/v1.0/subscriptions/sub-1", Call(http, 1)); // an update reauthorizes too
+
+        http.Respond(Made("sub-2", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        Assert.Equal("sub-2", (await sub.LifecycleAsync(ChatRelayWire.SubscriptionRemoved, Relay, CancellationToken.None)).Value!.Id);
+
+        Assert.Equal("sub-2", (await sub.LifecycleAsync(ChatRelayWire.Missed, Relay, CancellationToken.None)).Value!.Id);
+        Assert.Equal(3, http.Requests.Count);
+
+        http.Respond("", HttpStatusCode.NoContent);
+        await sub.ForgetAsync(CancellationToken.None);
+        Assert.Equal("DELETE https://graph.microsoft.com/v1.0/subscriptions/sub-2", Call(http, 3));
+        Assert.Empty(secrets.Values);
+        Assert.Null(sub.Current);
+    }
+
+    [Fact]
+    public async Task Graph_refusing_the_relay_comes_back_as_a_result()
+    {
+        var (sub, http, secrets, _) = Make();
+        http.Respond("""{"error":{"code":"InvalidRequest","message":"Subscription validation request failed. Notification endpoint must respond with 200 OK to validation request."}}""", HttpStatusCode.BadRequest);
+
+        var result = await sub.EnsureAsync(Relay, CancellationToken.None);
+
+        Assert.False(result.Ok);
+        Assert.Contains("validation request failed", result.Error);
+        Assert.Empty(secrets.Values);
+    }
+}
+
+public class ChatFeedTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = Now - TimeSpan.FromMinutes(1);
+
+    private sealed class Engine
+    {
+        public FakeTimeProvider Time { get; } = new(Now);
+        public List<(string Chat, DateTimeOffset Since)> Reads { get; } = [];
+        public int Lists { get; private set; }
+        public List<(string Chat, ChatChanges Changes)> Taken { get; } = [];
+        public Dictionary<string, DateTimeOffset> Known { get; } = [];
+        public List<ChatThread> List { get; set; } = [];
+        public string? Open { get; set; }
+        public Queue<ChatResult<ChatChanges>> Answers { get; } = new();
+
+        public ChatFeed Feed() => new(
+            (chat, since, _) =>
+            {
+                Reads.Add((chat, since));
+                return Task.FromResult(Answers.Count > 0 ? Answers.Dequeue() : ChatResult<ChatChanges>.Of(new ChatChanges([], since + TimeSpan.FromSeconds(5), [])));
+            },
+            _ =>
+            {
+                Lists++;
+                foreach (var c in List) Known[c.Id] = c.Updated;
+                return Task.FromResult(ChatResult<IReadOnlyList<ChatThread>>.Of(List));
+            },
+            (chat, changes) => Taken.Add((chat, changes)),
+            chat => Known.TryGetValue(chat, out var t) ? t : null,
+            () => Open,
+            Time);
+    }
+
+    private static ChatThread Thread(string id, DateTimeOffset updated) => new(id, ChatKind.OneOnOne, null, [], null, false, null, updated);
+
+    [Fact]
+    public async Task A_notice_is_one_read_of_that_chat_from_where_the_last_read_stopped_and_repeats_waiting_are_one()
+    {
+        var e = new Engine();
+        e.Known["19:a"] = Now - TimeSpan.FromHours(3); // its newest message, as the engine knows it
+        var feed = e.Feed();
+        feed.Reset();
+
+        feed.Notice("19:a");
+        feed.Notice("19:a");
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Equal([("19:a", Start)], e.Reads); // from when following started: older messages aren't news
+        Assert.Single(e.Taken);
+
+        e.Time.Advance(TimeSpan.FromMinutes(5));
+        feed.Notice("19:a");
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Equal(("19:a", Start + TimeSpan.FromSeconds(5)), e.Reads[1]); // the last read's Until
+        Assert.Equal(0, e.Lists);
+    }
+
+    [Fact]
+    public async Task A_read_starts_at_the_engines_own_mark_when_that_is_later()
+    {
+        var e = new Engine();
+        e.Known["19:open"] = Now + TimeSpan.FromMinutes(2); // the open chat's own check went further
+        var feed = e.Feed();
+        feed.Reset();
+
+        feed.Notice("19:open");
+        await feed.PumpAsync(CancellationToken.None);
+
+        Assert.Equal(Now + TimeSpan.FromMinutes(2), e.Reads[0].Since);
+    }
+
+    [Fact]
+    public async Task A_new_chat_is_brought_in_by_the_list_and_a_chat_the_list_never_has_is_let_be()
+    {
+        var e = new Engine();
+        e.List = [Thread("19:new", Now + TimeSpan.FromSeconds(30)), Thread("19:old", Now - TimeSpan.FromDays(2))];
+        var feed = e.Feed();
+        feed.Reset();
+
+        feed.Notice("19:new");
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Equal(1, e.Lists);
+        Assert.Equal([("19:new", Start)], e.Reads); // not 19:old: nothing new there
+
+        feed.Notice("19:meeting_x@thread.v2"); // a meeting chat: never in the list
+        await feed.PumpAsync(CancellationToken.None);
+        feed.Notice("19:meeting_x@thread.v2");
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Equal(2, e.Lists); // asked once, then let be
+        Assert.Single(e.Reads);
+    }
+
+    [Fact]
+    public async Task A_catch_up_reads_the_list_then_only_the_chats_with_something_new_and_the_open_chat()
+    {
+        var e = new Engine();
+        e.List =
+        [
+            Thread("19:quiet", Now - TimeSpan.FromHours(5)),
+            Thread("19:busy", Now + TimeSpan.FromMinutes(3)),
+            Thread("19:open", Now - TimeSpan.FromHours(1)),
+        ];
+        e.Open = "19:open";
+        var feed = e.Feed();
+        feed.Reset();
+
+        feed.Notice(null);
+        feed.Notice("19:busy");
+        await feed.PumpAsync(CancellationToken.None);
+
+        Assert.Equal(1, e.Lists);
+        Assert.Equal(["19:open", "19:busy"], e.Reads.Select(r => r.Chat)); // the notice waiting before it is covered
+        Assert.Equal([Start, Start], e.Reads.Select(r => r.Since)); // both from when following started (the later mark)
+
+        feed.Notice("19:busy");
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Equal(Now + TimeSpan.FromMinutes(3), e.Reads[2].Since); // past what the catch-up read
+    }
+
+    [Fact]
+    public async Task A_catch_up_reads_twenty_chats_at_most()
+    {
+        var e = new Engine();
+        e.List = Enumerable.Range(0, 30).Select(i => Thread($"19:{i}", Now + TimeSpan.FromSeconds(i + 1))).ToList();
+        var feed = e.Feed();
+        feed.Reset();
+
+        feed.Notice(null);
+        await feed.PumpAsync(CancellationToken.None);
+
+        Assert.Equal(ChatFeed.CatchUpMax, e.Reads.Count);
+        Assert.Equal("19:29", e.Reads[0].Chat); // newest first
+    }
+
+    [Fact]
+    public async Task After_a_429_the_feed_waits_teams_retry_after_then_reads_again()
+    {
+        var e = new Engine();
+        e.Known["19:a"] = Now;
+        e.Answers.Enqueue(new ChatResult<ChatChanges>(null, ChatProblem.Throttled, "slow down", TimeSpan.FromSeconds(20)));
+        var feed = e.Feed();
+        feed.Reset();
+
+        feed.Notice("19:a");
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Single(e.Reads);
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Single(e.Reads); // still waiting
+        Assert.Empty(e.Taken);
+
+        e.Time.Advance(TimeSpan.FromSeconds(21));
+        await feed.PumpAsync(CancellationToken.None);
+        Assert.Equal(2, e.Reads.Count);
+        Assert.Single(e.Taken);
+    }
+
+    [Fact]
+    public async Task Through_graph_a_notice_is_one_get_of_that_chats_changes()
+    {
+        var http = new FakeHttpHandler().Respond("""{"value":[]}""");
+        var client = new ChatClient(new HttpClient(http), _ => Task.FromResult("tok"), ChatSubscriptionTests.Me);
+        var time = new FakeTimeProvider(Now);
+        var feed = new ChatFeed((c, s, ct) => client.ChangesAsync(c, s, ct), _ => throw new InvalidOperationException("no list read"),
+            (_, _) => { }, _ => Now - TimeSpan.FromHours(1), () => null, time);
+        feed.Reset();
+
+        feed.Notice("19:a@thread.v2");
+        await feed.PumpAsync(CancellationToken.None);
+
+        var url = Uri.UnescapeDataString(Assert.Single(http.Requests).RequestUri!.AbsoluteUri);
+        Assert.Contains("/chats/19:a@thread.v2/messages?$top=50&$orderby=lastModifiedDateTime desc&$filter=lastModifiedDateTime gt 2026-12-21T08:59:00.000Z", url);
+    }
+}
+
+public class ChatRelaySignalTests
+{
+    private const string Me = ChatSubscriptionTests.Me;
+    private const string Relay = ChatSubscriptionTests.Relay;
+    private static readonly DateTimeOffset Now = ChatSubscriptionTests.Now;
+
+    private sealed class Setup
+    {
+        public FakeHttpHandler Http { get; } = new();
+        public FakeSecrets Secrets { get; } = new();
+        public FakeTimeProvider Time { get; } = new(Now);
+        public ConcurrentQueue<string?> Changed { get; } = new();
+        public ConcurrentQueue<(WebSocket Client, WebSocket Server)> Sockets { get; } = new();
+        public List<(Uri Uri, string Token)> Connects { get; } = [];
+        public Func<int, Exception?> Fail { get; set; } = _ => null;
+        public ChatSubscription Subscription { get; }
+        public ChatRelaySignal Signal { get; }
+
+        public Setup()
+        {
+            var chat = new ChatClient(new HttpClient(Http), _ => Task.FromResult("graph-tok"), Me);
+            Subscription = new ChatSubscription(_ => Task.FromResult(chat), Secrets, Time);
+            Signal = new ChatRelaySignal(Relay, _ => Task.FromResult("relay-tok"), Subscription, (uri, token, _) =>
+            {
+                lock (Connects) Connects.Add((uri, token));
+                if (Fail(Connects.Count) is { } ex) throw ex;
+                var pair = FakeSockets.Pair();
+                Sockets.Enqueue(pair);
+                return Task.FromResult(pair.Client);
+            }, Time);
+            Signal.ChatChanged += c => Changed.Enqueue(c);
+        }
+
+        public async Task<WebSocket> ServerAsync(int n)
+        {
+            await Until(() => Sockets.Count >= n);
+            return Sockets.ElementAt(n - 1).Server;
+        }
+    }
+
+    private static async Task Until(Func<bool> done)
+    {
+        for (var i = 0; i < 400 && !done(); i++) await Task.Delay(10);
+        Assert.True(done());
+    }
+
+    private static async Task<ChatRelayWire.Frame> NextAsync(WebSocket ws)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        return ChatRelayWire.Read((await ChatRelayWire.ReceiveAsync(ws, limit.Token))!)!;
+    }
+
+    private static Task Say(WebSocket ws, string frame) => ChatRelayWire.SendAsync(ws, frame, CancellationToken.None);
+
+    [Fact]
+    public async Task It_connects_signed_in_subscribes_says_hello_and_turns_notices_into_chat_changes()
+    {
+        var s = new Setup();
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+
+        s.Signal.Start();
+        var server = await s.ServerAsync(1);
+        var hello = await NextAsync(server);
+
+        Assert.Equal((new Uri("wss://chat-relay.example.com/listen"), "relay-tok"), s.Connects[0]);
+        Assert.Equal("hello", hello.Type);
+        Assert.Equal([s.Subscription.Current!.Registration], hello.Subscriptions!);
+        Assert.Equal(ChatSignalState.Connecting, s.Signal.State);
+
+        await Say(server, ChatRelayWire.Ready(1));
+        await Until(() => s.Signal.State == ChatSignalState.Up);
+        await Until(() => s.Changed.Count == 1);
+        Assert.Null(s.Changed.Single()); // connected: catch up once
+
+        await Say(server, ChatRelayWire.NoticeFrame(new("sub-1", "19:a@thread.v2", "created", null)));
+        await Say(server, ChatRelayWire.NoticeFrame(new("sub-other-pc", "19:b@thread.v2", "updated", null)));
+        await Until(() => s.Changed.Count == 3);
+        Assert.Equal([null, "19:a@thread.v2", "19:b@thread.v2"], s.Changed);
+
+        s.Signal.Stop();
+        Assert.Equal(ChatSignalState.Off, s.Signal.State);
+    }
+
+    [Fact]
+    public async Task Graphs_lifecycle_events_for_its_own_subscription_are_answered()
+    {
+        var s = new Setup();
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        s.Signal.Start();
+        var server = await s.ServerAsync(1);
+        await NextAsync(server);
+        await Say(server, ChatRelayWire.Ready(1));
+        await Until(() => s.Changed.Count == 1);
+
+        // Removed: subscribed again, and the relay told the new one.
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-2", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        await Say(server, ChatRelayWire.NoticeFrame(new("sub-1", null, null, ChatRelayWire.SubscriptionRemoved)));
+        var again = await NextAsync(server);
+        Assert.Equal("sub-2", again.Subscriptions!.Single().Id);
+        await Until(() => s.Changed.Count == 2);
+
+        // Reauthorization: an update of the same subscription.
+        s.Http.Respond("""{"id":"sub-2","expirationDateTime":"2026-12-24T08:30:00Z"}""");
+        await Say(server, ChatRelayWire.NoticeFrame(new("sub-2", null, null, ChatRelayWire.ReauthorizationRequired)));
+        // Another PC's lifecycle event: that Crew answers it, this one does nothing.
+        await Say(server, ChatRelayWire.NoticeFrame(new("sub-other-pc", null, null, ChatRelayWire.SubscriptionRemoved)));
+        await Say(server, ChatRelayWire.NoticeFrame(new("sub-2", "19:c", "created", null)));
+        await Until(() => s.Changed.Contains("19:c"));
+
+        Assert.Equal(3, s.Http.Requests.Count);
+        Assert.Equal(HttpMethod.Patch, s.Http.Requests[2].Method);
+        Assert.Equal([null, null, "19:c"], s.Changed);
+        s.Signal.Stop();
+    }
+
+    [Fact]
+    public async Task When_the_relay_cant_be_reached_it_says_so_and_tries_again_later()
+    {
+        var s = new Setup { Fail = n => n == 1 ? new WebSocketException("connection refused") : null };
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        var downs = 0;
+        s.Signal.StateChanged += () => { if (s.Signal.State == ChatSignalState.Down) downs++; };
+
+        s.Signal.Start();
+        await Until(() => s.Signal.State == ChatSignalState.Down);
+        Assert.Contains("Can't reach the chat relay", s.Signal.Problem);
+        Assert.Single(s.Connects);
+
+        s.Time.Advance(TimeSpan.FromSeconds(2)); // past the first wait
+        var server = await s.ServerAsync(1);
+        Assert.Equal("hello", (await NextAsync(server)).Type);
+        await Say(server, ChatRelayWire.Ready(1));
+        await Until(() => s.Signal.State == ChatSignalState.Up);
+        Assert.Null(s.Signal.Problem);
+        Assert.Equal(1, downs);
+        s.Signal.Stop();
+    }
+
+    [Fact]
+    public async Task It_pings_and_connects_again_when_the_relay_goes_quiet_then_catches_up()
+    {
+        var s = new Setup();
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        s.Signal.Start();
+        var server = await s.ServerAsync(1);
+        await NextAsync(server);
+        await Say(server, ChatRelayWire.Ready(1));
+        await Until(() => s.Signal.State == ChatSignalState.Up);
+
+        var reading = NextAsync(server);
+        for (var i = 0; i < 7 && !reading.IsCompleted; i++)
+        {
+            s.Time.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(30);
+        }
+        Assert.Equal("ping", (await reading).Type);
+
+        // No answer: after 75 s of silence it drops the socket and connects again.
+        for (var i = 0; i < 40 && s.Signal.State == ChatSignalState.Up; i++)
+        {
+            s.Time.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(30);
+        }
+        await Until(() => s.Signal.State == ChatSignalState.Down);
+        Assert.Equal("The chat relay stopped answering.", s.Signal.Problem);
+
+        s.Time.Advance(TimeSpan.FromSeconds(2));
+        var second = await s.ServerAsync(2);
+        Assert.Equal("sub-1", (await NextAsync(second)).Subscriptions!.Single().Id); // the same subscription, no new one
+        await Say(second, ChatRelayWire.Ready(1));
+        await Until(() => s.Changed.Count == 2);
+        Assert.Equal([null, null], s.Changed); // back: catch up again
+        Assert.Single(s.Http.Requests);
+        s.Signal.Stop();
+    }
+
+    [Fact]
+    public async Task Graph_refusing_the_subscription_keeps_it_down_with_the_reason()
+    {
+        var s = new Setup();
+        s.Http.Respond("""{"error":{"code":"InvalidRequest","message":"Subscription validation request failed."}}""", HttpStatusCode.BadRequest);
+
+        s.Signal.Start();
+        await Until(() => s.Signal.State == ChatSignalState.Down);
+
+        Assert.StartsWith("Teams couldn't send notifications to the chat relay", s.Signal.Problem);
+        s.Signal.Stop();
+    }
+}
