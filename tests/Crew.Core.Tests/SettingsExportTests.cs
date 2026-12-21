@@ -53,15 +53,17 @@ public class SettingsExportTests
     [Fact]
     public void Export_keeps_the_teams_chat_checker_settings()
     {
-        var s = new CrewSettings { TeamsChatChecks = true, TeamsChatListSeconds = 45, TeamsChatOpenSeconds = 6 };
+        var s = new CrewSettings { TeamsChatChecks = true, TeamsChatListSeconds = 45, TeamsChatOpenSeconds = 6, TeamsChatNotify = false };
         using var doc = JsonDocument.Parse(SettingsExport.Build(s, null, null, Now));
         var settings = doc.RootElement.GetProperty("settings");
         Assert.True(settings.GetProperty("teamsChatChecks").GetBoolean());
         Assert.Equal(45, settings.GetProperty("teamsChatListSeconds").GetInt32());
         Assert.Equal(6, settings.GetProperty("teamsChatOpenSeconds").GetInt32());
+        Assert.False(settings.GetProperty("teamsChatNotify").GetBoolean());
 
         var defaults = new CrewSettings();
         Assert.False(defaults.TeamsChatChecks); // off until the owner turns it on
         Assert.Equal((60, 15), (defaults.TeamsChatListSeconds, defaults.TeamsChatOpenSeconds));
+        Assert.True(defaults.TeamsChatNotify); // Windows notifications for chats: on until the user turns them off
     }
 }

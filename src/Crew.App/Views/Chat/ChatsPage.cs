@@ -37,6 +37,9 @@ internal sealed class ChatsPage : IChatView
     private bool _detailsOn = true;
     private bool _shown;
     private bool _read;
+    private Task? _refresh;
+    /// <summary>A chat asked for before the list had it (Crew started from its notification): opened once the list is read.</summary>
+    private string? _wanted;
 
     /// <param name="showIssues">The board filtered to a Jira person (their account id).</param>
     public ChatsPage(Action<string> showIssues)
@@ -142,7 +145,7 @@ internal sealed class ChatsPage : IChatView
             return;
         }
         _thread.Showing = true;
-        _ = RefreshAsync();
+        _refresh = RefreshAsync();
         if (_thread.Chat is { } chat && !ChatConnect.Blocked) _ = _thread.OpenAsync(chat);
     }
 
@@ -152,10 +155,20 @@ internal sealed class ChatsPage : IChatView
         if (_shown && _thread.Chat is { } chat && TeamsChat.Instance.OpenChatId != chat.Id) _ = _thread.OpenAsync(chat);
     }
 
-    /// <summary>Opens a chat here (from the dropdown's Open in a tab, a person's Message).</summary>
+    /// <summary>
+    /// Opens a chat here (from the dropdown's Open in a tab, a person's Message, a notification): at once when the list
+    /// has it, else after the list is read.
+    /// </summary>
     public void Open(string chatId)
     {
-        if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat) _ = OpenAsync(chat);
+        _wanted = null;
+        if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat)
+        {
+            _ = OpenAsync(chat);
+            return;
+        }
+        _wanted = chatId;
+        if (_shown && _refresh is null or { IsCompleted: true }) _refresh = RefreshAsync();
     }
 
     public void ChatsChanged()
@@ -222,6 +235,11 @@ internal sealed class ChatsPage : IChatView
         ShowState();
         if (!read.Ok && read.Problem is not (ChatProblem.NeedsSignIn or ChatProblem.SignedOut or ChatProblem.Forbidden))
             Toast(_root, read.Error ?? "Couldn't read your chats.", error: true);
+        if (_wanted is { } id && TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == id) is { } chat)
+        {
+            _wanted = null;
+            await OpenAsync(chat);
+        }
     }
 
     /// <summary>New chat, in the middle (the chat on show stays behind it).</summary>
@@ -236,6 +254,7 @@ internal sealed class ChatsPage : IChatView
 
     private async Task OpenAsync(ChatThread chat)
     {
+        _wanted = null; // a chat picked meanwhile wins over the one asked for before the list was read
         _list.Select(chat.Id);
         _pick.Visibility = _new.Root.Visibility = Visibility.Collapsed;
         _thread.Root.Visibility = Visibility.Visible;

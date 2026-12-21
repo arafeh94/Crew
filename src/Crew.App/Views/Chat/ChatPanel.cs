@@ -81,6 +81,8 @@ internal sealed class ChatPanel : IChatView
     private readonly ChatNewView _new = new(back: true);
     private bool _inThread;
     private bool _inNew;
+    /// <summary>A chat asked for before the list had it (Crew started from its notification): shown once the list is read.</summary>
+    private string? _wanted;
 
     public ChatPanel()
     {
@@ -142,20 +144,27 @@ internal sealed class ChatPanel : IChatView
     {
         IsOpen = true;
         ChatSession.Show(View, true);
+        _wanted = null;
         if (chatId is not null && TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat) _ = ShowThreadAsync(chat);
-        else ShowList();
+        else
+        {
+            _wanted = chatId;
+            ShowList();
+        }
         if (ShowState() || TeamsChat.Instance.State == TeamsChat.ChatState.Idle) _ = RefreshAsync();
     }
 
-    /// <summary>Shows a chat while the dropdown is open.</summary>
+    /// <summary>Shows a chat while the dropdown is open (after the next read of the list when it doesn't have it yet).</summary>
     public void ShowChat(string chatId)
     {
         if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat) _ = ShowThreadAsync(chat);
+        else _wanted = chatId;
     }
 
     public void Closed()
     {
         IsOpen = false;
+        _wanted = null;
         _thread.Leave();
         ChatSession.Show(View, false);
     }
@@ -188,6 +197,11 @@ internal sealed class ChatPanel : IChatView
         ShowState();
         if (!read.Ok && read.Problem is not (ChatProblem.NeedsSignIn or ChatProblem.SignedOut or ChatProblem.Forbidden))
             Toast(_root, read.Error ?? "Couldn't read your chats.", error: true);
+        if (_wanted is { } id && IsOpen && TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == id) is { } chat)
+        {
+            _wanted = null;
+            _ = ShowThreadAsync(chat);
+        }
     }
 
     /// <summary>Connect when chat can't go on, else the list or the conversation. True when chat works.</summary>
@@ -204,6 +218,7 @@ internal sealed class ChatPanel : IChatView
 
     private async Task ShowThreadAsync(ChatThread chat)
     {
+        _wanted = null; // a chat picked meanwhile wins over the one asked for before the list was read
         _inNew = false;
         _inThread = true;
         ShowState();

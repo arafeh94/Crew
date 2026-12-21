@@ -53,6 +53,7 @@ public partial class App : Application
         _ = Task.Run(Crew.Core.Git.GitService.CleanScratch); // the git checks' throwaway objects from earlier runs
         Theme.Apply(AppHost.Instance.Settings.Theme);
         Toasts.Register();
+        ChatNotifications.Start(); // a chat read in Crew loses its Windows notification
         UiWatch.ReportRestart(); // Crew started again by itself because its window had stopped: says so
 
         var host = AppHost.Instance;
@@ -121,7 +122,8 @@ public partial class App : Application
         switch (a.Kind)
         {
             case ExtendedActivationKind.AppNotification:
-                Toasts.Handle(((AppNotificationActivatedEventArgs)a.Data).Arguments);
+                var note = (AppNotificationActivatedEventArgs)a.Data;
+                Toasts.Handle(note.Arguments, note.UserInput); // a chat's Send replies without showing Crew
                 break;
             case ExtendedActivationKind.Protocol:
                 var link = ((Windows.ApplicationModel.Activation.IProtocolActivatedEventArgs)a.Data).Uri?.ToString();
@@ -245,6 +247,13 @@ public partial class App : Application
     {
         ShowMain();
         _main!.OpenChat(chatId);
+    }
+
+    /// <summary>A chat's Windows notification clicked (or its Open): Crew in front at that chat, in the Chats tab when it's open.</summary>
+    public static void OpenChatFromNotice(string chatId)
+    {
+        ShowMain();
+        _main!.OpenChatFromNotice(chatId);
     }
 
     /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>

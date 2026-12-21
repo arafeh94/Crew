@@ -451,6 +451,11 @@ public class CrewSettings
     public int TeamsChatListSeconds { get; set; } = 60;
     /// <summary>Seconds between two checks of the open chat while the checker runs (2 at least).</summary>
     public int TeamsChatOpenSeconds { get; set; } = 15;
+    /// <summary>
+    /// A new chat message while Crew isn't the window in front shows a Windows notification (reply and open from it);
+    /// off, only Crew's own toast while its window is on screen.
+    /// </summary>
+    public bool TeamsChatNotify { get; set; } = true;
 
     /// <summary>
     /// The title bar's Teams calendar (Settings → Microsoft → Calendar). On: its button shows (Connect the first time);

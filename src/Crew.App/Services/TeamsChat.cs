@@ -102,6 +102,8 @@ public sealed class TeamsChat
     public event Action<ChatArrival>? MessageArrived;
     /// <summary>The open chat changed: messages added, edited, removed, or the call in it started or ended.</summary>
     public event Action<string, ConversationChange>? ConversationChanged;
+    /// <summary>The user read a chat in Crew (<see cref="MarkReadAsync"/> went through): its Windows notification comes off.</summary>
+    public event Action<string>? ChatRead;
 
     /// <summary>
     /// Starts the checker with these intervals (else Settings', else <see cref="ListEvery"/> / <see cref="OpenEvery"/>;
@@ -375,6 +377,7 @@ public sealed class TeamsChat
         {
             _inbox.MarkRead(chatId, DateTimeOffset.UtcNow);
             Raise();
+            ChatRead?.Invoke(chatId);
         }
         return done;
     }

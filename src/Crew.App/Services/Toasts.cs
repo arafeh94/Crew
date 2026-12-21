@@ -24,6 +24,10 @@ public static class Toasts
     private const string ToolsAction = "install-tools"; // Claude Code or GitHub's CLI is missing: install in a Terminal tab
     private const string GhAction = "install-gh"; // older toasts still in Action Center: same as ToolsAction
     private const string JoinArg = "join"; // a Teams meeting's join link: the reminder's Join opens it in Teams
+    private const string ChatArg = "chat"; // a Teams chat's id: a click or Open opens the chat in Crew
+    private const string ChatActionArg = "chat-action"; // with ChatArg: SendAction, the chat's Send
+    private const string SendAction = "send"; // Send replies with what was typed in ReplyBox, Crew staying where it is
+    private const string ReplyBox = "reply"; // a chat notification's Reply box
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
 
     /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
@@ -31,7 +35,8 @@ public static class Toasts
 
     public static void Register()
     {
-        AppNotificationManager.Default.NotificationInvoked += (_, e) => Handle(e.Arguments);
+        // Before Register, as the SDK wants: a click while Crew runs comes here (one that starts Crew, to App.HandleActivation).
+        AppNotificationManager.Default.NotificationInvoked += (_, e) => Handle(e.Arguments, e.UserInput);
         try { AppNotificationManager.Default.Register(); }
         catch (Exception ex) { Log.Error("toast registration (toasts may not show)", ex); }
     }
@@ -206,11 +211,27 @@ public static class Toasts
     /// A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew. Dropped while you're away:
     /// it's stale by the time you're back, and the away summary only counts what the Inbox has.
     /// </summary>
-    public static void ShowQuiet(string title, string body)
+    public static void ShowQuiet(string title, string body) =>
+        ShowPassing(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body).BuildNotification());
+
+    /// <summary>
+    /// A notification not kept for the Inbox (a passing note, a meeting's reminder, a chat's messages): shown, or
+    /// dropped while you're away (false then), as the away summary only counts what the Inbox has. One rule for all of
+    /// them. Who shows one has already decided Crew isn't in front (<see cref="Views.WindowHelpers.CrewInFront"/>).
+    /// </summary>
+    private static bool ShowPassing(AppNotification n)
     {
-        if (UserIdle.For >= AwayDigest.AwayAfter) return;
-        Show(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body).BuildNotification());
+        if (IsAway) return false;
+        Show(n);
+        return true;
     }
+
+    /// <summary>Takes a notification shown with a Tag and Group off Windows, Action Center too.</summary>
+    public static Task RemoveAsync(string tag, string group) =>
+        AppNotificationManager.Default.RemoveByTagAndGroupAsync(tag, group).AsTask();
+
+    /// <summary>Nobody has been at the PC for a while: notifications not kept for the Inbox are dropped.</summary>
+    private static bool IsAway => UserIdle.For >= AwayDigest.AwayAfter;
 
     /// <summary>
     /// A widget's agent finished (or stopped); a click brings up that widget's tab. Not kept for the Inbox, and shown
@@ -226,25 +247,66 @@ public static class Toasts
     /// <summary>
     /// A meeting's reminder while Crew isn't in front (the calendar's): its name and when, with Join, which opens the
     /// meeting in Teams (the app when it's here); a click elsewhere opens Crew. Not kept for the Inbox, and dropped
-    /// while you're away: it's stale by the time you're back.
+    /// while you're away (<see cref="ShowPassing"/>): it's stale by the time you're back.
     /// </summary>
-    public static void ShowMeeting(string title, string body, string joinUrl)
-    {
-        if (UserIdle.For >= AwayDigest.AwayAfter) return;
-        Show(new AppNotificationBuilder()
+    public static void ShowMeeting(string title, string body, string joinUrl) =>
+        ShowPassing(new AppNotificationBuilder()
             .AddArgument(ActionArg, MainAction)
             .AddText(title)
             .AddText(body)
             .AddButton(new AppNotificationButton("Join").AddArgument(JoinArg, joinUrl))
             .BuildNotification());
+
+    /// <summary>
+    /// A Teams chat's notification while Crew isn't in front (<see cref="ChatNotifications"/> decides and counts): who
+    /// and what, "3 new messages", a Reply box with Send, and Open. One per chat: <paramref name="tag"/> and
+    /// <paramref name="group"/> let the next replace it and <see cref="RemoveAsync"/> take it off. A click or Open
+    /// opens the chat in Crew, Send replies without showing Crew (<see cref="Handle"/>). Dropped while you're away
+    /// (<see cref="ShowPassing"/>); false when not shown.
+    /// </summary>
+    public static bool ShowChat(string chatId, string title, string text, string? more, DateTimeOffset at, string tag, string group)
+    {
+        var b = new AppNotificationBuilder()
+            .AddArgument(ChatArg, chatId)
+            .SetTimeStamp(at.LocalDateTime)
+            .AddText(title)
+            .AddText(text);
+        if (more is not null) b.SetAttributionText(more);
+        b.AddTextBox(ReplyBox, "Reply", "")
+            .AddButton(new AppNotificationButton("Send").AddArgument(ChatArg, chatId).AddArgument(ChatActionArg, SendAction).SetInputId(ReplyBox))
+            .AddButton(new AppNotificationButton("Open").AddArgument(ChatArg, chatId));
+        AppNotification note;
+        try { note = b.BuildNotification(); }
+        catch (Exception ex)
+        {
+            Log.Write("toast: chat: couldn't build: " + ex.Message);
+            return false;
+        }
+        note.Tag = tag;
+        note.Group = group;
+        return ShowPassing(note);
     }
 
-    /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
-    public static void Handle(IDictionary<string, string> args)
+    /// <summary>
+    /// Routes a toast click (live, or the one that launched the app); <paramref name="input"/> is what was typed in it
+    /// (a chat notification's reply).
+    /// </summary>
+    public static void Handle(IDictionary<string, string> args, IDictionary<string, string>? input = null)
     {
         if (args.TryGetValue(JoinArg, out var join) && join.Length > 0)
         {
             _ = JoinAsync(join);
+            return;
+        }
+        if (args.TryGetValue(ChatArg, out var chatId) && chatId.Length > 0)
+        {
+            if (args.TryGetValue(ChatActionArg, out var chatAction) && chatAction == SendAction)
+                ChatNotifications.Reply(chatId, input is not null && input.TryGetValue(ReplyBox, out var typed) ? typed : "");
+            else
+            {
+                ChatNotifications.Opened(chatId);
+                App.RunOnUi(() => App.OpenChatFromNotice(chatId));
+            }
             return;
         }
         if (args.TryGetValue(ReadArg, out var read))

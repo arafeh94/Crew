@@ -248,6 +248,7 @@ public sealed partial class SettingsPage
         _staleDays.Value = _s.StaleDays;
         _poll.Value = _s.EffectivePollSeconds;
         _ownChanges.IsOn = _s.AlertOnMyChanges;
+        LoadChatNotify();
         _claudeTasks.IsOn = _s.ClaudeTasks;
         _openAfterBranch.IsOn = _s.OpenAfterBranch;
         FillEditors();
@@ -760,6 +761,7 @@ public sealed partial class SettingsPage
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;
+        SaveChatNotify();
         _s.ClaudeTasks = _claudeTasks.IsOn;
         _s.OpenAfterBranch = _openAfterBranch.IsOn;
         _s.OpenAfterBranchApp = (_openAfterApp.SelectedItem as ComboBoxItem)?.Tag as string ?? Crew.Core.Settings.Editors.Default;

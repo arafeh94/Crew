@@ -23,7 +23,8 @@ public sealed partial class MainWindow
     /// </summary>
     private TitleBarPanelButton SetupChats()
     {
-        _chatButton = new ChatButton(() => AppWindow.IsVisible);
+        _chatButton = new ChatButton(() => AppWindow.IsVisible
+            && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized });
         Closed += (_, _) => _chatButton.Unhook();
         var host = _chatButton.Host;
         host.OpenTab = () => OpenChatsTab(null);
@@ -76,6 +77,31 @@ public sealed partial class MainWindow
     {
         if (chatId is not null && ChatsInFront()) _chatsPage!.Open(chatId);
         else _chatButton.Open(chatId);
+    }
+
+    /// <summary>
+    /// A chat from its Windows notification: in the Chats tab when the tab is open (brought to the front), else in the
+    /// title bar's dropdown. When the click started Crew, once the window has loaded (the dropdown needs its button on
+    /// screen); the chat opens when the chat list has it.
+    /// </summary>
+    public void OpenChatFromNotice(string chatId)
+    {
+        void Show()
+        {
+            if (_chatsTab is not null && _tabs.TabItems.Contains(_chatsTab)) OpenChatsTab(chatId);
+            else _chatButton.Open(chatId);
+        }
+        if (Content is not FrameworkElement root || root.IsLoaded)
+        {
+            Show();
+            return;
+        }
+        void Loaded(object sender, RoutedEventArgs e)
+        {
+            root.Loaded -= Loaded;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Show);
+        }
+        root.Loaded += Loaded;
     }
 
     /// <summary>Home's board filtered to one person (a chat's details: their issues).</summary>

@@ -521,6 +521,7 @@ public sealed partial class SettingsPage
             Label("Storage"), Group(storage.Root),
             Label("Teams Shifts"), Group(shifts),
             Label("Teams chat"), chat.Group,
+            Label("Chat notifications"), ChatNotifySection(),
             Label("Calendar"), CalendarSection());
         page.Loaded += (_, _) => chat.Watch(true);
         page.Unloaded += (_, _) => chat.Watch(false);
