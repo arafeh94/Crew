@@ -43,6 +43,21 @@ public sealed class VaultSecretStore : ISecretStore
         lock (_gate) _cache[resource] = value;
     }
 
+    /// <summary>The names kept under <paramref name="prefix"/> (any case): the locker's list, never a password.</summary>
+    public IEnumerable<string> Names(string prefix)
+    {
+        try
+        {
+            return _vault.RetrieveAll().Select(c => c.Resource)
+                .Where(r => r.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception) // an empty or unreadable locker
+        {
+            return [];
+        }
+    }
+
     public void Remove(string resource)
     {
         try { _vault.Remove(_vault.Retrieve(resource, UserName)); }

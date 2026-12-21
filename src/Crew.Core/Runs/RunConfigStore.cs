@@ -88,6 +88,15 @@ public sealed class RunConfigStore
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(folder)))[..12].ToLowerInvariant();
     }
 
+    /// <summary>The names the repo's project secrets are kept under (where the locker can list them).</summary>
+    public IReadOnlyList<string> ProjectSecretNames(string repo)
+    {
+        if (_secrets is null) return [];
+        var prefix = ProjectSecretName(repo, "");
+        return _secrets.Names(prefix).Where(n => n.Length > prefix.Length && n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(n => n[prefix.Length..]).ToList();
+    }
+
     /// <summary>A secret project variable's value from the locker (null: none kept).</summary>
     public string? ProjectSecret(string repo, string variable) => _secrets?.Get(ProjectSecretName(repo, variable));
 

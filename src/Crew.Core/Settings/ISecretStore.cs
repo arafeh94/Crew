@@ -5,6 +5,8 @@ public interface ISecretStore
     string? Get(string resource);
     void Set(string resource, string value);
     void Remove(string resource);
+    /// <summary>The names kept that start with <paramref name="prefix"/> (any case); none where the store can't list.</summary>
+    IEnumerable<string> Names(string prefix) => [];
 }
 
 public static class SecretNames

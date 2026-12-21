@@ -97,6 +97,11 @@ public sealed class RepoRuns
     public List<SqlConnectionInfo> Connections { get; set; } = [];
     /// <summary>The Git tab's Project settings for the repo (its runs' defaults, environment, formatter …).</summary>
     public Projects.ProjectSettings Project { get; set; } = new();
+    /// <summary>
+    /// A Project settings Save whose secrets aren't all where <see cref="Project"/> says yet (names only, never a value):
+    /// runs read through it, and the tab finishes it when it opens (<see cref="Projects.ProjectSecrets"/>). Null: none.
+    /// </summary>
+    public Projects.SecretSave? SecretSave { get; set; }
 
     public SqlConnectionInfo? ConnectionOf(RunConfig c) => Connections.FirstOrDefault(x => x.Id == c.Connection);
 
@@ -159,6 +164,13 @@ public sealed class RunConfigFile
                 r.Connections = (r.Connections ?? []).Where(c => c is not null).ToList();
                 r.Project ??= new Projects.ProjectSettings();
                 r.Project.Normalize();
+                if (r.SecretSave is { } j)
+                {
+                    var kept = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (k, v) in j.Kept ?? []) kept.TryAdd(k, v);
+                    j.Kept = kept;
+                    j.Gone = (j.Gone ?? []).Where(g => !string.IsNullOrWhiteSpace(g)).ToList();
+                }
                 foreach (var c in r.Configs)
                 {
                     c.EnvFiles ??= [];

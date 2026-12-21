@@ -177,8 +177,20 @@ internal sealed class ProjectSettingsView : ITabPage
     {
         _saved = _store.For(_repo).Project.Copy();
         _edit = _saved.Copy();
+        // Where each secret is: its own name, or where a Save cut short (the tab closed after a failure) left it.
+        var (rows, gone) = ProjectSecrets.Rows(_store, _repo, _edit.Variables);
         _vars.Clear();
-        foreach (var v in _edit.Variables) _vars.Add(new VariableEdit { Var = v, Kept = v.Secret ? v.Name : null });
+        _vars.AddRange(rows);
+        _gone.Clear();
+        _gone.UnionWith(gone);
+        try
+        {
+            if (ProjectSecrets.Finish(_store, _repo, _vars, _gone)) Log.Write($"project settings: {_name}: finished a save cut short");
+        }
+        catch (Exception ex) // not yet (the locker or the file said no): the next Save goes on from where it is
+        {
+            Log.Write($"project settings: {_name}: couldn't finish a save cut short yet: {First(ex.Message)}");
+        }
         LoadOutside();
     }
 
@@ -197,11 +209,13 @@ internal sealed class ProjectSettingsView : ITabPage
     private async Task LookAsync()
     {
         var (repo, picked, hidden, settings) = (_repo, _edit.PackageManager, _hidden.ToList(), _edit.Copy());
+        var (store, used) = (_store, ProjectSecrets.InUse(_vars, _store.For(_repo).SecretSave));
         var watch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var look = await Task.Run(() =>
             {
+                Sweep(store, repo, used); // before the page is there, so no Save parks a value meanwhile
                 var info = ProjectDetector.Detect(repo);
                 var package = Read(Path.Combine(repo, "package.json"));
                 var guess = NodeProject.GuessManager(repo, File.Exists, package);
@@ -223,6 +237,16 @@ internal sealed class ProjectSettingsView : ITabPage
         Fill();
         Log.Write($"timing: project settings: {_name} read and drawn in {watch.ElapsedMilliseconds} ms");
         if (_pendingSection is { } section) Root.DispatcherQueue.TryEnqueue(() => Show(section));
+    }
+
+    /// <summary>Values parked aside by a Save that never finished, which nothing refers to any more: out of Credential Manager.</summary>
+    private static void Sweep(RunConfigStore store, string repo, ISet<string> used)
+    {
+        try
+        {
+            if (ProjectSecrets.Sweep(store, repo, used) is var n and > 0) Log.Write($"project settings: removed {n} value(s) parked by a save that never finished");
+        }
+        catch (Exception ex) { Log.Write("project settings: sweep: " + First(ex.Message)); } // the locker said no: next time
     }
 
     private static string? Read(string file)
@@ -580,23 +604,32 @@ internal sealed class ProjectSettingsView : ITabPage
         next.NodeRunner = next.NodeRunner.Trim();
         next.WorkDir = next.WorkDir.Trim();
         next.Normalize();
+        foreach (var path in next.EnvFiles.Concat(next.SourceFolders).Prepend(next.WorkDir))
+            if (RepoFileOps.PathProblem(path) is { } bad) return bad; // "C:x", "NUL": not a path Crew can use
 
-        // 1. The settings, in the run configurations' file.
+        // 1. The settings, in the run configurations' file, with where each secret's value is now (names only): until
+        // the values are all moved, runs read them through it, and the tab finishes the Save when it opens again.
+        foreach (var v in _saved.Variables.Where(v => v.Secret)) _gone.Add(v.Name); // removed below unless a secret still answers to it
         var runs = _store.For(_repo);
-        var was = runs.Project;
+        var (was, wasJournal) = (runs.Project, runs.SecretSave);
         runs.Project = next.Copy();
+        runs.SecretSave = ProjectSecrets.Journal(_vars, _gone);
         if (!_store.Save(_repo))
         {
-            runs.Project = was;
+            (runs.Project, runs.SecretSave) = (was, wasJournal);
             return "Couldn't save the project settings";
         }
-        foreach (var v in _saved.Variables.Where(v => v.Secret)) _gone.Add(v.Name); // removed below unless a secret still answers to it
         _saved = next.Copy();
 
-        // 2. Secret values, in Credential Manager (a renamed one moves; one no longer secret, or gone, is removed).
+        // 2. Secret values, in Credential Manager (a renamed one moves; one no longer secret, or gone, is removed), the
+        // journal kept up to date after each step and cleared at the end.
         try
         {
-            ProjectSecrets.Keep(_store, _repo, _vars, _gone);
+            ProjectSecrets.Save(_store, _repo, _vars, _gone);
+        }
+        catch (IOException ex)
+        {
+            return First(ex.Message);
         }
         catch (Exception ex)
         {

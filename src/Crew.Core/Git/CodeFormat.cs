@@ -147,11 +147,16 @@ public static class CodeFormat
         return null;
     }
 
+    /// <summary>How long a formatter may run: one fetched first (uvx, npx) has 3 minutes for its first download, any other 60 s.</summary>
+    public static TimeSpan Limit(Formatter f) => f.Downloads ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(60);
+
     /// <summary>
     /// Runs the formatter on <paramref name="text"/> in <paramref name="folder"/> (where it finds the project's
-    /// settings). Ok with the formatted text, or not with the formatter's own words.
+    /// settings). Ok with the formatted text, or not with the formatter's own words. Past its <see cref="Limit"/>
+    /// (<paramref name="limit"/> instead when given) it is stopped, its process tree killed, and not waited for, even
+    /// when a process it started keeps its output open: the answer is that it took too long.
     /// </summary>
-    public static async Task<(bool Ok, string Text, string Error)> RunAsync(Formatter f, string text, string folder, CancellationToken ct)
+    public static async Task<(bool Ok, string Text, string Error)> RunAsync(Formatter f, string text, string folder, CancellationToken ct, TimeSpan? limit = null)
     {
         if (f.Exe == Formatter.BuiltIn) return Json(text);
         var script = f.Exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || f.Exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
@@ -172,23 +177,31 @@ public static class CodeFormat
         start.Environment["PYTHONIOENCODING"] = "utf-8";
         start.Environment["NO_COLOR"] = "1";
         using var p = Process.Start(start) ?? throw new InvalidOperationException($"{f.Name} didn't start.");
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(f.Downloads ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(60));
-        try
+        var time = limit ?? Limit(f);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var work = Exchange(p, text, stop.Token);
+        if (await Task.WhenAny(work, Task.Delay(time, ct)) != work)
         {
-            var output = p.StandardOutput.ReadToEndAsync(limit.Token);
-            var errors = p.StandardError.ReadToEndAsync(limit.Token);
-            await p.StandardInput.WriteAsync(text.AsMemory(), limit.Token);
-            p.StandardInput.Close();
-            await p.WaitForExitAsync(limit.Token);
-            var (o, e) = (await output, await errors);
-            return p.ExitCode == 0 && o.Length > 0 ? (true, o, "") : (false, text, FirstLine(e.Length > 0 ? e : o) ?? $"{f.Name} stopped with code {p.ExitCode}.");
+            ct.ThrowIfCancellationRequested();
+            stop.Cancel();
+            try { p.Kill(entireProcessTree: true); }
+            catch (Exception x) when (x is InvalidOperationException or System.ComponentModel.Win32Exception) { } // ended meanwhile
+            _ = work.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // ends when its pipes close; nothing waits for it
+            return (false, text, $"{f.Name} took over {(time.TotalSeconds >= 60 ? $"{time.TotalMinutes:0.#} min" : $"{time.TotalSeconds:0.#} s")}: stopped");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            return (false, text, $"{f.Name} took too long.");
-        }
+        var (o, e) = await work;
+        return p.ExitCode == 0 && o.Length > 0 ? (true, o, "") : (false, text, FirstLine(e.Length > 0 ? e : o) ?? $"{f.Name} stopped with code {p.ExitCode}.");
+    }
+
+    /// <summary>The text in, the output and errors out, once the process has ended.</summary>
+    private static async Task<(string Out, string Err)> Exchange(Process p, string text, CancellationToken ct)
+    {
+        var output = p.StandardOutput.ReadToEndAsync(ct);
+        var errors = p.StandardError.ReadToEndAsync(ct);
+        await p.StandardInput.WriteAsync(text.AsMemory(), ct);
+        p.StandardInput.Close();
+        await p.WaitForExitAsync(ct);
+        return (await output, await errors);
     }
 
     /// <summary>The first line that says something (formatters print their error after a blank line or a banner).</summary>

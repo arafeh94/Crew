@@ -42,12 +42,14 @@ test('Optimize Imports never answers with a selection, and the page keeps no lin
 
 test('one format at a time on the page; every request answered by Crew, so the next can go', () => {
   const doc = fn(main, 'formatDoc');
-  assert.match(doc, /const ask = askFormat\(d, version, save, save \? null : \(\) => \{ if \(docOn === path\) formatDoc\(path\); \}\);\s*if \(ask === 'save'\) saveDoc\(path\);\s*if \(ask !== 'send'\) return;/,
-    'Ctrl+S while one is out saves as it is; Ctrl+Alt+L waits for the answer and goes then, on the file still on screen');
+  assert.match(doc, /const ask = askFormat\(d, version, save, save \? null : \{ kind: 'format', run: \(\) => \{ if \(docOn === path\) formatDoc\(path\); \} \}\);/,
+    'Ctrl+Alt+L waits for the answer and goes then, on the file still on screen');
+  assert.match(doc, /if \(ask === 'save'\) \{\s*saveDoc\(path\);\s*if \(d\.formatting\?\.saves === 1\) send\(\{ type: 'toast', text: `Saved \$\{[^`]*\} unformatted · still formatting` \}\);\s*\}\s*if \(ask !== 'send'\) return;/,
+    'Ctrl+S while one is out saves as it is, and says so once');
   assert.ok(doc.indexOf('askFormat(') < doc.indexOf("send({ type: 'docFormat'"), 'asked before it is sent');
   assert.match(fn(main, 'formatted'), /formatAnswered\(d, version\)/, 'an answer frees the file');
-  assert.match(fn(main, 'formatted'), /if \(save\) saveDoc\(path\);[^\n]*\n\s*answered\?\.again\?\.\(\);\s*\}$/, 'the press made meanwhile goes after the answer is in (and saved)');
-  assert.match(fn(editing, 'optimizeImports'), /ops\.askFormat\(d, version, false, \(\) => \{ if \(ed\.getModel\(\) === model\) optimizeImports\(ed\); \}\) !== 'send'\) return;/);
+  assert.match(fn(main, 'formatted'), /if \(save\) saveDoc\(path\);[^\n]*\n\s*for \(const run of answered\?\.again \?\? \[\]\) run\(\);[^\n]*\s*\}$/, 'the presses made meanwhile go after the answer is in (and saved)');
+  assert.match(fn(editing, 'optimizeImports'), /ops\.askFormat\(d, version, false, \{ kind: 'imports', run: \(\) => \{ if \(ed\.getModel\(\) === model\) optimizeImports\(ed\); \} \}\) !== 'send'\) return;/);
   assert.match(tabs, /finally\s*\{\s*_formatting\.Remove\(key\);\s*_fileCode\.Formatted\(/, 'answered whatever happened');
   assert.match(tabs, /_fileCode\.Formatted\(key, save \? text : null, version, lines: null, save\);\s*return;/, 'a request Crew drops is answered too');
 });

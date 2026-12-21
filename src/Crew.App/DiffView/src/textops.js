@@ -1245,13 +1245,17 @@ export const FORMAT_GIVES_UP = 5 * 60 * 1000;
  * is the one asked for. 'send': asked, and d.formatting holds only that one is out (its version, when); the lines a
  * selection's format may change go with its request and come back with its answer, never kept here. While one is out,
  * a save gives 'save' (save as it is: the answer still goes to the lines it was asked for, and a selection's never
- * becomes the whole file's) and anything else null: its `again` (the press, to make once more) waits, the latest one
- * only, and {@link formatAnswered} hands it back when the answer comes.
+ * becomes the whole file's; d.formatting.saves counts them, so the page says so once) and anything else null: its
+ * `again` ({ kind, run }: the press, to make once more) waits, one per kind ('format', 'imports'; a kind pressed again
+ * keeps its place), and {@link formatAnswered} hands them back when the answer comes.
  */
 export function askFormat(d, version, save = false, again = null, now = Date.now()) {
   if (d.formatting && now - d.formatting.at < FORMAT_GIVES_UP) {
-    if (save) return 'save';
-    if (again) d.formatting.again = again;
+    if (save) {
+      d.formatting.saves = (d.formatting.saves ?? 0) + 1;
+      return 'save';
+    }
+    if (again) (d.formatting.again ??= new Map()).set(again.kind, again.run);
     return null;
   }
   d.formatting = { version, at: now };
@@ -1259,12 +1263,13 @@ export function askFormat(d, version, save = false, again = null, now = Date.now
 }
 
 /**
- * Crew answered a format of `version`: { again } (the press made meanwhile, to make now; null when none), and the file
- * is free to format again; null when no format of that version is out (a late answer, to apply nowhere).
+ * Crew answered a format of `version`: { again } (the presses made meanwhile, in the order first pressed, to make now:
+ * the first goes, the next waits for its answer), and the file is free to format again; null when no format of that
+ * version is out (a late answer, to apply nowhere).
  */
 export function formatAnswered(d, version) {
   if (!d.formatting || d.formatting.version !== version) return null;
-  const again = d.formatting.again ?? null;
+  const again = [...(d.formatting.again?.values() ?? [])];
   d.formatting = null;
   return { again };
 }

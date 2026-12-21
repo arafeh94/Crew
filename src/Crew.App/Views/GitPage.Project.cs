@@ -24,7 +24,7 @@ internal sealed partial class GitPage
 
     /// <summary>The project's environment for a terminal of it (Open in terminal, ▶, Run tests): its variables, its venv active.</summary>
     private Dictionary<string, string> ProjectEnv(string repo) =>
-        ProjectRuns.TerminalEnv(repo, ProjectOf(repo), Exists, ReadIfThere, name => Runs.ProjectSecret(repo, name), Crew.Core.Runs.EnvFile.Process());
+        ProjectRuns.TerminalEnv(repo, ProjectOf(repo), Exists, ReadIfThere, name => ProjectSecrets.Value(Runs, repo, name), Crew.Core.Runs.EnvFile.Process());
 
     /// <summary>A file's formatter, the project's pick first (Project settings → Format). Off the UI thread: <paramref name="prefer"/> is read before.</summary>
     private static Formatter? FormatterFor(string repo, string path, string prefer) =>

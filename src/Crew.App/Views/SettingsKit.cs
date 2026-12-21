@@ -286,7 +286,10 @@ internal sealed class SettingRow
 /// A comma-separated list shown as chips with an inline box to add one (project keys, base branches). The list is
 /// kept in <c>backing</c>'s text, so everything that reads it (Save, the first-run steps) stays the same. With
 /// <c>joiner</c> the chips read in order ("app → uat → dev") and a click on one moves it or removes it. Paths, which
-/// may hold commas, take <c>separator</c> ';' as PATH does (new lines always separate too).
+/// may hold commas, take <c>separator</c> ';' as PATH does (new lines always separate too). The separator ends a chip
+/// however it gets into the box (typed on any keyboard layout, pasted), and only it: a key's code never does, so
+/// Shift+; (":" in C:\) and a layout's ü or $ type as they are. <c>refuse</c> says why a value can't be one (a toast; the
+/// value stays in the box to fix).
 /// </summary>
 internal sealed class ChipList
 {
@@ -296,17 +299,20 @@ internal sealed class ChipList
     private readonly bool _upper;
     private readonly string? _joiner;
     private readonly char _separator;
+    private readonly Func<string, string?>? _refuse;
     private bool _writing;
 
     public Border Root { get; }
 
-    public ChipList(TextBox backing, string placeholder, bool upper = false, string? joiner = null, double width = 300, char separator = ',')
+    public ChipList(TextBox backing, string placeholder, bool upper = false, string? joiner = null, double width = 300, char separator = ',',
+        Func<string, string?>? refuse = null)
     {
         var p = Theme.Current;
         _backing = backing;
         _upper = upper;
         _joiner = joiner;
         _separator = separator;
+        _refuse = refuse;
         _input = new TextBox
         {
             PlaceholderText = placeholder,
@@ -324,7 +330,7 @@ internal sealed class ChipList
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_input, placeholder);
         _input.KeyDown += (_, e) =>
         {
-            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == (_separator == ';' ? (Windows.System.VirtualKey)186 : (Windows.System.VirtualKey)188)) // Enter or the separator
+            if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 e.Handled = Take();
             }
@@ -335,6 +341,11 @@ internal sealed class ChipList
                 Write(list);
                 e.Handled = true;
             }
+        };
+        _input.TextChanged += (_, _) =>
+        {
+            if (!_input.Text.Contains(_separator)) return; // the separator typed or pasted: what's before it is a chip
+            if (!Take()) _input.Text = ""; // only separators
         };
         _input.LostFocus += (_, _) => Take();
         _backing.RegisterPropertyChangedCallback(TextBox.TextProperty, (_, _) => { if (!_writing) Render(); }); // also while the box is off screen
@@ -362,13 +373,22 @@ internal sealed class ChipList
         var typed = _input.Text.Trim().Trim(_separator);
         if (typed.Length == 0) return false;
         var list = Values();
+        var count = list.Count;
+        string? refused = null;
         foreach (var part in typed.Split([_separator, '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var v = _upper ? part.ToUpperInvariant() : part;
+            if (_refuse?.Invoke(v) is { } why)
+            {
+                if (refused is null) Toast(Root, why, error: true);
+                refused ??= v;
+                continue;
+            }
             if (!list.Contains(v, StringComparer.OrdinalIgnoreCase)) list.Add(v);
         }
-        _input.Text = "";
-        Write(list);
+        _input.Text = refused ?? ""; // a refused one stays to fix
+        _input.SelectionStart = _input.Text.Length;
+        if (refused is null || list.Count > count) Write(list); // only refused: nothing to write (and leaving the box stays possible)
         return true;
     }
 

@@ -328,7 +328,7 @@ function optimizeImports(ed) {
   }
   const version = model.getAlternativeVersionId();
   // One format at a time: pressed while one is out, it goes when the answer comes (if this editor still shows the file).
-  if (ops.askFormat(d, version, false, () => { if (ed.getModel() === model) optimizeImports(ed); }) !== 'send') return;
+  if (ops.askFormat(d, version, false, { kind: 'imports', run: () => { if (ed.getModel() === model) optimizeImports(ed); } }) !== 'send') return;
   ctx.send({ type: 'docImports', path: d.path, text: model.getValue(), version });
 }
 

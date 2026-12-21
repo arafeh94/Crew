@@ -64,6 +64,7 @@ public static class RunConfigs
         IReadOnlyDictionary<string, string>? outer = null)
     {
         if (c.Kind == RunKinds.Sql) return (null, "A .sql file runs in Crew, not in a terminal");
+        if (RepoFileOps.PathProblem(c.WorkDir) is { } badFolder) return (null, "Working folder: " + badFolder);
         var rel = c.File;
         var name = NameOf(rel);
         var folder = WorkFolder(repo, c);
@@ -74,7 +75,8 @@ public static class RunConfigs
         var known = EnvFile.Known(outer);
         foreach (var f in c.EnvFiles.Where(f => f.Trim().Length > 0))
         {
-            var text = read(RepoFileOps.FromTop(repo, f));
+            if (RepoFileOps.FromTop(repo, f) is not { } full) return (null, $"{RepoFileOps.PathProblem(f)}: remove it from the configuration's .env files");
+            var text = read(full);
             if (text is null) return (null, $"{f} isn't there: remove it from the configuration's .env files");
             foreach (var (k, v) in EnvFile.Parse(text, known)) env[k] = known[k] = v;
         }

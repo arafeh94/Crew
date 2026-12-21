@@ -259,7 +259,11 @@ internal sealed class RunConfigView : ITabPage
     private string? SaveCore()
     {
         foreach (var c in _configs)
+        {
             if (_envs.TryGetValue(c.Id, out var e) && EnvEditor.Problem(e.Rows) is { } problem) return $"{c.Name}: {problem}";
+            foreach (var path in c.EnvFiles.Prepend(c.WorkDir))
+                if (RepoFileOps.PathProblem(path) is { } bad) return $"{c.Name}: {bad}"; // "C:x", "NUL": not a path Crew can use
+        }
         var runs = _store.For(_repo);
         // What the store had: back in it when the file can't be written (so a close that then discards leaves it so).
         var (configsWere, connectionsWere) = (runs.Configs.ToList(), runs.Connections.ToList());

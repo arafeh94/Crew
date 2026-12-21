@@ -54,16 +54,42 @@ public static class RepoFileOps
     /// <summary>
     /// A path a setting keeps (an .env file, a source or working folder) as a full path: one with a drive ("C:\…") or a
     /// share ("\\server\…") as it is; any other from the repo's top, with or without "/" or "\" first ("/config/.env"
-    /// is the repo's, not the drive's; "C:app.env", a drive's current folder, is a name in the repo too). Run
-    /// configurations and Project settings read their paths through this one.
+    /// is the repo's, not the drive's). Null for one that can't be a path (<see cref="PathProblem"/>: "C:x", "NUL").
+    /// Run configurations and Project settings read their paths through this one.
     /// </summary>
-    public static string FromTop(string repo, string path)
+    public static string? FromTop(string repo, string path)
     {
         var p = path.Trim();
+        if (PathProblem(p) is not null) return null;
         if (HasRoot(p)) return Path.TrimEndingDirectorySeparator(p);
         var rel = p.TrimStart('/', '\\').Replace('/', Path.DirectorySeparatorChar);
-        // Join, not Combine: Combine would take "C:app.env" as rooted and leave the repo.
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(rel.Length == 0 ? repo : Path.Join(repo, rel)));
+    }
+
+    /// <summary>
+    /// Why a path a setting keeps can't be one (null: it can): a ':' anywhere but after a drive letter ("C:x" is a
+    /// drive's current folder, "x:y" a file's hidden stream), or a Windows device name as a part of it (CON, PRN, AUX,
+    /// NUL, COM1–9, LPT1–9, with or without an extension: "nul.env" is the NUL device too).
+    /// </summary>
+    public static string? PathProblem(string path)
+    {
+        var p = path.Trim();
+        if (p.Length == 0) return null;
+        var afterDrive = HasRoot(p) && p[1] == ':' ? p[2..] : p;
+        if (afterDrive.Contains(':')) return $"{p}: a ':' goes only after a drive letter (C:\\…)";
+        foreach (var part in p.Split('/', '\\'))
+            if (IsDevice(part)) return $"{part.Trim()} is a Windows device name, not a file or folder";
+        return null;
+    }
+
+    private static bool IsDevice(string part)
+    {
+        var name = part.Trim();
+        var dot = name.IndexOf('.');
+        if (dot >= 0) name = name[..dot];
+        name = name.TrimEnd(' ').ToUpperInvariant();
+        return name is "CON" or "PRN" or "AUX" or "NUL"
+            || (name.Length == 4 && name[..3] is "COM" or "LPT" && name[3] is >= '1' and <= '9');
     }
 
     /// <summary>

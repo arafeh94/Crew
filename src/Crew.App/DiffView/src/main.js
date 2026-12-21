@@ -675,10 +675,13 @@ function formatDoc(path, save = false) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
   const version = d.model.getAlternativeVersionId();
-  // One at a time: Ctrl+S while one is out saves as it is (that one's answer still goes to its own lines); another
-  // Ctrl+Alt+L waits and goes when the answer comes, if the file is still the one on screen.
-  const ask = askFormat(d, version, save, save ? null : () => { if (docOn === path) formatDoc(path); });
-  if (ask === 'save') saveDoc(path);
+  // One at a time: Ctrl+S while one is out saves as it is (that one's answer still goes to its own lines), and says so
+  // once; another Ctrl+Alt+L waits and goes when the answer comes, if the file is still the one on screen.
+  const ask = askFormat(d, version, save, save ? null : { kind: 'format', run: () => { if (docOn === path) formatDoc(path); } });
+  if (ask === 'save') {
+    saveDoc(path);
+    if (d.formatting?.saves === 1) send({ type: 'toast', text: `Saved ${path.split(/[\\/]/).pop()} unformatted · still formatting` });
+  }
   if (ask !== 'send') return;
   // A selection: its lines only. Format on save: the whole file.
   const lines = !save && one?.getModel() === d.model ? formatScope(one) : null;
@@ -702,7 +705,7 @@ function formatted(path, text, version, lines, save) {
     else if (putText(d.model, only)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
   }
   if (save) saveDoc(path); // Format on save: saved either way, tidied as .editorconfig says
-  answered?.again?.();
+  for (const run of answered?.again ?? []) run(); // the first goes; the next waits for its answer
 }
 
 /**

@@ -200,7 +200,7 @@ internal sealed class PathChips
     public PathChips(string repo, string placeholder, bool folder, bool outside, Func<List<string>> read, Action<List<string>> write, FrameworkElement toastAt, double width = 300)
     {
         _read = read;
-        var chips = new ChipList(_backing, placeholder, width: width, separator: ';');
+        var chips = new ChipList(_backing, placeholder, width: width, separator: ';', refuse: p => RepoFileOps.PathProblem(p));
         _backing.TextChanged += (_, _) =>
         {
             var list = Parse(_backing.Text);

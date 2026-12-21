@@ -6,6 +6,23 @@ namespace Crew.Core.Tests;
 /// <summary>Ctrl+Alt+L: which formatter a file gets, and the JSON layout Crew does itself.</summary>
 public class CodeFormatTests
 {
+    [Fact]
+    public async Task A_formatter_that_never_ends_is_stopped_at_its_limit()
+    {
+        // cmd starts ping in the background and ends; ping keeps the output open for 5 s, as a formatter's child can.
+        var f = new Formatter("Sleeper", Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/c", "start", "/b", "ping", "-n", "6", "127.0.0.1"]);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var (ok, text, error) = await CodeFormat.RunAsync(f, "x = 1\n", Path.GetTempPath(), CancellationToken.None, TimeSpan.FromSeconds(1));
+
+        Assert.False(ok);
+        Assert.Equal("x = 1\n", text); // the text as it was (a save saves it unformatted)
+        Assert.Equal("Sleeper took over 1 s: stopped", error);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(4), $"answered after {watch.Elapsed}");
+        Assert.Equal(TimeSpan.FromMinutes(3), CodeFormat.Limit(new Formatter("ruff", "uvx", ["ruff"], Downloads: true))); // its first download
+        Assert.Equal(TimeSpan.FromSeconds(60), CodeFormat.Limit(new Formatter("gofmt", "gofmt", [])));
+    }
+
     private const string Repo = @"C:\work\app";
 
     private static Formatter? For(string rel, string? pyproject = null, string[]? files = null, string[]? onPath = null) =>

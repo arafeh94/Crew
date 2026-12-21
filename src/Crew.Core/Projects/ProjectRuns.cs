@@ -27,7 +27,7 @@ public static class ProjectRuns
 
     /// <summary>The folders for PYTHONPATH after the repo: PyCharm's (<paramref name="idea"/>), then the project's own.</summary>
     public static IReadOnlyList<string> Roots(string repo, IReadOnlyList<string> idea, ProjectSettings? s) =>
-        idea.Concat((s?.SourceFolders ?? []).Where(f => f.Trim().Length > 0).Select(f => RepoFileOps.FromTop(repo, f)))
+        idea.Concat((s?.SourceFolders ?? []).Where(f => f.Trim().Length > 0).Select(f => RepoFileOps.FromTop(repo, f)).OfType<string>())
             .Where(r => !SamePath(r, repo))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -46,7 +46,7 @@ public static class ProjectRuns
         var known = EnvFile.Known(outer);
         foreach (var f in s.EnvFiles.Where(f => f.Trim().Length > 0))
         {
-            if (read(RepoFileOps.FromTop(repo, f)) is not { } text) continue;
+            if (RepoFileOps.FromTop(repo, f) is not { } full || read(full) is not { } text) continue;
             foreach (var (k, v) in EnvFile.Parse(text, known)) env[k] = known[k] = v;
         }
         foreach (var v in s.Variables)
@@ -87,7 +87,7 @@ public static class ProjectRuns
 
     /// <summary>Where the project's runs and terminals start: its working folder, full (else the repo).</summary>
     public static string WorkFolder(string repo, ProjectSettings? s) =>
-        (s?.WorkDir ?? "").Trim().Trim('/', '\\') is "" or "." ? repo : RepoFileOps.FromTop(repo, s!.WorkDir);
+        (s?.WorkDir ?? "").Trim().Trim('/', '\\') is "" or "." ? repo : RepoFileOps.FromTop(repo, s!.WorkDir) ?? repo;
 
     /// <summary>
     /// The project's tools for a terminal: its venv (the project's Python when that's a venv's, else .venv, venv or env

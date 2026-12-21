@@ -388,6 +388,7 @@ public class ProjectSettingsTests
             }
             Kept.Remove(resource);
         }
+        public IEnumerable<string> Names(string prefix) => Kept.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     /// <summary>A store on a file never written (only its secrets are used).</summary>
@@ -498,6 +499,96 @@ public class ProjectSettingsTests
         Assert.Equal("TOKEN", again.Kept);
     }
 
+    // ---- A Save cut short: the tab closed after a failure, opened again ----------------------------------------------
+
+    /// <summary>A Save as the tab does it: the settings and the journal in one write, then the secrets.</summary>
+    private static void SaveAsTheTab(RunConfigStore store, IReadOnlyList<VariableEdit> rows, ISet<string> gone)
+    {
+        var runs = store.For(Repo);
+        runs.Project = new ProjectSettings { Variables = rows.Select(r => r.Var.Copy()).ToList() };
+        runs.SecretSave = ProjectSecrets.Journal(rows, gone);
+        Assert.True(store.Save(Repo));
+        ProjectSecrets.Save(store, Repo, rows, gone);
+    }
+
+    /// <summary>The tab opened again: its rows from the file (the old ones dropped with the tab), a Save cut short finished.</summary>
+    private static List<VariableEdit> OpenAgain(RunConfigStore store)
+    {
+        var (rows, gone) = ProjectSecrets.Rows(store, Repo, store.For(Repo).Project.Variables);
+        ProjectSecrets.Finish(store, Repo, rows, gone);
+        ProjectSecrets.Sweep(store, Repo, ProjectSecrets.InUse(rows, store.For(Repo).SecretSave));
+        return rows;
+    }
+
+    private static VariableEdit Secret(string name, string? kept) => new() { Var = new() { Name = name, Secret = true }, Kept = kept };
+
+    [Theory]
+    [InlineData("swap")] // A↔B
+    [InlineData("chain")] // A→B, B→C
+    [InlineData("onto a removed name")] // C's row removed, A renamed C
+    public void A_Save_cut_short_and_the_tab_closed_is_finished_when_it_opens_again(string kind)
+    {
+        // The locker fails on the n-th write (n = 0: on the first removal instead), then the tab is closed.
+        for (var n = 0; n <= 6; n++)
+        {
+            InFolder([], dir =>
+            {
+                var file = Path.Combine(dir, "run-configs.json");
+                var locker = new Locker();
+                var store = new RunConfigStore(file, locker);
+                foreach (var (k, v) in new[] { ("A", "a"), ("B", "b"), ("C", "c") }) store.SetProjectSecret(Repo, k, v);
+                var (rows, gone, want) = kind switch
+                {
+                    "swap" => (new[] { Secret("B", "A"), Secret("A", "B") }, Gone("A", "B", "C"), new[] { ("B", "a"), ("A", "b") }),
+                    "chain" => ([Secret("B", "A"), Secret("C", "B")], Gone("A", "B", "C"), [("B", "a"), ("C", "b")]),
+                    _ => ([Secret("B", "B"), Secret("C", "A")], Gone("A", "B", "C"), [("B", "b"), ("C", "a")]),
+                };
+                (locker.Writes, locker.FailWrite, locker.FailRemoves) = (0, n, n == 0 ? 1 : 0);
+
+                try { SaveAsTheTab(store, rows, gone); }
+                catch (InvalidOperationException) { }
+
+                // Before it's finished, runs already get each value under the settings' names (through the journal).
+                foreach (var (name, value) in want) Assert.Equal(value, ProjectSecrets.Value(store, Repo, name));
+
+                // The tab closed (its rows and the values they held go with it) and opened again, Crew restarted too.
+                var reopened = new RunConfigStore(file, locker);
+                var shown = OpenAgain(reopened);
+
+                foreach (var (name, value) in want) Assert.Equal(value, reopened.ProjectSecret(Repo, name));
+                Assert.Equal(want.Select(w => w.Item1), shown.Select(r => r.Kept)); // each shows as Saved, under its own name
+                Assert.Equal(2, locker.Kept.Count); // nothing parked or renamed away left behind
+                Assert.Null(new RunConfigStore(file, locker).For(Repo).SecretSave); // the journal is gone from the file
+            });
+        }
+    }
+
+    [Fact]
+    public void Values_parked_by_a_Save_that_never_finished_are_swept_when_the_tab_opens()
+    {
+        // An older build parked B's value under A.moving and stopped there: no journal knows it.
+        var locker = new Locker();
+        var store = StoreOn(locker);
+        store.SetProjectSecret(Repo, "A", "b");
+        store.SetProjectSecret(Repo, "A.moving", "a");
+        store.SetProjectSecret(Repo, "B.moving2", "x");
+        store.SetProjectSecret(Repo, "CACHE.moving", "kept"); // a variable's own name
+        store.SetProjectSecret(@"C:\work\other", "Z.moving", "z"); // another repo's
+        var rows = new[] { Secret("A", "A"), Secret("CACHE.moving", "CACHE.moving") };
+
+        Assert.Equal(2, ProjectSecrets.Sweep(store, Repo, ProjectSecrets.InUse(rows, null)));
+
+        Assert.Null(store.ProjectSecret(Repo, "A.moving"));
+        Assert.Null(store.ProjectSecret(Repo, "B.moving2"));
+        Assert.Equal(("b", "kept", "z"), (store.ProjectSecret(Repo, "A"), store.ProjectSecret(Repo, "CACHE.moving"), store.ProjectSecret(@"C:\work\other", "Z.moving")));
+
+        // One an unfinished Save's journal still points at stays until that Save is finished.
+        store.SetProjectSecret(Repo, "B.moving", "a");
+        var journal = new SecretSave { Kept = new(StringComparer.OrdinalIgnoreCase) { ["B"] = "B.moving" } };
+        Assert.Equal(0, ProjectSecrets.Sweep(store, Repo, ProjectSecrets.InUse([Secret("B", "B.moving"), rows[1]], journal)));
+        Assert.Equal("a", store.ProjectSecret(Repo, "B.moving"));
+    }
+
     [Fact]
     public void A_locker_failing_part_way_is_finished_by_the_retry()
     {
@@ -542,12 +633,17 @@ public class ProjectSettingsTests
         Assert.Equal(@"D:\keys\app.env", RepoFileOps.FromTop(Repo, @"D:\keys\app.env")); // a drive: as it is
         Assert.Equal(@"\\server\share\app", RepoFileOps.FromTop(Repo, @"\\server\share\app")); // a share too
         Assert.Equal("D:/keys/app.env", RepoFileOps.FromTop(Repo, "D:/keys/app.env"));
-        // A drive without its separator is a drive's current folder (whatever the process has): a name in the repo here.
+        // A drive without its separator is a drive's current folder (whatever the process has), x:y a file's hidden
+        // stream, NUL (nul.env too) a device: none is a path, and Save says why.
         Assert.False(RepoFileOps.HasRoot("C:app.env"));
         Assert.False(RepoFileOps.HasRoot("C:"));
         Assert.True(RepoFileOps.HasRoot(@"C:\"));
-        Assert.StartsWith(Repo + Path.DirectorySeparatorChar, RepoFileOps.FromTop(Repo, "C:app.env"));
-        Assert.StartsWith(Repo + Path.DirectorySeparatorChar, RepoFileOps.FromTop(Repo, "C:"));
+        foreach (var odd in new[] { "C:app.env", "C:", "config/a:b.env", @"\\server\share\x:y", "NUL", "config/nul.env", "con", @"D:\logs\COM1.txt", "lpt9", "aux " })
+            Assert.Null(RepoFileOps.FromTop(Repo, odd));
+        Assert.Equal("C:x: a ':' goes only after a drive letter (C:\\…)", RepoFileOps.PathProblem("C:x"));
+        Assert.Equal("nul.env is a Windows device name, not a file or folder", RepoFileOps.PathProblem("config/nul.env"));
+        foreach (var fine in new[] { @"C:\Secrets, Inc\.env", "D:/keys/app.env", "/config/.env", "console", "nullable", "COM0", "LPT10", "com1x", "" })
+            Assert.Null(RepoFileOps.PathProblem(fine));
         Assert.Equal("config/.env", RepoFileOps.Setting(Repo, Path.Combine(Repo, "config", ".env")));
         Assert.Equal(@"D:\keys\app.env", RepoFileOps.Setting(Repo, @"D:\keys\app.env")); // Browse outside the repo: kept in full
 
@@ -562,6 +658,13 @@ public class ProjectSettingsTests
         Assert.Null(problem);
         Assert.Equal("dev", run!.Env!["MODE"]);
         Assert.Equal(Path.Combine(Repo, "jobs"), run.Folder);
+
+        // One that can't be a path stops the run and says why, as Save does.
+        c.EnvFiles = ["nul"];
+        Assert.Equal("nul is a Windows device name, not a file or folder: remove it from the configuration's .env files", RunConfigs.Command(Repo, c, _ => "").Problem);
+        (c.EnvFiles, c.WorkDir) = ([], "C:x");
+        Assert.StartsWith("Working folder: C:x: a ':'", RunConfigs.Command(Repo, c, _ => null).Problem);
+        Assert.Equal(Repo, ProjectRuns.WorkFolder(Repo, new ProjectSettings { WorkDir = "C:x" })); // a terminal starts in the repo
     }
 
     [Fact]
