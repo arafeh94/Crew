@@ -715,10 +715,43 @@ public class TerminalProfile
 /// A saved command for a project. <see cref="Program"/> is an agent (claude, opencode, codex: the command is its
 /// first message) or a shell (terminal, powershell: the command runs in the project folder).
 /// </summary>
-public class ProjectCommand
+public class ProjectCommand : ISettingsItem, System.Text.Json.Serialization.IJsonOnDeserializing, System.Text.Json.Serialization.IJsonOnDeserialized
 {
     /// <summary>Project for a command that runs in whichever project is at hand ("Any project").</summary>
     public const string CurrentProject = "*";
+
+    /// <summary>
+    /// The command's own id, the same however it's edited: the Settings page's save merges the list by it
+    /// (<see cref="SettingsEdit"/>), so a ▶ set elsewhere meanwhile stays. A new command gets a new GUID; one from a
+    /// settings file older than ids gets one from what it holds, the same at every load until it's saved.
+    /// </summary>
+    public string Id { get; set; } = NewId();
+
+    public static string NewId() => Guid.NewGuid().ToString("N");
+
+    // Read from JSON: the id it has there, else one from its contents (not the new GUID the constructor gave it).
+    void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing() => Id = "";
+
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        if (string.IsNullOrWhiteSpace(Id))
+            Id = IdFrom(string.Join('\n', "command", Program, Project, Title, Command, Merge ? "merge" : "", Run ? "run" : ""));
+    }
+
+    /// <summary>
+    /// Every command its own id, in a list read from a file: one sharing another's (two alike in an older file, or a
+    /// copy made by hand) gets a new one from its place, the same at every load.
+    /// </summary>
+    public static void UniqueIds(List<ProjectCommand> commands)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < commands.Count; i++)
+            if (commands[i] is { } c)
+                while (!seen.Add(c.Id)) c.Id = IdFrom(c.Id + "#" + i);
+    }
+
+    private static string IdFrom(string text) =>
+        new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)).AsSpan(0, 16)).ToString("N");
 
     public string Program { get; set; } = "terminal";
     /// <summary>The project folder, or <see cref="CurrentProject"/>.</summary>
@@ -760,5 +793,5 @@ public class ProjectCommand
 
     /// <summary>This command run in <paramref name="folder"/>, with <paramref name="command"/> as its text when given.</summary>
     public ProjectCommand In(string folder, string? command = null) =>
-        new() { Program = Program, Project = folder, Title = Title, Command = command ?? Command, Merge = Merge, Run = Run };
+        new() { Id = Id, Program = Program, Project = folder, Title = Title, Command = command ?? Command, Merge = Merge, Run = Run };
 }

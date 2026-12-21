@@ -103,7 +103,7 @@ public sealed partial class SettingsPage
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
-    private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, FlagToggle Run, UIElement Row)> _commands = [];
+    private readonly List<(string Id, ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, FlagToggle Run, UIElement Row)> _commands = [];
     private readonly ListView _terminalList = SettingsKit.ReorderList(6);
     private readonly Grid _terminalHead = TerminalGrid(new Border(),
         ColumnHead("Name"), ColumnHead("Command"), ColumnHead("Folder"), ColumnHead("Crew tools"), ColumnHead("Default"), new Border());
@@ -846,6 +846,7 @@ public sealed partial class SettingsPage
     private List<ProjectCommand> CommandsNow() => _commands
         .Select(c => new ProjectCommand
         {
+            Id = c.Id, // the row's command: saving merges the list by id (SettingsEdit)
             Program = (c.Program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal",
             Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
             Title = c.Title.Text.Trim(),
@@ -1059,7 +1060,7 @@ public sealed partial class SettingsPage
         // The last column: the Run and merge toggles, then the bin.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { run.Root, merge.Root, remove } };
         var row = CommandGrid(program, project, title, command, actions);
-        var entry = (program, project, title, command, merge, run, (UIElement)row);
+        var entry = (c?.Id ?? ProjectCommand.NewId(), program, project, title, command, merge, run, (UIElement)row);
         _commands.Add(entry);
         _commandRows.Children.Add(row);
         remove.Click += (_, _) =>

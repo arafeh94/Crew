@@ -44,6 +44,41 @@ public class SettingsExportTests
     }
 
     [Fact]
+    public void Commands_keep_their_ids_through_export_and_import()
+    {
+        var s = new CrewSettings
+        {
+            ProjectCommands =
+            [
+                new ProjectCommand { Project = @"C:\api", Title = "Run", Command = "npm start", Run = true },
+                new ProjectCommand { Project = ProjectCommand.CurrentProject, Program = "claude", Title = "Review", Command = "/review", Merge = true },
+            ],
+        };
+        var ids = s.ProjectCommands.Select(c => c.Id).ToList();
+        using var doc = JsonDocument.Parse(SettingsExport.Build(s, null, null, Now));
+        var exported = doc.RootElement.GetProperty("settings");
+        Assert.Equal(ids, exported.GetProperty("projectCommands").EnumerateArray().Select(c => c.GetProperty("id").GetString()));
+
+        // Imported: the export's settings as this PC's settings file.
+        var dir = Path.Combine(Path.GetTempPath(), "crew-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var store = new SettingsStore(Path.Combine(dir, "settings.json"));
+        File.WriteAllText(store.Path, exported.GetRawText());
+        var imported = store.Load().ProjectCommands;
+        Assert.Equal(ids, imported.Select(c => c.Id));
+        Assert.Equal(new[] { "npm start", "/review" }, imported.Select(c => c.Command));
+
+        // An export from before ids: its commands get them, the same each time it's read.
+        var old = exported.GetRawText().Replace($"\"id\": \"{ids[0]}\",", "").Replace($"\"id\": \"{ids[1]}\",", "");
+        Assert.DoesNotContain("\"id\"", old);
+        File.WriteAllText(store.Path, old);
+        var filled = store.Load().ProjectCommands.Select(c => c.Id).ToList();
+        Assert.All(filled, id => Assert.True(Guid.TryParse(id, out _)));
+        Assert.Equal(2, filled.Distinct().Count());
+        Assert.Equal(filled, store.Load().ProjectCommands.Select(c => c.Id));
+    }
+
+    [Fact]
     public void Every_excluded_name_is_a_real_setting()
     {
         var names = typeof(CrewSettings).GetProperties().Select(p => p.Name).ToHashSet();

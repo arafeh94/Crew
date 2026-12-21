@@ -34,6 +34,7 @@ public class SettingsStore(string path)
             var s = JsonSerializer.Deserialize<CrewSettings>(File.ReadAllText(Path), Json);
             if (s is null) throw new JsonException("settings file is null");
             s.MigrateGitRepos();
+            ProjectCommand.UniqueIds(s.ProjectCommands ??= []); // the Settings page's save merges them by id
             foreach (var name in Retired) s.Unknown?.Remove(name);
             return s;
         }

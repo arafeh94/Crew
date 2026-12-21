@@ -238,6 +238,212 @@ public class SettingsTests
     }
 
     [Fact]
+    public void A_colour_set_elsewhere_stays_through_the_pages_later_saves()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { ProjectColors = new(StringComparer.OrdinalIgnoreCase) { ["api"] = "#111111", ["web"] = "#222222" } });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+        // The page's own colours, written into the copy at every save (it doesn't redraw them from the file).
+        var shown = new Dictionary<string, string>(page.ProjectColors, StringComparer.OrdinalIgnoreCase);
+
+        var elsewhere = store.Load();
+        elsewhere.ProjectColors["api"] = "#999999";
+        store.Save(elsewhere);
+
+        shown["web"] = "#555555";
+        SavePage(store, page, edit, p => p.ProjectColors = new(shown, StringComparer.OrdinalIgnoreCase));
+        SavePage(store, page, edit, p => { p.ProjectColors = new(shown, StringComparer.OrdinalIgnoreCase); p.PollSeconds = 90; });
+
+        var saved = store.Load();
+        Assert.Equal("#999999", saved.ProjectColors["api"]);
+        Assert.Equal("#555555", saved.ProjectColors["web"]);
+        Assert.Equal(90, saved.PollSeconds);
+    }
+
+    // ---- Settings → Commands: merged item by item, by id ---------------------------------------------------------
+
+    private const string Api = @"C:\api";
+
+    private static ProjectCommand RunCommand(string command) => new() { Program = "terminal", Project = Api, Title = "Run", Command = command, Run = true };
+
+    private static ProjectCommand Command(string title, string command) => new() { Program = "terminal", Project = Api, Title = title, Command = command };
+
+    /// <summary>The Settings page's Commands as it saves them (CommandsNow): new entries, each with its row's id.</summary>
+    private static List<ProjectCommand> Rows(IEnumerable<ProjectCommand> shown) =>
+        shown.Select(c => new ProjectCommand { Id = c.Id, Program = c.Program, Project = c.Project, Title = c.Title, Command = c.Command, Merge = c.Merge, Run = c.Run }).ToList();
+
+    /// <summary>The page's save: what it shows into its copy, the file's for the rest, written, counted from there.</summary>
+    private static void SavePage(SettingsStore store, CrewSettings page, SettingsEdit edit, Action<CrewSettings> shown)
+    {
+        shown(page);
+        edit.TakeUnchangedFrom(store.Load());
+        store.Save(page);
+        edit.Saved();
+    }
+
+    [Fact]
+    public void A_run_command_set_elsewhere_while_the_page_is_open_stays()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { ProjectCommands = [RunCommand("npm start"), Command("Tests", "pytest")] });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+        var rows = Rows(page.ProjectCommands);
+
+        // The Git tab's Project settings, meanwhile: api's ▶.
+        var elsewhere = store.Load();
+        Assert.True(Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev"));
+        store.Save(elsewhere);
+
+        // The page: another command edited.
+        rows[1].Command = "pytest -q";
+        SavePage(store, page, edit, p => p.ProjectCommands = Rows(rows));
+
+        var saved = store.Load().ProjectCommands;
+        Assert.Equal(new[] { "npm run dev", "pytest -q" }, saved.Select(c => c.Command));
+        Assert.Equal(rows.Select(r => r.Id), saved.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void A_run_command_set_elsewhere_stays_through_the_pages_later_saves()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { ProjectCommands = [RunCommand("npm start"), Command("Tests", "pytest")] });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+        var rows = Rows(page.ProjectCommands);
+
+        var elsewhere = store.Load();
+        Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
+        store.Save(elsewhere);
+
+        // The page saves as it goes, and its rows still show "npm start" (they aren't redrawn from the file).
+        rows[1].Command = "pytest -q";
+        SavePage(store, page, edit, p => p.ProjectCommands = Rows(rows));
+        rows.Add(Command("Lint", "ruff check ."));
+        SavePage(store, page, edit, p => p.ProjectCommands = Rows(rows));
+        SavePage(store, page, edit, p => { p.ProjectCommands = Rows(rows); p.PollSeconds = 90; });
+
+        var saved = store.Load();
+        Assert.Equal(new[] { "npm run dev", "pytest -q", "ruff check ." }, saved.ProjectCommands.Select(c => c.Command));
+        Assert.Equal(90, saved.PollSeconds);
+    }
+
+    [Fact]
+    public void The_page_wins_when_it_edits_that_same_run_command()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { ProjectCommands = [RunCommand("npm start"), Command("Tests", "pytest")] });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+        var rows = Rows(page.ProjectCommands);
+
+        var elsewhere = store.Load();
+        Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
+        store.Save(elsewhere);
+
+        rows[0].Command = "npm run serve";
+        SavePage(store, page, edit, p => p.ProjectCommands = Rows(rows));
+
+        var saved = store.Load().ProjectCommands;
+        Assert.Equal(new[] { "npm run serve", "pytest" }, saved.Select(c => c.Command)); // that entry, not a second one
+        Assert.Equal("npm run serve", Crew.Core.Projects.ProjectRuns.OwnRun(saved, Api)?.Command);
+    }
+
+    [Fact]
+    public void Commands_added_or_removed_on_the_page_or_elsewhere_stay_so()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { ProjectCommands = [Command("A", "a"), Command("B", "b"), Command("C", "c")] });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+        var rows = Rows(page.ProjectCommands);
+
+        // Elsewhere, meanwhile: C removed, D added (a new project's ▶).
+        var elsewhere = store.Load();
+        elsewhere.ProjectCommands.RemoveAll(c => c.Title == "C");
+        Assert.True(Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, @"C:\web", "d"));
+        store.Save(elsewhere);
+
+        // The page: B removed, N added after C (which it still shows, untouched).
+        rows.RemoveAll(c => c.Title == "B");
+        rows.Add(Command("N", "n"));
+        SavePage(store, page, edit, p => p.ProjectCommands = Rows(rows));
+
+        var saved = store.Load().ProjectCommands;
+        Assert.Equal(new[] { "a", "n", "d" }, saved.Select(c => c.Command));
+        Assert.Equal(saved.Count, saved.Select(c => c.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void New_commands_get_an_id_and_a_copy_keeps_it()
+    {
+        var any = new ProjectCommand { Project = ProjectCommand.CurrentProject, Title = "Any", Command = "make", Run = true };
+        var commands = new List<ProjectCommand> { any };
+        Assert.True(Crew.Core.Projects.ProjectRuns.SetRun(commands, Api, "npm start"));
+
+        var own = Crew.Core.Projects.ProjectRuns.OwnRun(commands, Api)!;
+        Assert.False(string.IsNullOrWhiteSpace(own.Id));
+        Assert.False(string.IsNullOrWhiteSpace(any.Id));
+        Assert.NotEqual(any.Id, own.Id);
+        Assert.True(Guid.TryParse(own.Id, out _));
+        Assert.Equal(any.Id, any.In(Api).Id);
+    }
+
+    [Fact]
+    public void Commands_in_an_older_file_without_ids_get_the_same_ids_at_every_load()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        File.WriteAllText(store.Path, """
+            {
+              "pollSeconds": 90,
+              "projectCommands": [
+                { "program": "terminal", "project": "C:\\api", "title": "Run", "command": "npm start", "merge": false, "run": true },
+                { "program": "claude", "project": "*", "title": "Review", "command": "/review", "merge": true, "run": false },
+                { "program": "claude", "project": "*", "title": "Review", "command": "/review", "merge": true, "run": false }
+              ]
+            }
+            """);
+
+        var first = store.Load();
+        var ids = first.ProjectCommands.Select(c => c.Id).ToList();
+        Assert.Equal(90, first.PollSeconds);
+        Assert.Equal(3, ids.Count);
+        Assert.All(ids, id => Assert.True(Guid.TryParse(id, out _)));
+        Assert.Equal(3, ids.Distinct().Count()); // even the two alike
+        Assert.Equal(ids, store.Load().ProjectCommands.Select(c => c.Id)); // the page and the Git tab read the same ids
+
+        // Saved once, they're in the file.
+        store.Save(first);
+        Assert.Contains($"\"id\": \"{ids[0]}\"", File.ReadAllText(store.Path));
+        Assert.Equal(ids, store.Load().ProjectCommands.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void An_older_file_without_ids_still_keeps_a_run_set_elsewhere()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        File.WriteAllText(store.Path, """
+            { "projectCommands": [
+                { "program": "terminal", "project": "C:\\api", "title": "Run", "command": "npm start", "run": true },
+                { "program": "terminal", "project": "C:\\api", "title": "Tests", "command": "pytest" } ] }
+            """);
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+        var rows = Rows(page.ProjectCommands);
+
+        var elsewhere = store.Load();
+        Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
+        store.Save(elsewhere);
+
+        rows[1].Command = "pytest -q";
+        SavePage(store, page, edit, p => p.ProjectCommands = Rows(rows));
+
+        Assert.Equal(new[] { "npm run dev", "pytest -q" }, store.Load().ProjectCommands.Select(c => c.Command));
+    }
+
+    [Fact]
     public void EffectivePollSeconds_ClampsTo30() =>
         Assert.Equal(30, new CrewSettings { PollSeconds = 5 }.EffectivePollSeconds);
 }
