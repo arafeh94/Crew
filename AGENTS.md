@@ -193,6 +193,12 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   when soon)
 - a meeting's details (the calendar's dropdown row and tab): `MeetingDetails`
 - a title-bar button's mark: `TitleBarPanelButton.SetBadge` (a count) / `SetMark` (a dot with words)
+- a picked row in a list: `WindowHelpers.PickedMark` (tint and bar, a layer under the row's content)
+- a small square icon button in a strip or a form's row (Browse, list tools): `WindowHelpers.ToolButton`
+- a menu's item: `WindowHelpers.MenuItem` (keys or a note on its right; `Danger(...)` for one that loses work)
+- a short fixed choice (2–5 options: engine, SSL, environment): `SettingsKit.Segmented`, with `hint` for an option
+  whose label doesn't say enough
+- choices still being looked for in a `SearchPicker`: `Loading(true, group)` shows a skeleton row where they'll appear
 - Windows notifications: one path, `Toasts`. Add a `Show…` method there and an argument handled in `Toasts.Handle`;
   passing ones (not kept in the Inbox) go through `ShowPassing`, which drops them while you're away. "Crew in front" is
   `WindowHelpers.CrewInFront`. Never call `AppNotificationManager` anywhere else.
