@@ -195,6 +195,24 @@ public class SqlRunnerTests
     }
 
     [Fact]
+    public void JSON_export_keeps_columns_that_share_a_name()
+    {
+        var set = new SqlResultSet
+        {
+            Statement = 0,
+            Line = 1,
+            Columns = [new("id", "int", SqlValueKind.Number), new("id", "int", SqlValueKind.Number), new("id_2", "text", SqlValueKind.Text)],
+            Rows = [["1", "2", "x"]],
+        };
+
+        var row = System.Text.Json.JsonDocument.Parse(SqlExport.Json(set)).RootElement[0];
+
+        Assert.Equal(["id", "id_3", "id_2"], row.EnumerateObject().Select(p => p.Name));
+        Assert.Equal((1, 2, "x"), (row.GetProperty("id").GetInt32(), row.GetProperty("id_3").GetInt32(), row.GetProperty("id_2").GetString()));
+        Assert.Equal(["a", "a_2", "a_3"], SqlExport.UniqueNames(["a", "a", "a"]));
+    }
+
+    [Fact]
     public async Task Exports_as_CSV_and_JSON()
     {
         var r = await Run("SELECT 1 AS id, 'a, \"b\"' AS name, NULL AS note, 2.50 AS price, x'CAFE' AS raw");
@@ -223,6 +241,14 @@ public class SqlRunnerTests
         Assert.Contains("Integrated Security=True", ms);
         Assert.DoesNotContain("Application Intent", ms); // SQL Server has no read-only session: routing to a replica isn't one
         Assert.Contains("Trust Server Certificate=True", ms); // a dev server's own certificate
+
+        // Prod on Default SSL verifies the server; Dev keeps the engine's own.
+        var prodMs = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.SqlServer, Host = "sql01", Environment = "Prod" }, null, @"C:\r", readOnly: false);
+        Assert.Contains("Trust Server Certificate=False", prodMs);
+        Assert.Contains("SSL Mode=VerifyFull", SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.PostgreSql, Host = "db", Environment = "Prod" }, null, @"C:\r", false));
+        Assert.Contains("SSL Mode=Prefer", SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.PostgreSql, Host = "db", Environment = "Dev" }, null, @"C:\r", false));
+        Assert.Contains("SSL Mode=Require", SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.PostgreSql, Host = "db", Environment = "Prod", Ssl = SqlSsl.Require }, null, @"C:\r", false));
+        Assert.Contains("sslmode=verifyfull", SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.MySql, Host = "db", Environment = "Prod" }, null, @"C:\r", false).Replace(" ", "").ToLowerInvariant());
 
         var lite = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = "data/app.db" }, null, @"C:\r", readOnly: true);
         Assert.Contains(@"C:\r\data\app.db", lite);

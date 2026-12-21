@@ -649,7 +649,9 @@ internal sealed class RunConfigView : ITabPage
                 if (line.IndexOf('=') is > 0 and var eq) now[line[..eq].Trim()] = line[(eq + 1)..];
             if (!now.OrderBy(k => k.Key).SequenceEqual(c.Env.OrderBy(k => k.Key))) vars.Text = VarsText();
         });
-        rows.Add(RowOf("Variables", vars).Root);
+        var varsRow = RowOf("Variables", vars);
+        Hint(varsRow.Root, "Saved as plain text: keep secrets in an .env file");
+        rows.Add(varsRow.Root);
 
         column.Children.Add(SettingsKit.SectionLabel("Run"));
         column.Children.Add(SettingsKit.Group([.. rows]));
@@ -679,7 +681,7 @@ internal sealed class RunConfigView : ITabPage
 
     private static readonly IReadOnlyList<SearchPicker.Choice> SslChoices =
     [
-        new(nameof(SqlSsl.Default), "Default", Sub: "The engine's own"),
+        new(nameof(SqlSsl.Default), "Default", Sub: "The engine's own; Verify on Prod"),
         new(nameof(SqlSsl.Disable), "Off"),
         new(nameof(SqlSsl.Prefer), "Prefer"),
         new(nameof(SqlSsl.Require), "Require"),

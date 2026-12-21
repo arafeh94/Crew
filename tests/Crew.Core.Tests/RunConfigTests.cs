@@ -175,6 +175,20 @@ public class RunConfigTests
     }
 
     [Fact]
+    public void Dotenv_escapes_are_read_once_from_the_left()
+    {
+        var vars = EnvFile.Parse("""
+            A="ab\\ncd"
+            B="line\nnext\ttab \"quoted\""
+            C="keep \q as is"
+            """);
+
+        Assert.Equal("ab\\ncd", vars["A"]); // an escaped backslash, then n: not a line break
+        Assert.Equal("line\nnext\ttab \"quoted\"", vars["B"]);
+        Assert.Equal("keep \\q as is", vars["C"]);
+    }
+
+    [Fact]
     public void Python_interpreters_offered()
     {
         var found = new[] { Path.Combine(Repo, ".venv", "Scripts", "python.exe"), Path.Combine(Repo, "tools", "Scripts", "python.exe"), @"D:\active\Scripts\python.exe" };

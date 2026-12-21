@@ -28,12 +28,14 @@ public static class SqlEngines
     /// The connection string for <paramref name="c"/>. Read only: SQLite opens the file read-only; PostgreSQL and MySQL
     /// are set read-only once connected (<see cref="ReadOnlyAsync"/>, <see cref="BeginAsync"/>). SQL Server has no
     /// read-only session: its Read only is the run's transaction, rolled back (<see cref="SqlGuard"/>). A SQLite file
-    /// that isn't there is an error, not a new empty database.
+    /// that isn't there is an error, not a new empty database. A Prod connection left on Default SSL verifies the
+    /// server's certificate (<see cref="SslOf"/>).
     /// </summary>
     public static string ConnectionString(SqlConnectionInfo c, string? password, string repo, bool readOnly)
     {
         var port = c.Port > 0 ? c.Port : SqlConnectionInfo.DefaultPort(c.Engine);
         var host = c.Host.Trim().Length > 0 ? c.Host.Trim() : "localhost";
+        var ssl = SslOf(c);
         switch (c.Engine)
         {
             case SqlEngine.PostgreSql:
@@ -46,7 +48,7 @@ public static class SqlEngines
                     Timeout = ConnectTimeout,
                     CommandTimeout = 0, // Crew's own timeout stops it (SqlRunOptions.TimeoutSeconds)
                     Pooling = false,
-                    SslMode = c.Ssl switch
+                    SslMode = ssl switch
                     {
                         SqlSsl.Disable => SslMode.Disable,
                         SqlSsl.Require => SslMode.Require,
@@ -69,7 +71,7 @@ public static class SqlEngines
                     Pooling = false,
                     AllowUserVariables = true, // scripts that SET @x
                     ConvertZeroDateTime = true,
-                    SslMode = c.Ssl switch
+                    SslMode = ssl switch
                     {
                         SqlSsl.Disable => MySqlSslMode.None,
                         SqlSsl.Require => MySqlSslMode.Required,
@@ -88,9 +90,9 @@ public static class SqlEngines
                     ConnectTimeout = ConnectTimeout,
                     CommandTimeout = 0,
                     Pooling = false,
-                    // A dev server's certificate is its own: trusted unless Verify is picked.
-                    Encrypt = c.Ssl == SqlSsl.Disable ? SqlConnectionEncryptOption.Optional : SqlConnectionEncryptOption.Mandatory,
-                    TrustServerCertificate = c.Ssl != SqlSsl.VerifyFull,
+                    // A dev server's certificate is its own: trusted unless Verify is picked (or it's Prod).
+                    Encrypt = ssl == SqlSsl.Disable ? SqlConnectionEncryptOption.Optional : SqlConnectionEncryptOption.Mandatory,
+                    TrustServerCertificate = ssl != SqlSsl.VerifyFull,
                 };
                 if (c.Database.Length > 0) ms.InitialCatalog = c.Database;
                 if (c.User.Length > 0)
@@ -111,6 +113,9 @@ public static class SqlEngines
                 return lite.ConnectionString;
         }
     }
+
+    /// <summary>The SSL a connection uses: its own, but Default on a Prod connection verifies the server (Dev keeps the engine's own).</summary>
+    public static SqlSsl SslOf(SqlConnectionInfo c) => c.Ssl == SqlSsl.Default && c.IsProd ? SqlSsl.VerifyFull : c.Ssl;
 
     /// <summary>A new, closed connection to <paramref name="c"/>.</summary>
     public static DbConnection Create(SqlConnectionInfo c, string? password, string repo, bool readOnly) => Create(c.Engine, ConnectionString(c, password, repo, readOnly));
@@ -203,6 +208,19 @@ public static class SqlEngines
         cmd.CommandText = sql;
         await cmd.ExecuteNonQueryAsync(ct);
     }
+
+    /// <summary>
+    /// Whether the rest of a result the row limit cut is stopped on the server rather than read to the end to close
+    /// it: SQL Server (an attention on its own connection) and MySQL (KILL QUERY, which MySqlConnector guards); on
+    /// PostgreSQL only outside a transaction (a cancel there aborts the transaction). Only for a plain read whose only
+    /// query is its last statement (<see cref="SqlScript.EndsWithItsOnlyQuery"/>).
+    /// </summary>
+    public static bool StopsTheRest(SqlEngine engine, bool inTransaction) => engine switch
+    {
+        SqlEngine.SqlServer or SqlEngine.MySql => true,
+        SqlEngine.PostgreSql => !inTransaction,
+        _ => false, // SQLite reads rows only as they're asked for
+    };
 
     /// <summary>The server's own messages (NOTICE, PRINT, warnings) as they come.</summary>
     public static void Listen(DbConnection connection, Action<string> said)

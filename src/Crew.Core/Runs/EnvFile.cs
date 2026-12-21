@@ -69,8 +69,27 @@ public static partial class EnvFile
         return -1;
     }
 
-    private static string Unescape(string s) =>
-        s.Replace("\\n", "\n").Replace("\\r", "\r").Replace("\\t", "\t").Replace("\\\"", "\"").Replace("\\\\", "\\");
+    /// <summary>A double-quoted value's escapes, in one pass from the left: "ab\\ncd" is ab, a backslash, then ncd.</summary>
+    private static string Unescape(string s)
+    {
+        if (!s.Contains('\\')) return s;
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] != '\\' || i + 1 >= s.Length) { sb.Append(s[i]); continue; }
+            var c = s[++i];
+            sb.Append(c switch
+            {
+                'n' => "\n",
+                'r' => "\r",
+                't' => "\t",
+                '"' => "\"",
+                '\\' => "\\",
+                _ => "\\" + c, // not an escape: kept as written
+            });
+        }
+        return sb.ToString();
+    }
 
     /// <summary>${NAME} and ${NAME:-default} from the variables known so far (then <paramref name="outer"/>); a bare $ stays (a password's).</summary>
     public static string Fill(string value, IReadOnlyDictionary<string, string> vars, IReadOnlyDictionary<string, string>? outer = null) =>

@@ -182,4 +182,97 @@ public class SqlScriptTests
         Assert.True(SqlScript.AnyWrites(batches, SqlEngine.SqlServer));
         Assert.False(SqlScript.AnyWrites([batches[1]], SqlEngine.SqlServer));
     }
+
+    [Theory]
+    // PostgreSQL's E'…' strings take \' (the write after it isn't hidden in a string).
+    [InlineData("WITH a AS (SELECT E'\\'' AS x), d AS (DELETE FROM t RETURNING 1) SELECT * FROM d", SqlEngine.PostgreSql, true)]
+    [InlineData("SELECT E'it\\'s' AS x", SqlEngine.PostgreSql, false)]
+    // A SQL Server batch writes when any of its statements does, not only its first.
+    [InlineData("SET NOCOUNT ON; UPDATE t SET x = 1; SELECT * FROM t;", SqlEngine.SqlServer, true)]
+    [InlineData("SET NOCOUNT ON; SELECT * FROM t;", SqlEngine.SqlServer, false)]
+    // Functions that change something from a SELECT.
+    [InlineData("SELECT nextval('orders_id_seq')", SqlEngine.PostgreSql, true)]
+    [InlineData("SELECT pg_terminate_backend(42)", SqlEngine.PostgreSql, true)]
+    [InlineData("SELECT NEXT VALUE FOR dbo.ids", SqlEngine.SqlServer, true)]
+    // The words the check used to miss.
+    [InlineData("SET @@GLOBAL.max_connections = 10", SqlEngine.MySql, true)]
+    [InlineData("SET @@persist.max_connections = 10", SqlEngine.MySql, true)]
+    [InlineData("SET @x = 1", SqlEngine.MySql, false)]
+    [InlineData("PRAGMA user_version(5)", SqlEngine.Sqlite, true)]
+    [InlineData("PRAGMA optimize", SqlEngine.Sqlite, true)]
+    [InlineData("PRAGMA main.table_info(t)", SqlEngine.Sqlite, false)]
+    [InlineData("PRAGMA user_version", SqlEngine.Sqlite, false)]
+    [InlineData("START REPLICA", SqlEngine.MySql, true)]
+    [InlineData("START SLAVE", SqlEngine.MySql, true)]
+    [InlineData("START TRANSACTION", SqlEngine.MySql, false)]
+    public void Writes_per_engine(string sql, SqlEngine engine, bool writes) =>
+        Assert.Equal(writes, SqlScript.Writes(sql, engine));
+
+    [Fact]
+    public void MySQL_s_double_dash_is_a_comment_only_before_a_space()
+    {
+        Assert.Equal(["SELECT 1--1", "DELETE FROM t"], Texts("SELECT 1--1; DELETE FROM t;", SqlEngine.MySql));
+        Assert.Equal(["SELECT 1 -- note; not a statement\nFROM t"], Texts("SELECT 1 -- note; not a statement\nFROM t", SqlEngine.MySql));
+        // PostgreSQL's "--" needs nothing after it: the rest of the line is a comment.
+        Assert.Equal(["SELECT 1--1; DELETE FROM t;"], Texts("SELECT 1--1; DELETE FROM t;", SqlEngine.PostgreSql));
+    }
+
+    [Fact]
+    public void T_SQL_comments_nest()
+    {
+        const string script = "/* a /* b; */ still; a comment */ SELECT 1;";
+
+        var at = SqlScript.At(script, SqlEngine.SqlServer, script.IndexOf("SELECT", StringComparison.Ordinal))!;
+
+        Assert.Equal(script.TrimEnd(';'), at.Text);
+        Assert.Equal(["SELECT"], SqlScript.Words(at.Text, SqlEngine.SqlServer));
+    }
+
+    [Fact]
+    public void MySQL_s_DELIMITER_is_its_first_word()
+    {
+        const string script = "DELIMITER $$ -- procedures below\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND$$\nDELIMITER ;\nCALL p();";
+
+        var all = SqlScript.Split(script, SqlEngine.MySql);
+
+        Assert.Equal(2, all.Count);
+        Assert.EndsWith("END", all[0].Text);
+        Assert.Equal("CALL p()", all[1].Text);
+    }
+
+    [Fact]
+    public void SQL_Server_s_statement_at_the_cursor_takes_the_variables_its_batch_declared()
+    {
+        const string script = "DECLARE @id int = 5;\nSELECT * FROM t WHERE id = @id;\nDELETE FROM t WHERE id = @id;\nSELECT 2;\nGO\nSELECT @id;";
+
+        // Uses @id: its batch from the start through it (not the DELETE after it).
+        var select = SqlScript.At(script, SqlEngine.SqlServer, script.IndexOf("SELECT *", StringComparison.Ordinal) + 3)!;
+        Assert.Equal("DECLARE @id int = 5;\nSELECT * FROM t WHERE id = @id", select.Text);
+        Assert.Equal((0, 1), (select.Start, select.Line));
+        // Uses none: itself.
+        Assert.Equal("SELECT 2", SqlScript.At(script, SqlEngine.SqlServer, script.IndexOf("SELECT 2", StringComparison.Ordinal))!.Text);
+        // Another batch's variable isn't this batch's: itself.
+        Assert.Equal("SELECT @id", SqlScript.At(script, SqlEngine.SqlServer, script.Length - 2)!.Text);
+        // @@ROWCOUNT is the server's.
+        Assert.Equal("SELECT @@ROWCOUNT", SqlScript.At("DECLARE @n int;\nSELECT @@ROWCOUNT;", SqlEngine.SqlServer, 20)!.Text);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM t", SqlEngine.PostgreSql, true, true)]
+    [InlineData("EXPLAIN SELECT 1", SqlEngine.PostgreSql, true, true)]
+    [InlineData("SELECT nextval('s')", SqlEngine.PostgreSql, false, false)]
+    [InlineData("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", SqlEngine.PostgreSql, false, false)]
+    [InlineData("SET search_path = shop", SqlEngine.PostgreSql, false, false)]
+    [InlineData("CALL refresh()", SqlEngine.MySql, false, false)]
+    [InlineData("SHOW TABLES", SqlEngine.MySql, true, true)]
+    [InlineData("DECLARE @id int = 5; SELECT * FROM t WHERE id = @id", SqlEngine.SqlServer, true, true)]
+    [InlineData("SET NOCOUNT ON; SELECT * FROM t", SqlEngine.SqlServer, false, false)]
+    [InlineData("SELECT * FROM a; SELECT * FROM b", SqlEngine.SqlServer, true, false)]
+    [InlineData("SELECT * FROM a; PRINT 'done'", SqlEngine.SqlServer, true, false)]
+    [InlineData("SET NOCOUNT ON; UPDATE t SET x = 1; SELECT * FROM t", SqlEngine.SqlServer, false, false)]
+    public void Plain_reads_can_run_again_and_be_cut(string sql, SqlEngine engine, bool plain, bool cut)
+    {
+        Assert.Equal(plain, SqlScript.PlainRead(sql, engine));
+        Assert.Equal(cut, SqlScript.EndsWithItsOnlyQuery(sql, engine));
+    }
 }

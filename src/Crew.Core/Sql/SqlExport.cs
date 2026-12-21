@@ -21,11 +21,15 @@ public static partial class SqlExport
     public static string CsvValue(string? v) =>
         v is null ? "" : v.IndexOfAny([',', '"', '\r', '\n']) >= 0 || v != v.Trim() ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
 
-    /// <summary>An array of objects by column name: numbers and booleans as JSON's own, NULL as null, the rest as text.</summary>
+    /// <summary>
+    /// An array of objects by column name: numbers and booleans as JSON's own, NULL as null, the rest as text. A name
+    /// that comes again (SELECT a.id, b.id) gets a number: id, id_2.
+    /// </summary>
     public static string Json(SqlResultSet set) => Json(set.Columns, set.Rows);
 
     public static string Json(IReadOnlyList<SqlColumn> columns, IEnumerable<string?[]> rows)
     {
+        var names = UniqueNames(columns.Select(c => c.Name).ToList());
         using var stream = new MemoryStream();
         using (var w = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
@@ -35,7 +39,7 @@ public static partial class SqlExport
                 w.WriteStartObject();
                 for (var i = 0; i < columns.Count && i < row.Length; i++)
                 {
-                    w.WritePropertyName(columns[i].Name);
+                    w.WritePropertyName(names[i]);
                     Value(w, columns[i].Kind, row[i]);
                 }
                 w.WriteEndObject();
@@ -43,6 +47,27 @@ public static partial class SqlExport
             w.WriteEndArray();
         }
         return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    /// <summary>Each name once: a repeat gets _2, _3 … (one that's taken already is passed over).</summary>
+    public static IReadOnlyList<string> UniqueNames(IReadOnlyList<string> names)
+    {
+        var taken = new HashSet<string>(names, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>(names.Count);
+        foreach (var name in names)
+        {
+            var unique = name;
+            if (!seen.Add(name))
+            {
+                var n = 2;
+                while (taken.Contains(unique = $"{name}_{n}")) n++;
+                taken.Add(unique);
+                seen.Add(unique);
+            }
+            list.Add(unique);
+        }
+        return list;
     }
 
     private static void Value(Utf8JsonWriter w, SqlValueKind kind, string? v)

@@ -5,7 +5,7 @@ namespace Crew.Core.Sql;
 /// "postgresql+psycopg2://…", JDBC's "jdbc:mysql://…", "sqlite:///app.db") and ADO.NET connection strings
 /// ("Host=…;Database=…", "Server=…;Initial Catalog=…", "Data Source=app.db"). Nothing connects.
 /// </summary>
-public static class SqlUrls
+public static partial class SqlUrls
 {
     /// <summary>A URL's engine from its scheme (the driver after "+" left out), or null when it isn't a database's.</summary>
     public static SqlEngine? EngineOf(string scheme) => scheme.ToLowerInvariant().Split('+')[0] switch
@@ -25,11 +25,22 @@ public static class SqlUrls
         var colon = url.IndexOf("://", StringComparison.Ordinal);
         if (colon <= 0 || EngineOf(url[..colon]) is not { } engine) return null;
         var rest = url[(colon + 3)..];
+        var info = new SqlConnectionInfo { Engine = engine };
+        string? password = null;
+        // The user and password first, up to the last "@" that isn't in the options: a password's "?", ";" or "/" is
+        // its own, never the host's (the host is saved; a password never is).
+        var at = engine == SqlEngine.Sqlite ? -1 : UserInfoEnd(rest);
+        if (at >= 0)
+        {
+            var user = rest[..at];
+            rest = rest[(at + 1)..];
+            var split = user.IndexOf(':');
+            info.User = Unescape(split >= 0 ? user[..split] : user);
+            if (split >= 0) password = Unescape(user[(split + 1)..]);
+        }
         var query = "";
         var q = rest.IndexOf('?');
         if (q >= 0) (rest, query) = (rest[..q], rest[(q + 1)..]);
-        var info = new SqlConnectionInfo { Engine = engine };
-        string? password = null;
         var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in query.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2)))
             options[Unescape(p[0])] = p.Length > 1 ? Unescape(p[1]) : "";
@@ -47,16 +58,7 @@ public static class SqlUrls
         var extra = "";
         if (semi >= 0) (rest, extra) = (rest[..semi], rest[(semi + 1)..]);
 
-        var at = rest.LastIndexOf('@');
         var hostPart = rest;
-        if (at >= 0)
-        {
-            var user = rest[..at];
-            hostPart = rest[(at + 1)..];
-            var split = user.IndexOf(':');
-            info.User = Unescape(split >= 0 ? user[..split] : user);
-            if (split >= 0) password = Unescape(user[(split + 1)..]);
-        }
         var slash = hostPart.IndexOf('/');
         var hostPort = slash >= 0 ? hostPart[..slash] : hostPart;
         info.Database = slash >= 0 ? Unescape(hostPart[(slash + 1)..].TrimEnd('/')) : "";
@@ -71,6 +73,20 @@ public static class SqlUrls
         info.Ssl = SslOf(options);
         return (info, string.IsNullOrEmpty(password) ? null : password);
     }
+
+    /// <summary>
+    /// Where a URL's user and password end: its last "@", unless that one is in the options after it ("?a=b@c",
+    /// ";password=a@b"), then the one before. -1: none.
+    /// </summary>
+    private static int UserInfoEnd(string rest)
+    {
+        var at = rest.LastIndexOf('@');
+        while (at >= 0 && OptionBefore().IsMatch(rest[..at])) at = at == 0 ? -1 : rest.LastIndexOf('@', at - 1);
+        return at;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[?&;][A-Za-z_][A-Za-z0-9_.\-]*=")]
+    private static partial System.Text.RegularExpressions.Regex OptionBefore();
 
     private static (string Host, int Port) HostPort(string hostPort)
     {
@@ -112,20 +128,15 @@ public static class SqlUrls
     }
 
     /// <summary>
-    /// An ADO.NET connection string's fields ("Host=db;Database=shop;Username=app;Password=…"), or null when it names
-    /// no database. Which engine: its own keys (Host → PostgreSQL, Initial Catalog → SQL Server, a .db Data Source →
-    /// SQLite …), the port, then <paramref name="hint"/> (the setting's name: "Postgres", "MySql").
+    /// An ADO.NET connection string's fields ("Host=db;Database=shop;Username=app;Password=…", quoted values as
+    /// ADO.NET reads them), or null when it names no database. Which engine: <paramref name="hint"/> (the setting's
+    /// name: "Postgres", "MySqlConnection"), then the port, then its own keys (Host → PostgreSQL, Uid → MySQL,
+    /// Initial Catalog → SQL Server; a .db Data Source → SQLite), then what the text says.
     /// </summary>
     public static (SqlConnectionInfo Info, string? Password)? ParseConnectionString(string text, string? hint = null)
     {
         if (Parse(text) is { } url) return url;
-        var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var part in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var eq = part.IndexOf('=');
-            if (eq <= 0) continue;
-            pairs[part[..eq].Trim().Replace(" ", "").Replace("_", "")] = part[(eq + 1)..].Trim().Trim('"', '\'');
-        }
+        var pairs = Pairs(text);
         if (pairs.Count == 0) return null;
         string? Get(params string[] keys) => keys.Select(k => pairs.GetValueOrDefault(k)).FirstOrDefault(v => !string.IsNullOrEmpty(v));
         var host = Get("Host", "Server", "Address", "Addr", "NetworkAddress");
@@ -134,20 +145,29 @@ public static class SqlUrls
         var user = Get("Username", "UserId", "UserName", "Uid", "User");
         var password = Get("Password", "Pwd");
         var port = int.TryParse(Get("Port"), out var p) ? p : 0;
-        var words = ((hint ?? "") + " " + text).ToLowerInvariant();
+        var named = (hint ?? "").ToLowerInvariant();
+        var said = text.ToLowerInvariant();
 
-        SqlEngine engine;
+        SqlEngine? engine = null;
         if (source is not null && host is null && database is null
             && (source == ":memory:" || source.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || source.Contains(".sqlite", StringComparison.OrdinalIgnoreCase)
-                || words.Contains("sqlite")))
+                || named.Contains("sqlite") || said.Contains("sqlite")))
             engine = SqlEngine.Sqlite;
-        else if (words.Contains("postgres") || words.Contains("npgsql") || pairs.ContainsKey("Host") || port == 5432) engine = SqlEngine.PostgreSql;
-        else if (words.Contains("mysql") || words.Contains("maria") || pairs.ContainsKey("Uid") || port == 3306) engine = SqlEngine.MySql;
-        else if (host is not null || source is not null || pairs.ContainsKey("InitialCatalog")) engine = SqlEngine.SqlServer;
-        else return null;
+        engine ??= EngineIn(named) ?? (port switch
+        {
+            5432 => SqlEngine.PostgreSql,
+            3306 => SqlEngine.MySql,
+            1433 => SqlEngine.SqlServer,
+            _ => null,
+        });
+        if (engine is null && pairs.ContainsKey("Host")) engine = SqlEngine.PostgreSql;
+        else if (engine is null && pairs.ContainsKey("Uid")) engine = SqlEngine.MySql;
+        else if (engine is null && pairs.ContainsKey("InitialCatalog")) engine = SqlEngine.SqlServer;
+        engine ??= EngineIn(said) ?? (host is not null || source is not null ? SqlEngine.SqlServer : null);
+        if (engine is not { } e) return null;
 
-        var info = new SqlConnectionInfo { Engine = engine, Database = database ?? "", User = user ?? "", Port = port };
-        if (engine == SqlEngine.Sqlite)
+        var info = new SqlConnectionInfo { Engine = e, Database = database ?? "", User = user ?? "", Port = port };
+        if (e == SqlEngine.Sqlite)
         {
             info.Database = source ?? "";
             return (info, null);
@@ -159,5 +179,33 @@ public static class SqlUrls
         else if (Get("Encrypt") is { } encrypt) info.Ssl = SslOf(new Dictionary<string, string> { ["encrypt"] = encrypt });
         if (info.Host.Length == 0 && info.Database.Length == 0) return null;
         return (info, string.IsNullOrEmpty(password) ? null : password);
+    }
+
+    /// <summary>The engine a name or text speaks of ("Postgres", "Npgsql", "MySqlConnection", "SqlServer"), or null.</summary>
+    private static SqlEngine? EngineIn(string lower) =>
+        lower.Contains("postgres") || lower.Contains("npgsql") || lower.Contains("pgsql") ? SqlEngine.PostgreSql
+        : lower.Contains("mysql") || lower.Contains("maria") ? SqlEngine.MySql
+        : lower.Contains("sqlserver") || lower.Contains("mssql") || lower.Contains("sqlclient") ? SqlEngine.SqlServer
+        : null;
+
+    /// <summary>A connection string's keys (spaces and "_" left out) and values, quoted ones as ADO.NET reads them ("Password=\"a;b\"").</summary>
+    private static Dictionary<string, string> Pairs(string text)
+    {
+        var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static string Key(string k) => k.Trim().Replace(" ", "").Replace("_", "");
+        try
+        {
+            var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = text };
+            foreach (string key in builder.Keys) pairs[Key(key)] = Convert.ToString(builder[key], System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            return pairs;
+        }
+        catch (ArgumentException) { /* not one ADO.NET reads: split it by hand */ }
+        foreach (var part in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            pairs[Key(part[..eq])] = part[(eq + 1)..].Trim().Trim('"', '\'');
+        }
+        return pairs;
     }
 }

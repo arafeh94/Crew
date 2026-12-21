@@ -106,7 +106,7 @@ public static class SqlRunner
                 if (o.TimeoutSeconds > 0) limit.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
                 try
                 {
-                    await RunOneAsync(conn, tx, st, k, o, result, limit.Token);
+                    await RunOneAsync(conn, tx, engine, st, k, o, result, limit.Token);
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested && limit.IsCancellationRequested && Stopped(e))
                 {
@@ -183,7 +183,7 @@ public static class SqlRunner
         e is DbException or InvalidOperationException or IOException or TimeoutException or ArgumentException or NotSupportedException
             or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException or InvalidCastException or FormatException;
 
-    private static async Task RunOneAsync(DbConnection conn, DbTransaction? tx, SqlStatement st, int index, SqlRunOptions o, SqlRunResult result, CancellationToken ct)
+    private static async Task RunOneAsync(DbConnection conn, DbTransaction? tx, SqlEngine engine, SqlStatement st, int index, SqlRunOptions o, SqlRunResult result, CancellationToken ct)
     {
         var watch = Stopwatch.StartNew();
         await using var cmd = conn.CreateCommand();
@@ -193,7 +193,11 @@ public static class SqlRunner
         using var stop = ct.Register(() => SqlEngines.Interrupt(conn));
         var sets = 0;
         long rows = -1;
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        // A cut result of a plain read: the rest is stopped on the server, not read to the end to close the reader.
+        var stopsTheRest = SqlEngines.StopsTheRest(engine, tx is not null) && SqlScript.EndsWithItsOnlyQuery(st.Text, engine);
+        var cut = false;
+        var reader = await cmd.ExecuteReaderAsync(ct);
+        try
         {
             do
             {
@@ -209,10 +213,28 @@ public static class SqlRunner
                 sets++;
                 Add(result, new SqlMessage(SqlMessageKind.Statement,
                     $"{st.Summary()} · {set.Rows.Count}{(set.More ? "+" : "")} row{(set.Rows.Count == 1 && !set.More ? "" : "s")}", st.Line, set.Ms));
+                if (set.More && stopsTheRest) { cut = true; break; }
             }
             while (await reader.NextResultAsync(ct));
-            await reader.CloseAsync();
-            rows = reader.RecordsAffected;
+            if (cut)
+            {
+                try
+                {
+                    cmd.Cancel();
+                    await reader.CloseAsync();
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested && (Failure(e) || e is OperationCanceledException)) { /* the cancel's own error */ }
+            }
+            else
+            {
+                await reader.CloseAsync();
+                rows = reader.RecordsAffected;
+            }
+        }
+        finally
+        {
+            try { await reader.DisposeAsync(); }
+            catch (Exception e) when (cut && (Failure(e) || e is OperationCanceledException)) { }
         }
         if (sets == 0 || rows > 0)
             Add(result, new SqlMessage(SqlMessageKind.Statement,

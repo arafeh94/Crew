@@ -19,7 +19,7 @@ public sealed record SqlStatement(string Text, int Start, int Line)
 /// (a procedure's body or DECLARE'd variables stay whole), MySQL takes DELIMITER lines; a trigger's BEGIN … END stays
 /// whole. Also says which statement the cursor is in, and whether a script changes anything (Prod asks first).
 /// </summary>
-public static class SqlScript
+public static partial class SqlScript
 {
     /// <summary>What runs, in order: statements (SQL Server: the batches between GO lines). Empty ones (only comments) are left out.</summary>
     public static IReadOnlyList<SqlStatement> Split(string script, SqlEngine engine) => Scan(script, engine, fine: engine != SqlEngine.SqlServer);
@@ -33,13 +33,51 @@ public static class SqlScript
         var all = Scan(script, engine, fine: true);
         if (all.Count == 0) return null;
         offset = Math.Clamp(offset, 0, script.Length);
-        var inside = all.FirstOrDefault(s => offset >= s.Start && offset <= s.End);
-        if (inside is not null) return inside;
         // Between two: the one ending on the cursor's line (just after its ";"), else the next one, else the last.
         var line = LineAt(script, offset);
-        return all.LastOrDefault(s => s.End <= offset && LineAt(script, s.End) == line)
+        var at = all.FirstOrDefault(s => offset >= s.Start && offset <= s.End)
+            ?? all.LastOrDefault(s => s.End <= offset && LineAt(script, s.End) == line)
             ?? all.FirstOrDefault(s => s.Start >= offset)
             ?? all[^1];
+        return engine == SqlEngine.SqlServer ? WithItsVariables(script, at) : at;
+    }
+
+    /// <summary>
+    /// A T-SQL statement that uses a variable DECLAREd earlier in its batch ("DECLARE @id int = 5; SELECT … WHERE id =
+    /// @id"): its batch from the start through it, so the variable is there (alone, the server says "Must declare the
+    /// scalar variable"). What comes after it in the batch doesn't run.
+    /// </summary>
+    private static SqlStatement WithItsVariables(string script, SqlStatement statement)
+    {
+        var used = Variables(statement.Text).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (used.Count == 0) return statement;
+        var batch = Scan(script, SqlEngine.SqlServer, fine: false).FirstOrDefault(b => statement.Start >= b.Start && statement.Start < b.End);
+        if (batch is null || batch.Start == statement.Start) return statement;
+        var before = Scan(script[batch.Start..statement.Start], SqlEngine.SqlServer, fine: true);
+        var declared = before.Where(s => Words(s.Text, SqlEngine.SqlServer).FirstOrDefault() == "DECLARE").SelectMany(s => Variables(s.Text));
+        if (!declared.Any(used.Contains)) return statement;
+        return new SqlStatement(script[batch.Start..statement.End], batch.Start, batch.Line);
+    }
+
+    /// <summary>The @variables a T-SQL text names (not @@functions), outside strings and comments.</summary>
+    private static IEnumerable<string> Variables(string s)
+    {
+        var i = 0;
+        while (i < s.Length)
+        {
+            var skip = SkipAt(s, i, SqlEngine.SqlServer);
+            if (skip >= 0) { i = skip; continue; }
+            if (s[i] == '@' && (i == 0 || !IsWord(s[i - 1])) && i + 1 < s.Length && s[i + 1] != '@' && IsWord(s[i + 1]))
+            {
+                var w = i + 1;
+                while (w < s.Length && IsWord(s[w])) w++;
+                yield return s[i..w];
+                i = w;
+                continue;
+            }
+            if (IsWord(s[i])) { while (i < s.Length && IsWord(s[i])) i++; continue; }
+            i++;
+        }
     }
 
     /// <summary>The selection as its own script (each statement's line counted in the file, from <paramref name="start"/>).</summary>
@@ -99,38 +137,23 @@ public static class SqlScript
                     i = start = eol < 0 ? n : eol + 1;
                     continue;
                 }
-                if (engine == SqlEngine.MySql && line.StartsWith("DELIMITER ", StringComparison.OrdinalIgnoreCase) && line.Length > 10)
+                if (engine == SqlEngine.MySql && line.Length > 10 && line.StartsWith("DELIMITER", StringComparison.OrdinalIgnoreCase) && char.IsWhiteSpace(line[9]))
                 {
                     Emit(i);
-                    delimiter = line[10..].Trim();
+                    // Its first word, as the mysql client takes it ("DELIMITER $$ -- note" is "$$").
+                    delimiter = line[10..].Trim().Split((char[])[' ', '\t'], 2)[0];
                     i = start = eol < 0 ? n : eol + 1;
                     continue;
                 }
             }
+            var skip = SkipAt(s, i, engine);
+            if (skip >= 0) { i = skip; continue; }
             var c = s[i];
-            var next = i + 1 < n ? s[i + 1] : '\0';
-            if (c == '-' && next == '-') { i = LineEnd(s, i); continue; }
-            if (c == '#' && engine == SqlEngine.MySql) { i = LineEnd(s, i); continue; }
-            if (c == '/' && next == '*') { i = BlockEnd(s, i, nested: engine == SqlEngine.PostgreSql); continue; }
-            if (c == '\'')
-            {
-                var backslash = engine == SqlEngine.MySql || (engine == SqlEngine.PostgreSql && i > 0 && (s[i - 1] is 'E' or 'e') && (i < 2 || !IsWord(s[i - 2])));
-                i = QuoteEnd(s, i, '\'', backslash);
-                continue;
-            }
-            if (c == '"') { i = QuoteEnd(s, i, '"', engine == SqlEngine.MySql); continue; }
-            if (c == '`' && engine is SqlEngine.MySql or SqlEngine.Sqlite) { i = QuoteEnd(s, i, '`', false); continue; }
-            if (c == '[' && engine is SqlEngine.SqlServer or SqlEngine.Sqlite) { i = QuoteEnd(s, i, ']', false); continue; }
-            if (c == '$' && engine == SqlEngine.PostgreSql && (i == 0 || !IsWord(s[i - 1])) && DollarTag(s, i) is { } tag)
-            {
-                var close = s.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
-                i = close < 0 ? n : close + tag.Length;
-                continue;
-            }
             if (IsWordStart(c) && (i == 0 || !IsWord(s[i - 1])))
             {
                 var w = i;
-                while (w < n && IsWord(s[w])) w++;
+                // MySQL: a DELIMITER glued to a word ends it ("END$$").
+                while (w < n && IsWord(s[w]) && !(delimiter != ";" && string.CompareOrdinal(s, w, delimiter, 0, delimiter.Length) == 0)) w++;
                 var word = s[i..w].ToUpperInvariant();
                 if (words.Count < 4) words.Add(word);
                 if (words.Count is >= 2 and <= 4 && engine == SqlEngine.SqlServer && fine && !module && IsModule(words)) module = true;
@@ -256,15 +279,49 @@ public static class SqlScript
         var i = 0;
         while (i < s.Length)
         {
-            var c = s[i];
-            var next = i + 1 < s.Length ? s[i + 1] : '\0';
-            if (c == '-' && next == '-') { i = LineEnd(s, i); continue; }
-            if (c == '#' && engine == SqlEngine.MySql) { i = LineEnd(s, i); continue; }
-            if (c == '/' && next == '*') { i = BlockEnd(s, i, engine == SqlEngine.PostgreSql); continue; }
-            sb.Append(c);
+            var skip = SkipAt(s, i, engine);
+            if (skip >= 0 && IsComment(s, i, engine)) { i = skip; continue; }
+            if (skip >= 0) { sb.Append(s, i, skip - i); i = skip; continue; }
+            sb.Append(s[i]);
             i++;
         }
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Where a comment, string, quoted name or PostgreSQL $tag$ body that starts at <paramref name="i"/> ends (the index
+    /// after it), or -1 when none starts there. One rule for the splitter and the word scan: MySQL's "--" is a comment
+    /// only before a space; T-SQL and PostgreSQL nest /* */; MySQL strings and PostgreSQL's E'…' take \ escapes.
+    /// </summary>
+    private static int SkipAt(string s, int i, SqlEngine engine)
+    {
+        var c = s[i];
+        var next = i + 1 < s.Length ? s[i + 1] : '\0';
+        if (IsComment(s, i, engine)) return c == '/' ? BlockEnd(s, i, nested: engine is SqlEngine.PostgreSql or SqlEngine.SqlServer) : LineEnd(s, i);
+        if (c == '\'')
+        {
+            var backslash = engine == SqlEngine.MySql || (engine == SqlEngine.PostgreSql && i > 0 && (s[i - 1] is 'E' or 'e') && (i < 2 || !IsWord(s[i - 2])));
+            return QuoteEnd(s, i, '\'', backslash);
+        }
+        if (c == '"') return QuoteEnd(s, i, '"', engine == SqlEngine.MySql);
+        if (c == '`' && engine is SqlEngine.MySql or SqlEngine.Sqlite) return QuoteEnd(s, i, '`', false);
+        if (c == '[' && engine is SqlEngine.SqlServer or SqlEngine.Sqlite) return QuoteEnd(s, i, ']', false);
+        if (c == '$' && next != '\0' && engine == SqlEngine.PostgreSql && (i == 0 || !IsWord(s[i - 1])) && DollarTag(s, i) is { } tag)
+        {
+            var close = s.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
+            return close < 0 ? s.Length : close + tag.Length;
+        }
+        return -1;
+    }
+
+    private static bool IsComment(string s, int i, SqlEngine engine)
+    {
+        var c = s[i];
+        var next = i + 1 < s.Length ? s[i + 1] : '\0';
+        if (c == '-' && next == '-')
+            // MySQL: "--" starts a comment only before a space or a control character ("1--1" is 1 - -1).
+            return engine != SqlEngine.MySql || i + 2 >= s.Length || char.IsWhiteSpace(s[i + 2]) || char.IsControl(s[i + 2]);
+        return c == '#' && engine == SqlEngine.MySql || c == '/' && next == '*';
     }
 
     /// <summary>The statement's words in order, upper-cased, outside strings, quoted names and comments.</summary>
@@ -274,21 +331,9 @@ public static class SqlScript
         var n = s.Length;
         while (i < n)
         {
+            var skip = SkipAt(s, i, engine);
+            if (skip >= 0) { i = skip; continue; }
             var c = s[i];
-            var next = i + 1 < n ? s[i + 1] : '\0';
-            if (c == '-' && next == '-') { i = LineEnd(s, i); continue; }
-            if (c == '#' && engine == SqlEngine.MySql) { i = LineEnd(s, i); continue; }
-            if (c == '/' && next == '*') { i = BlockEnd(s, i, engine == SqlEngine.PostgreSql); continue; }
-            if (c == '\'') { i = QuoteEnd(s, i, '\'', engine == SqlEngine.MySql); continue; }
-            if (c == '"') { i = QuoteEnd(s, i, '"', engine == SqlEngine.MySql); continue; }
-            if (c == '`' && engine is SqlEngine.MySql or SqlEngine.Sqlite) { i = QuoteEnd(s, i, '`', false); continue; }
-            if (c == '[' && engine is SqlEngine.SqlServer or SqlEngine.Sqlite) { i = QuoteEnd(s, i, ']', false); continue; }
-            if (c == '$' && engine == SqlEngine.PostgreSql && (i == 0 || !IsWord(s[i - 1])) && DollarTag(s, i) is { } tag)
-            {
-                var close = s.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
-                i = close < 0 ? n : close + tag.Length;
-                continue;
-            }
             if (IsWordStart(c) && (i == 0 || !IsWord(s[i - 1])))
             {
                 var w = i;
@@ -302,13 +347,24 @@ public static class SqlScript
     }
 
     private static readonly HashSet<string> Reads = ["SELECT", "WITH", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE", "USE", "SET", "DECLARE", "PRINT", "PRAGMA", "BEGIN", "COMMIT", "ROLLBACK", "START", "END", "HELP", "ANALYZE"];
-    private static readonly HashSet<string> Changes = ["INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "TRUNCATE", "DROP", "CREATE", "ALTER", "GRANT", "REVOKE", "EXEC", "EXECUTE", "CALL", "COPY", "RENAME", "REINDEX", "VACUUM", "CLUSTER", "LOCK", "LOAD", "IMPORT", "ATTACH", "DETACH", "BACKUP", "RESTORE", "DBCC", "KILL", "SHUTDOWN"];
+    private static readonly HashSet<string> Changes = ["INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "TRUNCATE", "DROP", "CREATE", "ALTER", "GRANT", "REVOKE", "EXEC", "EXECUTE", "CALL", "COPY", "RENAME", "REINDEX", "VACUUM", "CLUSTER", "LOCK", "LOAD", "IMPORT", "ATTACH", "DETACH", "BACKUP", "RESTORE", "DBCC", "KILL", "SHUTDOWN",
+        // Functions that change something from inside a SELECT (PostgreSQL's sequences, sessions, large objects, settings).
+        "NEXTVAL", "SETVAL", "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", "DBLINK_EXEC", "LO_UNLINK", "LO_IMPORT", "LO_EXPORT", "LO_CREAT", "LO_CREATE", "LO_PUT", "LO_FROM_BYTEA",
+        "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE", "PG_SWITCH_WAL", "PG_CREATE_RESTORE_POINT", "PG_PROMOTE", "SET_CONFIG"];
+    /// <summary>SQLite pragmas that take an argument and only read (any other with "=" or "(" sets something).</summary>
+    private static readonly HashSet<string> ReadPragmas = ["TABLE_INFO", "TABLE_XINFO", "TABLE_LIST", "INDEX_INFO", "INDEX_XINFO", "INDEX_LIST", "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK", "INTEGRITY_CHECK", "QUICK_CHECK"];
+    /// <summary>A statement that only reads begins with one of these (what running it again can't change).</summary>
+    private static readonly HashSet<string> Queries = ["SELECT", "WITH", "SHOW", "VALUES", "TABLE", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC"];
 
     /// <summary>
     /// Whether the statement can change something: anything that isn't a plain read (SELECT, WITH, SHOW, EXPLAIN …)
-    /// or that names a change anywhere (a data-changing CTE, SELECT … INTO, EXPLAIN ANALYZE DELETE). When in doubt, yes.
+    /// or that names a change anywhere (a data-changing CTE, SELECT … INTO, EXPLAIN ANALYZE DELETE, nextval()). A SQL
+    /// Server batch: any of its statements. When in doubt, yes.
     /// </summary>
-    public static bool Writes(string statement, SqlEngine engine)
+    public static bool Writes(string statement, SqlEngine engine) =>
+        engine == SqlEngine.SqlServer ? Scan(statement, engine, fine: true).Any(x => WritesOne(x.Text, engine)) : WritesOne(statement, engine);
+
+    private static bool WritesOne(string statement, SqlEngine engine)
     {
         var words = Words(statement, engine).ToList();
         if (words.Count == 0) return false;
@@ -316,19 +372,74 @@ public static class SqlScript
         if (!Reads.Contains(first)) return true;
         if (first is "SHOW" or "DESCRIBE" or "DESC" or "HELP") return false; // SHOW CREATE TABLE only reads
         if (first == "EXPLAIN" && !words.Contains("ANALYZE")) return false;
-        if (first == "PRAGMA") return statement.Contains('=');
-        if (first == "SET") return words.Count > 1 && words[1] is "GLOBAL" or "PERSIST" or "PASSWORD" or "ROLE";
+        if (first == "PRAGMA")
+        {
+            // PRAGMA x = 1 and PRAGMA user_version(5) set; PRAGMA table_info(t) reads; PRAGMA optimize changes statistics.
+            if (words.Any(ReadPragmas.Contains)) return false;
+            return words.Count > 1 && words[^1] is "OPTIMIZE" or "INCREMENTAL_VACUUM" || Strip(statement, engine).IndexOfAny(['=', '(']) >= 0;
+        }
+        if (first == "SET")
+            return words.Count > 1 && words[1] is "GLOBAL" or "PERSIST" or "PERSIST_ONLY" or "PASSWORD" or "ROLE"
+                || GlobalVariable().IsMatch(Strip(statement, engine)); // SET @@GLOBAL.x = 1
+        if (first == "START") return !(words.Count > 1 && words[1] == "TRANSACTION"); // START REPLICA, START SLAVE
         if (first == "ANALYZE") return true;
         for (var i = 1; i < words.Count; i++)
         {
             if (Changes.Contains(words[i])) return true;
             if (words[i] == "INTO" && first is "SELECT" or "WITH") return true; // SELECT … INTO a new table (or a file)
             if (words[i] == "REPLACE" && i == 1) return true;
+            if (words[i] == "NEXT" && i + 2 < words.Count && words[i + 1] == "VALUE" && words[i + 2] == "FOR") return true; // T-SQL's sequences
         }
         return false;
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"@@(GLOBAL|PERSIST|PERSIST_ONLY)\.", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex GlobalVariable();
+
     /// <summary>Whether any statement of the script (each of a SQL Server batch's) can change something.</summary>
-    public static bool AnyWrites(IEnumerable<SqlStatement> statements, SqlEngine engine) =>
-        statements.Any(s => engine == SqlEngine.SqlServer ? Scan(s.Text, engine, fine: true).Any(x => Writes(x.Text, engine)) : Writes(s.Text, engine));
+    public static bool AnyWrites(IEnumerable<SqlStatement> statements, SqlEngine engine) => statements.Any(s => Writes(s.Text, engine));
+
+    /// <summary>
+    /// A plain read: a query (SELECT, WITH, SHOW, VALUES, TABLE, a reading PRAGMA …) that changes nothing, so running
+    /// it again is harmless (Load more) and the rest of its rows can be dropped (the row limit). A SQL Server batch:
+    /// each of its statements is one, or only declares and sets the batch's own variables. A function of the
+    /// database's own that writes can't be told from here.
+    /// </summary>
+    public static bool PlainRead(string statement, SqlEngine engine)
+    {
+        var pieces = engine == SqlEngine.SqlServer ? Scan(statement, engine, fine: true).Select(x => x.Text).ToList() : [statement];
+        if (pieces.Count == 0) return false;
+        var queries = 0;
+        foreach (var piece in pieces)
+        {
+            var first = Words(piece, engine).FirstOrDefault();
+            if (first is null || WritesOne(piece, engine)) return false;
+            if (Queries.Contains(first)) queries++;
+            // T-SQL: DECLARE @x …, SET @x = …, PRINT: the batch's own, run again with it.
+            else if (!(engine == SqlEngine.SqlServer && (first is "DECLARE" or "PRINT" || first == "SET" && SetsVariable(piece)))) return false;
+        }
+        return queries > 0;
+    }
+
+    /// <summary>T-SQL's SET @x = …: a variable of the batch, not a session option (SET NOCOUNT ON, SET ANSI_NULLS OFF).</summary>
+    private static bool SetsVariable(string piece)
+    {
+        var text = Strip(piece, SqlEngine.SqlServer).TrimStart();
+        if (text.Length < 4) return false;
+        var rest = text[3..].TrimStart();
+        return rest.StartsWith('@') && !rest.StartsWith("@@", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether dropping the rest of a result the row limit cut can't skip anything: a plain read whose only query
+    /// is its last statement (a SQL Server batch's later statements would be skipped with it).
+    /// </summary>
+    public static bool EndsWithItsOnlyQuery(string statement, SqlEngine engine)
+    {
+        if (!PlainRead(statement, engine)) return false;
+        if (engine != SqlEngine.SqlServer) return true;
+        var pieces = Scan(statement, engine, fine: true);
+        var queries = pieces.Select((p, i) => (First: Words(p.Text, engine).FirstOrDefault(), i)).Where(x => x.First is { } f && Queries.Contains(f)).ToList();
+        return queries.Count == 1 && queries[0].i == pieces.Count - 1;
+    }
 }

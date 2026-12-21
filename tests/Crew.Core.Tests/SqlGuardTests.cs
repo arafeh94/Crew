@@ -124,4 +124,13 @@ public class SqlGuardTests
     public void When_a_Prod_run_asks_first(SqlEngine engine, string environment, bool rollback, bool readOnly, bool writes, bool asks) =>
         Assert.Equal(asks, SqlGuard.AsksOnProd(new SqlConnectionInfo { Engine = engine, Environment = environment, ReadOnly = readOnly },
             new SqlRunOptions(Rollback: rollback, ReadOnly: readOnly), writes));
+
+    [Theory]
+    [InlineData(SqlEngine.SqlServer, true, true)]
+    [InlineData(SqlEngine.MySql, true, true)]
+    [InlineData(SqlEngine.PostgreSql, false, true)]
+    [InlineData(SqlEngine.PostgreSql, true, false)] // a cancel would abort the run's transaction
+    [InlineData(SqlEngine.Sqlite, false, false)]
+    public void A_cut_result_s_rest_is_stopped_on_the_server(SqlEngine engine, bool inTransaction, bool stops) =>
+        Assert.Equal(stops, SqlEngines.StopsTheRest(engine, inTransaction));
 }

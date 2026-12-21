@@ -74,6 +74,8 @@ internal sealed partial class SqlResultsView
     private Segments? _segments;
     private SqlJob? _job;
     private CancellationTokenSource? _cts;
+    /// <summary>A Load more on its way: Stop, a new run and closing the tab stop it.</summary>
+    private CancellationTokenSource? _loading;
     private bool _asking;
 
     public FrameworkElement Root => _root;
@@ -96,7 +98,11 @@ internal sealed partial class SqlResultsView
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        _stop.Click += (_, _) => _cts?.Cancel();
+        _stop.Click += (_, _) =>
+        {
+            _cts?.Cancel();
+            _loading?.Cancel();
+        };
         _rerun.Click += (_, _) =>
         {
             if (_job is { } job && _cts is null) Start(job);
@@ -133,8 +139,31 @@ internal sealed partial class SqlResultsView
         _root.Children.Add(_body);
     }
 
-    /// <summary>The tab closed: a run on its way stops.</summary>
-    public void Close() => _cts?.Cancel();
+    /// <summary>The tab closed: a run (or Load more) on its way stops.</summary>
+    public void Close()
+    {
+        _cts?.Cancel();
+        _loading?.Cancel();
+    }
+
+    /// <summary>A Load more starts: Stop shows, and stops it (as a new run or closing the tab does).</summary>
+    private CancellationTokenSource BeginLoad()
+    {
+        _loading?.Cancel();
+        var cts = _loading = new CancellationTokenSource();
+        _stop.Visibility = Visibility.Visible;
+        return cts;
+    }
+
+    private void EndLoad(CancellationTokenSource cts)
+    {
+        if (_loading == cts)
+        {
+            _loading = null;
+            if (_cts is null) _stop.Visibility = Visibility.Collapsed;
+        }
+        cts.Dispose();
+    }
 
     /// <summary>
     /// Runs <paramref name="job"/> here (a run on its way stops first), then shows what came back. A script that can
@@ -177,6 +206,7 @@ internal sealed partial class SqlResultsView
     private async void Run(SqlJob job)
     {
         _cts?.Cancel();
+        _loading?.Cancel();
         var cts = _cts = new CancellationTokenSource();
         _job = job;
         ShowHead(job);
@@ -472,6 +502,8 @@ internal sealed partial class SqlResultsView
             _note.Foreground = Theme.B(p.Text2);
             _more.Click += async (_, _) => await LoadMoreAsync();
             Hint(_more, "Runs the query again for more rows");
+            _whyNot = WhyNoMore();
+            if (_whyNot is not null) Hint(_note, _whyNot);
             _foot.Children.Add(_note);
             _foot.Children.Add(_more);
             ShowFoot();
@@ -492,8 +524,27 @@ internal sealed partial class SqlResultsView
             }
         }
 
-        /// <summary>Load more: only for a statement that changes nothing (running it again is harmless).</summary>
-        private bool CanLoadMore => Set.More && !SqlScript.Writes(_job.Statements[Set.Statement].Text, _job.Connection.Engine);
+        /// <summary>Why Load more isn't offered for this result (null: it is). Said on a long hover over "The first … rows".</summary>
+        private readonly string? _whyNot;
+
+        /// <summary>Load more: only for a plain read after plain reads (running it again, alone, gives the same rows).</summary>
+        private bool CanLoadMore => Set.More && _whyNot is null;
+
+        /// <summary>
+        /// Load more runs the statement again, alone, on a new connection: only for a plain read (SELECT, WITH, SHOW …
+        /// that changes nothing), and only when what ran before it in the run were plain reads too (a USE, SET, temp
+        /// table, variable or a change it made isn't there when it runs alone).
+        /// </summary>
+        private string? WhyNoMore()
+        {
+            if (!Set.More) return null;
+            var engine = _job.Connection.Engine;
+            if (!SqlScript.PlainRead(_job.Statements[Set.Statement].Text, engine))
+                return "No Load more: running it again could change data";
+            if (_job.Statements.Take(Set.Statement).Any(s => !SqlScript.PlainRead(s.Text, engine)))
+                return "No Load more: it needs the statements before it (USE, SET …)";
+            return null;
+        }
 
         private void ShowFoot()
         {
@@ -506,6 +557,7 @@ internal sealed partial class SqlResultsView
         {
             if (!CanLoadMore) return;
             _more.IsEnabled = false;
+            var cts = _view.BeginLoad();
             var statement = _job.Statements[Set.Statement];
             // Which of that statement's result sets this is (a batch can give several).
             var nth = _view._grids.Where(g => g.Set.Statement == Set.Statement).ToList().IndexOf(this);
@@ -513,8 +565,9 @@ internal sealed partial class SqlResultsView
             try
             {
                 var watch = Stopwatch.StartNew();
-                var result = await Task.Run(() => SqlRunner.RunAsync(() => _job.Connect(), _job.Connection.Engine, [statement], options, CancellationToken.None));
-                Log.Write($"timing: sql load more {RepoFileOps.NameOf(_job.File)}: {result.Results.Sum(r => r.Rows.Count)} rows in {watch.ElapsedMilliseconds} ms");
+                var result = await Task.Run(() => SqlRunner.RunAsync(() => _job.Connect(), _job.Connection.Engine, [statement], options, cts.Token));
+                Log.Write($"timing: sql load more {RepoFileOps.NameOf(_job.File)}: {result.Results.Sum(r => r.Rows.Count)} rows in {watch.ElapsedMilliseconds} ms" + (result.Cancelled ? " (stopped)" : ""));
+                if (result.Cancelled) { Toast(Root, "Load more stopped"); return; }
                 if (result.Error is { } e) { Toast(Root, "Couldn't load more: " + e.Message, error: true); return; }
                 if (result.Results.Where(r => r.Statement == 0).ElementAtOrDefault(nth) is not { } again) return;
                 Set.Rows.Clear();
@@ -528,7 +581,11 @@ internal sealed partial class SqlResultsView
             {
                 Toast(Root, "Couldn't load more: " + ex.Message, error: true);
             }
-            finally { _more.IsEnabled = true; }
+            finally
+            {
+                _more.IsEnabled = true;
+                _view.EndLoad(cts);
+            }
         }
 
         /// <summary>A row's element: its number, then a cell per column (filled by <see cref="Fill"/>, used again).</summary>

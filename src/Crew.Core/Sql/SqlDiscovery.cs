@@ -133,15 +133,30 @@ public static partial class SqlDiscovery
                 User = V("POSTGRES_USER", "PGUSER") ?? "postgres",
             }, V("POSTGRES_PASSWORD", "PGPASSWORD")));
         if (V("MYSQL_HOST", "MYSQL_DATABASE", "MARIADB_DATABASE") is not null)
+        {
+            var (user, password) = MySqlUser(V);
             found.Add(Named($"{source} · MYSQL", new SqlConnectionInfo
             {
                 Engine = SqlEngine.MySql,
                 Host = V("MYSQL_HOST", "MARIADB_HOST") ?? "localhost",
                 Port = int.TryParse(V("MYSQL_PORT", "MARIADB_PORT"), out var mp) ? mp : 0,
                 Database = V("MYSQL_DATABASE", "MARIADB_DATABASE") ?? "",
-                User = V("MYSQL_USER", "MARIADB_USER") ?? "root",
-            }, V("MYSQL_PASSWORD", "MARIADB_PASSWORD") ?? V("MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD")));
+                User = user,
+            }, password));
+        }
         return found;
+    }
+
+    /// <summary>
+    /// MySQL's user and its own password, as the mysql and mariadb images pair them: MYSQL_USER with MYSQL_PASSWORD,
+    /// else root with MYSQL_ROOT_PASSWORD (never one's user with the other's password).
+    /// </summary>
+    private static (string User, string? Password) MySqlUser(Func<string[], string?> v)
+    {
+        var user = v(["MYSQL_USER", "MARIADB_USER"]);
+        return user is null || user == "root"
+            ? ("root", v(["MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"]))
+            : (user, v(["MYSQL_PASSWORD", "MARIADB_PASSWORD"]));
     }
 
     private static SqlEngine? PortEngine(string? port) => port switch
@@ -236,10 +251,11 @@ public static partial class SqlDiscovery
         var port = 0;
         foreach (var item in Block("ports"))
         {
-            var spec = Unquote(item.StartsWith("- ") ? item[2..].Trim() : item);
+            // Filled first: "${PGPORT:-5433}:5432" has ":" of its own.
+            var spec = EnvFile.Fill(Unquote(item.StartsWith("- ") ? item[2..].Trim() : item), env, vars);
             if (spec.StartsWith("published:", StringComparison.Ordinal)) { if (int.TryParse(Unquote(spec[10..].Trim()), out var pub)) port = pub; continue; }
             var parts = spec.Split('/')[0].Split(':');
-            if (parts.Length >= 2 && int.TryParse(parts[^1], out var target) && target == inner && int.TryParse(EnvFile.Fill(parts[^2], env, vars), out var host))
+            if (parts.Length >= 2 && int.TryParse(parts[^1], out var target) && target == inner && int.TryParse(parts[^2], out var host))
                 port = host;
         }
         var info = new SqlConnectionInfo { Engine = e, Host = "localhost", Port = port == inner ? 0 : port, Name = name };
@@ -252,10 +268,8 @@ public static partial class SqlDiscovery
                 password = V("POSTGRES_PASSWORD");
                 break;
             case SqlEngine.MySql:
-                var user = V("MYSQL_USER", "MARIADB_USER");
-                info.User = user ?? "root";
+                (info.User, password) = MySqlUser(V);
                 info.Database = V("MYSQL_DATABASE", "MARIADB_DATABASE") ?? "";
-                password = user is not null ? V("MYSQL_PASSWORD", "MARIADB_PASSWORD") : V("MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD");
                 break;
             default:
                 info.User = "sa";
@@ -333,17 +347,14 @@ public static partial class SqlDiscovery
     public static IReadOnlyList<FoundConnection> FromDjango(string source, string text)
     {
         var found = new List<FoundConnection>();
-        var at = text.IndexOf("DATABASES", StringComparison.Ordinal);
-        if (at >= 0)
+        text = text.Replace("\r\n", "\n");
+        if (DjangoDefault(text) is { } block)
         {
-            var block = text[at..Math.Min(text.Length, at + 2000)];
-            var close = block.IndexOf("}\n}", StringComparison.Ordinal);
-            if (close > 0) block = block[..close];
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (Match m in DjangoField().Matches(block))
             {
                 var key = m.Groups["key"].Value;
-                if (fields.ContainsKey(key)) continue; // the first database ("default")
+                if (fields.ContainsKey(key)) continue;
                 var raw = m.Groups["value"].Value.Trim();
                 var literal = raw.Length >= 2 && (raw[0] == '\'' || raw[0] == '"') ? raw[1..^1] : int.TryParse(raw, out _) ? raw : null;
                 if (key == "NAME" && literal is null && Regex.Match(raw, @"['""](?<f>[^'""]+\.(?:sqlite3|db))['""]") is { Success: true } file) literal = file.Groups["f"].Value;
@@ -370,5 +381,45 @@ public static partial class SqlDiscovery
         foreach (Match m in QuotedUrl().Matches(text))
             if (SqlUrls.Parse(m.Groups["url"].Value) is { } url) found.Add(Named(source, url.Info, url.Password));
         return found;
+    }
+
+    [GeneratedRegex(@"['""]default['""]\s*:\s*\{")]
+    private static partial Regex DjangoDefaultKey();
+
+    /// <summary>
+    /// DATABASES' "default" dict, from its "{" to the "}" that closes it (counted, strings and comments skipped), or the
+    /// first dict in DATABASES when none is named so; null when there's no DATABASES.
+    /// </summary>
+    private static string? DjangoDefault(string text)
+    {
+        var at = text.IndexOf("DATABASES", StringComparison.Ordinal);
+        if (at < 0) return null;
+        var open = text.IndexOf('{', at);
+        if (open < 0) return null;
+        var all = Dict(text, open);
+        var named = DjangoDefaultKey().Match(all);
+        var inner = named.Success ? open + named.Index + named.Length - 1 : text.IndexOf('{', open + 1);
+        return inner > open && inner < open + all.Length ? Dict(text, inner) : all;
+    }
+
+    /// <summary>The Python dict that starts at <paramref name="open"/> ("{"), through the "}" that closes it.</summary>
+    private static string Dict(string text, int open)
+    {
+        var depth = 0;
+        for (var i = open; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '\'' or '"')
+            {
+                var end = text.IndexOf(c, i + 1);
+                while (end > 0 && text[end - 1] == '\\') end = text.IndexOf(c, end + 1);
+                if (end < 0) break;
+                i = end;
+            }
+            else if (c == '#') { var eol = text.IndexOf('\n', i); if (eol < 0) break; i = eol; }
+            else if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return text[open..(i + 1)];
+        }
+        return text[open..];
     }
 }

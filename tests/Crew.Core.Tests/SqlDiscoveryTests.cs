@@ -191,4 +191,70 @@ public class SqlDiscoveryTests
         }
         finally { Directory.Delete(repo, recursive: true); }
     }
+
+    [Theory]
+    // A password's "?", ";", "/" or "@" stays in the password, never in Host (Host is saved; a password never is).
+    [InlineData("postgres://app:pa?ss@db.example.com/shop", "db.example.com", 0, "shop", "app", "pa?ss")]
+    [InlineData("mssql://sa:p;ss@db/shop", "db", 0, "shop", "sa", "p;ss")]
+    [InlineData("mysql://app:a/b@db:3307/blog", "db", 3307, "blog", "app", "a/b")]
+    [InlineData("postgres://app:p@ss@db/shop", "db", 0, "shop", "app", "p@ss")]
+    // An "@" in the options isn't the user's.
+    [InlineData("postgres://app:pw@db/shop?application_name=me@laptop", "db", 0, "shop", "app", "pw")]
+    [InlineData("jdbc:sqlserver://sql01:1444;databaseName=Sales;user=sa;password=a@b", "sql01", 1444, "Sales", "sa", "a@b")]
+    public void A_URL_s_password_never_lands_in_its_host(string url, string host, int port, string database, string user, string password)
+    {
+        var (c, pw) = SqlUrls.Parse(url)!.Value;
+
+        Assert.Equal((host, port, database, user, password), (c.Host, c.Port, c.Database, c.User, pw));
+    }
+
+    [Fact]
+    public void A_connection_string_s_engine_from_its_name_then_port_then_keys()
+    {
+        // Host is Npgsql's key, but the setting says MySQL (and the port agrees).
+        Assert.Equal(SqlEngine.MySql, SqlUrls.ParseConnectionString("Host=db;Port=3306;Database=shop;Uid=app;Pwd=x", "MySql")!.Value.Info.Engine);
+        Assert.Equal(SqlEngine.MySql, SqlUrls.ParseConnectionString("Host=db;Port=3306;Database=shop;User=app")!.Value.Info.Engine);
+        Assert.Equal(SqlEngine.SqlServer, SqlUrls.ParseConnectionString("Server=db;Database=shop;User Id=app", "SqlServer")!.Value.Info.Engine);
+        Assert.Equal(SqlEngine.PostgreSql, SqlUrls.ParseConnectionString("Host=db;Database=shop;Username=app")!.Value.Info.Engine);
+        // Quoted values as ADO.NET reads them.
+        var quoted = SqlUrls.ParseConnectionString("Host=db;Database=shop;Username=app;Password=\"a;b=c\"")!.Value;
+        Assert.Equal(("db", "shop", "a;b=c"), (quoted.Info.Host, quoted.Info.Database, quoted.Password));
+    }
+
+    [Fact]
+    public void Django_reads_only_the_default_database_with_Windows_line_ends()
+    {
+        const string settings = "DATABASES = {\r\n    'default': {\r\n        'ENGINE': 'django.db.backends.postgresql',\r\n        'NAME': os.environ['DB_NAME'],\r\n"
+            + "        'PASSWORD': os.environ['DB_PASSWORD'],\r\n        'HOST': 'db',\r\n    },\r\n    'replica': {\r\n        'ENGINE': 'django.db.backends.postgresql',\r\n"
+            + "        'NAME': 'replica_db',\r\n        'PASSWORD': 'replicapw',\r\n        'HOST': 'replica-host',\r\n    }\r\n}\r\n\r\n"
+            + "AUTH_PASSWORD_VALIDATORS = [\r\n    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},\r\n]\r\n";
+
+        // default's NAME comes from the environment: nothing is guessed, and nothing is taken from the replica or the validators.
+        Assert.Empty(SqlDiscovery.FromDjango("settings.py", settings));
+
+        var named = SqlDiscovery.FromDjango("settings.py", settings.Replace("os.environ['DB_NAME']", "'site'")).Single();
+        Assert.Equal(("site", "db", (string?)null), (named.Connection.Database, named.Connection.Host, named.Password));
+    }
+
+    [Fact]
+    public void Compose_ports_with_a_variable_are_filled_before_they_re_split()
+    {
+        const string compose = "services:\n  db:\n    image: postgres:16\n    ports:\n      - \"${PGPORT:-5433}:5432\"\n";
+
+        Assert.Equal(5433, SqlDiscovery.FromCompose("compose.yml", compose).Single().Connection.Port);
+        Assert.Equal(6000, SqlDiscovery.FromCompose("compose.yml", compose, new Dictionary<string, string> { ["PGPORT"] = "6000" }).Single().Connection.Port);
+    }
+
+    [Fact]
+    public void MySQL_dotenv_credentials_pair_a_user_with_its_own_password()
+    {
+        var app = SqlDiscovery.FromEnv(".env", "MYSQL_HOST=db\nMYSQL_USER=app\nMYSQL_ROOT_PASSWORD=rootpw\nMYSQL_DATABASE=blog").Single();
+        Assert.Equal(("app", (string?)null), (app.Connection.User, app.Password)); // never app with root's password
+
+        var root = SqlDiscovery.FromEnv(".env", "MYSQL_HOST=db\nMYSQL_PASSWORD=apppw\nMYSQL_ROOT_PASSWORD=rootpw\nMYSQL_DATABASE=blog").Single();
+        Assert.Equal(("root", "rootpw"), (root.Connection.User, root.Password));
+
+        var both = SqlDiscovery.FromEnv(".env", "MYSQL_HOST=db\nMYSQL_USER=app\nMYSQL_PASSWORD=apppw\nMYSQL_ROOT_PASSWORD=rootpw").Single();
+        Assert.Equal(("app", "apppw"), (both.Connection.User, both.Password));
+    }
 }
