@@ -44,6 +44,9 @@ public sealed partial class DiffPage
     private (int At, int Count) _shownChange = (-1, 0);
     /// <summary>Whole file: every line shown, no folds (kept while moving between files).</summary>
     private static bool _wholeFile;
+
+    /// <summary>Diffs show every line (not only the changes and a few around them): the Diff tab's and a commit's, one setting.</summary>
+    internal static bool WholeFile { get => _wholeFile; set => _wholeFile = value; }
     private TextBlock? _position;
     /// <summary>The compared branches (repo, branch → base) and their files, for Review with Claude.</summary>
     private IReadOnlyList<DiffRange> _ranges = [];
@@ -583,7 +586,7 @@ public sealed partial class DiffPage
         var fileCount = new TextBlock { Text = $"{index + 1}/{_files.Count} files", FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
         var divider = new Border { Width = 1, Height = 18, Background = Theme.B(Theme.Current.Border), Margin = new Thickness(4, 0, 4, 0) };
         // Whole file / changes only: draws every line, or folds unchanged stretches again.
-        var whole = CrewButton(_wholeFile ? "\uE73F" : "\uE740", _wholeFile ? "Changes only" : "Whole file", text: true);
+        var whole = WholeButton(_wholeFile);
         whole.Click += (_, _) =>
         {
             _wholeFile = !_wholeFile;

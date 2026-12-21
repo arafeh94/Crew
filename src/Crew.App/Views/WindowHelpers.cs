@@ -923,6 +923,19 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>Changes a <see cref="CrewButton"/>'s icon and label in place (a button whose action changes with the state).</summary>
+    /// <summary>
+    /// Whole file / changes only, for a diff (the Diff tab's toolbar, a commit's diff in the Git tab): one look, its
+    /// label saying what a click does. <see cref="ShowWhole"/> changes it in place.
+    /// </summary>
+    public static Button WholeButton(bool on)
+    {
+        var b = CrewButton("\uE740", "Whole file", text: true);
+        ShowWhole(b, on);
+        return b;
+    }
+
+    public static void ShowWhole(Button b, bool on) => Relabel(b, on ? "\uE73F" : "\uE740", on ? "Changes only" : "Whole file");
+
     public static void Relabel(Button b, string glyph, string label)
     {
         if (b.Content is not StackPanel { Children: [FontIcon icon, TextBlock text] }) return;

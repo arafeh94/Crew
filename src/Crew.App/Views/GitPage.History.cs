@@ -74,6 +74,7 @@ internal sealed partial class GitPage
     private readonly Button _cherry = CrewButton("", "Cherry-pick");
     private readonly Button _revert = CrewButton("", "Revert");
     private readonly Button _explain = CrewButton(ClaudeIcon(), "Explain");
+    private readonly Button _wholeDiff = WholeButton(DiffPage.WholeFile);
     /// <summary>Every file back to how it was at the picked commit (not on the newest: they are that already).</summary>
     private readonly Button _restore = CrewButton("\uE777", "Restore");
 
@@ -120,7 +121,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(_commitTitle, 1);
         detailHead.Children.Add(_commitSha);
         detailHead.Children.Add(_commitTitle);
-        var commitButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _explain, _cherry, _revert, _restore } };
+        var commitButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _wholeDiff, _explain, _cherry, _revert, _restore } };
         var metaRow = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 0, 16, 8) };
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -152,6 +153,14 @@ internal sealed partial class GitPage
         _cherry.Click += async (_, _) => await CherryPickAsync();
         _revert.Click += async (_, _) => await RevertAsync();
         _restore.Click += async (_, _) => await RestoreAsync();
+        // Every line of the file shown, or only the changes (the Diff tab's setting too): in place, nothing read again.
+        _wholeDiff.Visibility = Visibility.Collapsed;
+        _wholeDiff.Click += (_, _) =>
+        {
+            DiffPage.WholeFile = !DiffPage.WholeFile;
+            ShowWhole(_wholeDiff, DiffPage.WholeFile);
+            _diff.SetWhole(DiffPage.WholeFile);
+        };
         _explain.Click += (_, _) => { if (_selCommit is { } c) Ask(GitAssist.ExplainPrompt(c), whole: true); };
 
         var col = new Grid();
@@ -495,13 +504,15 @@ internal sealed partial class GitPage
             var (oldText, newText) = GitDiffService.Sides(rows);
             _diffNote.Visibility = Visibility.Collapsed;
             _diff.Root.Visibility = Visibility.Visible;
+            _wholeDiff.Visibility = Visibility.Visible;
+            ShowWhole(_wholeDiff, DiffPage.WholeFile); // the Diff tab may have changed it
             var parent = c.Parents.Count > 0 ? c.Parents[0][..Math.Min(7, c.Parents[0].Length)] : "empty";
             var files = _commitFiles;
             bool InCommit(string path) => files.Any(x => x.Path == path);
             _diff.Place = left => Task.FromResult(!left ? new CodePlace(repo, c.Hash, c.Short, InCommit)
                 : c.Parents.Count > 0 ? new CodePlace(repo, c.Parents[0], parent, InCommit) : null);
             _openInDiff = path => files.FirstOrDefault(x => x.Path == path) is { } other ? ShowFileAsync(c, other) : Task.CompletedTask;
-            _diff.Show(f.Path, parent, c.Short, oldText, newText, false, []);
+            _diff.Show(f.Path, parent, c.Short, oldText, newText, DiffPage.WholeFile, []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -526,6 +537,7 @@ internal sealed partial class GitPage
         _diffNote.Text = text;
         _diffNote.Visibility = Visibility.Visible;
         _diff.Root.Visibility = Visibility.Collapsed;
+        _wholeDiff.Visibility = Visibility.Collapsed;
     }
 
     private async Task CherryPickAsync()
