@@ -19,8 +19,10 @@ public sealed class SearchPicker : IPicker
     /// <param name="Icon">An icon before the label (in the accent while it's the chosen one).</param>
     /// <param name="Tab">Which of <see cref="Tabs"/> it shows under (the branch list's Local or Origin).</param>
     /// <param name="Action">A button shown at the right while the pointer is on the row (Check out); it picks the row, as a click on it does.</param>
+    /// <param name="Tint">The icon tile's colour (a project's): its soft tint behind, its text colour on it.</param>
+    /// <param name="Initials">Shown in the icon tile in place of an icon (a repository's two letters).</param>
     public sealed record Choice(string Tag, string Label, string? Group = null, string? Note = null, string? Sub = null, Func<IconElement>? Icon = null,
-        int Tab = 0, string? Action = null);
+        int Tab = 0, string? Action = null, string? Tint = null, string? Initials = null);
 
     private const int MaxShown = 150;
 
@@ -435,7 +437,7 @@ public sealed class SearchPicker : IPicker
                 action.Click += (_, _) => Pick(c.Tag);
                 right = action;
             }
-            var rich = c.Sub is not null || c.Icon is not null;
+            var rich = c.Sub is not null || c.Icon is not null || c.Initials is not null;
             var row = rich ? RichRow(c, right, c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick);
             var item = new ListViewItem
             {
@@ -538,18 +540,39 @@ public sealed class SearchPicker : IPicker
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (c.Icon?.Invoke() is { } icon)
+        if (c.Initials is { Length: > 0 } letters)
+        {
+            var tint = c.Tint ?? p.Accent;
+            grid.Children.Add(new Border
+            {
+                Width = 30,
+                Height = 30,
+                CornerRadius = new CornerRadius(8),
+                Background = Theme.Soft(tint),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = letters,
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = Theme.B(Theme.TextOn(tint)),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            });
+        }
+        else if (c.Icon?.Invoke() is { } icon)
         {
             icon.Width = icon.Height = 14;
             icon.HorizontalAlignment = HorizontalAlignment.Center;
             icon.VerticalAlignment = VerticalAlignment.Center;
-            icon.Foreground = Theme.B(chosen ? p.AccentText : p.Text2);
+            icon.Foreground = Theme.B(c.Tint is { } t ? Theme.TextOn(t) : chosen ? p.AccentText : p.Text2);
             grid.Children.Add(new Border
             {
                 Width = 28,
                 Height = 28,
                 CornerRadius = new CornerRadius(7),
-                Background = chosen ? Theme.Soft(p.Accent) : Theme.B(p.Card2),
+                Background = c.Tint is { } t2 ? Theme.Soft(t2) : chosen ? Theme.Soft(p.Accent) : Theme.B(p.Card2),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = icon,
             });

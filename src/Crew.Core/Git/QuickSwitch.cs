@@ -8,8 +8,54 @@ namespace Crew.Core.Git;
 /// </summary>
 public static partial class QuickSwitch
 {
-    /// <summary>How many the grid holds.</summary>
+    /// <summary>How many the grid holds, and how many repository shortcuts the Git tab has.</summary>
     public const int GridSize = 4;
+
+    /// <summary>
+    /// The repository shortcuts as saved, made whole: <see cref="GridSize"/> slots, "" for an empty one; a repository no
+    /// longer configured, or one already in an earlier slot, leaves its slot empty.
+    /// </summary>
+    public static IReadOnlyList<string> Slots(IReadOnlyList<string>? saved, IReadOnlyCollection<string> repos)
+    {
+        var slots = new string[GridSize];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < GridSize; i++)
+        {
+            var r = saved is not null && i < saved.Count ? saved[i] ?? "" : "";
+            var known = repos.FirstOrDefault(x => string.Equals(x, r, StringComparison.OrdinalIgnoreCase));
+            slots[i] = known is not null && seen.Add(known) ? known : "";
+        }
+        return slots;
+    }
+
+    /// <summary>
+    /// The branch a repository has checked out, read from its HEAD file (no git run, so a list of repositories shows it
+    /// at once): a worktree's ".git" file is followed; a detached HEAD gives its commit's first 7 characters; null when
+    /// it can't be read.
+    /// </summary>
+    public static string? HeadBranch(string repo)
+    {
+        try
+        {
+            var git = Path.Combine(repo, ".git");
+            if (File.Exists(git))
+            {
+                var line = File.ReadLines(git).FirstOrDefault() ?? "";
+                if (!line.StartsWith("gitdir:", StringComparison.Ordinal)) return null;
+                git = line["gitdir:".Length..].Trim();
+                if (!Path.IsPathRooted(git)) git = Path.GetFullPath(Path.Combine(repo, git));
+            }
+            var head = Path.Combine(git, "HEAD");
+            if (!File.Exists(head)) return null;
+            var text = (File.ReadLines(head).FirstOrDefault() ?? "").Trim();
+            if (text.StartsWith("ref: refs/heads/", StringComparison.Ordinal)) return text["ref: refs/heads/".Length..];
+            return text.Length >= 7 && text.All(Uri.IsHexDigit) ? text[..7] : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Two letters for a name: a branch with a ticket key (INSTRUCT-988-…) the key's number's last two digits; two or

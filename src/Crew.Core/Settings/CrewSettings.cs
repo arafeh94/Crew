@@ -464,6 +464,9 @@ public class CrewSettings
     /// </summary>
     public List<string> ProjectPaths { get; set; } = [];
 
+    /// <summary>The Git tab's repository shortcuts (the squares under the repository block): four paths, "" for an empty one.</summary>
+    public List<string> GitShortcuts { get; set; } = [];
+
     /// <summary>Colours chosen for projects, by folder name (#RRGGBB). Projects not listed get a fixed colour of their own.</summary>
     public Dictionary<string, string> ProjectColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 

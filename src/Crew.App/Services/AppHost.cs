@@ -979,6 +979,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>The Git tab's repository shortcuts, saved at once on their own.</summary>
+    public void SaveGitShortcuts(IReadOnlyList<string> slots)
+    {
+        Settings.GitShortcuts = [.. slots];
+        var onDisk = SettingsStore.Load();
+        onDisk.GitShortcuts = [.. slots];
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>The Git tab's branch menu Pin / Unpin, saved at once on its own (<see cref="Crew.Core.Git.BranchPins"/>).</summary>
     public void SaveBranchPins(string repo, IReadOnlyList<string> names, bool pin)
     {

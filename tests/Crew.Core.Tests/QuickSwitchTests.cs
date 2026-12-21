@@ -4,6 +4,39 @@ namespace Crew.Core.Tests;
 
 public class QuickSwitchTests
 {
+    [Fact]
+    public void Slots_are_four_known_repositories_each_once()
+    {
+        var repos = new[] { @"C:\a", @"C:\b", @"C:\c" };
+        Assert.Equal(["", "", "", ""], QuickSwitch.Slots(null, repos));
+        Assert.Equal([@"C:\a", "", @"C:\b", ""], QuickSwitch.Slots([@"c:\A", @"C:\gone", @"C:\b"], repos));
+        Assert.Equal([@"C:\b", "", "", @"C:\c"], QuickSwitch.Slots([@"C:\b", @"C:\b", "", @"C:\c", @"C:\a"], repos));
+    }
+
+    [Fact]
+    public void Head_branch_is_read_from_the_files_of_a_repository_and_a_worktree()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "crew-head-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var repo = Path.Combine(root, "repo");
+            Directory.CreateDirectory(Path.Combine(repo, ".git"));
+            File.WriteAllText(Path.Combine(repo, ".git", "HEAD"), "ref: refs/heads/feature/x\n");
+            Assert.Equal("feature/x", QuickSwitch.HeadBranch(repo));
+
+            var wt = Path.Combine(root, "wt");
+            var wtGit = Path.Combine(repo, ".git", "worktrees", "wt");
+            Directory.CreateDirectory(wt);
+            Directory.CreateDirectory(wtGit);
+            File.WriteAllText(Path.Combine(wt, ".git"), "gitdir: " + wtGit + "\n");
+            File.WriteAllText(Path.Combine(wtGit, "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+            Assert.Equal("0123456", QuickSwitch.HeadBranch(wt));
+
+            Assert.Null(QuickSwitch.HeadBranch(Path.Combine(root, "none")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory]
     [InlineData("schools_backend", "SB")]
     [InlineData(@"C:\Users\me\PycharmProjects\schools_web", "SW")]

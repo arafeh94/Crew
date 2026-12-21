@@ -119,6 +119,7 @@ internal sealed partial class GitPage
         _root.Children.Add(body);
 
         _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoLoggedAsync(path); };
+        _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(), _repo); // each repository's branch as it is now
         _repoPicker.More = ("Add project", App.AddProject); // under the repos: Settings → Projects, picking a folder
         _branchPicker.Changed += name =>
         {
@@ -153,14 +154,29 @@ internal sealed partial class GitPage
 
     private void Repos()
     {
-        // Each repo as the branch list shows a branch: a folder icon, its name, where it is on disk under it.
-        // The four opened most first (the open one among them), then the others.
-        var repos = _host.Settings.GitRepos();
-        var most = QuickSwitch.Grid(QuickSwitch.Rank(RepoUses.Read()), _repo, repos.Contains, repos);
-        SearchPicker.Choice Row(string r, string group) => new(r, Name(r), group, Sub: Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? ""),
-            Icon: () => new FontIcon { Glyph = "\uE8B7", FontSize = 14 });
-        _repoPicker.Set([.. most.Select(r => Row(r, "Most used")), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, "Others"))], _repo);
+        _repoPicker.Set(RepoChoices(), _repo);
         _repoValue.Text = _repo.Length > 0 ? Name(_repo) : "No repository";
+        ShowShortcuts();
+    }
+
+    /// <summary>
+    /// The repositories as the dropdowns list them: each in its project colour with its initials, its name over the
+    /// branch it has checked out (read from its files, so at once) and where it is; the four opened most first, under
+    /// their own heading only when others follow.
+    /// </summary>
+    private List<SearchPicker.Choice> RepoChoices(IEnumerable<string>? leaveOut = null)
+    {
+        var repos = _host.Settings.GitRepos().Except(leaveOut ?? [], StringComparer.OrdinalIgnoreCase).ToList();
+        var most = QuickSwitch.Grid(QuickSwitch.Rank(RepoUses.Read()), _repo, repos.Contains, repos);
+        var grouped = repos.Count > most.Count;
+        SearchPicker.Choice Row(string r, string group)
+        {
+            var where = Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? "");
+            var branch = r == _repo && _current.Length > 0 ? _current : QuickSwitch.HeadBranch(r);
+            return new(r, Name(r), grouped ? group : null, Sub: branch is null ? where : $"{branch}  \u00B7  {where}",
+                Tint: Theme.Project(Name(r)), Initials: QuickSwitch.Initials(Name(r)));
+        }
+        return [.. most.Select(r => Row(r, "Most used")), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, "Others"))];
     }
 
     // ---- Top bar ------------------------------------------------------------------------------------------------
@@ -382,7 +398,7 @@ internal sealed partial class GitPage
         Grid.SetRow(filter, 1);
         Grid.SetRow(_leftScroll, 2);
         Grid.SetRow(_branchFoot, 3);
-        col.Children.Add(tabsRow);
+        col.Children.Add(new StackPanel { Children = { ShortcutsRow(), tabsRow } }); // the repository shortcuts over the tabs
         col.Children.Add(filter);
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
