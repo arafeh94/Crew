@@ -18,7 +18,7 @@ const TOKENS = ["keyword", "keyword.flow", "storage", "string", "string.escape",
 
 test("the gallery has the handlers Crew expects", () => {
   for (const s of ["markdown", "pdf", "word", "spreadsheet", "csv", "image", "svg", "media", "json", "html", "notebook", "env", "font",
-    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja"]) {
+    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode"]) {
     assert.ok(slugs.includes(s), `missing handler ${s}`);
   }
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
@@ -232,6 +232,12 @@ function checkConfiguration(c) {
   for (const k of ["autoClosingPairs", "surroundingPairs"]) {
     for (const p of c[k] || []) assert.ok(typeof p.open === "string" && typeof p.close === "string", `${k} are {open, close}`);
   }
+  // The code page makes RegExps of these (main.js languageConfig) and of nothing else in a configuration.
+  for (const [k, v] of Object.entries(c.indentationRules || {})) {
+    assert.equal(typeof v, "string", `indentationRules.${k} is a pattern`);
+    assert.doesNotThrow(() => new RegExp(v), `indentationRules.${k} compiles`);
+  }
+  assert.equal(c.folding?.markers, undefined, "folding markers would reach Monaco as text, not RegExps");
 }
 
 test("the grammar check itself catches mistakes", () => {

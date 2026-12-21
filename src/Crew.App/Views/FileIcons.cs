@@ -13,10 +13,11 @@ namespace Crew.App.Views;
 /// <summary>
 /// A file's icon by its type, as an IDE's file icons: the languages people know by their mark get it, drawn in its own
 /// colours (Python's snakes, the TS and JS squares, React's atom for TSX and JSX, C#'s hexagon, JSON's braces, the HTML
-/// and CSS shields, Markdown's M↓: <see cref="Mark"/>); documents a letter badge in their colour (PDF, W, P, X, J2:
-/// Segoe has no such marks); the rest a Segoe Fluent glyph in the colour that tells the type at a glance. The marks'
-/// colours are the languages' own, the one exception to the theme's palette besides the code colours (Syntax.cs). The
-/// one icon for a file everywhere: the Files tree, the changed-file rows, the tabs and the search results.
+/// and CSS shields, Markdown's M↓, pseudocode's Ψ: <see cref="Mark"/>); documents a letter badge in their colour (PDF, W,
+/// P, X, J2: Segoe has no such marks); the rest a Segoe Fluent glyph in the colour that tells the type at a glance. The
+/// marks' colours are the languages' own (Ψ takes the theme's), the one exception to the theme's palette besides the
+/// code colours (Syntax.cs). The one icon for a file everywhere: the Files tree, the changed-file rows, the tabs and the
+/// search results.
 /// </summary>
 internal static class FileIcons
 {
@@ -52,6 +53,7 @@ internal static class FileIcons
             ".css" => Shield("#1572B6", Hash),
             ".scss" or ".sass" or ".less" => Shield("#CD6799", Hash),
             ".md" or ".markdown" => MarkdownMark(dark ? "#5AA9F0" : "#2F74C0"),
+            ".psu" => Psi(Theme.Current.ReviewText),
             _ => null,
         };
         if (art is null) return null;
@@ -158,6 +160,11 @@ internal static class FileIcons
         At(new Rectangle { Width = 22, Height = 14.5, RadiusX = 2.5, RadiusY = 2.5, Stroke = Theme.B(color), StrokeThickness = 1.6 }, 1, 4.75),
         Stroke("M5 15.2 V8.8 L8 12.2 L11 8.8 V15.2", color, 1.7),
         Stroke("M16 8.6 V15 M13.6 12.6 L16 15.2 L18.4 12.6", color, 1.7));
+
+    /// <summary>Pseudocode's Ψ (for .psu) on a soft tile, in the theme's colour: pseudocode has no colour of its own.</summary>
+    private static Canvas Psi(string color) => Art(
+        At(new Rectangle { Width = 22, Height = 22, RadiusX = 4, RadiusY = 4, Fill = Theme.Soft(color) }, 1, 1),
+        Stroke("M6.6 6 V9.6 C6.6 12.9 9 14.8 12 14.8 C15 14.8 17.4 12.9 17.4 9.6 V6 M12 4 V20", color, 2.3));
 
     /// <summary>
     /// A badge of one to three letters on a soft round-cornered tile of <paramref name="color"/> (a file type's, or the

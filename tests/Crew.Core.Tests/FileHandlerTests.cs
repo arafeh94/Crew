@@ -147,4 +147,15 @@ public class FileHandlerTests : IDisposable
         Assert.All(listed, h => Assert.True(h.Extensions.Count + h.Filenames.Count + h.Prefixes.Count > 0, h.Slug + " takes no file"));
         Assert.Equal("index.html", listed.Single(h => h.Slug == "env").Editor); // the .env table's Editor view
     }
+
+    [Fact]
+    public void Pseudocode_files_get_the_shipped_pack_without_an_install()
+    {
+        var shipped = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App", "HandlerGallery"));
+        if (!Directory.Exists(shipped)) return;
+        var pack = HandlerGallery.For(HandlerGallery.List(shipped), "plans/Checkout.PSU", HandlerKinds.Language);
+        Assert.Equal("pseudocode", pack?.Slug);
+        Assert.True(pack!.Preinstalled, "put in at the next start, for new and existing users");
+        Assert.Null(HandlerGallery.For(HandlerGallery.List(shipped), "plans/checkout.psu", HandlerKinds.Viewer));
+    }
 }

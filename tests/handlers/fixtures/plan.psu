@@ -1,0 +1,54 @@
+# Checkout rework: the plan for CREW-482, with the payments team
+// Owner: sara. Walk through it with @devs on Thursday.
+-- SQL people: two dashes start a comment too
+
+"""
+Goal: a guest pays without an account.
+TODO: confirm the provider's limits with OPS-17
+QUESTION: do we keep the old /checkout route?
+"""
+
+- [x] spike the provider API (CREW-470)
+- [ ] guest session table
+- [ ] emails ← reuse the receipt template?
+
+BEGIN Checkout(cart, user)
+    IF cart IS empty THEN
+        OUTPUT "Your cart is empty"
+        RETURN
+    ENDIF
+    SET total ← 0
+    FOR EACH item IN cart.items DO
+        total ← total + item.price × item.qty
+    NEXT item
+    IF total ≥ 100 AND user ≠ null THEN
+        CALL ApplyDiscount(total, 0.1)   // 10% off, NOTE: only once
+    ELSE
+        PRINT "no discount"
+    END IF
+    REPEAT
+        status ← PollPayment(order.id)
+    UNTIL status = "paid" OR attempts > 3
+END
+
+@retry(times=3)
+async def charge(order, card: Card) -> Receipt:
+    '''Charges the card; FIXME: idempotency key'''
+    if not card.valid:
+        raise PaymentError(f"card {card.last4} isn't valid")
+    receipt = await provider.charge(order.total, currency="EUR")
+    return receipt  # DONE in CREW-471
+
+function renderReceipt(receipt) {
+  const lines = receipt.items.map((i) => `${i.name}: ${i.price}`);
+  if (lines.length === 0) return null; // shouldn't happen!
+  /* TODO: localise the currency
+     [ ] ask design for the layout */
+  return lines.join("\n") ?? 'empty';
+}
+
+while queue is not empty:
+    job = queue.pop()      # what if it fails twice?
+    x := job.run() => result -> next step ⇒ done
+See https://example.com/docs/checkout?step=2 and mail payments@example.com
+It's the users' call, don't block on it!

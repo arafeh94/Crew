@@ -271,6 +271,8 @@ function oneEditor() {
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     glyphMargin: true, // bookmarks (F11)
+    // A language's indentationRules too (pseudocode's THEN … END, Ruby's): the standalone default, advanced, skips them.
+    autoIndent: 'full',
     folding: true,
     lineNumbersMinChars: 4,
     lineDecorationsWidth: 10,

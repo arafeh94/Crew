@@ -93,5 +93,6 @@ public class FileRunTests
         Assert.Null(For("README.md"));
         Assert.Null(For(".env"));
         Assert.Null(For("app/templates/mail.html"));
+        Assert.Null(For("plans/checkout.psu")); // pseudocode plans are read, never run
     }
 }

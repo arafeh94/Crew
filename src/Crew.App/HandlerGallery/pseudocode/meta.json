@@ -1,0 +1,12 @@
+{
+  "name": "Pseudocode",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "review",
+  "description": "Colours .psu plans in any style: Python, JavaScript or BEGIN … END, with TODOs, questions, checkboxes and issue keys standing out.",
+  "extensions": [".psu"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true
+}
