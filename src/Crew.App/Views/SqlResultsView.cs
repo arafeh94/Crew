@@ -1,0 +1,599 @@
+using System.Diagnostics;
+using Crew.App.Services;
+using Crew.Core.Git;
+using Crew.Core.Runs;
+using Crew.Core.Sql;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>A .sql run for its results tab: the statements, the database and how (from the file's run configuration).</summary>
+internal sealed class SqlJob
+{
+    /// <summary>The run configuration's id: its results tab (a run again replaces what that tab shows).</summary>
+    public required string Id { get; init; }
+    public required string Repo { get; init; }
+    /// <summary>The file, from the repo's top.</summary>
+    public required string File { get; init; }
+    public required string ConfigName { get; init; }
+    public required SqlConnectionInfo Connection { get; init; }
+    /// <summary>From the credential locker, for this run only: never shown or logged.</summary>
+    public required string? Password { get; init; }
+    public required IReadOnlyList<SqlStatement> Statements { get; init; }
+    public required SqlRunOptions Options { get; init; }
+    /// <summary>Some statement can change the database (Prod asks first).</summary>
+    public required bool Writes { get; init; }
+    /// <summary>What runs: "the selection", "the statement at the cursor", the file's name.</summary>
+    public required string What { get; init; }
+    /// <summary>Shows a line of the file in the editor (an error's).</summary>
+    public Action<int>? Jump { get; init; }
+
+    public string Title => $"SQL · {RepoFileOps.NameOf(File)} · {Connection.Name}";
+
+    /// <summary>A new connection to its database (not open yet).</summary>
+    public System.Data.Common.DbConnection Connect() => SqlEngines.Create(Connection, Password, Repo, Options.ReadOnly);
+}
+
+/// <summary>
+/// A .sql run's results, in a tab of the bottom panel (one per run configuration; a run again replaces what it shows):
+/// a skeleton and Stop while it runs, then a tab per result set ("Result 1 · 248 rows") and Messages (each statement,
+/// rows affected, time, errors with their line: a click shows it in the editor). A result's grid shows only the rows on
+/// screen (column types under the names, NULL dimmed, long values cut with the whole on a long hover, right-click to
+/// copy), Export as CSV or JSON, and Load more when the row limit cut it.
+/// </summary>
+internal sealed partial class SqlResultsView
+{
+    /// <summary>A database's icon (the results tab, connections).</summary>
+    public const string Glyph = "\uEE94";
+
+    /// <summary>An environment's colour (Prod red, Staging amber, Dev green), from the theme.</summary>
+    public static string EnvColor(string environment) => environment.ToLowerInvariant() switch
+    {
+        "prod" => Theme.Current.CriticalText,
+        "staging" => Theme.Current.WarningText,
+        "dev" => Theme.Current.SuccessText,
+        _ => Theme.Current.Text3,
+    };
+
+    private readonly Grid _root = new() { Padding = new Thickness(12, 8, 12, 4), RowSpacing = 6 };
+    private readonly TextBlock _title = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _status = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _pills = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _stop = CrewButton("\uE71A", "Stop");
+    private readonly Button _rerun = CrewButton("\uE72C", "Rerun");
+    private readonly Button _export = CrewButton("\uEDE1", "Export");
+    private readonly Border _tabsHost = new();
+    private readonly Grid _body = new();
+    private readonly List<FrameworkElement> _pages = [];
+    private readonly List<ResultGrid> _grids = [];
+    private Segments? _segments;
+    private SqlJob? _job;
+    private CancellationTokenSource? _cts;
+
+    public FrameworkElement Root => _root;
+
+    /// <summary>A line of the run's file asked for (an error's): the Git tab shows it.</summary>
+    public Action<SqlJob, int>? JumpTo { get; set; }
+
+    /// <summary>
+    /// Whether a run may go: on a Prod database a script that can change it asks first (not when it's read only or
+    /// rolled back at the end, which change nothing).
+    /// </summary>
+    public static Task<bool> MayRunAsync(XamlRoot root, SqlConnectionInfo x, RunConfig c, bool writes, int count) =>
+        MayRunAsync(root, x, c.Rollback, writes, count);
+
+    private static async Task<bool> MayRunAsync(XamlRoot root, SqlConnectionInfo x, bool rollback, bool writes, int count)
+    {
+        if (!x.IsProd || !writes || x.ReadOnly || rollback) return true;
+        return await ConfirmAsync(root, $"Run on {x.Name}?",
+            $"{x.Name} is a Prod database, and {(count == 1 ? "this statement" : $"these {count} statements")} can change it.", "Run", "Cancel");
+    }
+
+    public SqlResultsView()
+    {
+        var p = Theme.Current;
+        _title.Foreground = Theme.B(p.Text1);
+        _status.Foreground = Theme.B(p.Text2);
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        _stop.Click += (_, _) => _cts?.Cancel();
+        _rerun.Click += async (_, _) =>
+        {
+            if (_job is not { } job || _cts is not null) return;
+            if (await MayRunAsync(_root.XamlRoot, job.Connection, job.Options.Rollback, job.Writes, job.Statements.Count)) Start(job);
+        };
+        var exportMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        foreach (var (label, ext) in new[] { ("CSV", "csv"), ("JSON", "json") })
+        {
+            var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = ext == "csv" ? "\uE80A" : "\uE943" } };
+            item.Click += async (_, _) => await ExportAsync(ext);
+            exportMenu.Items.Add(item);
+        }
+        _export.Flyout = exportMenu;
+
+        var head = new Grid { ColumnSpacing = 10 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _stop, _export, _rerun } };
+        Grid.SetColumn(_title, 1);
+        Grid.SetColumn(_status, 2);
+        Grid.SetColumn(buttons, 3);
+        head.Children.Add(_pills);
+        head.Children.Add(_title);
+        head.Children.Add(_status);
+        head.Children.Add(buttons);
+        Grid.SetRow(_tabsHost, 1);
+        Grid.SetRow(_body, 2);
+        _body.Background = Theme.B(p.Card);
+        _body.CornerRadius = new CornerRadius(8);
+        _root.Children.Add(head);
+        _root.Children.Add(_tabsHost);
+        _root.Children.Add(_body);
+    }
+
+    /// <summary>The tab closed: a run on its way stops.</summary>
+    public void Close() => _cts?.Cancel();
+
+    /// <summary>Runs <paramref name="job"/> here (a run on its way stops first), then shows what came back.</summary>
+    public async void Start(SqlJob job)
+    {
+        _cts?.Cancel();
+        var cts = _cts = new CancellationTokenSource();
+        _job = job;
+        ShowHead(job);
+        ShowRunning(job);
+        var watch = Stopwatch.StartNew();
+        SqlRunResult result;
+        try
+        {
+            result = await Task.Run(() => SqlRunner.RunAsync(() => job.Connect(), job.Connection.Engine, job.Statements, job.Options, cts.Token));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            // The connection's settings themselves (a bad option): said like a failed connect.
+            result = new SqlRunResult { Total = job.Statements.Count };
+            result.Error = new SqlFailure(ex.Message, 0, -1);
+            result.Messages.Add(new SqlMessage(SqlMessageKind.Error, ex.Message, 0));
+        }
+        if (cts != _cts) return; // another run took the tab meanwhile
+        _cts = null;
+        cts.Dispose();
+        var ran = watch.ElapsedMilliseconds;
+        watch.Restart();
+        Show(job, result);
+        Log.Write($"timing: sql {RepoFileOps.NameOf(job.File)} on {job.Connection.Name} ({SqlConnectionInfo.EngineName(job.Connection.Engine)}): " +
+            $"{result.Ran}/{result.Total} statements, {result.Results.Sum(r => r.Rows.Count)} rows in {ran} ms, drawn in {watch.ElapsedMilliseconds} ms" +
+            (result.Error is not null ? " (error)" : result.Cancelled ? " (stopped)" : ""));
+        if (result.Error is { } e) Toast(_root, e.Line > 0 ? $"{RepoFileOps.NameOf(job.File)}, line {e.Line}: {e.Message}" : e.Message, error: true);
+    }
+
+    private void ShowHead(SqlJob job)
+    {
+        var p = Theme.Current;
+        _title.Text = $"{RepoFileOps.NameOf(job.File)} · {job.Connection.Name}";
+        _pills.Children.Clear();
+        var env = job.Connection.Environment;
+        if (env.Length > 0)
+        {
+            var (bg, fg) = env.ToLowerInvariant() switch
+            {
+                "prod" => (p.Critical, p.CriticalText),
+                "staging" => (p.Warning, p.WarningText),
+                "dev" => (p.Success, p.SuccessText),
+                _ => (p.Text3, p.Text2),
+            };
+            _pills.Children.Add(SettingsKit.Pill(env, bg, fg));
+        }
+        if (job.Options.ReadOnly) _pills.Children.Add(SettingsKit.Pill("Read only", p.Info, p.InfoText));
+        else if (job.Options.Rollback) _pills.Children.Add(SettingsKit.Pill("Roll back", p.Info, p.InfoText));
+        _pills.Visibility = _pills.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowRunning(SqlJob job)
+    {
+        var p = Theme.Current;
+        _status.Foreground = Theme.B(p.Text2);
+        _status.Text = $"Running {job.What} · {Count(job.Statements.Count, "statement")}";
+        _stop.Visibility = Visibility.Visible;
+        _rerun.Visibility = _export.Visibility = Visibility.Collapsed;
+        _tabsHost.Child = null;
+        _tabsHost.Visibility = Visibility.Collapsed;
+        _pages.Clear();
+        _grids.Clear();
+        _body.Children.Clear();
+        var skeleton = new StackPanel { Spacing = 10, Padding = new Thickness(14) };
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        foreach (var w in new[] { 90, 140, 110, 160 }) header.Children.Add(Bone(w, 14));
+        skeleton.Children.Add(header);
+        skeleton.Children.Add(SkeletonLines(7, 12, 0.7));
+        _body.Children.Add(skeleton);
+    }
+
+    private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
+
+    private static string Rows(SqlResultSet r) => r.More ? $"{r.Rows.Count}+ rows" : Count(r.Rows.Count, "row");
+
+    private static string Ms(TimeSpan t) => t.TotalSeconds >= 10 ? $"{t.TotalSeconds:0} s" : t.TotalMilliseconds >= 1000 ? $"{t.TotalSeconds:0.0} s" : $"{t.TotalMilliseconds:0} ms";
+
+    /// <summary>What came back: a tab per result set, then Messages (picked when it failed or nothing came back).</summary>
+    private void Show(SqlJob job, SqlRunResult result)
+    {
+        var p = Theme.Current;
+        _stop.Visibility = Visibility.Collapsed;
+        _rerun.Visibility = Visibility.Visible;
+        _body.Children.Clear();
+        _pages.Clear();
+        _grids.Clear();
+
+        var tabs = new List<(string Glyph, string Label)>();
+        for (var i = 0; i < result.Results.Count; i++)
+        {
+            var grid = new ResultGrid(this, job, result.Results[i], i);
+            _grids.Add(grid);
+            _pages.Add(grid.Root);
+            tabs.Add(("\uE80A", $"Result {i + 1} · {Rows(result.Results[i])}"));
+        }
+        _pages.Add(Messages(job, result));
+        tabs.Add(("\uE8BD", result.Error is not null ? "Messages · error" : "Messages"));
+        foreach (var page in _pages) _body.Children.Add(page);
+        _segments = new Segments(tabs, new Thickness(0));
+        _segments.Picked += ShowPage;
+        _tabsHost.Child = _segments.Root;
+        _tabsHost.Visibility = Visibility.Visible;
+        var first = result.Error is not null || result.Cancelled || result.Results.Count == 0 ? _pages.Count - 1 : 0;
+        _segments.Select(first);
+        ShowPage(first);
+
+        var parts = new List<string> { job.What, $"{result.Ran} of {Count(result.Total, "statement")}", Ms(result.Elapsed) };
+        if (result.RolledBack) parts.Add("rolled back");
+        _status.Text = result.Cancelled ? "Stopped · " + string.Join(" · ", parts)
+            : result.Error is { } e ? (e.Line > 0 ? $"Failed at line {e.Line} · " : "Failed · ") + string.Join(" · ", parts)
+            : string.Join(" · ", parts);
+        _status.Foreground = Theme.B(result.Error is not null ? p.CriticalText : result.Cancelled ? p.WarningText : p.Text2);
+    }
+
+    private void ShowPage(int index)
+    {
+        for (var i = 0; i < _pages.Count; i++) _pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+        _export.Visibility = index < _grids.Count ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>A result set's rows changed (Load more): its tab's count.</summary>
+    private void Recount(int index, SqlResultSet set) => _segments?.SetLabel(index, $"Result {index + 1} · {Rows(set)}");
+
+    /// <summary>The run's messages: each statement (rows, time), the server's notices, what was skipped, the error.</summary>
+    private FrameworkElement Messages(SqlJob job, SqlRunResult result)
+    {
+        var p = Theme.Current;
+        var list = result.Messages.ToList();
+        if (result.RolledBack && job.Writes && result.Error is null && !result.Cancelled)
+            list.Add(new SqlMessage(SqlMessageKind.Notice, "Rolled back at the end: nothing was kept", 0));
+        if (list.Count == 0) list.Add(new SqlMessage(SqlMessageKind.Notice, "Nothing to say", 0));
+        var repeater = new ItemsRepeater
+        {
+            Layout = new StackLayout { Spacing = 2 },
+            ItemsSource = list,
+            ItemTemplate = new RowFactory(o =>
+            {
+                var m = (SqlMessage)o;
+                var (glyph, color) = m.Kind switch
+                {
+                    SqlMessageKind.Error => ("\uEA39", p.CriticalText),
+                    SqlMessageKind.Skipped => ("\uE7BA", p.WarningText),
+                    SqlMessageKind.Notice => ("\uE946", p.InfoText),
+                    _ => ("\uE73E", p.SuccessText),
+                };
+                var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 5, 12, 5) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 13, Foreground = Theme.B(color), VerticalAlignment = VerticalAlignment.Center });
+                var text = new TextBlock
+                {
+                    Text = m.Text,
+                    FontFamily = SettingsKit.Mono,
+                    FontSize = 12.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                    Foreground = Theme.B(m.Kind == SqlMessageKind.Error ? p.CriticalText : p.Text1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(text, 1);
+                row.Children.Add(text);
+                if (m.Line > 0)
+                {
+                    var line = CrewButton("\uE8A4", $"Line {m.Line}", text: true);
+                    line.Padding = new Thickness(8, 2, 8, 3);
+                    line.Click += (_, _) => JumpTo?.Invoke(job, m.Line);
+                    Hint(line, "Show in the editor");
+                    Grid.SetColumn(line, 2);
+                    row.Children.Add(line);
+                }
+                if (m.Ms > 0)
+                {
+                    var ms = new TextBlock { Text = Ms(TimeSpan.FromMilliseconds(m.Ms)), FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+                    Grid.SetColumn(ms, 3);
+                    row.Children.Add(ms);
+                }
+                return row;
+            }),
+        };
+        return new ScrollViewer { Content = repeater, Padding = new Thickness(0, 6, 0, 6), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    }
+
+    /// <summary>Export: the result set on screen as CSV or JSON (the rows it has; Load more first for more).</summary>
+    private async Task ExportAsync(string ext)
+    {
+        if (_job is not { } job || _segments is not { } tabs || tabs.Selected >= _grids.Count) return;
+        var set = _grids[tabs.Selected].Set;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = $"{Path.GetFileNameWithoutExtension(job.File)}-result{tabs.Selected + 1}" };
+            picker.FileTypeChoices.Add(ext == "csv" ? "CSV" : "JSON", ["." + ext]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+            if (await picker.PickSaveFileAsync() is not { } file) return;
+            var text = ext == "csv" ? SqlExport.Csv(set) : SqlExport.Json(set);
+            await Windows.Storage.FileIO.WriteTextAsync(file, text);
+            Toast(_root, $"Saved {file.Name} · {Count(set.Rows.Count, "row")}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            Toast(_root, "Couldn't export: " + ex.Message, error: true);
+        }
+    }
+
+    private static void Copy(string text)
+    {
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+    }
+
+    /// <summary>
+    /// One result set's grid: the header (names, types under them) and the rows, only the ones on screen built
+    /// (<see cref="CellRows"/> uses their elements again as they scroll); the header follows the rows sideways.
+    /// </summary>
+    private sealed class ResultGrid
+    {
+        private const double RowHeight = 26, CharWidth = 7.3, Pad = 10;
+        private readonly SqlResultsView _view;
+        private readonly SqlJob _job;
+        private readonly int _index;
+        private readonly double[] _widths;
+        private readonly double _numberWidth;
+        private readonly ItemsRepeater _rows = new() { Layout = new StackLayout() };
+        private readonly Button _more = CrewButton("\uE70D", "Load more");
+        private readonly TextBlock _note = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        private readonly StackPanel _foot = new() { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(12, 6, 12, 6) };
+        private readonly SolidColorBrush _stripe, _clear, _text, _dim;
+
+        public SqlResultSet Set { get; }
+        public Grid Root { get; } = new();
+
+        public ResultGrid(SqlResultsView view, SqlJob job, SqlResultSet set, int index)
+        {
+            (_view, _job, Set, _index) = (view, job, set, index);
+            var p = Theme.Current;
+            (_stripe, _clear, _text, _dim) = (Theme.B(p.Card2, 0x80), Theme.B(p.Card, 0), Theme.B(p.Text1), Theme.B(p.Text3));
+            _numberWidth = Math.Max(40, (Math.Max(1, set.Rows.Count).ToString(System.Globalization.CultureInfo.InvariantCulture).Length + 1) * CharWidth + Pad);
+            _widths = new double[set.Columns.Count];
+            var sample = set.Rows.Take(200).ToList();
+            for (var c = 0; c < _widths.Length; c++)
+            {
+                var col = set.Columns[c];
+                var longest = Math.Max(col.Name.Length + 2, col.Type.Length);
+                foreach (var row in sample) longest = Math.Max(longest, Math.Min(60, row[c]?.Length ?? 4));
+                _widths[c] = Math.Clamp(longest * CharWidth + 2 * Pad, 60, 440);
+            }
+            var total = _numberWidth + _widths.Sum();
+
+            // The header: names and types, moved sideways with the rows.
+            var header = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Width = total };
+            header.Children.Add(new Border { Width = _numberWidth });
+            for (var c = 0; c < _widths.Length; c++)
+            {
+                var col = set.Columns[c];
+                header.Children.Add(new Border
+                {
+                    Width = _widths[c],
+                    Padding = new Thickness(Pad, 5, Pad, 5),
+                    BorderBrush = Theme.B(p.Border),
+                    BorderThickness = new Thickness(0, 0, 1, 0),
+                    Child = new StackPanel
+                    {
+                        Children =
+                        {
+                            new TextBlock { Text = col.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
+                            new TextBlock { Text = col.Type, FontSize = 11, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
+                        },
+                    },
+                });
+                if (col.Name.Length * CharWidth > _widths[c] - 2 * Pad) Hint((FrameworkElement)header.Children[^1], col.Name + " · " + col.Type);
+            }
+            var shift = new TranslateTransform();
+            header.RenderTransform = shift;
+            var headerHost = new Grid { Background = Theme.B(p.Card2), Children = { header } };
+            headerHost.SizeChanged += (_, e) => headerHost.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+
+            _rows.Width = total;
+            _rows.ItemTemplate = new CellRows(this);
+            _rows.ItemsSource = Enumerable.Range(0, set.Rows.Count).ToList();
+            var scroll = new ScrollViewer
+            {
+                Content = _rows,
+                HorizontalScrollMode = ScrollMode.Enabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            };
+            scroll.ViewChanging += (_, e) => shift.X = -e.NextView.HorizontalOffset;
+            scroll.ViewChanged += (_, _) => shift.X = -scroll.HorizontalOffset;
+
+            _note.Foreground = Theme.B(p.Text2);
+            _more.Click += async (_, _) => await LoadMoreAsync();
+            Hint(_more, "Runs the query again for more rows");
+            _foot.Children.Add(_note);
+            _foot.Children.Add(_more);
+            ShowFoot();
+
+            Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(scroll, 1);
+            Grid.SetRow(_foot, 2);
+            Root.Children.Add(headerHost);
+            Root.Children.Add(scroll);
+            Root.Children.Add(_foot);
+            if (set.Rows.Count == 0)
+            {
+                var none = new TextBlock { Text = "No rows", FontSize = 13, Foreground = Theme.B(p.Text2), Margin = new Thickness(14, 12, 14, 12) };
+                Grid.SetRow(none, 1);
+                Root.Children.Add(none);
+            }
+        }
+
+        /// <summary>Load more: only for a statement that changes nothing (running it again is harmless).</summary>
+        private bool CanLoadMore => Set.More && !SqlScript.Writes(_job.Statements[Set.Statement].Text, _job.Connection.Engine);
+
+        private void ShowFoot()
+        {
+            _more.Visibility = CanLoadMore ? Visibility.Visible : Visibility.Collapsed;
+            _note.Text = Set.More ? $"The first {Set.Rows.Count} rows" : "";
+            _foot.Visibility = Set.More ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async Task LoadMoreAsync()
+        {
+            if (!CanLoadMore) return;
+            _more.IsEnabled = false;
+            var statement = _job.Statements[Set.Statement];
+            // Which of that statement's result sets this is (a batch can give several).
+            var nth = _view._grids.Where(g => g.Set.Statement == Set.Statement).ToList().IndexOf(this);
+            var options = _job.Options with { RowLimit = Math.Min(1_000_000, Math.Max(Set.Rows.Count * 4, Set.Rows.Count + _job.Options.RowLimit)) };
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                var result = await Task.Run(() => SqlRunner.RunAsync(() => _job.Connect(), _job.Connection.Engine, [statement], options, CancellationToken.None));
+                Log.Write($"timing: sql load more {RepoFileOps.NameOf(_job.File)}: {result.Results.Sum(r => r.Rows.Count)} rows in {watch.ElapsedMilliseconds} ms");
+                if (result.Error is { } e) { Toast(Root, "Couldn't load more: " + e.Message, error: true); return; }
+                if (result.Results.Where(r => r.Statement == 0).ElementAtOrDefault(nth) is not { } again) return;
+                Set.Rows.Clear();
+                Set.Rows.AddRange(again.Rows);
+                Set.More = again.More;
+                _rows.ItemsSource = Enumerable.Range(0, Set.Rows.Count).ToList();
+                _view.Recount(_index, Set);
+                ShowFoot();
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                Toast(Root, "Couldn't load more: " + ex.Message, error: true);
+            }
+            finally { _more.IsEnabled = true; }
+        }
+
+        /// <summary>A row's element: its number, then a cell per column (filled by <see cref="Fill"/>, used again).</summary>
+        public StackPanel NewRow()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Height = RowHeight };
+            row.Children.Add(Cell(_numberWidth, TextAlignment.Right, _dim));
+            for (var c = 0; c < _widths.Length; c++) row.Children.Add(Cell(_widths[c], Set.Columns[c].Kind is SqlValueKind.Number ? TextAlignment.Right : TextAlignment.Left, _text));
+            row.RightTapped += (_, e) =>
+            {
+                if (row.Tag is not int i || i >= Set.Rows.Count) return;
+                e.Handled = true;
+                var cell = e.OriginalSource is TextBlock tb ? row.Children.IndexOf(tb) - 1 : -1;
+                Menu(i, cell).ShowAt(row, e.GetPosition(row));
+            };
+            return row;
+        }
+
+        private TextBlock Cell(double width, TextAlignment align, Brush fg) => new()
+        {
+            Width = width,
+            Padding = new Thickness(Pad, 0, Pad, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = align,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            MaxLines = 1,
+            FontFamily = SettingsKit.Mono,
+            FontSize = 12.5,
+            Foreground = fg,
+        };
+
+        public void Fill(StackPanel row, int i)
+        {
+            row.Tag = i;
+            row.Background = i % 2 == 1 ? _stripe : _clear;
+            ((TextBlock)row.Children[0]).Text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var values = Set.Rows[i];
+            for (var c = 0; c < _widths.Length; c++)
+            {
+                var cell = (TextBlock)row.Children[c + 1];
+                var v = c < values.Length ? values[c] : null;
+                if (v is null)
+                {
+                    cell.Text = "NULL";
+                    cell.Foreground = _dim;
+                    cell.FontStyle = Windows.UI.Text.FontStyle.Italic;
+                    Hint(cell, "");
+                    continue;
+                }
+                cell.Foreground = _text;
+                cell.FontStyle = Windows.UI.Text.FontStyle.Normal;
+                var shown = v.Length > 400 ? v[..400] : v;
+                if (shown.AsSpan().IndexOfAny('\r', '\n', '\t') >= 0) shown = shown.Replace("\r\n", " ⏎ ").Replace('\n', '⏎').Replace('\r', ' ').Replace('\t', ' ');
+                cell.Text = shown;
+                // The whole value on a long hover, only when the cell cuts it.
+                var cut = v.Length * CharWidth > _widths[c] - 2 * Pad || shown.Length != v.Length || shown.Contains('⏎');
+                Hint(cell, cut ? (v.Length > 3000 ? v[..3000] + "…" : v) : "");
+            }
+        }
+
+        private MenuFlyout Menu(int i, int cell)
+        {
+            var menu = new MenuFlyout();
+            void Item(string text, string glyph, Action run)
+            {
+                var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+                item.Click += (_, _) => run();
+                menu.Items.Add(item);
+            }
+            var values = Set.Rows[i];
+            if (cell >= 0 && cell < values.Length) Item("Copy value", "\uE8C8", () => Copy(values[cell] ?? ""));
+            Item("Copy row", "\uE8C8", () => Copy(SqlExport.Tsv(values)));
+            Item("Copy row as JSON", "\uE943", () => Copy(SqlExport.Json(Set.Columns, [values])));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Item("Copy column names", "\uE8C8", () => Copy(string.Join("\t", Set.Columns.Select(x => x.Name))));
+            return menu;
+        }
+    }
+
+    /// <summary>The grid's rows: an element per row on screen, used again for the next row as they scroll.</summary>
+    private sealed partial class CellRows(ResultGrid grid) : IElementFactory
+    {
+        private readonly Stack<StackPanel> _free = new();
+
+        public UIElement GetElement(ElementFactoryGetArgs args)
+        {
+            var row = _free.Count > 0 ? _free.Pop() : grid.NewRow();
+            grid.Fill(row, (int)args.Data);
+            return row;
+        }
+
+        public void RecycleElement(ElementFactoryRecycleArgs args)
+        {
+            if (args.Element is not StackPanel row) return;
+            if (args.Parent is Panel panel) panel.Children.Remove(row);
+            _free.Push(row);
+        }
+    }
+}

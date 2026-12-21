@@ -124,7 +124,7 @@ public sealed partial class MainWindow
         _dock.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings), _dockTerminalMenu, dock: true);
         _dock.TabCloseRequested += async (_, e) =>
         {
-            if (e.Tab.Tag is TabViewItem t && await CloseWidgetTabAsync(t) && await CloseTerminalTabAsync(t)) _tabs.TabItems.Remove(t);
+            if (e.Tab.Tag is TabViewItem t && await CloseWidgetTabAsync(t) && await CloseTerminalTabAsync(t) && CloseSqlTab(t)) _tabs.TabItems.Remove(t);
         };
 
         // Dragging: a main tab onto the bottom panel (or the drop zone that shows while dragging), a docked tab onto

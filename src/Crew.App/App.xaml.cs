@@ -342,6 +342,13 @@ public partial class App : Application
         _main!.OpenTerminalTab(session);
     }
 
+    /// <summary>Runs SQL (a .sql file's run configuration) in its results tab in the bottom panel.</summary>
+    internal static void RunSql(Crew.App.Views.SqlJob job)
+    {
+        ShowMain();
+        _main!.RunSql(job);
+    }
+
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
     /// <param name="terminal">The Crew terminal whose agent asked: the diff shows over it (else, or when it's gone, in a tab).</param>
     public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches, string? terminal = null)

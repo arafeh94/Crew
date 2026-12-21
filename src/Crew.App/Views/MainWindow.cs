@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
             _inbox?.Unhook();
             _clockButton?.Unhook();
             DetachTerminals();
+            DetachSql();
         };
         Render();
         _ = LoadWatchedAsync(); // the first poll ran before this window, and the next can be 15 minutes away
@@ -195,7 +196,7 @@ public sealed partial class MainWindow : Window
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
             if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab) || ReferenceEquals(e.Tab, _gitTab)) return; // hidden tabs never close here
-            if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
+            if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab) && CloseSqlTab(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
         _tabs.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings));
