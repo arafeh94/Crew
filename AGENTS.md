@@ -189,6 +189,8 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   when soon)
 - a meeting's details (the calendar's dropdown row and tab): `MeetingDetails`
 - a title-bar button's mark: `TitleBarPanelButton.SetBadge` (a count) / `SetMark` (a dot with words)
+- what runs code (a run configuration's Python or node runner, Project settings' defaults): `InterpreterPicker`
+- a project's colour (Settings → Projects, Project settings): `ProjectColorPicker`
 
 Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
 thing and change them too.
