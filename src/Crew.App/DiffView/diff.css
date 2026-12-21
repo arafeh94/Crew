@@ -306,5 +306,6 @@ body { display: flex; flex-direction: column; }
 
 /* Rename (Shift+F6): Monaco colours the box, but a text box keeps the browser's black unless told to take it. */
 .monaco-editor .rename-box .rename-input { color: inherit; caret-color: var(--accentText, currentColor); }
-/* Dragging with the middle button: a closed hand everywhere, over Monaco's own cursors. */
-.crew-panning, .crew-panning * { cursor: grabbing !important; }
+/* Dragging with the middle button: the hand everywhere. Windows' own hand: Crew's web views show only Windows'
+   cursors, and grab / grabbing (the open and closed hands) came out as the arrow. */
+.crew-panning, .crew-panning * { cursor: pointer !important; }

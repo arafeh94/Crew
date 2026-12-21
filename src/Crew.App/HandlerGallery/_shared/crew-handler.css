@@ -94,5 +94,6 @@ a{color:var(--crew-accent-text,#ff9a66)}
 .hljs-strong{font-weight:600}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-/* Dragging with the middle button: a closed hand everywhere. */
-.crew-panning, .crew-panning * { cursor: grabbing !important; }
+/* Dragging with the middle button: the hand everywhere. Windows' own hand: Crew's web views show only Windows'
+   cursors, and grab / grabbing (the open and closed hands) came out as the arrow. */
+.crew-panning, .crew-panning * { cursor: pointer !important; }
