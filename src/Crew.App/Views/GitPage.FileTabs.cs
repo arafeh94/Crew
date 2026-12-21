@@ -583,14 +583,14 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// Where a viewer reads the file and what's beside it (https://repo.crew/…); the Crew user's name (a comment's
-    /// author); that the viewer may write the file or one beside it (<see cref="ViewerRequestsIn"/>), and that Ask
-    /// Claude takes its requests.
+    /// author); whether the viewer may write (its meta.json declares "writes": <see cref="ViewerWrites.CanWrite"/>; which
+    /// write is checked again on each, in <see cref="ViewerRequestsIn"/>), and that Ask Claude takes its requests.
     /// </summary>
     private object FileOf(FileTab t)
     {
         static string Url(string rel) => "https://repo.crew/" + string.Join("/", rel.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
         var folder = RepoFileOps.Parent(t.Path);
-        return new { path = t.Path, url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size, user = ViewerUser(), write = true, ask = true };
+        return new { path = t.Path, url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size, user = ViewerUser(), write = ViewerWrites.CanWrite(t.Viewer), ask = true };
     }
 
     /// <summary>A file nothing here shows (binary, too big, gone): why, and what can be done.</summary>

@@ -9,9 +9,10 @@ namespace Crew.App.Views;
 /// <summary>
 /// What a file viewer in the Files tabs asks of the page (crew-handler.js): write its own file's bytes (a comment kept
 /// in a .figcraft), a file beside it named after it (a .fig's comments), an export where the user picks, and Ask
-/// Claude with a request in the box (not sent). Every write is whole (<see cref="ViewerWrites.WriteAtomic(string, byte[])"/>)
-/// and goes only to the tab's own file or the file beside it; the tab keeps the new stamp, so the folder's watcher
-/// doesn't read it again.
+/// Claude with a request in the box (not sent). A viewer writes only what its meta.json's "writes" declares
+/// (<see cref="ViewerWrites.Allows"/>: "self" its file, "sidecar" the file beside it); a refusal is logged, without the
+/// content. Every write is whole (<see cref="ViewerWrites.WriteAtomic(string, byte[])"/>) and goes only to the tab's own
+/// file or the file beside it; the tab keeps the new stamp, so the folder's watcher doesn't read it again.
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -33,12 +34,20 @@ internal sealed partial class GitPage
     /// <summary>A viewer's tab (an open file of a repo, not a diff), by the page's key for it.</summary>
     private FileTab? ViewerTab(string key) => TabOf(key) is { IsFile: true, Viewer: not null } t ? t : null;
 
+    /// <summary>A write the tab's viewer didn't declare: logged (no content), and why for the page.</summary>
+    private static string ViewerRefused(FileTab t, string kind)
+    {
+        Log.Write(ViewerWrites.RefusedLine(t.Viewer?.Slug, kind, t.Path));
+        return ViewerWrites.Refused(kind);
+    }
+
     private async Task ViewerSaveBytesAsync(int req, string key, byte[] bytes)
     {
         string? error = null;
         try
         {
             if (ViewerTab(key) is not { } t) { error = "That file isn't open any more."; return; }
+            if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Self)) { error = ViewerRefused(t, ViewerWrites.Self); return; }
             if (ViewerWrites.Refuse(bytes.LongLength) is { } why) { error = why; return; }
             var full = RepoFileOps.Full(t.Repo, t.Path);
             if (!File.Exists(full)) { error = $"{RepoFileOps.NameOf(t.Path)} isn't in the folder any more."; return; }
@@ -63,6 +72,7 @@ internal sealed partial class GitPage
         try
         {
             if (ViewerTab(key) is not { } t) { error = "That file isn't open any more."; return; }
+            if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Sidecar)) { error = ViewerRefused(t, ViewerWrites.Sidecar); return; }
             if (text.Length > ViewerWrites.MaxSidecarChars) { error = "That's too big to save here."; return; }
             var full = RepoFileOps.Full(t.Repo, t.Path);
             if (ViewerWrites.SidecarOf(full, suffix) is not { } side) { error = "Not a file name."; return; }

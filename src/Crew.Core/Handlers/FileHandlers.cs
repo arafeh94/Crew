@@ -18,11 +18,16 @@ namespace Crew.Core.Handlers;
 /// viewer's own page does both): the file view's third view, Editor, beside Preview and Code. Null: no Editor. Only a
 /// text viewer has one; the page is told it's the editor (crew:file's view) and sends the file's new text back.
 /// </param>
+/// <param name="Writes">
+/// What the viewer may write (meta.json "writes"): <see cref="ViewerWrites.Self"/> its own open file (FigCraft keeps
+/// its comments in the .figcraft), <see cref="ViewerWrites.Sidecar"/> only the file beside it named after it (a .fig's
+/// comments). Null: neither. Crew checks it on every write (<see cref="ViewerWrites.Allows"/>).
+/// </param>
 public sealed record FileHandler(
     string Slug, string Name, string Icon, string Description, string Dir, string Kind,
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
     bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
-    string? Editor = null)
+    string? Editor = null, string? Writes = null)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
@@ -78,7 +83,8 @@ public static class HandlerGallery
                 Names("extensions", true).Select(e => e.StartsWith('.') ? e : "." + e).ToList(), Names("filenames", false), Names("prefixes", true),
                 Binary: binary, Preview: Str("start") == "preview", Preinstalled: Flag("preinstalled"),
                 Color: Meta.Color(meta), Version: Meta.Version(meta),
-                Editor: kind == HandlerKinds.Viewer && !binary ? EditorPage(dir, Str("editor")) : null);
+                Editor: kind == HandlerKinds.Viewer && !binary ? EditorPage(dir, Str("editor")) : null,
+                Writes: kind == HandlerKinds.Viewer ? ViewerWrites.KindOf(Str("writes")) : null);
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
     }

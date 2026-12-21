@@ -28,6 +28,7 @@ import * as Suggest from './suggest.js'; // the code editor's suggestions: match
 import { hasService, serviceSuggestions, warmService } from './services.js'; // Monaco's TS, CSS, HTML, JSON services
 // The standard editing keys and behaviours (PyCharm's keymap, VS Code's where free): see editing.js and keymap.js.
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
+import { mayWrite } from './viewerbridge.js'; // which file a viewer frame may write
 
 self.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
@@ -861,7 +862,7 @@ function showViewer(d, view) {
     el.className = 'viewer';
     el.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
     el.src = `https://handlers.crew/${encodeURIComponent(slug)}/${encodeURIComponent(page)}`;
-    f = { el, ready: false, pending: null, doc: null, view: 'preview' };
+    f = { el, ready: false, pending: null, doc: null, view: 'preview', slug };
     frames.set(id, f);
     $('frames').append(el);
   }
@@ -942,6 +943,7 @@ window.addEventListener('message', (e) => {
     else if (m.type === 'crew:edit' && typeof m.doc === 'string') viewerEdit(m.doc, m.text);
     else if (m.type === 'crew:toast' && typeof m.text === 'string' && m.text) send({ type: 'toast', text: m.text.slice(0, 300), error: !!m.error });
     else if (m.type === 'crew:key' && typeof m.key === 'string') viewerKey(f, m);
+    else if ((m.type === 'crew:saveBytes' || m.type === 'crew:sidecar') && !mayWrite(f.slug, docs.get(m.doc))) viewerRefuse(f, m, "This viewer can't change that file.");
     else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerAsk(f, m, { type: 'viewerSaveBytes', path: m.doc, data: base64(m.bytes) });
     else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text });
     else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerAsk(f, m, { type: 'viewerSaveAs', name: m.name, data: base64(m.bytes) });
@@ -958,6 +960,11 @@ function viewerAsk(f, m, out) {
   const req = ++viewerAskId;
   viewerAsks.set(req, { f, id: m.id });
   send({ ...out, req });
+}
+
+/** A request refused here (not the frame's own file, or a read-only one): the frame hears why, Crew nothing. */
+function viewerRefuse(f, m, error) {
+  f.el.contentWindow?.postMessage({ type: 'crew:reply', id: m.id, ok: false, error, saved: false, name: '' }, '*');
 }
 
 function viewerReply(m) {

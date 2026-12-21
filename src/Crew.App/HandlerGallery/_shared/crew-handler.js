@@ -10,9 +10,11 @@
 // is unsaved until Ctrl+S or auto-save, and Code's Undo takes it back. readOnly: the file can't be edited (edit does
 // nothing). crew:text is the document's text when it changed under the page (an undo).
 // A binary viewer that keeps something in its file (FigCraft's comments) sends the file's whole new bytes (saveBytes);
-// one that keeps it beside the file (a .fig's comments) writes "<file><suffix>" (writeSidecar). Both only when crew:file
-// says write: true. saveAs saves bytes where the user picks (an export); ask puts text in Ask Claude's box (not sent)
-// when crew:file says ask: true; timing puts a "timing:" line in crew.log. crew:file's user is the Crew user's name.
+// one that keeps it beside the file (a .fig's comments) writes "<file><suffix>" (writeSidecar). Each only for a viewer
+// whose meta.json declares it ("writes": "self" for saveBytes, "sidecar" for writeSidecar; Crew refuses the other), and
+// crew:file then says write: true. saveAs saves bytes where the user picks (an export); ask puts text in Ask Claude's
+// box (not sent) when crew:file says ask: true; timing puts a "timing:" line in crew.log. crew:file's user is the Crew
+// user's name.
 // It applies the theme (--crew-* from theme.css, --syntax-* from theme.syntax), follows links (#id in the page, http(s)
 // and mailto in the browser, anything else as a repo file in a Crew tab), shows a message when a file can't be shown,
 // passes Crew's keys on (Ctrl+S, Ctrl+W, Ctrl+Tab … pressed in the page) and shows [data-hint] after a long hover.

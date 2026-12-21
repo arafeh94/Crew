@@ -94,4 +94,57 @@ public sealed class ViewerWritesTests : IDisposable
         Assert.Equal(300, ViewerWrites.Line(new string('x', 400)).Length);
         Assert.Equal("", ViewerWrites.Line(null));
     }
+
+    private static FileHandler Handler(string? writes, string kind = HandlerKinds.Viewer) =>
+        new("x", "X", "", "", "", kind, [".x"], [], [], Binary: true, Writes: writes);
+
+    [Theory]
+    [InlineData("self", "self")]
+    [InlineData("sidecar", "sidecar")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("Self", null)] // only the exact words
+    [InlineData("both", null)]
+    [InlineData("self,sidecar", null)]
+    [InlineData("export", null)]
+    public void A_meta_declares_self_or_sidecar_or_nothing(string? declared, string? kind) =>
+        Assert.Equal(kind, ViewerWrites.KindOf(declared));
+
+    [Theory]
+    [InlineData("self", "self", true)]
+    [InlineData("self", "sidecar", false)] // FigCraft can't write files beside its own
+    [InlineData("sidecar", "sidecar", true)]
+    [InlineData("sidecar", "self", false)] // a .fig viewer can't replace the .fig
+    [InlineData(null, "self", false)]
+    [InlineData(null, "sidecar", false)]
+    [InlineData("other", "self", false)]
+    [InlineData("self", "other", false)]
+    [InlineData("self", "Self", false)]
+    public void A_viewer_writes_only_the_kind_its_meta_declares(string? writes, string kind, bool allowed)
+    {
+        Assert.Equal(allowed, ViewerWrites.Allows(Handler(writes), kind));
+        Assert.Equal(ViewerWrites.KindOf(writes) is not null, ViewerWrites.CanWrite(Handler(writes)));
+    }
+
+    [Fact]
+    public void No_viewer_or_a_language_pack_writes_nothing()
+    {
+        Assert.False(ViewerWrites.Allows(null, ViewerWrites.Self));
+        Assert.False(ViewerWrites.CanWrite(null));
+        Assert.False(ViewerWrites.Allows(Handler("self", HandlerKinds.Language), ViewerWrites.Self));
+        Assert.False(ViewerWrites.CanWrite(Handler("sidecar", HandlerKinds.Language)));
+    }
+
+    [Fact]
+    public void A_refusal_says_why_and_logs_who_and_where_but_not_what()
+    {
+        Assert.Contains("change the file", ViewerWrites.Refused(ViewerWrites.Self));
+        Assert.Contains("beside", ViewerWrites.Refused(ViewerWrites.Sidecar));
+        var line = ViewerWrites.RefusedLine("figma", ViewerWrites.Self, "designs/plan.fig");
+        Assert.Equal("viewer: figma may not replace designs/plan.fig, refused: its meta.json doesn't declare \"writes\": \"self\"", line);
+        line = ViewerWrites.RefusedLine("figcraft", ViewerWrites.Sidecar, "a\nb.figcraft");
+        Assert.DoesNotContain("\n", line);
+        Assert.Contains("write beside", line);
+        Assert.Contains("viewer: ? may not", ViewerWrites.RefusedLine(null, "other", "x"));
+    }
 }

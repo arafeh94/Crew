@@ -125,6 +125,26 @@ public class FileHandlerTests : IDisposable
         Assert.Equal(editor, HandlerGallery.Read(Path.Combine(_gallery, "csv"))!.Editor);
     }
 
+    [Theory]
+    [InlineData("""{"type":"viewer","mode":"binary","writes":"self"}""", "self")]
+    [InlineData("""{"type":"viewer","mode":"binary","writes":"sidecar"}""", "sidecar")]
+    [InlineData("""{"type":"viewer","mode":"text","writes":"sidecar"}""", "sidecar")]
+    [InlineData("""{"type":"viewer","mode":"binary","writes":"anything"}""", null)]
+    [InlineData("""{"type":"viewer","mode":"binary","writes":true}""", null)]
+    [InlineData("""{"type":"viewer","mode":"binary"}""", null)]
+    public void A_viewer_declares_what_it_may_write(string meta, string? writes)
+    {
+        Viewer("design", meta);
+        Assert.Equal(writes, HandlerGallery.Read(Path.Combine(_gallery, "design"))!.Writes);
+    }
+
+    [Fact]
+    public void A_language_pack_writes_nothing()
+    {
+        Language("yaml", """{"name":"YAML","type":"language","extensions":[".yaml"],"writes":"self"}""");
+        Assert.Null(HandlerGallery.Read(Path.Combine(_gallery, "yaml"))!.Writes);
+    }
+
     [Fact]
     public void A_language_pack_has_no_editor()
     {
@@ -146,6 +166,10 @@ public class FileHandlerTests : IDisposable
         Assert.Equal(folders.Count, listed.Count);
         Assert.All(listed, h => Assert.True(h.Extensions.Count + h.Filenames.Count + h.Prefixes.Count > 0, h.Slug + " takes no file"));
         Assert.Equal("index.html", listed.Single(h => h.Slug == "env").Editor); // the .env table's Editor view
+        // Only the design viewers write: FigCraft its own file (its comments), Figma the comments file beside the .fig.
+        Assert.Equal(ViewerWrites.Self, listed.Single(h => h.Slug == "figcraft").Writes);
+        Assert.Equal(ViewerWrites.Sidecar, listed.Single(h => h.Slug == "figma").Writes);
+        Assert.All(listed.Where(h => h.Slug is not ("figcraft" or "figma")), h => Assert.Null(h.Writes));
     }
 
     [Fact]

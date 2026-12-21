@@ -7,10 +7,43 @@ namespace Crew.Core.Handlers;
 /// What a file viewer may write (crew-handler.js's saveBytes, writeSidecar and saveAs): its own file's new bytes
 /// (FigCraft's comments, kept in the .figcraft), a file beside it named after it (a .fig's comments in
 /// "plan.fig.comments.json") and an export saved where the user picks. The checks Crew makes first, and the write
-/// itself: all or nothing, so FigCraft or git never reads half a file.
+/// itself: all or nothing, so FigCraft or git never reads half a file. A viewer writes only what its meta.json's
+/// "writes" declares (<see cref="Allows"/>); an export (saveAs) goes through the user's own picker, so any viewer may.
 /// </summary>
 public static partial class ViewerWrites
 {
+    /// <summary>meta.json "writes": the viewer may replace its own open file (FigCraft's comments live in the file).</summary>
+    public const string Self = "self";
+
+    /// <summary>meta.json "writes": the viewer may write only the file beside its own, named after it (a .fig's comments).</summary>
+    public const string Sidecar = "sidecar";
+
+    /// <summary>What a meta.json's "writes" declares: <see cref="Self"/>, <see cref="Sidecar"/>, or null (absent or anything else: neither).</summary>
+    public static string? KindOf(string? declared) => declared is Self or Sidecar ? declared : null;
+
+    /// <summary>Whether the viewer may write anything at all (crew:file's "write", the page's CrewHandler.canWrite).</summary>
+    public static bool CanWrite(FileHandler? viewer) => viewer is { IsViewer: true } && KindOf(viewer.Writes) is not null;
+
+    /// <summary>
+    /// Whether the viewer may make a write of this kind (<see cref="Self"/> for saveBytes, <see cref="Sidecar"/> for
+    /// writeSidecar): only the kind its meta.json declares, so a sidecar viewer can't replace the file and the other way round.
+    /// </summary>
+    public static bool Allows(FileHandler? viewer, string kind) =>
+        viewer is { IsViewer: true } && KindOf(kind) is { } k && KindOf(viewer.Writes) == k;
+
+    /// <summary>What the page is told when a write isn't allowed.</summary>
+    public static string Refused(string kind) =>
+        kind == Sidecar ? "This viewer can't write files beside the one it shows." : "This viewer can't change the file it shows.";
+
+    /// <summary>The crew.log line for a refused write: which viewer, what it tried and on which file; never the content.</summary>
+    public static string RefusedLine(string? slug, string kind, string path)
+    {
+        var who = Line(slug is { Length: > 0 } ? slug : "?");
+        var what = kind == Sidecar ? "write beside" : "replace";
+        var why = KindOf(kind) is null ? "no such write" : "its meta.json doesn't declare \"writes\": \"" + kind + "\"";
+        return $"viewer: {who} may not {what} {Line(path)}, refused: {why}";
+    }
+
     /// <summary>The most a viewer writes in one go (a design file with its pictures).</summary>
     public const long MaxBytes = 512L * 1024 * 1024;
 

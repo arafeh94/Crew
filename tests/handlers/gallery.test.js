@@ -24,6 +24,12 @@ test("the gallery has the handlers Crew expects", () => {
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
 });
 
+test("every meta.json's writes is self, sidecar or absent; only the design viewers write", () => {
+  for (const slug of slugs) assert.ok([undefined, "self", "sidecar"].includes(metas[slug].writes), `${slug}: writes ${JSON.stringify(metas[slug].writes)}`);
+  const writers = Object.fromEntries(slugs.filter((s) => metas[s].writes !== undefined).map((s) => [s, metas[s].writes]));
+  assert.deepEqual(writers, { figcraft: "self", figma: "sidecar" });
+});
+
 for (const slug of slugs) {
   test(`${slug}: meta.json has every field, with valid values`, () => {
     const m = metas[slug];
@@ -53,8 +59,12 @@ for (const slug of slugs) {
         assert.match(m.editor, /^[a-z0-9][a-z0-9_-]*\.html$/i, `editor ${m.editor} is a page of the handler's folder`);
         assert.ok(fs.existsSync(path.join(GALLERY, slug, m.editor)), `editor ${m.editor} exists`);
       }
+      // What the viewer may write, checked by Crew on each write (ViewerWrites.Allows): its own file, or the file
+      // beside it. None declared: it writes nothing (an export through the user's picker is always allowed).
+      if (m.writes !== undefined) assert.ok(["self", "sidecar"].includes(m.writes), `writes ${JSON.stringify(m.writes)} is "self" or "sidecar"`);
     } else {
       assert.equal(m.mode, undefined, "a language pack has no mode");
+      assert.equal(m.writes, undefined, "a language pack writes nothing");
       assert.equal(m.start, undefined, "a language pack has no start");
       assert.equal(m.editor, undefined, "a language pack has no editor");
     }
