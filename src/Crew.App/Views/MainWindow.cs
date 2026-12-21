@@ -1937,9 +1937,9 @@ public sealed partial class MainWindow : Window
         _rightNormal = [jump, rightScroll];
 
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
         // 3:2 until its edge is dragged, then the share dragged: a bigger window keeps the proportion.
-        var side = new ColumnDefinition { Width = ResizeGrip.Size(HomeSide, new GridLength(2.0 / 3, GridUnitType.Star)) };
+        var side = new ColumnDefinition { Width = ResizeGrip.Size(HomeSide, new GridLength(2, GridUnitType.Star)) };
         body.ColumnDefinitions.Add(side);
         Grid.SetColumn(right, 1);
         body.Children.Add(left);

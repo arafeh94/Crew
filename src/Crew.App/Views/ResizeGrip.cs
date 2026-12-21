@@ -8,9 +8,9 @@ namespace Crew.App.Views;
 /// <summary>
 /// A line to drag between two panes (a list beside its content, the Git tab's panels, Home's side panel, the bottom
 /// panel, the slide-in panel's left edge): invisible, shown only by the resize cursor. Left or right, or up or down when
-/// <c>vertical</c>. A size is a share, not pixels (<see cref="PaneShare"/>): the dragged pane is a star weight against
-/// the star pane beside it, so a bigger or smaller window (maximize, another screen) keeps the same proportions.
-/// <see cref="SavedWidth"/> keeps the share.
+/// <c>vertical</c>. The pane is laid out in pixels, and its share of the whole is kept (<see cref="PaneShare"/>,
+/// <see cref="SavedWidth"/>): when the window changes size (maximize, another screen) it takes its share of the new
+/// size, so the proportions stay.
 /// </summary>
 internal sealed class ResizeGrip : Grid
 {
@@ -40,8 +40,8 @@ internal sealed class ResizeGrip : Grid
     /// <summary>
     /// The one way a list beside its content (the diff's files, Pull Requests' views, Settings' sections, Reports'
     /// people, the Marketplace's widgets) resizes: a grip on the right edge of <paramref name="grid"/>'s first column
-    /// drags it, at least <paramref name="min"/>, to <paramref name="max"/> at most, always leaving the star column
-    /// beside it <paramref name="keepRight"/> px; its share is kept in <paramref name="kept"/>; with
+    /// drags it from <paramref name="min"/> to <paramref name="max"/>, always leaving the content
+    /// <paramref name="keepRight"/> px; its share of the grid's width is kept in <paramref name="kept"/>; with
     /// <paramref name="fit"/>, a double-click sizes it to show the list whole. <paramref name="column"/> gives the
     /// column now (a page that rebuilds its columns hands the new one; null: no column, the drag does nothing). Returns
     /// the grip, already in the grid (hide it while the list isn't a column).
@@ -53,14 +53,14 @@ internal sealed class ResizeGrip : Grid
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
         Grid.SetColumn(grip, 0);
         Grid.SetRowSpan(grip, 20); // every row the grid has
-        var split = new Split(grid, () => Pane.Of(column()), () => Pane.Of(StarBeside(grid, column(), after: true)), kept, min);
-        split.Drag(grip, +1, max, keepRight);
+        var split = new Split(grid, () => Pane.Of(column()), () => grid.ActualWidth, kept, min, max, keepRight);
+        split.Drag(grip, +1);
         // A double-click: the width that shows the list whole, when the list can tell (the diff's longest file name).
         if (fit is not null)
             grip.DoubleTapped += (_, e) =>
             {
                 e.Handled = true;
-                split.Fit(fit(), max, keepRight);
+                split.Fit(fit());
             };
         grid.Children.Add(grip);
         return grip;
@@ -68,9 +68,9 @@ internal sealed class ResizeGrip : Grid
 
     /// <summary>
     /// A panel on the right of <paramref name="grid"/> (Git's assistant, Home's side panel), in column
-    /// <paramref name="index"/>: a grip on its left edge drags it, at least <paramref name="min"/>, to
-    /// <paramref name="max"/> at most, always leaving the star column beside it <paramref name="keepLeft"/> px; its share
-    /// is kept in <paramref name="kept"/>. Returns the grip, already in the grid.
+    /// <paramref name="index"/>: a grip on its left edge drags it from <paramref name="min"/> to <paramref name="max"/>,
+    /// always leaving the rest <paramref name="keepLeft"/> px; its share of the grid's width is kept in
+    /// <paramref name="kept"/>. Returns the grip, already in the grid.
     /// </summary>
     public static ResizeGrip RightColumn(Grid grid, ColumnDefinition column, int index, SavedWidth kept, double min, double max, double keepLeft, string name)
     {
@@ -78,15 +78,15 @@ internal sealed class ResizeGrip : Grid
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
         Grid.SetColumn(grip, index);
         Grid.SetRowSpan(grip, 20);
-        new Split(grid, () => Pane.Of(column), () => Pane.Of(StarBeside(grid, column, after: false)), kept, min).Drag(grip, -1, max, keepLeft);
+        new Split(grid, () => Pane.Of(column), () => grid.ActualWidth, kept, min, max, keepLeft).Drag(grip, -1);
         grid.Children.Add(grip);
         return grip;
     }
 
     /// <summary>
-    /// A row over another (Git's commit graph over the commit), row <paramref name="index"/> over the star row
+    /// A row over another (Git's commit graph over the commit), row <paramref name="index"/> over
     /// <paramref name="below"/>: a grip on its bottom edge drags the line between them, each keeping at least
-    /// <paramref name="min"/> / <paramref name="keepBelow"/> px; its share is kept in <paramref name="kept"/>
+    /// <paramref name="min"/> / <paramref name="keepBelow"/> px; its share of the two is kept in <paramref name="kept"/>
     /// (<see cref="Size"/> gives it back). Returns the grip, already in the grid.
     /// </summary>
     public static ResizeGrip TopRow(Grid grid, RowDefinition row, int index, RowDefinition below, SavedWidth kept, double min, double keepBelow, string name)
@@ -95,15 +95,15 @@ internal sealed class ResizeGrip : Grid
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
         Grid.SetRow(grip, index);
         Grid.SetColumnSpan(grip, 20);
-        new Split(grid, () => Pane.Of(row), () => Pane.Of(below), kept, min).Drag(grip, +1, double.PositiveInfinity, keepBelow);
+        new Split(grid, () => Pane.Of(row), () => row.ActualHeight + below.ActualHeight, kept, min, double.PositiveInfinity, keepBelow).Drag(grip, +1);
         grid.Children.Add(grip);
         return grip;
     }
 
     /// <summary>
-    /// A panel along the bottom of <paramref name="grid"/> (row <paramref name="index"/>, under the star row
-    /// <paramref name="above"/>: the bottom panel, the Git tab's changes): the grip on its top edge sizes it, and its
-    /// share is kept in <paramref name="kept"/>. Returns the grip, already in the grid.
+    /// A panel along the bottom of <paramref name="grid"/> (row <paramref name="index"/>, under <paramref name="above"/>:
+    /// the bottom panel, the Git tab's changes): the grip on its top edge sizes it, and its share of the two rows is kept
+    /// in <paramref name="kept"/>. Returns the grip, already in the grid.
     /// </summary>
     public static ResizeGrip BottomRow(Grid grid, RowDefinition row, int index, RowDefinition above, SavedWidth kept, double min, double keepAbove, string name)
     {
@@ -111,36 +111,24 @@ internal sealed class ResizeGrip : Grid
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
         Grid.SetRow(grip, index);
         Grid.SetColumnSpan(grip, 20);
-        new Split(grid, () => Pane.Of(row), () => Pane.Of(above), kept, min).Drag(grip, -1, double.PositiveInfinity, keepAbove);
+        new Split(grid, () => Pane.Of(row), () => row.ActualHeight + above.ActualHeight, kept, min, double.PositiveInfinity, keepAbove).Drag(grip, -1);
         grid.Children.Add(grip);
         return grip;
     }
 
     /// <summary>
-    /// A pane's size: the share the user dragged (a star weight, against a 1* pane beside it), a size kept in pixels
-    /// before shares, else <paramref name="fallback"/>. A size in pixels becomes its share once laid out.
+    /// A pane's size when its page sets it (built, unfolded, opened): the pixels its share gave it last, a size kept in
+    /// pixels before shares, else <paramref name="fallback"/>. The grid's next size change puts it at its share.
     /// </summary>
     public static GridLength Size(SavedWidth kept, GridLength fallback) =>
-        kept.Share is { } share ? Star(share) : kept.Value is { } px ? new GridLength(px) : fallback;
+        kept.Pixels is { } px ? new GridLength(px)
+        : kept.Share is null && kept.Value is { } old ? new GridLength(old)
+        : fallback;
 
-    /// <summary>A list column's width: <see cref="Size"/>, with <paramref name="fallback"/> pixels and old pixels within the limits.</summary>
+    /// <summary>A list column's width: <see cref="Size"/>, with <paramref name="fallback"/> and old pixels within the limits.</summary>
     public static GridLength ColumnWidth(SavedWidth kept, double fallback, double min, double max) =>
-        kept.Share is { } share ? Star(share) : new(Math.Clamp(kept.Value ?? fallback, min, max));
-
-    private static GridLength Star(double share) => new(PaneShare.Weight(share), GridUnitType.Star);
-
-    /// <summary>The nearest star column after (or before) <paramref name="pane"/>: the one that takes the rest.</summary>
-    private static ColumnDefinition? StarBeside(Grid grid, ColumnDefinition? pane, bool after)
-    {
-        if (pane is null) return null;
-        var columns = grid.ColumnDefinitions;
-        var at = columns.IndexOf(pane);
-        if (at < 0) return null;
-        var step = after ? 1 : -1;
-        for (var i = at + step; i >= 0 && i < columns.Count; i += step)
-            if (columns[i].Width.IsStar) return columns[i];
-        return null;
-    }
+        kept.Pixels is { } px ? new GridLength(px)
+        : new GridLength(Math.Clamp(kept.Share is null ? kept.Value ?? fallback : fallback, min, max));
 
     /// <summary>
     /// A drag on the grip: <paramref name="start"/> gives the size when it begins, <paramref name="move"/> gets that
@@ -178,126 +166,77 @@ internal sealed class ResizeGrip : Grid
     private double At(Windows.Foundation.Point p) => _vertical ? p.Y : p.X;
 
     /// <summary>A column or a row: the same to a split.</summary>
-    private sealed record Pane(DependencyObject Definition, DependencyProperty SizeProperty, Func<GridLength> Get, Action<GridLength> Set,
-        Func<double> Actual, Action<double> Least)
+    private sealed record Pane(Func<GridLength> Get, Action<GridLength> Set, Func<double> Actual)
     {
-        public static Pane? Of(ColumnDefinition? c) => c is null ? null
-            : new(c, ColumnDefinition.WidthProperty, () => c.Width, w => c.Width = w, () => c.ActualWidth, m => c.MinWidth = m);
+        public static Pane? Of(ColumnDefinition? c) => c is null ? null : new(() => c.Width, w => c.Width = w, () => c.ActualWidth);
 
-        public static Pane? Of(RowDefinition? r) => r is null ? null
-            : new(r, RowDefinition.HeightProperty, () => r.Height, h => r.Height = h, () => r.ActualHeight, m => r.MinHeight = m);
+        public static Pane? Of(RowDefinition? r) => r is null ? null : new(() => r.Height, h => r.Height = h, () => r.ActualHeight);
     }
 
     /// <summary>
-    /// The pane a grip sizes and the star pane beside it that takes the rest. The pane is a star weight for its share,
-    /// so WinUI keeps the proportion at any window size. One still in pixels (its first look, a size kept before shares,
-    /// a panel opened at a default) becomes its share once both are laid out, at the size it shows.
+    /// The pane a grip sizes, in pixels, and its share of <c>total</c> (the grid's width for a column; the two rows a line
+    /// divides for a row). A drag sets both. When the grid changes size, the pane takes its share of the new size: each
+    /// pane on its own, so dragging one line never moves another. A pane with no share yet (its first look, a size kept
+    /// in pixels before shares) keeps its pixels and takes the share they make; one at a star default needs none.
     /// </summary>
     private sealed class Split
     {
         private readonly Grid _grid;
-        private readonly Func<Pane?> _pane, _beside;
+        private readonly Func<Pane?> _pane;
+        private readonly Func<double> _total;
         private readonly SavedWidth _kept;
-        private readonly double _min;
-        private DependencyObject? _watched;
-        private bool _waiting;
+        private readonly double _min, _max, _keep;
 
-        public Split(Grid grid, Func<Pane?> pane, Func<Pane?> beside, SavedWidth kept, double min)
+        public Split(Grid grid, Func<Pane?> pane, Func<double> total, SavedWidth kept, double min, double max, double keep)
         {
             _grid = grid;
             _pane = pane;
-            _beside = beside;
+            _total = total;
             _kept = kept;
             _min = min;
-            grid.SizeChanged += (_, _) => Settle(); // its first layout, a page shown again, a rebuilt column
-            Watch();
+            _max = max;
+            _keep = keep;
+            grid.SizeChanged += (_, _) => Follow();
         }
 
-        /// <summary>A pane in pixels becomes its share of the two, at the sizes they have now.</summary>
-        private void Settle()
+        /// <summary>The grid changed size (its first layout, maximize, another screen): the pane takes its share of it.</summary>
+        private void Follow()
         {
-            Watch();
-            if (_pane() is not { } p || _beside() is not { } b || !p.Get().IsAbsolute) return;
-            double size = p.Actual(), other = b.Actual();
-            if (size <= 0 || other <= 0) return;
-            Apply(PaneShare.Of(size, other));
-        }
-
-        /// <summary>Gives the pane <paramref name="share"/> of the two (in memory; a drag's end writes it).</summary>
-        private void Apply(double share)
-        {
-            if (_pane() is not { } p || _beside() is not { } b) return;
-            _kept.Remember(share);
-            var beside = b.Get();
-            p.Set(new GridLength(PaneShare.Weight(share, beside.IsStar ? beside.Value : 1), GridUnitType.Star));
-        }
-
-        /// <summary>
-        /// Follows the pane's size as its page sets it (folded to Auto, closed to 0, opened in pixels): held at its least
-        /// only while it's a share, so a folded strip stays narrow, and turned into its share after the next layout when
-        /// it's pixels.
-        /// </summary>
-        private void Watch()
-        {
-            if (_pane() is not { } p || ReferenceEquals(p.Definition, _watched)) return;
-            _watched = p.Definition;
-            p.Definition.RegisterPropertyChangedCallback(p.SizeProperty, (_, _) => Changed(p));
-            Changed(p);
-        }
-
-        private void Changed(Pane p)
-        {
-            var size = p.Get();
-            p.Least(size.IsStar ? _min : 0);
-            if (size.IsAbsolute && size.Value > 0) SettleAfterLayout();
-        }
-
-        private void SettleAfterLayout()
-        {
-            if (_waiting) return;
-            _waiting = true;
-            EventHandler<object>? once = null;
-            once = (_, _) =>
+            var total = _total();
+            if (total <= 0 || _pane() is not { } p) return;
+            var now = p.Get();
+            if (_kept.Share is not { } share)
             {
-                _grid.LayoutUpdated -= once;
-                _waiting = false;
-                Settle();
-            };
-            _grid.LayoutUpdated += once;
+                if (now.IsAbsolute && p.Actual() > 0) _kept.Remember(p.Actual() / total);
+                return;
+            }
+            var size = PaneShare.Scaled(share, total, _min, _keep);
+            _kept.Pixels = size;
+            if (now.IsAuto || now.IsAbsolute && now.Value <= 0) return; // folded or closed: it opens at this size
+            if (now.IsStar || Math.Abs(now.Value - size) > 0.5) p.Set(new GridLength(size));
         }
 
-        /// <summary>
-        /// Wires the grip: <paramref name="sign"/> +1 when right or down makes the pane bigger, -1 when left or up does.
-        /// The pane stays within its least and <paramref name="max"/>, leaving the pane beside it <paramref name="keep"/>.
-        /// </summary>
-        public void Drag(ResizeGrip grip, int sign, double max, double keep)
-        {
-            double pair = 0;
-            grip.Drag(_grid,
-                () =>
-                {
-                    var size = _pane()?.Actual() ?? 0;
-                    pair = size + (_beside()?.Actual() ?? 0);
-                    return size;
-                },
-                (start, moved) =>
-                {
-                    if (pair <= 0) return;
-                    var size = PaneShare.Dragged(start, sign * moved, pair, _min, max, keep);
-                    Apply(PaneShare.Of(size, pair - size));
-                },
+        /// <summary>Wires the grip: <paramref name="sign"/> +1 when right or down makes the pane bigger, -1 when left or up does.</summary>
+        public void Drag(ResizeGrip grip, int sign) =>
+            grip.Drag(_grid, () => _pane()?.Actual() ?? 0,
+                (start, moved) => Set(total => PaneShare.Dragged(start, sign * moved, total, _min, _max, _keep)),
                 Save);
-        }
 
         /// <summary>A double-click's size (the list whole), within the drag's limits.</summary>
-        public void Fit(double want, double max, double keep)
+        public void Fit(double want)
         {
-            if (_pane() is not { } p || _beside() is not { } b) return;
-            var pair = p.Actual() + b.Actual();
-            if (pair <= 0) return;
-            var size = Math.Clamp(want, _min, Math.Max(_min, Math.Min(max, pair - keep)));
-            Apply(PaneShare.Of(size, pair - size));
+            Set(total => PaneShare.Within(want, total, _min, _max, _keep));
             Save();
+        }
+
+        private void Set(Func<double, double> size)
+        {
+            var total = _total();
+            if (total <= 0 || _pane() is not { } p) return;
+            var px = size(total);
+            p.Set(new GridLength(px));
+            _kept.Pixels = px;
+            _kept.Remember(px / total);
         }
 
         private void Save()
@@ -309,9 +248,9 @@ internal sealed class ResizeGrip : Grid
 
 /// <summary>
 /// A size the user dragged, kept in LocalState (one small file each), read the first time it's asked for: a
-/// <see cref="Share"/> ("31.5%": of the two panes a line divides, or of the page for a panel over it). A file from
-/// before shares holds pixels (<see cref="Value"/>), shown once and turned into a share. The Git tab keeps its fold
-/// flags the same way (<see cref="Value"/>, <see cref="Save"/>).
+/// <see cref="Share"/> ("31.5%": of the page's width for a column, of the two rows a line divides, of the page for a
+/// panel over it). A file from before shares holds pixels (<see cref="Value"/>), shown once and turned into a share.
+/// The Git tab keeps its fold flags the same way (<see cref="Value"/>, <see cref="Save"/>).
 /// </summary>
 internal sealed class SavedWidth(string file)
 {
@@ -335,6 +274,9 @@ internal sealed class SavedWidth(string file)
             return _value;
         }
     }
+
+    /// <summary>The pixels its share gave the pane last (this run), for a page that sets the size again (unfolds, opens).</summary>
+    public double? Pixels { get; set; }
 
     /// <summary>A share in memory only (a pane's first look, or a drag still going): the file keeps what was dragged.</summary>
     public void Remember(double share)

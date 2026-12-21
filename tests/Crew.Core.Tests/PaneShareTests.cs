@@ -20,7 +20,6 @@ public sealed class PaneShareTests
     {
         Assert.Equal(PaneShare.Most, PaneShare.Parse("100%").Share);
         Assert.Equal(PaneShare.Least, PaneShare.Parse("0%").Share);
-        Assert.True(double.IsFinite(PaneShare.Weight(1)));
     }
 
     [Fact]
@@ -32,43 +31,29 @@ public sealed class PaneShareTests
     }
 
     [Theory]
-    [InlineData(320, 960)]  // the Git tab's branches beside the middle, on a laptop
-    [InlineData(440, 1480)] // Ask Claude, maximized on a big screen
-    [InlineData(300, 300)]
-    public void The_weight_gives_back_the_share_at_any_size(double size, double other)
+    [InlineData(1200, 300)]
+    [InlineData(2400, 600)] // maximized on a big screen: twice the window, twice the pane, past a drag's most
+    [InlineData(1600, 400)]
+    public void A_share_keeps_its_proportion_at_any_size(double total, double expected)
     {
-        var weight = PaneShare.Weight(PaneShare.Of(size, other));
-        // Star sizing: the pane gets weight / (weight + 1) of the two, whatever the window: maximized it doubles,
-        // and so does the pane beside it.
-        foreach (var scale in new[] { 0.5, 1, 2.5 })
-        {
-            var pair = (size + other) * scale;
-            Assert.Equal(size * scale, pair * weight / (weight + 1), 6);
-        }
+        Assert.Equal(expected, PaneShare.Scaled(0.25, total, 220, 420), 6);
     }
 
     [Fact]
-    public void The_weight_follows_a_heavier_pane_beside()
+    public void A_share_keeps_the_pane_usable_and_leaves_the_rest_room()
     {
-        // A pane at a third beside one weighing 2: weight 1, so it gets 1 / (1 + 2).
-        Assert.Equal(1, PaneShare.Weight(1.0 / 3, beside: 2), 9);
-    }
-
-    [Fact]
-    public void Of_handles_panes_not_laid_out_yet()
-    {
-        Assert.Equal(0.5, PaneShare.Of(0, 0));
-        Assert.Equal(0.25, PaneShare.Of(100, 300));
+        Assert.Equal(220, PaneShare.Scaled(0.1, 1600, 220, 420)); // at least its least
+        Assert.Equal(1600 - 420, PaneShare.Scaled(0.9, 1600, 220, 420)); // the rest keeps its room
     }
 
     [Fact]
     public void A_drag_keeps_its_limits()
     {
-        // 1000 px between the two panes: at least 200, at most 600, leaving the other 300.
+        // 1000 px in all: at least 200, at most 600, leaving the rest 300.
         Assert.Equal(450, PaneShare.Dragged(400, 50, 1000, 200, 600, 300));
         Assert.Equal(200, PaneShare.Dragged(400, -300, 1000, 200, 600, 300));
         Assert.Equal(600, PaneShare.Dragged(400, 400, 1000, 200, 600, 300));
-        Assert.Equal(700, PaneShare.Dragged(400, 400, 1000, 200, 900, 300)); // the other pane keeps its 300
+        Assert.Equal(700, PaneShare.Dragged(400, 400, 1000, 200, 900, 300)); // the rest keeps its 300
     }
 
     [Fact]
@@ -80,8 +65,15 @@ public sealed class PaneShareTests
     }
 
     [Fact]
-    public void A_window_too_small_for_both_limits_keeps_the_least()
+    public void On_a_small_window_the_line_still_drags()
     {
-        Assert.Equal(200, PaneShare.Dragged(250, 100, 400, 200, 600, 300));
+        // Ask Claude on a 610 px Git tab: at least 280, leaving the rest 440, can't both hold. They give way, so the
+        // panel moves both ways instead of sitting at 280.
+        var wider = PaneShare.Dragged(300, 60, 610, 280, 760, 440);
+        var narrower = PaneShare.Dragged(300, -60, 610, 280, 760, 440);
+        Assert.Equal(360, wider);
+        Assert.Equal(240, narrower);
+        Assert.Equal(610 * (1 - PaneShare.Give), PaneShare.Dragged(300, 500, 610, 280, 760, 440), 6); // the rest keeps 30%
+        Assert.Equal(610 * PaneShare.Give, PaneShare.Dragged(300, -500, 610, 280, 760, 440), 6); // the pane keeps 30%
     }
 }

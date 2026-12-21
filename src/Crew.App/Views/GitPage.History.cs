@@ -155,9 +155,9 @@ internal sealed partial class GitPage
         _explain.Click += (_, _) => { if (_selCommit is { } c) Ask(GitAssist.ExplainPrompt(c), whole: true); };
 
         var col = new Grid();
-        // The graph over the commit, 1 : 1.3 until the line between is dragged (a share, so it holds at any window size).
-        var graphRow = new RowDefinition { Height = ResizeGrip.Size(GraphHeight, new GridLength(1 / 1.3, GridUnitType.Star)), MinHeight = 100 };
-        var detailRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
+        // The graph over the commit, 1 : 1.3 until the line between is dragged (then its share, at any window size).
+        var graphRow = new RowDefinition { Height = ResizeGrip.Size(GraphHeight, new GridLength(1, GridUnitType.Star)), MinHeight = 100 };
+        var detailRow = new RowDefinition { Height = new GridLength(1.3, GridUnitType.Star) };
         col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         col.RowDefinitions.Add(graphRow);
         col.RowDefinitions.Add(detailRow);

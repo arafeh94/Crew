@@ -3,14 +3,20 @@ using System.Globalization;
 namespace Crew.Core.Layout;
 
 /// <summary>
-/// A dragged pane's size as a share, not pixels: its part of the two panes the line between them divides. Kept as
-/// "31.5%", it becomes a star weight against the pane beside it, so a bigger or smaller window (maximize, another
-/// screen) keeps the same proportions. A size kept before shares is a plain number of pixels.
+/// A dragged pane's size as a share of the whole it sits in (a column of the page's width, a row of the two rows a line
+/// divides), kept as "31.5%". The pane is laid out in pixels; when the window changes size (maximize, another screen)
+/// it takes its share of the new size, so the proportions stay. A size kept before shares is a plain number of pixels.
 /// </summary>
 public static class PaneShare
 {
-    /// <summary>Never a pane of nothing, nor one that takes everything (its weight would be infinite).</summary>
+    /// <summary>Never a pane of nothing, nor one that takes everything.</summary>
     public const double Least = 0.02, Most = 0.98;
+
+    /// <summary>
+    /// On a small window a pane's least size, and the room it leaves the rest, give way to this part of the whole each,
+    /// so a line always drags.
+    /// </summary>
+    public const double Give = 0.3;
 
     /// <summary>A kept size: "31.5%" is a share (0.315); a plain number is pixels, from before shares (or a flag).</summary>
     public static (double? Share, double? Pixels) Parse(string? text)
@@ -27,26 +33,26 @@ public static class PaneShare
     public static string Format(double share) =>
         Math.Round(Math.Clamp(share, Least, Most) * 100, 2).ToString(CultureInfo.InvariantCulture) + "%";
 
-    /// <summary>The pane's star weight for <paramref name="share"/>, against the pane beside it weighing <paramref name="beside"/>.</summary>
-    public static double Weight(double share, double beside = 1)
+    /// <summary>
+    /// A pane of <paramref name="size"/> px in a whole of <paramref name="total"/>: at least <paramref name="min"/>, at
+    /// most <paramref name="max"/>, leaving the rest <paramref name="keep"/> (both giving way on a small window).
+    /// </summary>
+    public static double Within(double size, double total, double min, double max, double keep)
     {
-        var s = Math.Clamp(share, Least, Most);
-        return beside * s / (1 - s);
+        min = Math.Min(min, total * Give);
+        keep = Math.Min(keep, total * Give);
+        return Math.Clamp(size, min, Math.Max(min, Math.Min(max, total - keep)));
     }
 
-    /// <summary>The share of a pane <paramref name="size"/> wide beside one <paramref name="other"/> wide.</summary>
-    public static double Of(double size, double other) =>
-        size + other > 0 ? Math.Clamp(size / (size + other), Least, Most) : 0.5;
+    /// <summary>The pane's size for its <paramref name="share"/> of a whole now <paramref name="total"/> px: the share wins over a drag's most.</summary>
+    public static double Scaled(double share, double total, double min, double keep) =>
+        Within(share * total, total, min, double.PositiveInfinity, keep);
 
     /// <summary>
-    /// A drag: the pane was <paramref name="start"/> px, the pointer moved <paramref name="moved"/> px (+ = bigger), and
-    /// the two panes have <paramref name="pair"/> px between them. The new size is at least <paramref name="min"/>,
-    /// leaves the other pane <paramref name="keep"/>, and grows to <paramref name="max"/> at most, unless it was already
-    /// past it (a window made bigger keeps the share, and the drag doesn't jump back).
+    /// A drag: the pane was <paramref name="start"/> px, the pointer moved <paramref name="moved"/> px (+ = bigger). It
+    /// grows to <paramref name="max"/> at most, unless it was already past it (a window made bigger keeps the share, and
+    /// the drag doesn't jump back).
     /// </summary>
-    public static double Dragged(double start, double moved, double pair, double min, double max, double keep)
-    {
-        var most = Math.Min(Math.Max(max, start), pair - keep);
-        return Math.Clamp(start + moved, min, Math.Max(min, most));
-    }
+    public static double Dragged(double start, double moved, double total, double min, double max, double keep) =>
+        Within(start + moved, total, min, Math.Max(max, start), keep);
 }
