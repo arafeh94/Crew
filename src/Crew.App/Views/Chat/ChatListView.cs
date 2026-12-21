@@ -1,0 +1,307 @@
+using System.Diagnostics;
+using Crew.App.Services;
+using Crew.Core.Teams;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Shapes;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The chat list, the same in the title bar's dropdown and the Chats tab: a search, who's online now (the Teams
+/// clock; a click opens their chat), then the chats newest first. One row per chat, built the first time it shows
+/// and kept by id: a new message, a read or a rename changes that row; the search and a new order only re-arrange
+/// the kept rows.
+/// </summary>
+internal sealed class ChatListView
+{
+    private readonly string _background;
+    private readonly Grid _root = new() { RowSpacing = 12 };
+    private readonly TextBox _search = new() { PlaceholderText = "Search chats…" };
+    private readonly Grid _onlineHead = new();
+    private readonly TextBlock _onlineCount;
+    private readonly VariableSizedWrapGrid _online = new() { Orientation = Orientation.Horizontal, ItemWidth = 60 };
+    private readonly Border _onlineRule;
+    private readonly TextBlock _recent = ChatSession.Caps("Recent");
+    private readonly StackPanel _rows = new() { Spacing = 2 };
+    private readonly StackPanel _skeleton = new() { Spacing = 14, Padding = new Thickness(12, 6, 12, 0) };
+    private readonly TextBlock _empty;
+    private readonly Dictionary<string, Row> _kept = [];
+    private readonly Dictionary<string, (Border Root, PresenceFace Face)> _faces = [];
+    private string? _selected;
+    private bool _loading;
+
+    /// <summary>A chat was clicked.</summary>
+    public event Action<ChatThread>? Opened;
+    /// <summary>Someone online was clicked: their one-to-one chat.</summary>
+    public event Action<ChatPerson, FrameworkElement>? PersonPicked;
+
+    /// <param name="background">The colour it sits on (the dropdown's card, the tab's column).</param>
+    public ChatListView(string background)
+    {
+        _background = background;
+        var t = Theme.Current;
+        _onlineCount = new TextBlock { FontSize = 11, Foreground = Theme.B(t.Text3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        _onlineHead.Children.Add(ChatSession.Caps("Online now"));
+        _onlineHead.Children.Add(_onlineCount);
+        _onlineRule = new Border { Height = 1, Background = Theme.B(t.Border), Margin = new Thickness(0, 2, 0, 2) };
+        _empty = new TextBlock
+        {
+            Text = "No chats yet",
+            FontSize = 12.5,
+            Foreground = Theme.B(t.Text3),
+            Margin = new Thickness(12, 8, 12, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        for (var i = 0; i < 5; i++) _skeleton.Children.Add(SkeletonRow());
+        _skeleton.Visibility = Visibility.Collapsed;
+
+        _search.TextChanged += (_, _) => Render();
+        var search = SearchField(_search);
+        var body = new StackPanel
+        {
+            Spacing = 10,
+            Children = { _onlineHead, _online, _onlineRule, _recent, _skeleton, _empty, _rows },
+        };
+        var scroll = new ScrollViewer
+        {
+            Content = body,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 6, 0),
+        };
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(scroll, 1);
+        _root.Children.Add(search);
+        _root.Children.Add(scroll);
+        ShowOnline();
+    }
+
+    public FrameworkElement Root => _root;
+
+    /// <summary>The chats are being read for the first time: skeleton rows while there are none to show.</summary>
+    public void Loading(bool on)
+    {
+        _loading = on;
+        Render();
+    }
+
+    /// <summary>The picked chat (the Chats tab's): its row stays lit.</summary>
+    public void Select(string? chatId)
+    {
+        if (_selected == chatId) return;
+        if (_selected is { } was && _kept.TryGetValue(was, out var old)) old.Selected(false);
+        _selected = chatId;
+        if (chatId is { } now && _kept.TryGetValue(now, out var row)) row.Selected(true);
+    }
+
+    /// <summary>
+    /// The chats as the engine has them, searched and newest first: kept rows change in place, new chats get a row,
+    /// and the list's order changes only when it differs.
+    /// </summary>
+    public void Render()
+    {
+        var watch = Stopwatch.StartNew();
+        var chats = ChatView.Search(ChatView.Ordered(TeamsChat.Instance.Chats), _search.Text);
+        var now = DateTimeOffset.Now;
+        var built = 0;
+        var seq = new List<UIElement>(chats.Count);
+        foreach (var chat in chats)
+        {
+            if (!_kept.TryGetValue(chat.Id, out var row))
+            {
+                row = new Row(chat, _background, this);
+                _kept[chat.Id] = row;
+                row.ShowPresence();
+                if (chat.Id == _selected) row.Selected(true);
+                built++;
+            }
+            row.Set(chat, now);
+            seq.Add(row.Root);
+        }
+        ChatThreadView.Arrange(_rows, seq);
+        var none = TeamsChat.Instance.Chats.Count == 0;
+        _skeleton.Visibility = none && _loading ? Visibility.Visible : Visibility.Collapsed;
+        _empty.Text = none ? "No chats yet" : "No chats match";
+        _empty.Visibility = chats.Count == 0 && !(none && _loading) ? Visibility.Visible : Visibility.Collapsed;
+        if (built > 3) Log.Write($"timing: chat list drew {built} rows in {watch.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>The clock changed: who's online, and each row's face.</summary>
+    public void ShowPresence()
+    {
+        ShowOnline();
+        foreach (var row in _kept.Values) row.ShowPresence();
+    }
+
+    /// <summary>"Online now": the clock's people who are in, each face kept by user id.</summary>
+    private void ShowOnline()
+    {
+        var team = TeamsClock.Instance.Team;
+        var online = team.Where(c => c.State == ClockState.In).Take(10).ToList();
+        var show = online.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _onlineHead.Visibility = _online.Visibility = _onlineRule.Visibility = _recent.Visibility = show;
+        _onlineCount.Text = $"{team.Count(c => c.State == ClockState.In)} of {team.Count}";
+        var seq = new List<UIElement>(online.Count);
+        foreach (var clock in online)
+        {
+            if (!_faces.TryGetValue(clock.UserId, out var face))
+            {
+                var person = new ChatPerson(clock.UserId, clock.Name);
+                var f = new PresenceFace(clock.Name, 41, _background);
+                var name = new TextBlock
+                {
+                    Text = ChatView.FirstName(clock.Name),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = Theme.B(Theme.Current.Text2),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    MaxWidth = 52,
+                };
+                var cell = new Border
+                {
+                    Background = Theme.B(_background, 0),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(4, 4, 4, 4),
+                    Child = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Children = { f.Root, name } },
+                };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell, "Message " + clock.Name);
+                Hint(cell, "Message " + ChatView.FirstName(clock.Name));
+                face = (Pressable(cell, () => PersonPicked?.Invoke(person, cell)), f);
+                _faces[clock.UserId] = face;
+            }
+            face.Face.Show(clock);
+            seq.Add(face.Root);
+        }
+        ChatThreadView.Arrange(_online, seq);
+    }
+
+    private static Grid SkeletonRow()
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var lines = SkeletonLines(2, 10, 0.7);
+        lines.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(lines, 1);
+        row.Children.Add(Bone(38, 38, 19));
+        row.Children.Add(lines);
+        return row;
+    }
+
+    /// <summary>One chat: its face(s), name and time, the last message (bold while unread) and the unread dot.</summary>
+    private sealed class Row
+    {
+        private readonly string _background;
+        private readonly Border _fill;
+        private readonly PresenceFace? _face;
+        private readonly GroupFaces? _group;
+        private readonly TextBlock _name;
+        private readonly TextBlock _time;
+        private readonly TextBlock _preview;
+        private readonly Ellipse _unread;
+        private bool _selected;
+        private bool _hovered;
+
+        public ChatThread Chat { get; private set; }
+        public Border Root { get; }
+
+        public Row(ChatThread chat, string background, ChatListView list)
+        {
+            var t = Theme.Current;
+            Chat = chat;
+            _background = background;
+            FrameworkElement face;
+            if (chat.Kind == ChatKind.Group)
+            {
+                _group = new GroupFaces(chat.Members, 38, background);
+                face = _group.Root;
+            }
+            else
+            {
+                _face = new PresenceFace(chat.With?.Name, 38, background);
+                face = _face.Root;
+            }
+            face.VerticalAlignment = VerticalAlignment.Center;
+            _name = new TextBlock { FontSize = 13, Foreground = Theme.B(t.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+            _time = new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            _preview = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            _unread = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(t.Accent), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            var top = new Grid { ColumnSpacing = 8 };
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_time, 1);
+            top.Children.Add(_name);
+            top.Children.Add(_time);
+            var bottom = new Grid { ColumnSpacing = 8 };
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_unread, 1);
+            bottom.Children.Add(_preview);
+            bottom.Children.Add(_unread);
+            Bottom = bottom;
+            var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { top, bottom } };
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(text, 1);
+            grid.Children.Add(face);
+            grid.Children.Add(text);
+            var press = new Border
+            {
+                Background = Theme.B(background, 0),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = grid,
+            };
+            Pressable(press, () => list.Opened?.Invoke(Chat));
+            Hover(press, () => { _hovered = true; Ring(); }, () => { _hovered = false; Ring(); });
+            _fill = new Border { CornerRadius = new CornerRadius(8), Child = press };
+            Root = _fill;
+        }
+
+        /// <summary>The line under the name (a meeting going on takes its place).</summary>
+        public Grid Bottom { get; }
+
+        public void Set(ChatThread chat, DateTimeOffset now)
+        {
+            var t = Theme.Current;
+            Chat = chat;
+            var title = chat.Title;
+            if (_name.Text != title) _name.Text = title;
+            var time = ChatView.ListTime(chat.Last?.At ?? chat.Updated, now);
+            if (_time.Text != time) _time.Text = time;
+            var preview = ChatView.Preview(chat);
+            if (_preview.Text != preview) _preview.Text = preview;
+            _name.FontWeight = chat.Unread ? FontWeights.SemiBold : FontWeights.Medium;
+            _preview.FontWeight = chat.Unread ? FontWeights.SemiBold : FontWeights.Normal;
+            _preview.Foreground = Theme.B(chat.Unread ? t.Text1 : t.Text2);
+            _time.Foreground = Theme.B(chat.Unread ? t.AccentText : t.Text3);
+            _unread.Visibility = chat.Unread ? Visibility.Visible : Visibility.Collapsed;
+            _face?.Rename(chat.With?.Name);
+            _group?.Show(chat.Members);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, $"{title}{(chat.Unread ? ", unread" : "")}: {preview}, {time}");
+        }
+
+        public void ShowPresence() => _face?.Show(ChatSession.Clock(Chat.With?.UserId));
+
+        public void Selected(bool on)
+        {
+            _selected = on;
+            _fill.Background = on ? Theme.B(Theme.Current.Card2) : null;
+            Ring();
+        }
+
+        /// <summary>The faces' rings follow the row's colour (lit on hover or picked).</summary>
+        private void Ring()
+        {
+            var color = _selected || _hovered ? Theme.Current.Card2 : _background;
+            _face?.Behind(color);
+            _group?.Behind(color);
+        }
+    }
+}

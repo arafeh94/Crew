@@ -70,6 +70,11 @@ public sealed partial class MainWindow : Window
         {
             root.RequestedTheme = Theme.ElementTheme;
             TextFixes.Attach(root); // Alt+Enter in a text box: spelling fixes for the word at the caret
+            // Ctrl+Shift+M: the chats, from anywhere in the window.
+            var chats = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.M, Modifiers = Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift };
+            chats.Invoked += (_, e) => { e.Handled = true; _chatButton.Open(null); };
+            root.KeyboardAccelerators.Add(chats);
+            root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
             TextAssistUi.Start(); // right-click on selected text: Correct, Improve, Summarize (code: Optimize, Validate, Explain)
         }
         ThemeCaptionButtons(this);
@@ -92,6 +97,7 @@ public sealed partial class MainWindow : Window
             _quick.Abandon(); // a widget's open bug report gets null, not a promise that never ends
             _inbox?.Unhook();
             _clockButton?.Unhook();
+            _chatButton.Unhook();
             DetachTerminals();
         };
         Render();
@@ -251,6 +257,9 @@ public sealed partial class MainWindow : Window
         _titleButtons.Children.Add(_aiButton);
         _titleButtons.Children.Add(_gitButton);
         _titleButtons.Children.Add(_launcherButton);
+        // Teams chats, before the Inbox bell: its badge counts the chats with something unread.
+        _chatButton = new ChatButton(() => AppWindow.IsVisible);
+        _titleButtons.Children.Add(_chatButton.Root);
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
         _titleButtons.Children.Add(_widgetButton);
@@ -428,7 +437,11 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Home's side panel width, once its edge has been dragged.</summary>
     private static readonly SavedWidth HomeSide = new("home-side-width.txt");
-    private const double TitleDragMin = 368 + 84; // + the AI log button (its icon and today's tokens)
+    private const double TitleDragMin = 368 + 84 + 46; // + the AI log button (its icon and today's tokens) + Chats
+    private ChatButton _chatButton = null!;
+
+    /// <summary>The title bar's chats, at a chat when given (a person's Message, a toast).</summary>
+    public void OpenChat(string? chatId) => _chatButton.Open(chatId);
     private Button _aiButton = null!;
     private readonly TextBlock _aiTokens = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private DateOnly _aiTokensOf;
@@ -499,7 +512,7 @@ public sealed partial class MainWindow : Window
             row.Margin = new Thickness(0, 0, right, 0);
             if (height > 0)
             {
-                _aiButton.Height = _launcherButton.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
+                _aiButton.Height = _launcherButton.Height = _chatButton.Button.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
                 foreach (var w in _titleWidgets.Root.Children.OfType<Button>()) w.Height = height;
             }
             return; // layout runs again with the new size

@@ -192,15 +192,27 @@ public static partial class ChatText
     /// </summary>
     public static IReadOnlyList<string> IssueKeys(string? text, IEnumerable<string>? projects = null)
     {
+        var keys = new List<string>();
+        foreach (var (_, _, key) in IssueKeySpots(text, projects))
+            if (!keys.Contains(key)) keys.Add(key);
+        return keys;
+    }
+
+    /// <summary>
+    /// Where <see cref="IssueKeys"/> finds each key in the text (every time it comes, in order): its start, length and
+    /// the key, for a view that draws the keys in a message differently.
+    /// </summary>
+    public static IReadOnlyList<(int Start, int Length, string Key)> IssueKeySpots(string? text, IEnumerable<string>? projects = null)
+    {
         if (string.IsNullOrEmpty(text)) return [];
         var only = projects?.Select(p => p.Trim().ToUpperInvariant()).Where(p => p.Length > 0).ToHashSet();
-        var keys = new List<string>();
+        var spots = new List<(int, int, string)>();
         foreach (Match m in IssueKey().Matches(text))
         {
             if (only is { Count: > 0 } && !only.Contains(m.Groups[1].Value)) continue;
-            if (!keys.Contains(m.Value)) keys.Add(m.Value);
+            spots.Add((m.Index, m.Length, m.Value));
         }
-        return keys;
+        return spots;
     }
 
     /// <summary>

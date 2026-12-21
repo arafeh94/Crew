@@ -706,6 +706,14 @@ public sealed partial class IssuePage
     private (StackPanel Meter, TextBlock Text)? _priorityTile;
     private (FontIcon Icon, TextBlock Text, FrameworkElement Tile)? _typeTile;
     private (StackPanel Value, TextBlock Text)? _assigneeTile;
+
+    /// <summary>The Assignee tile's Message: shown for someone other than the user, named for them.</summary>
+    private void ShowMessage(Button message, JiraUser? assignee)
+    {
+        var show = assignee is not null && assignee.AccountId != _host.Settings.MyAccountId;
+        message.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (assignee is not null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(message, "Message " + PeopleNames.Of(assignee));
+    }
     private (Grid Grid, FrameworkElement Tile)? _parentSlot;
 
     /// <summary>The Status tile's second line: "since Dec 6 · from In Progress".</summary>
@@ -772,6 +780,7 @@ public sealed partial class IssuePage
                 tile.Value.Children[0] = Avatar(b.Assignee is { } person ? PeopleNames.Of(person) : null, 20);
                 tile.Text.Text = PeopleNames.Of(b.Assignee, "Unassigned");
                 tile.Text.Foreground = Theme.B(b.Assignee is null ? P.Text3 : P.Text1);
+                if (tile.Value.Children.OfType<Button>().FirstOrDefault() is { } message) ShowMessage(message, b.Assignee);
             }
         }
         if (a.Parent?.Key != b.Parent?.Key || a.Parent?.Summary != b.Parent?.Summary)
@@ -939,6 +948,15 @@ public sealed partial class IssuePage
         // Assignee: one person (the shared people picker).
         var assigneeText = new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") };
         var assigneeValue = Value(Avatar(i.Assignee is { } who ? PeopleNames.Of(who) : null, 20), assigneeText, i.Assignee is null ? P.Text3 : null);
+        // Message: the assignee's Teams chat (not the user's own, nor nobody's).
+        var message = ChatWith.Button("Message", 24);
+        message.Margin = new Thickness(-2, -4, 0, -4);
+        message.Click += (_, _) =>
+        {
+            if ((_ctx?.Issue ?? i).Assignee is { } a) _ = ChatWith.JiraAsync(message, a.AccountId, PeopleNames.Of(a));
+        };
+        assigneeValue.Children.Add(message);
+        ShowMessage(message, i.Assignee);
         // Its corner: how many of the people fields (Assignee, Lead, QA, Developer…) are filled, green when all are.
         _rolesCount = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Visibility = Visibility.Collapsed };
         var assignTile = Tile("Assignee", assigneeValue, corner: _rolesCount);
@@ -946,7 +964,7 @@ public sealed partial class IssuePage
         ShowRolesCount();
         if (_assignments is null) _ = LoadRolesAsync();
         // The people picker for the issue as it is at the click.
-        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, AssignPicker(_ctx?.Issue ?? i)); }), 2, 0);
+        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, AssignPicker(_ctx?.Issue ?? i)); }, message), 2, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {PeopleNames.Of(i.Assignee, "unassigned")}. Change");
 
         // Reporter: shown, not changed here.

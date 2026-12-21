@@ -238,6 +238,13 @@ public partial class App : Application
         _main!.OpenIssueTab(issueKey);
     }
 
+    /// <summary>Shows the main window with its Teams chats open (at a chat when given).</summary>
+    public static void OpenChat(string? chatId)
+    {
+        ShowMain();
+        _main!.OpenChat(chatId);
+    }
+
     /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>
     /// <summary>The gallery list's Remove: uninstalls the widget (asks first). True when it went.</summary>
     public static Task<bool> UninstallWidgetAsync(string widgetId) => _main is null ? Task.FromResult(false) : _main.UninstallWidgetAsync(widgetId);

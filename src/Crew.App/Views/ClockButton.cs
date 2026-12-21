@@ -191,12 +191,7 @@ public sealed class ClockButton
         _flyout.ShowAt(_myChip);
     }
 
-    private static string StateColor(ClockState s) => s switch
-    {
-        ClockState.In => Theme.Current.Success,
-        ClockState.Break => Theme.Current.Warning,
-        _ => Theme.Current.Text3,
-    };
+    private static string StateColor(ClockState s) => Presence.StateColor(s);
 
     private void Render()
     {
@@ -302,14 +297,9 @@ public sealed class ClockButton
         var color = state is { } st ? StateColor(st) : t.Text1;
         var on = _stripFilter == state;
         var neutral = state is null or ClockState.Out;
-        FrameworkElement marker = state switch
-        {
-            null => new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.B(t.Text2) }, // People
-            ClockState.Break => new FontIcon { Glyph = GlyphBreak, FontSize = 11, Foreground = Theme.B(color) },
-            ClockState.In => new Ellipse { Width = 9, Height = 9, Fill = Theme.B(color) },
-            _ => new Ellipse { Width = 9, Height = 9, Stroke = Theme.B(t.Text2), StrokeThickness = 1.5 },
-        };
-        marker.VerticalAlignment = VerticalAlignment.Center;
+        FrameworkElement marker = state is { } shown
+            ? Presence.Marker(shown, outStroke: t.Text2)
+            : new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.B(t.Text2), VerticalAlignment = VerticalAlignment.Center }; // People
         var chip = new Border
         {
             CornerRadius = new CornerRadius(14),
@@ -587,20 +577,15 @@ public sealed class ClockButton
         return panel;
     }
 
-    /// <summary>One teammate: state marker, name, and since when (in 3h 12m · break 14m · out since 16:40).</summary>
-    private static Grid Row(TeamClock p)
+    /// <summary>
+    /// One teammate: state marker, name, since when (in 3h 12m · break 14m · out since 16:40), and Message (their
+    /// Teams chat, in the title bar's chats).
+    /// </summary>
+    private Grid Row(TeamClock p)
     {
         var t = Theme.Current;
-        var color = StateColor(p.State);
         var now = DateTimeOffset.Now;
-        FrameworkElement marker = p.State switch
-        {
-            ClockState.Break => new FontIcon { Glyph = GlyphBreak, FontSize = 11, Foreground = Theme.B(color) },
-            ClockState.In => new Ellipse { Width = 9, Height = 9, Fill = Theme.B(color) },
-            _ => new Ellipse { Width = 9, Height = 9, Stroke = Theme.B(color), StrokeThickness = 1.5 },
-        };
-        marker.VerticalAlignment = VerticalAlignment.Center;
-        marker.HorizontalAlignment = HorizontalAlignment.Center;
+        var marker = Presence.Marker(p.State);
         var (since, sinceColor) = p.State switch
         {
             ClockState.In => ((p.Place?.ToLowerInvariant() ?? "online") + " " + Span(now - p.Since), t.Text2),
@@ -620,11 +605,21 @@ public sealed class ClockButton
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var message = ChatWith.Button("Message " + NameOf(p), 26);
+        message.Margin = new Thickness(-6, -4, -6, -4); // as tall as the line: the rows keep their spacing
+        message.Click += (_, _) =>
+        {
+            _flyout.Hide();
+            _ = ChatWith.PersonAsync(_root, new ChatPerson(p.UserId, NameOf(p)));
+        };
         Grid.SetColumn(name, 1);
         Grid.SetColumn(right, 2);
+        Grid.SetColumn(message, 3);
         row.Children.Add(marker);
         row.Children.Add(name);
         row.Children.Add(right);
+        row.Children.Add(message);
         return row;
     }
 }

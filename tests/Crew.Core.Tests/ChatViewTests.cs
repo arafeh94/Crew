@@ -1,0 +1,230 @@
+using Crew.Core.Settings;
+using Crew.Core.Teams;
+
+namespace Crew.Core.Tests;
+
+public class ChatViewTests
+{
+    private static readonly TimeZoneInfo Utc = TimeZoneInfo.Utc;
+    private static readonly DateTimeOffset Now = new(2026, 12, 21, 15, 0, 0, TimeSpan.Zero); // a Monday
+
+    private static readonly ChatPerson Layla = new("id-layla", "Layla Hammoud", "layla@corp.com");
+    private static readonly ChatPerson Omar = new("id-omar", "Omar Khalil", "omar@corp.com");
+    private static readonly ChatPerson Sara = new("id-sara", "Sara Nassar");
+
+    private static ChatPost Post(string from, string text, DateTimeOffset at, bool mine = false, string? fromName = null,
+        IReadOnlyList<ChatMention>? mentions = null, ChatMeeting? meeting = null, IReadOnlyList<ChatFile>? files = null) =>
+        new(Guid.NewGuid().ToString("N"), "chat-1", from, fromName ?? from, at, text, mine, at, files ?? [], mentions ?? [], Meeting: meeting);
+
+    private static ChatThread Chat(ChatKind kind, IReadOnlyList<ChatPerson> members, ChatPost? last = null, string? topic = null) =>
+        new("chat-1", kind, topic, members, last, false, null, last?.At ?? Now);
+
+    [Fact]
+    public void List_times_go_from_now_to_minutes_clock_yesterday_weekday_and_date()
+    {
+        Assert.Equal("now", ChatView.ListTime(Now.AddSeconds(-20), Now, Utc));
+        Assert.Equal("5m", ChatView.ListTime(Now.AddMinutes(-5), Now, Utc));
+        Assert.Equal("9:41", ChatView.ListTime(new DateTimeOffset(2026, 12, 21, 9, 41, 0, TimeSpan.Zero), Now, Utc));
+        Assert.Equal("Yesterday", ChatView.ListTime(Now.AddDays(-1), Now, Utc));
+        Assert.Equal("Thu", ChatView.ListTime(Now.AddDays(-4), Now, Utc));
+        Assert.Equal("1 Dec", ChatView.ListTime(new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero), Now, Utc));
+        Assert.Equal("30 Nov 2025", ChatView.ListTime(new DateTimeOffset(2025, 11, 30, 8, 0, 0, TimeSpan.Zero), Now, Utc));
+    }
+
+    [Fact]
+    public void Times_follow_the_given_zone()
+    {
+        var beirut = TimeZoneInfo.CreateCustomTimeZone("plus2", TimeSpan.FromHours(2), "plus2", "plus2");
+        Assert.Equal("17:00", ChatView.Clock(Now, beirut));
+        // 23:30 UTC on the 20th is the 21st at 1:30 two hours east: today there, yesterday in UTC.
+        var late = new DateTimeOffset(2026, 12, 20, 23, 30, 0, TimeSpan.Zero);
+        Assert.Equal("Today", ChatView.Day(late, Now, beirut));
+        Assert.Equal("Yesterday", ChatView.Day(late, Now, Utc));
+    }
+
+    [Fact]
+    public void Day_lines_say_today_yesterday_the_weekday_then_the_date()
+    {
+        Assert.Equal("Today", ChatView.Day(Now.AddHours(-3), Now, Utc));
+        Assert.Equal("Yesterday", ChatView.Day(Now.AddDays(-1), Now, Utc));
+        Assert.Equal("Wednesday", ChatView.Day(Now.AddDays(-5), Now, Utc));
+        Assert.Equal("Monday 7 December", ChatView.Day(Now.AddDays(-14), Now, Utc));
+        Assert.Equal("2 March 2025", ChatView.Day(new DateTimeOffset(2025, 3, 2, 10, 0, 0, TimeSpan.Zero), Now, Utc));
+        Assert.True(ChatView.NewDay(null, Now, Utc));
+        Assert.False(ChatView.NewDay(Now.AddHours(-1), Now, Utc));
+        Assert.True(ChatView.NewDay(Now.AddDays(-1), Now, Utc));
+    }
+
+    [Fact]
+    public void Messages_run_together_by_sender_within_five_minutes_on_one_day()
+    {
+        var a = Post("id-layla", "one", Now.AddMinutes(-10));
+        var b = Post("id-layla", "two", Now.AddMinutes(-8));
+        var c = Post("id-omar", "three", Now.AddMinutes(-7));
+        var d = Post("id-omar", "four", Now);
+        Assert.True(ChatView.StartsRun(null, a, Utc));
+        Assert.False(ChatView.StartsRun(a, b, Utc));
+        Assert.True(ChatView.StartsRun(b, c, Utc));
+        Assert.True(ChatView.StartsRun(c, d, Utc)); // 7 minutes later
+        var meeting = Post("id-omar", "Sync\nJoin the meeting (https://teams.microsoft.com/l/meetup-join/x)", Now.AddMinutes(1),
+            meeting: new ChatMeeting("https://teams.microsoft.com/l/meetup-join/x", "id-omar", "Omar Khalil", Now));
+        Assert.True(ChatView.StartsRun(d, meeting, Utc)); // a meeting card stands on its own
+    }
+
+    [Fact]
+    public void Meta_names_the_sender_in_a_group_only_for_others()
+    {
+        var theirs = Post("id-layla", "hi", new DateTimeOffset(2026, 12, 21, 9, 41, 0, TimeSpan.Zero), fromName: "Layla Hammoud");
+        Assert.Equal("Layla · 9:41", ChatView.Meta(theirs, group: true, Utc));
+        Assert.Equal("9:41", ChatView.Meta(theirs, group: false, Utc));
+        Assert.Equal("9:41", ChatView.Meta(theirs with { Mine = true }, group: true, Utc));
+        Assert.Equal("9:41 · edited", ChatView.Meta(theirs with { Edited = true }, group: false, Utc));
+        Assert.Equal("Layla", ChatView.FirstName("Hammoud, Layla"));
+    }
+
+    [Fact]
+    public void Previews_say_you_the_sender_in_a_group_files_meetings_and_empty_chats()
+    {
+        Assert.Equal("No messages yet", ChatView.Preview(Chat(ChatKind.OneOnOne, [Layla])));
+        Assert.Equal("You: on it", ChatView.Preview(Chat(ChatKind.OneOnOne, [Layla], Post("me", "on it", Now, mine: true))));
+        Assert.Equal("Can you look\nat it?".Replace("\n", " "), ChatView.Preview(Chat(ChatKind.OneOnOne, [Layla], Post("id-layla", "Can you look\nat it?", Now, fromName: "Layla Hammoud"))));
+        Assert.Equal("Omar: Waiting on the PR review", ChatView.Preview(Chat(ChatKind.Group, [Layla, Omar], Post("id-omar", "Waiting on the PR review", Now, fromName: "Omar Khalil"))));
+        Assert.Equal("report.pdf and 1 more", ChatView.Summary(Post("x", "", Now, files: [new("report.pdf", "u1"), new("b.png", "u2")])));
+        Assert.Equal("Message deleted", ChatView.Summary(Post("x", "", Now) with { Deleted = true }));
+        var meeting = Post("id-omar", "Release crew\nJoin the meeting (https://teams.microsoft.com/l/meetup-join/x)", Now,
+            meeting: new ChatMeeting("https://teams.microsoft.com/l/meetup-join/x", "id-omar", "Omar Khalil", Now));
+        Assert.Equal("Meeting: Release crew", ChatView.Summary(meeting));
+        Assert.Equal("Release crew", ChatView.MeetingTitle(meeting));
+        Assert.Equal("Teams meeting", ChatView.MeetingTitle(meeting with { Text = "Join the meeting (https://teams.microsoft.com/l/meetup-join/x)" }));
+        Assert.Equal("Omar started it · 15:00", ChatView.StartedBy(meeting with { FromName = "Omar Khalil" }, Utc));
+        Assert.Equal("You started it · 15:00", ChatView.StartedBy(meeting with { Mine = true }, Utc));
+        Assert.Equal(new string('a', 9) + "…", ChatView.OneLine(new string('a', 20), 10));
+    }
+
+    [Fact]
+    public void Presence_comes_from_the_clock_by_user_id()
+    {
+        var team = new List<TeamClock>
+        {
+            new("ID-LAYLA", "Layla Hammoud", ClockState.In, new DateTimeOffset(2026, 12, 21, 9, 12, 0, TimeSpan.Zero), "Office"),
+            new("id-omar", "Omar Khalil", ClockState.Break, new DateTimeOffset(2026, 12, 21, 10, 40, 0, TimeSpan.Zero)),
+            new("id-sara", "Sara Nassar", ClockState.Out, DateTimeOffset.MinValue),
+        };
+        Assert.Equal("Online · Office since 9:12", ChatView.PresenceLine(ChatView.ClockOf("id-layla", team), Utc));
+        Assert.Equal("On break since 10:40", ChatView.PresenceLine(ChatView.ClockOf("id-omar", team), Utc));
+        Assert.Equal("Offline", ChatView.PresenceLine(ChatView.ClockOf("id-sara", team), Utc));
+        Assert.Equal("Online since 9:12", ChatView.PresenceLine(team[0] with { Place = null }, Utc));
+        Assert.Equal("", ChatView.PresenceLine(ChatView.ClockOf("id-nobody", team), Utc));
+
+        var group = Chat(ChatKind.Group, [Layla, Omar, Sara], topic: "Release crew");
+        Assert.Equal(1, ChatView.Online(group.Members, team));
+        Assert.Equal("Layla, Omar, Sara · 1 online", ChatView.Subtitle(group, team, Utc));
+        Assert.Equal("Layla, Omar, Sara", ChatView.Subtitle(group, [], Utc)); // no clock: nothing about who's online
+        Assert.Equal("Online · Office since 9:12", ChatView.Subtitle(Chat(ChatKind.OneOnOne, [Layla]), team, Utc));
+        Assert.Equal("4 people · 2 online", ChatView.HeadCount(group, team, meOnline: true));
+        Assert.Equal("4 people", ChatView.HeadCount(group, [], meOnline: true));
+        var five = Chat(ChatKind.Group, [Layla, Omar, Sara, new("a", "Aya Shahal"), new("b", "Tarek Ali")]);
+        Assert.Equal("Layla, Omar, Sara +2", ChatView.Subtitle(five, [], Utc));
+    }
+
+    [Fact]
+    public void Mentions_use_first_names_unless_two_members_share_one()
+    {
+        var omar2 = new ChatPerson("id-omar2", "Omar Haddad");
+        var words = ChatView.MentionNames([Layla, Omar, omar2]);
+        Assert.Equal("Layla", words["id-layla"]);
+        Assert.Equal("Omar Khalil", words["id-omar"]);
+        Assert.Equal("Omar Haddad", words["id-omar2"]);
+
+        var said = ChatView.Mentioned("@Omar can you and @layla look? mail layla@corp.com", [Layla, Omar]);
+        Assert.Equal(["id-omar", "id-layla"], said.Select(p => p.UserId));
+        Assert.Equal(["Omar", "Layla"], said.Select(p => p.Name)); // the word Teams shows for the mention
+        Assert.Empty(ChatView.Mentioned("mail layla@corp.com or @Laylaa", [Layla]));
+    }
+
+    [Fact]
+    public void A_hash_starting_a_word_offers_issues_and_the_pick_takes_its_place()
+    {
+        Assert.True(ChatView.HashTyped("#", 1));
+        Assert.True(ChatView.HashTyped("see #", 5));
+        Assert.True(ChatView.HashTyped("(#", 2));
+        Assert.False(ChatView.HashTyped("C#", 2));
+        Assert.False(ChatView.HashTyped("see", 3));
+
+        Assert.Equal(("see PROJ-12 ", 12), ChatView.PutKey("see #", 5, "PROJ-12", hash: 4));
+        Assert.Equal(("PROJ-12 is done", 8), ChatView.PutKey("# is done", 1, "PROJ-12", hash: 0));
+        Assert.Equal(("about PROJ-3 ", 13), ChatView.PutKey("about", 5, "PROJ-3")); // the # button: at the caret, a space before
+        Assert.Equal(("PROJ-3 ", 7), ChatView.PutKey("", 0, "PROJ-3"));
+    }
+
+    [Fact]
+    public void A_message_splits_into_mentions_issue_keys_and_links()
+    {
+        var text = "@Layla Hammoud INSTRUCT-1189 is ready, notes at https://example.com/notes.";
+        var spans = ChatView.Spans(text, [new ChatMention("id-layla", "Layla Hammoud")], ["INSTRUCT"]);
+        Assert.Equal(
+            [
+                new ChatSpan(ChatSpanKind.Mention, "@Layla Hammoud", "id-layla"),
+                new ChatSpan(ChatSpanKind.Text, " "),
+                new ChatSpan(ChatSpanKind.Issue, "INSTRUCT-1189", "INSTRUCT-1189"),
+                new ChatSpan(ChatSpanKind.Text, " is ready, notes at "),
+                new ChatSpan(ChatSpanKind.Link, "https://example.com/notes", "https://example.com/notes"),
+                new ChatSpan(ChatSpanKind.Text, "."),
+            ], spans);
+        Assert.Equal([new ChatSpan(ChatSpanKind.Text, "use UTF-8")], ChatView.Spans("use UTF-8", null, ["INSTRUCT"]));
+        Assert.Empty(ChatView.Spans(""));
+    }
+
+    [Fact]
+    public void A_jira_link_is_its_issue_and_a_linked_key_shows_once()
+    {
+        Assert.Equal("PROJ-12", ChatView.JiraKey("https://corp.atlassian.net/browse/PROJ-12"));
+        Assert.Equal("PROJ-7", ChatView.JiraKey("https://corp.atlassian.net/jira/software/projects/PROJ/boards/1?selectedIssue=PROJ-7"));
+        Assert.Null(ChatView.JiraKey("https://corp.atlassian.net/browse/OTHER-1", ["PROJ"]));
+        Assert.Null(ChatView.JiraKey("https://example.com/"));
+
+        Assert.Equal(
+            [new ChatSpan(ChatSpanKind.Text, "see "), new ChatSpan(ChatSpanKind.Issue, "PROJ-1", "PROJ-1"), new ChatSpan(ChatSpanKind.Text, " now")],
+            ChatView.Spans("see PROJ-1 (https://corp.atlassian.net/browse/PROJ-1) now", null, ["PROJ"]));
+        Assert.Equal(
+            [new ChatSpan(ChatSpanKind.Issue, "PROJ-2", "PROJ-2")],
+            ChatView.Spans("https://corp.atlassian.net/browse/PROJ-2"));
+    }
+
+    [Fact]
+    public void A_chat_names_its_issues_newest_message_first()
+    {
+        var posts = new[]
+        {
+            Post("a", "PROJ-1 and PROJ-2", Now.AddMinutes(-10)),
+            Post("b", "PROJ-3, also https://corp.atlassian.net/browse/PROJ-1", Now),
+            Post("c", "OTHER-9", Now.AddMinutes(-5)),
+        };
+        Assert.Equal(["PROJ-3", "PROJ-1", "PROJ-2"], ChatView.KeysIn(posts, ["PROJ"]));
+        Assert.Equal(["PROJ-1", "PROJ-2"], ChatView.KeysOf(posts[0], ["PROJ"]));
+    }
+
+    [Fact]
+    public void A_chat_member_is_found_in_the_jira_team_by_email_then_name()
+    {
+        var team = new List<TeamMember> { new("j-1", "Layla Hammoud"), new("j-2", "omar.khalil"), new("j-3", "Someone Else") };
+        string? EmailOf(string id) => id == "j-3" ? "layla@corp.com" : null;
+        Assert.Equal("j-3", ChatView.JiraOf(Layla, team, EmailOf)?.AccountId); // the email wins over the name
+        Assert.Equal("j-1", ChatView.JiraOf(Layla, team, _ => null)?.AccountId);
+        Assert.Equal("j-2", ChatView.JiraOf(Omar, team, _ => null)?.AccountId); // the email's name part
+        Assert.Null(ChatView.JiraOf(Sara, team, _ => null));
+    }
+
+    [Fact]
+    public void The_list_is_newest_first_and_searches_names_members_and_the_last_message()
+    {
+        var old = new ChatThread("a", ChatKind.OneOnOne, null, [Layla], Post("id-layla", "lunch?", Now.AddHours(-3)), false, null, Now.AddHours(-3));
+        var fresh = new ChatThread("b", ChatKind.Group, "Release crew", [Omar, Sara], Post("id-omar", "build is green", Now.AddMinutes(-2)), true, null, Now.AddHours(-4));
+        var ordered = ChatView.Ordered([old, fresh]);
+        Assert.Equal(["b", "a"], ordered.Select(c => c.Id)); // its newest message is newer than Teams' own time
+        Assert.Equal(["b"], ChatView.Search(ordered, "sara").Select(c => c.Id));
+        Assert.Equal(["a"], ChatView.Search(ordered, "LUNCH").Select(c => c.Id));
+        Assert.Equal(["b"], ChatView.Search(ordered, "release").Select(c => c.Id));
+        Assert.Equal(2, ChatView.Search(ordered, " ").Count);
+    }
+}
