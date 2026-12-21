@@ -1,0 +1,260 @@
+using System.Collections;
+using System.Data.Common;
+using System.Diagnostics;
+using System.Globalization;
+
+namespace Crew.Core.Sql;
+
+/// <summary>How a run goes: rows kept per result, rolled back at the end, read only, a statement's time limit.</summary>
+/// <param name="RowLimit">Rows kept per result set; a result with more says so (<see cref="SqlResultSet.More"/>).</param>
+/// <param name="Rollback">One transaction, rolled back at the end (nothing stays); false: each statement commits.</param>
+/// <param name="ReadOnly">The engine's read-only mode as well, and always rolled back.</param>
+/// <param name="TimeoutSeconds">A statement running longer is stopped (0: no limit).</param>
+public sealed record SqlRunOptions(int RowLimit = 500, bool Rollback = false, bool ReadOnly = false, int TimeoutSeconds = 0);
+
+public enum SqlValueKind { Text, Number, Bool, Binary, Date }
+
+/// <summary>A result's column: its name, the server's type name ("int4", "varchar"), and what kind of value it holds.</summary>
+public sealed record SqlColumn(string Name, string Type, SqlValueKind Kind);
+
+/// <summary>One result set: its columns, its rows as text (null: NULL), and whether the row limit cut it.</summary>
+public sealed class SqlResultSet
+{
+    /// <summary>Which statement gave it (in the run's list) and that statement's line in the file.</summary>
+    public required int Statement { get; init; }
+    public required int Line { get; init; }
+    public required IReadOnlyList<SqlColumn> Columns { get; init; }
+    public List<string?[]> Rows { get; init; } = [];
+    /// <summary>More rows than the limit: "Load more" reads them.</summary>
+    public bool More { get; set; }
+    public double Ms { get; set; }
+}
+
+public enum SqlMessageKind { Statement, Notice, Skipped, Error }
+
+/// <summary>A line of the Messages tab: a statement's outcome, a server message, or the error (with its line in the file).</summary>
+public sealed record SqlMessage(SqlMessageKind Kind, string Text, int Line, double Ms = 0);
+
+/// <summary>Why the run stopped: the error, its line in the file, and the statement.</summary>
+public sealed record SqlFailure(string Message, int Line, int Statement);
+
+/// <summary>What a run gave: the result sets, the messages, and how it ended.</summary>
+public sealed class SqlRunResult
+{
+    public List<SqlResultSet> Results { get; } = [];
+    public List<SqlMessage> Messages { get; } = [];
+    public SqlFailure? Error { get; set; }
+    public bool Cancelled { get; set; }
+    /// <summary>The run's transaction was rolled back at the end (Roll back, read only, or an error in it).</summary>
+    public bool RolledBack { get; set; }
+    public int Ran { get; set; }
+    public int Total { get; set; }
+    public TimeSpan Elapsed { get; set; }
+}
+
+/// <summary>
+/// Runs a script's statements in order on one connection: each result set (columns with their types, rows up to the
+/// limit), each statement's rows affected and time, the server's messages. An error stops the run and names the
+/// statement's line in the file (the server's own line when it says). Cancellable, with a time limit per statement.
+/// Read only and Roll back run in one transaction that's always rolled back; a statement that would end it
+/// (COMMIT, BEGIN …) is skipped then, so nothing stays.
+/// </summary>
+public static class SqlRunner
+{
+    public static async Task<SqlRunResult> RunAsync(Func<DbConnection> connect, SqlEngine engine, IReadOnlyList<SqlStatement> statements, SqlRunOptions o, CancellationToken ct)
+    {
+        var result = new SqlRunResult { Total = statements.Count };
+        var watch = Stopwatch.StartNew();
+        var rollback = o.Rollback || o.ReadOnly;
+        DbConnection? conn = null;
+        DbTransaction? tx = null;
+        var current = -1;
+        try
+        {
+            conn = connect();
+            var line = 0;
+            SqlEngines.Listen(conn, text => { lock (result.Messages) result.Messages.Add(new SqlMessage(SqlMessageKind.Notice, text.Trim(), line)); });
+            await conn.OpenAsync(ct);
+            if (o.ReadOnly) await SqlEngines.ReadOnlyAsync(conn, engine, ct);
+            if (rollback) tx = await conn.BeginTransactionAsync(ct);
+            for (var k = 0; k < statements.Count; k++)
+            {
+                ct.ThrowIfCancellationRequested();
+                current = k;
+                var st = statements[k];
+                line = st.Line;
+                if (rollback && EndsTransaction(st, engine))
+                {
+                    Add(result, new SqlMessage(SqlMessageKind.Skipped, $"Skipped {st.Summary(40)}: this run is rolled back at the end", st.Line));
+                    continue;
+                }
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (o.TimeoutSeconds > 0) limit.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
+                try
+                {
+                    await RunOneAsync(conn, tx, st, k, o, result, limit.Token);
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested && limit.IsCancellationRequested && Stopped(e))
+                {
+                    throw new TimeoutException($"Stopped after {o.TimeoutSeconds} s (the time limit)");
+                }
+                result.Ran++;
+            }
+        }
+        catch (Exception e) when (ct.IsCancellationRequested && Stopped(e))
+        {
+            result.Cancelled = true;
+            var at = current >= 0 && current < statements.Count ? statements[current].Line : 0;
+            Add(result, new SqlMessage(SqlMessageKind.Error, "Stopped", at));
+        }
+        catch (Exception e) when (Failure(e))
+        {
+            var st = current >= 0 && current < statements.Count ? statements[current] : null;
+            var line = st is null ? 0 : SqlEngines.ErrorLine(e, st) ?? st.Line;
+            var text = SqlEngines.Describe(e);
+            result.Error = new SqlFailure(text, line, current);
+            Add(result, new SqlMessage(SqlMessageKind.Error, text, line));
+        }
+        finally
+        {
+            if (tx is not null)
+            {
+                try
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    result.RolledBack = true;
+                }
+                catch (Exception e) when (Failure(e)) { /* the connection broke: the server rolls back */ result.RolledBack = true; }
+                await tx.DisposeAsync();
+            }
+            if (conn is not null) await conn.DisposeAsync();
+            result.Elapsed = watch.Elapsed;
+        }
+        return result;
+    }
+
+    private static void Add(SqlRunResult r, SqlMessage m)
+    {
+        lock (r.Messages) r.Messages.Add(m);
+    }
+
+    private static bool Stopped(Exception e) => e is OperationCanceledException || Failure(e);
+
+    private static bool Failure(Exception e) =>
+        e is DbException or InvalidOperationException or IOException or TimeoutException or ArgumentException or NotSupportedException
+            or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException or InvalidCastException or FormatException;
+
+    /// <summary>A statement that would end the run's own transaction (COMMIT, ROLLBACK, BEGIN, START TRANSACTION, PostgreSQL's END).</summary>
+    private static bool EndsTransaction(SqlStatement st, SqlEngine engine)
+    {
+        if (engine == SqlEngine.SqlServer) return false; // T-SQL's BEGIN TRAN / COMMIT nest inside it
+        var words = SqlScript.Words(st.Text, engine).Take(2).ToList();
+        if (words.Count == 0) return false;
+        return words[0] switch
+        {
+            "COMMIT" or "BEGIN" => true,
+            "ROLLBACK" => !(words.Count > 1 && words[1] == "TO"), // ROLLBACK TO a savepoint stays inside
+            "END" => engine != SqlEngine.MySql, // PostgreSQL's and SQLite's COMMIT
+            "START" => words.Count > 1 && words[1] == "TRANSACTION",
+            _ => false,
+        };
+    }
+
+    private static async Task RunOneAsync(DbConnection conn, DbTransaction? tx, SqlStatement st, int index, SqlRunOptions o, SqlRunResult result, CancellationToken ct)
+    {
+        var watch = Stopwatch.StartNew();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = st.Text;
+        cmd.Transaction = tx;
+        cmd.CommandTimeout = 0;
+        using var stop = ct.Register(() => SqlEngines.Interrupt(conn));
+        var sets = 0;
+        long rows = -1;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            do
+            {
+                if (reader.FieldCount == 0) continue;
+                var set = new SqlResultSet { Statement = index, Line = st.Line, Columns = Columns(reader) };
+                while (await reader.ReadAsync(ct))
+                {
+                    if (set.Rows.Count >= Math.Max(1, o.RowLimit)) { set.More = true; break; }
+                    set.Rows.Add(Row(reader));
+                }
+                set.Ms = watch.Elapsed.TotalMilliseconds;
+                lock (result.Results) result.Results.Add(set);
+                sets++;
+                Add(result, new SqlMessage(SqlMessageKind.Statement,
+                    $"{st.Summary()} · {set.Rows.Count}{(set.More ? "+" : "")} row{(set.Rows.Count == 1 && !set.More ? "" : "s")}", st.Line, set.Ms));
+            }
+            while (await reader.NextResultAsync(ct));
+            await reader.CloseAsync();
+            rows = reader.RecordsAffected;
+        }
+        if (sets == 0 || rows > 0)
+            Add(result, new SqlMessage(SqlMessageKind.Statement,
+                rows >= 0 ? $"{st.Summary()} · {rows} row{(rows == 1 ? "" : "s")} affected" : $"{st.Summary()} · done", st.Line, watch.Elapsed.TotalMilliseconds));
+    }
+
+    private static List<SqlColumn> Columns(DbDataReader reader)
+    {
+        var list = new List<SqlColumn>(reader.FieldCount);
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            string name, type;
+            Type? clr;
+            try { name = reader.GetName(i); } catch (Exception e) when (Failure(e) || e is IndexOutOfRangeException) { name = ""; }
+            try { type = reader.GetDataTypeName(i); } catch (Exception e) when (Failure(e) || e is IndexOutOfRangeException) { type = ""; }
+            try { clr = reader.GetFieldType(i); } catch (Exception e) when (Failure(e) || e is IndexOutOfRangeException) { clr = null; }
+            list.Add(new SqlColumn(name.Length > 0 ? name : $"column {i + 1}", type.ToLowerInvariant(), KindOf(clr, type)));
+        }
+        return list;
+    }
+
+    private static SqlValueKind KindOf(Type? t, string typeName)
+    {
+        t = t is null ? null : Nullable.GetUnderlyingType(t) ?? t;
+        if (t == typeof(bool)) return SqlValueKind.Bool;
+        if (t == typeof(byte[])) return SqlValueKind.Binary;
+        if (t == typeof(DateTime) || t == typeof(DateTimeOffset) || t == typeof(DateOnly) || t == typeof(TimeOnly) || t == typeof(TimeSpan)) return SqlValueKind.Date;
+        if (t is not null && (t == typeof(decimal) || t == typeof(double) || t == typeof(float) || t == typeof(long) || t == typeof(int) || t == typeof(short)
+            || t == typeof(byte) || t == typeof(sbyte) || t == typeof(ulong) || t == typeof(uint) || t == typeof(ushort)))
+            return SqlValueKind.Number;
+        var n = typeName.ToLowerInvariant();
+        return n is "integer" or "int" or "real" or "numeric" or "bigint" or "double" or "float" ? SqlValueKind.Number : SqlValueKind.Text;
+    }
+
+    private static string?[] Row(DbDataReader reader)
+    {
+        var row = new string?[reader.FieldCount];
+        for (var i = 0; i < row.Length; i++)
+        {
+            try { row[i] = reader.IsDBNull(i) ? null : Show(reader.GetValue(i)); }
+            catch (Exception e) when (Failure(e) || e is OverflowException)
+            {
+                try { row[i] = reader.GetString(i); }
+                catch (Exception e2) when (Failure(e2) || e2 is OverflowException) { row[i] = "(can't show " + reader.GetDataTypeName(i) + ")"; }
+            }
+        }
+        return row;
+    }
+
+    /// <summary>A value as text, the same on every machine (invariant culture, ISO dates, 0x… bytes, {a,b} arrays).</summary>
+    public static string? Show(object? v) => v switch
+    {
+        null or DBNull => null,
+        string s => s,
+        bool b => b ? "true" : "false",
+        byte[] bytes => "0x" + Convert.ToHexString(bytes, 0, Math.Min(bytes.Length, 512)) + (bytes.Length > 512 ? "…" : ""),
+        DateTime d => d.TimeOfDay == TimeSpan.Zero && d.Kind != DateTimeKind.Utc ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : d.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture) + (d.Kind == DateTimeKind.Utc ? "Z" : ""),
+        DateTimeOffset o => o.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture),
+        DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        TimeOnly t => t.ToString("HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
+        TimeSpan t => t.ToString("c", CultureInfo.InvariantCulture),
+        BitArray bits => string.Concat(bits.Cast<bool>().Select(x => x ? '1' : '0')),
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        IEnumerable list when v is not IDictionary => "{" + string.Join(",", list.Cast<object?>().Select(x => Show(x) ?? "NULL")) + "}",
+        _ => v.ToString(),
+    };
+}

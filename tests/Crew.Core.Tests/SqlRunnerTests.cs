@@ -1,0 +1,177 @@
+using Crew.Core.Sql;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Crew.Core.Tests;
+
+/// <summary>A .sql script run end to end on SQLite (in memory, or a file in a temp folder): nothing else is touched.</summary>
+public class SqlRunnerTests
+{
+    private static Task<SqlRunResult> Run(string script, SqlRunOptions? o = null, CancellationToken ct = default, string db = ":memory:", bool readOnly = false)
+    {
+        var info = new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = db };
+        var statements = SqlScript.Split(script, SqlEngine.Sqlite);
+        return Task.Run(() => SqlRunner.RunAsync(() => SqlEngines.Create(info, null, Path.GetTempPath(), readOnly), SqlEngine.Sqlite, statements, o ?? new SqlRunOptions(), ct));
+    }
+
+    [Fact]
+    public async Task Result_sets_and_rows_affected_in_order()
+    {
+        var r = await Run("""
+            CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, score REAL, note TEXT);
+            INSERT INTO people (name, score, note) VALUES ('Ana', 9.5, NULL), ('Bo', 7, 'x'), ('Cy', 8.25, 'y');
+            SELECT id, name, score, note FROM people ORDER BY id;
+            UPDATE people SET score = score + 1 WHERE score < 9;
+            SELECT count(*) AS n FROM people;
+            """);
+
+        Assert.Null(r.Error);
+        Assert.False(r.Cancelled);
+        Assert.Equal(5, r.Ran);
+        Assert.Equal(2, r.Results.Count);
+        var people = r.Results[0];
+        Assert.Equal(["id", "name", "score", "note"], people.Columns.Select(c => c.Name));
+        Assert.Equal(["integer", "text", "real", "text"], people.Columns.Select(c => c.Type));
+        Assert.Equal(SqlValueKind.Number, people.Columns[0].Kind);
+        Assert.Equal(3, people.Rows.Count);
+        Assert.Equal(["1", "Ana", "9.5", null], people.Rows[0]);
+        Assert.Equal(3, people.Line);
+        Assert.False(people.More);
+        Assert.Equal("3", r.Results[1].Rows[0][0]);
+        Assert.Contains(r.Messages, m => m.Kind == SqlMessageKind.Statement && m.Line == 2 && m.Text.EndsWith("3 rows affected"));
+        Assert.Contains(r.Messages, m => m.Line == 4 && m.Text.EndsWith("2 rows affected"));
+    }
+
+    [Fact]
+    public async Task An_error_stops_the_run_at_its_line()
+    {
+        var r = await Run("""
+            CREATE TABLE t (a INTEGER);
+
+            INSERT INTO t VALUES (1);
+            SELECT nope
+              FROM t;
+            INSERT INTO t VALUES (2);
+            """);
+
+        Assert.NotNull(r.Error);
+        Assert.Equal(4, r.Error!.Line);
+        Assert.Equal(2, r.Error.Statement);
+        Assert.Contains("nope", r.Error.Message);
+        Assert.Equal(2, r.Ran); // the last INSERT didn't run
+        Assert.Equal(SqlMessageKind.Error, r.Messages[^1].Kind);
+    }
+
+    [Fact]
+    public async Task The_row_limit_cuts_a_result_and_says_so()
+    {
+        var r = await Run("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 1000) SELECT x FROM c", new SqlRunOptions(RowLimit: 10));
+
+        Assert.Equal(10, r.Results[0].Rows.Count);
+        Assert.True(r.Results[0].More);
+        Assert.Contains("10+ rows", r.Messages.Single().Text);
+    }
+
+    [Fact]
+    public async Task A_run_is_stopped_when_cancelled_even_inside_a_statement()
+    {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        // Counting forever: only SQLite's interrupt stops it.
+        var r = await Run("SELECT 1; WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c; SELECT 3", ct: cancel.Token);
+
+        Assert.True(r.Cancelled);
+        Assert.Null(r.Error);
+        Assert.Equal(1, r.Ran);
+        Assert.Single(r.Results);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_statement_past_its_time_limit_is_an_error()
+    {
+        var r = await Run("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c", new SqlRunOptions(TimeoutSeconds: 1));
+
+        Assert.False(r.Cancelled);
+        Assert.Equal("Stopped after 1 s (the time limit)", r.Error!.Message);
+        Assert.Equal(1, r.Error.Line);
+    }
+
+    [Fact]
+    public async Task Roll_back_leaves_nothing_and_skips_a_COMMIT_and_read_only_can_t_write()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "crew-sqlite-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        var db = Path.Combine(folder, "app.db");
+        try
+        {
+            using (var make = new SqliteConnection($"Data Source={db};Pooling=False")) make.Open(); // a file that's there (Run never makes one)
+            Assert.Null((await Run("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);", db: db)).Error);
+
+            var rolled = await Run("INSERT INTO t VALUES (2); COMMIT; SELECT count(*) FROM t;", new SqlRunOptions(Rollback: true), db: db);
+            Assert.Null(rolled.Error);
+            Assert.True(rolled.RolledBack);
+            Assert.Equal("2", rolled.Results.Single().Rows[0][0]); // inside the run, the insert shows
+            Assert.Contains(rolled.Messages, m => m.Kind == SqlMessageKind.Skipped && m.Line == 1);
+
+            var after = await Run("SELECT count(*) FROM t", db: db);
+            Assert.Equal("1", after.Results.Single().Rows[0][0]); // and then it's gone
+
+            var ro = await Run("INSERT INTO t VALUES (3)", new SqlRunOptions(ReadOnly: true), db: db, readOnly: true);
+            Assert.NotNull(ro.Error);
+            Assert.Contains("readonly", ro.Error!.Message.Replace("-", "").Replace(" ", ""), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_missing_database_file_is_an_error_not_a_new_file()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "crew-none-" + Guid.NewGuid().ToString("N")[..8] + ".db");
+
+        var r = await Run("SELECT 1", db: missing);
+
+        Assert.NotNull(r.Error);
+        Assert.Equal(0, r.Error!.Line);
+        Assert.False(File.Exists(missing));
+    }
+
+    [Fact]
+    public async Task Exports_as_CSV_and_JSON()
+    {
+        var r = await Run("SELECT 1 AS id, 'a, \"b\"' AS name, NULL AS note, 2.50 AS price, x'CAFE' AS raw");
+        var set = r.Results.Single();
+
+        Assert.Equal("id,name,note,price,raw\r\n1,\"a, \"\"b\"\"\",,2.5,0xCAFE\r\n", SqlExport.Csv(set));
+        var json = System.Text.Json.JsonDocument.Parse(SqlExport.Json(set)).RootElement[0];
+        Assert.Equal(1, json.GetProperty("id").GetInt32());
+        Assert.Equal("a, \"b\"", json.GetProperty("name").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("note").ValueKind);
+        Assert.Equal(2.5m, json.GetProperty("price").GetDecimal());
+        Assert.Equal("0xCAFE", json.GetProperty("raw").GetString());
+        Assert.Equal("1\ta, \"b\"\t\t2.5\t0xCAFE", SqlExport.Tsv(set.Rows[0]));
+    }
+
+    [Fact]
+    public void Connection_strings_per_engine()
+    {
+        var pg = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.PostgreSql, Host = "db", Port = 5433, Database = "shop", User = "app", Ssl = SqlSsl.Require }, "pw", @"C:\r", readOnly: false);
+        Assert.Contains("Host=db", pg);
+        Assert.Contains("Port=5433", pg);
+        Assert.Contains("SSL Mode=Require", pg);
+
+        var ms = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.SqlServer, Host = "sql01", Port = 1444, Database = "Sales" }, null, @"C:\r", readOnly: true);
+        Assert.Contains("Data Source=sql01,1444", ms);
+        Assert.Contains("Integrated Security=True", ms);
+        Assert.Contains("Application Intent=ReadOnly", ms);
+
+        var lite = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = "data/app.db" }, null, @"C:\r", readOnly: true);
+        Assert.Contains(@"C:\r\data\app.db", lite);
+        Assert.Contains("Mode=ReadOnly", lite);
+    }
+}

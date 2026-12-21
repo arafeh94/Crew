@@ -2,15 +2,25 @@ using System.Text.RegularExpressions;
 
 namespace Crew.Core.Git;
 
-/// <summary>A file to run: the title of its terminal and the command (cmd syntax), run in the repo's folder.</summary>
-public sealed record FileRun(string Title, string Command);
+/// <summary>
+/// A file to run: the title of its terminal and the command (cmd syntax), run in the repo's folder (or
+/// <see cref="Folder"/>), with <see cref="Env"/> added to its environment (a run configuration's .env files and variables).
+/// </summary>
+public sealed record FileRun(string Title, string Command)
+{
+    /// <summary>The folder it runs in (null: the repo's).</summary>
+    public string? Folder { get; init; }
+    /// <summary>Variables for the process's environment (null: none).</summary>
+    public IReadOnlyDictionary<string, string>? Env { get; init; }
+}
 
 /// <summary>
 /// Run on a file in the Git tab's Files (its menu, Ctrl+Shift+F10 in the editor): the command its type runs with, as
 /// PyCharm does. Python runs with the project's virtual environment (.venv, venv or env): its python, its Scripts first
 /// on PATH (so a script that starts "python" itself gets the same one), and on PYTHONPATH the repo and the folders
 /// PyCharm marks as source roots (so `import app` works from a file in a subfolder, as when PyCharm runs it); a test
-/// file runs through pytest. Then node, tsx, PowerShell, cmd, bash, go run.
+/// file runs through pytest. Then node, tsx, PowerShell, cmd, bash, go run. A file's run configurations
+/// (<see cref="Runs.RunConfig"/>) change any of it; this is what Run does for a file that has none.
 /// </summary>
 public static partial class FileRuns
 {
@@ -41,40 +51,13 @@ public static partial class FileRuns
     /// <param name="sourceRoots">More folders for PYTHONPATH after the repo (<see cref="SourceRoots"/>).</param>
     public static FileRun? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, IReadOnlyList<string>? sourceRoots = null)
     {
-        var name = rel[(rel.LastIndexOf('/') + 1)..];
-        var file = Quote(rel.Replace('/', '\\'));
-        var title = "Run " + name;
-        switch (Path.GetExtension(name).ToLowerInvariant())
-        {
-            case ".py":
-                var venv = new[] { ".venv", "venv", "env" }.Select(v => Path.Combine(repo, v))
-                    .FirstOrDefault(v => exists(Path.Combine(v, "Scripts", "python.exe")));
-                var python = venv is null ? "python" : Quote(Path.Combine(venv, "Scripts", "python.exe"));
-                var setup = (venv is null ? "" : $"set \"VIRTUAL_ENV={venv}\" && set \"PATH={Path.Combine(venv, "Scripts")};%PATH%\" && ")
-                    + $"set \"PYTHONPATH={string.Join(";", [repo, .. sourceRoots ?? []])}\" && set \"PYTHONIOENCODING=utf-8\" && ";
-                return IsTest(name)
-                    ? new FileRun("Test " + name, setup + $"{python} -m pytest {file}")
-                    : new FileRun(title, setup + $"{python} {file}");
-            case ".js" or ".mjs" or ".cjs":
-                return new FileRun(title, $"node {file}");
-            case ".ts" or ".mts" or ".cts":
-                return new FileRun(title, $"npx --yes tsx {file}");
-            case ".ps1":
-                return new FileRun(title, $"powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File {file}");
-            case ".bat" or ".cmd":
-                return new FileRun(title, $"call {file}");
-            case ".sh":
-                return onPath("bash") is { } bash ? new FileRun(title, $"{Quote(bash)} {Quote(rel)}") : null;
-            case ".go":
-                return new FileRun(title, $"go run {file}");
-            default:
-                return null;
-        }
+        // What a file with no run configuration runs with: the one made from the project (Runs.RunConfigs.Detect).
+        if (Runs.RunConfigs.Detect(repo, rel, exists, onPath) is not { } detected || Runs.RunConfigs.Missing(detected, null) is not null) return null;
+        return Runs.RunConfigs.Command(repo, detected, _ => null, sourceRoots).Run;
     }
 
     /// <summary>A pytest file: test_*.py or *_test.py (conftest.py isn't one).</summary>
     public static bool IsTest(string name) =>
         name.StartsWith("test_", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase);
 
-    private static string Quote(string s) => s.Contains(' ') || s.Contains('&') || s.Contains('(') ? $"\"{s}\"" : s;
 }
