@@ -63,4 +63,17 @@ public class TeamsNamesTests
         };
         Assert.Empty(TeamsNames.Map(team, new Dictionary<string, string>(), people));
     }
+
+    [Fact]
+    public void Find_TakesTheJiraEmailFirst_ThenTheName_ElseNobody()
+    {
+        var people = new List<TeamsPerson>
+        {
+            P("u1", "Layla Hammoud", "layla.h@corp.com", "Layla", "Hammoud"),
+            P("u2", "Tarek Saleh", "tsaleh@corp.com", "Tarek", "Saleh"),
+        };
+        Assert.Equal("u2", TeamsNames.Find("Someone Else", " TSaleh@corp.com ", people)?.UserId); // the email wins over the name
+        Assert.Equal("u1", TeamsNames.Find("Layla Hammoud", null, people)?.UserId);
+        Assert.Null(TeamsNames.Find("Nobody Here", "nobody@corp.com", people));
+    }
 }

@@ -29,6 +29,19 @@ public sealed class TeamsClock
     /// Files.ReadWrite.AppFolder (delegated; users may consent to it themselves).</summary>
     public static readonly string[] StorageScopes = ["https://graph.microsoft.com/Files.ReadWrite.AppFolder"];
 
+    /// <summary>Teams chats (<see cref="TeamsChat"/>): read, start, rename and add people to chats, mark them read
+    /// (Chat.ReadWrite), and send as the user (ChatMessage.Send). Delegated, no admin consent needed. Its own token,
+    /// asked for only when chat is first used (not in the sign-in window), so a tenant that refuses it costs only chat.</summary>
+    public static readonly string[] ChatScopes =
+    [
+        "https://graph.microsoft.com/Chat.ReadWrite",
+        "https://graph.microsoft.com/ChatMessage.Send",
+    ];
+
+    /// <summary>Starting a Teams meeting from a chat (OnlineMeetings.ReadWrite, delegated, no admin consent needed):
+    /// its own token too, asked for the first time a meeting is started.</summary>
+    public static readonly string[] MeetingScopes = ["https://graph.microsoft.com/OnlineMeetings.ReadWrite"];
+
     public static readonly string[] Scopes =
     [
         "https://graph.microsoft.com/User.Read",
@@ -260,6 +273,7 @@ public sealed class TeamsClock
             foreach (var account in await app.GetAccountsAsync()) await app.RemoveAsync(account);
         }
         catch (Exception ex) { Log.Write("teams disconnect: " + ex.Message); }
+        TeamsChat.Instance.Reset();
         _userId = null;
         _nameRead = false;
         SetName(null);
@@ -326,6 +340,24 @@ public sealed class TeamsClock
     /// <paramref name="interactive"/>, Microsoft's window when it isn't allowed yet (the user's one-time consent).</summary>
     public Task<string> StorageTokenAsync(bool interactive, CancellationToken ct, string? account = null) =>
         TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, interactive, ct, StorageScopes);
+
+    /// <summary>A token for Teams chats (<see cref="ChatScopes"/>). Silent; with <paramref name="interactive"/>,
+    /// Microsoft's window when chat isn't allowed yet (the user's one-time consent).</summary>
+    public Task<string> ChatTokenAsync(bool interactive, CancellationToken ct) =>
+        TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, ChatScopes);
+
+    /// <summary>A token for starting meetings (<see cref="MeetingScopes"/>), asked for the first time one is started.</summary>
+    public Task<string> MeetingTokenAsync(bool interactive, CancellationToken ct) =>
+        TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, MeetingScopes);
+
+    /// <summary>The Microsoft Entra tenant Crew signs in to (Settings override, else Crew's own).</summary>
+    public static string TenantId => Tenant;
+
+    /// <summary>A Microsoft account is connected (Settings → Microsoft): chat needs nothing more than that.</summary>
+    public static bool Connected => S.TeamsAccount.Length > 0;
+
+    /// <summary>The signed-in user's Graph id (User.Read, the clock's own token), read once.</summary>
+    public async Task<string> MyIdAsync(CancellationToken ct) => _userId ??= await Client().MeAsync(ct);
 
     /// <summary>
     /// Whether Crew can use the user's OneDrive folder: reads it (Graph makes it on the first read). Returns the folder's

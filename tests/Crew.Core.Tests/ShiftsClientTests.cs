@@ -265,4 +265,29 @@ public class ShiftsClientTests
         Assert.Contains("Schedule.ReadWrite.All", ex.Message);
         Assert.Contains("Missing scope.", ex.Message);
     }
+
+    [Fact]
+    public async Task FindUser_LooksTheEmailUpInTheDirectory_WithTheNamesToken()
+    {
+        var http = new FakeHttpHandler();
+        var client = new ShiftsClient(new HttpClient(http), _ => Task.FromResult("tok"), _ => Task.FromResult("members-tok"), _ => Task.FromResult("names-tok"));
+        http.Respond("""
+            {"@odata.context":"https://graph.microsoft.com/v1.0/$metadata#users(id,displayName,givenName,surname,mail,userPrincipalName)",
+             "value":[{"id":"u7","displayName":"O'Neil, Rana","givenName":"Rana","surname":"O'Neil","mail":"rana.oneil@corp.com","userPrincipalName":"roneil@corp.onmicrosoft.com"}]}
+            """)
+            .Respond("""{"value":[]}""");
+
+        var rana = await client.FindUserAsync(" rana.o'neil@corp.com ", CancellationToken.None);
+
+        Assert.Equal("Bearer names-tok", http.Requests[0].Headers.Authorization!.ToString());
+        Assert.Equal("https://graph.microsoft.com/v1.0/users?$filter=mail eq 'rana.o''neil@corp.com' or userPrincipalName eq 'rana.o''neil@corp.com'&$select=id,displayName,givenName,surname,mail,userPrincipalName",
+            Uri.UnescapeDataString(http.Requests[0].RequestUri!.AbsoluteUri));
+        Assert.Equal("u7", rana!.UserId);
+        Assert.Equal(["rana.oneil@corp.com", "roneil@corp.onmicrosoft.com"], rana.Emails);
+        Assert.Equal("Rana O'N.", TeamsNames.Label(rana));
+
+        Assert.Null(await client.FindUserAsync("nobody@corp.com", CancellationToken.None));
+        Assert.Null(await client.FindUserAsync("not an email", CancellationToken.None));
+        Assert.Equal(2, http.Requests.Count);
+    }
 }

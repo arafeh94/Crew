@@ -52,18 +52,30 @@ public static class TeamsNames
     public static Dictionary<string, string> Map(IEnumerable<TeamMember> team, IReadOnlyDictionary<string, string> jiraEmails, IReadOnlyList<TeamsPerson> people)
     {
         var result = new Dictionary<string, string>();
-        // Matching by name also tries each address's name part ("aya.shahal@x" reads as "aya shahal").
-        var byName = people.SelectMany(p => p.Emails.Select(e => new Member(p.UserId, LocalPart(e))).Prepend(new Member(p.UserId, p.DisplayName))).ToList();
+        var byName = ByName(people);
         foreach (var m in team)
-        {
-            TeamsPerson? hit = null;
-            if (jiraEmails.TryGetValue(m.AccountId, out var mail) && mail.Trim().Length > 0)
-                hit = people.FirstOrDefault(p => p.Emails.Any(e => e.Trim().Equals(mail.Trim(), StringComparison.OrdinalIgnoreCase)));
-            if (hit is null && MatchName(m.DisplayName, byName) is { } id) hit = people.First(p => p.UserId == id);
-            if (hit is not null) result[m.AccountId] = Label(hit);
-        }
+            if (Find(m.DisplayName, jiraEmails.GetValueOrDefault(m.AccountId), people, byName) is { } hit) result[m.AccountId] = Label(hit);
         return result;
     }
+
+    /// <summary>
+    /// The Teams person a Jira person is, as <see cref="Map"/> matches them: by email when Jira shows it (any of the
+    /// person's addresses), else by name (<see cref="MatchName"/>). Null when no one, or more than one, matches.
+    /// </summary>
+    public static TeamsPerson? Find(string jiraName, string? jiraEmail, IReadOnlyList<TeamsPerson> people) =>
+        Find(jiraName, jiraEmail, people, ByName(people));
+
+    private static TeamsPerson? Find(string jiraName, string? jiraEmail, IReadOnlyList<TeamsPerson> people, IReadOnlyList<Member> byName)
+    {
+        if (jiraEmail?.Trim() is { Length: > 0 } mail
+            && people.FirstOrDefault(p => p.Emails.Any(e => e.Trim().Equals(mail, StringComparison.OrdinalIgnoreCase))) is { } byMail)
+            return byMail;
+        return MatchName(jiraName, byName) is { } id ? people.First(p => p.UserId == id) : null;
+    }
+
+    // Matching by name also tries each address's name part ("aya.shahal@x" reads as "aya shahal").
+    private static List<Member> ByName(IReadOnlyList<TeamsPerson> people) =>
+        people.SelectMany(p => p.Emails.Select(e => new Member(p.UserId, LocalPart(e))).Prepend(new Member(p.UserId, p.DisplayName))).ToList();
 
     /// <summary>
     /// Stricter than <see cref="WorkHours.Match"/>, since a wrong match would show someone else's name: the same words

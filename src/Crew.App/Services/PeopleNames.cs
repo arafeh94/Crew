@@ -10,6 +10,7 @@ namespace Crew.App.Services;
 public static class PeopleNames
 {
     private static IReadOnlyDictionary<string, string> _labels = new Dictionary<string, string>();
+    private static IReadOnlyDictionary<string, string> _emails = new Dictionary<string, string>();
     private static Task? _loading;
     private static DateTime _at = DateTime.MinValue;
     private static int _version;
@@ -29,6 +30,10 @@ public static class PeopleNames
 
     /// <summary>A team member's Teams name, else their Jira name.</summary>
     public static string Of(Crew.Core.Settings.TeamMember member) => Of(member.AccountId, member.DisplayName);
+
+    /// <summary>A Jira person's email as Jira showed it at the last read (for finding them in Teams), or null.</summary>
+    public static string? EmailOf(string accountId) =>
+        Volatile.Read(ref _emails).TryGetValue(accountId, out var mail) && mail.Trim().Length > 0 ? mail.Trim() : null;
 
     /// <summary>Reads the names in the background when they're an hour old or not read yet. Cheap to call often.</summary>
     public static void RefreshSoon()
@@ -54,6 +59,7 @@ public static class PeopleNames
             var team = host.Settings.Team;
             var labels = TeamsNames.Map(team, emails, people);
             Volatile.Write(ref _labels, labels);
+            Volatile.Write(ref _emails, emails);
             Interlocked.Increment(ref _version);
             Log.Write($"teams names: {labels.Count} of {team.Count} people named from Teams ({emails.Count} Jira emails, {people.Count} on the Teams team)");
         }

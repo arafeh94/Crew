@@ -431,6 +431,18 @@ public class CrewSettings
     public string TeamsClockPlace { get; set; } = "Office";
     public string TeamsTeamName { get; set; } = "";
 
+    /// <summary>
+    /// Teams chats: Crew checks for new messages on its own (the chat list every <see cref="TeamsChatListSeconds"/>,
+    /// the open chat every <see cref="TeamsChatOpenSeconds"/>) once the chat view starts the checker. Off by default:
+    /// Microsoft's rules for Teams discourage checking again and again, and how Crew hears about messages isn't decided.
+    /// Reading, sending and the rest work either way, when the user asks.
+    /// </summary>
+    public bool TeamsChatChecks { get; set; }
+    /// <summary>Seconds between two reads of the chat list while the checker runs (10 at least).</summary>
+    public int TeamsChatListSeconds { get; set; } = 60;
+    /// <summary>Seconds between two checks of the open chat while the checker runs (2 at least).</summary>
+    public int TeamsChatOpenSeconds { get; set; } = 15;
+
     /// <summary>First-run steps the user finished or skipped (Onboarding): not asked again.</summary>
     public List<string> OnboardedSteps { get; set; } = [];
     /// <summary>Setup opened on its own once (first run): from then on only Settings → Run setup opens it.</summary>

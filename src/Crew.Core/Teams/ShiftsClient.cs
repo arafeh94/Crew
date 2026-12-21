@@ -170,6 +170,26 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
     }
 
     /// <summary>
+    /// Someone in the directory by email (User.ReadBasic.All, through the names token): whoever has it as their mail
+    /// or sign-in name. Null when no one, or more than one, has it. For people outside the Teams team (a Jira person
+    /// to chat with, say).
+    /// </summary>
+    public async Task<TeamsPerson?> FindUserAsync(string email, CancellationToken ct)
+    {
+        email = email.Trim();
+        if (email.Length < 3 || !email.Contains('@')) return null;
+        var q = email.Replace("'", "''");
+        var filter = Uri.EscapeDataString($"mail eq '{q}' or userPrincipalName eq '{q}'");
+        var json = await SendAsync(HttpMethod.Get, $"{Graph}/users?$filter={filter}&$select=id,displayName,givenName,surname,mail,userPrincipalName", null, ct,
+            namesToken ?? membersToken ?? token);
+        var hits = (json?["value"]?.AsArray() ?? []).Where(u => Str(u?["id"]) is not null).ToList();
+        if (hits.Count != 1) return null;
+        var u = hits[0]!;
+        var emails = new[] { Str(u["mail"]), Str(u["userPrincipalName"]) }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return new TeamsPerson(Str(u["id"])!, Str(u["displayName"]) ?? FullName(Str(u["givenName"]), Str(u["surname"]), null), emails, Str(u["givenName"]), Str(u["surname"]));
+    }
+
+    /// <summary>
     /// The time clock with the roster: each card gets its member's name, and members with no card today join as
     /// out (Since = <see cref="DateTimeOffset.MinValue"/>: not in today), after those who clocked out, by name.
     /// </summary>
