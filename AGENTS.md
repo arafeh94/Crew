@@ -167,6 +167,8 @@ and never change one copy without the others: a duplicate is a bug. Changing the
 - asking for a name (New branch, New file, Rename): `NameBox`
 - files as folders that fold (a commit's files, Ask Claude's changes, the Git tab's Files): `FileTreeView` with
   `ChangedFileRow`
+- folding long text with Show more / Show less (Ask Claude's questions, an issue's description, Home's deadlines):
+  `ShowMore`
 
 Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
 thing and change them too.
