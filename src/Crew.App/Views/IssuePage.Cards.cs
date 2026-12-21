@@ -339,27 +339,16 @@ public sealed partial class IssuePage
         Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.AccentText) },
     };
 
-    /// <summary>Long content cut to <paramref name="max"/> px with Show all / Show less under it.</summary>
+    /// <summary>Long content cut to <paramref name="max"/> px with Show all / Show less under it (<see cref="ShowMore"/>).</summary>
     private static FrameworkElement Clamp(FrameworkElement content, double max)
     {
         var box = new Grid { MaxHeight = max };
         box.Children.Add(content);
         box.SizeChanged += (_, e) => box.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
-        var more = CrewButton("\uE70D", "Show all", text: true);
-        more.HorizontalAlignment = HorizontalAlignment.Left;
-        more.Visibility = Visibility.Collapsed;
-        var open = false;
-        content.SizeChanged += (_, e) => { if (!open) more.Visibility = e.NewSize.Height > max + 1 ? Visibility.Visible : Visibility.Collapsed; };
-        more.Click += (_, _) =>
-        {
-            open = !open;
-            box.MaxHeight = open ? double.PositiveInfinity : max;
-            var row = (StackPanel)more.Content;
-            ((FontIcon)row.Children[0]).Glyph = open ? "\uE70E" : "\uE70D";
-            ((TextBlock)row.Children[1]).Text = open ? "SHOW LESS" : "SHOW ALL";
-            if (!open) box.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
-        };
-        return new StackPanel { Spacing = 6, Children = { box, more } };
+        var more = new ShowMore(box, "Show all");
+        content.SizeChanged += (_, e) => more.Long = e.NewSize.Height > max + 1;
+        more.Toggled += open => box.MaxHeight = open ? double.PositiveInfinity : max;
+        return new StackPanel { Spacing = 6, Children = { box, more.Button } };
     }
 
     private readonly Dictionary<string, string?> _linkStatus = new(StringComparer.OrdinalIgnoreCase); // null = not found

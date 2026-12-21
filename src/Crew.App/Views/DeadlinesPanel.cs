@@ -21,7 +21,7 @@ public sealed class DeadlinesPanel
     private readonly StackPanel _list = new() { Spacing = 4 };
     /// <summary>The rows a tab shows before Show all.</summary>
     private const int Few = 6;
-    private readonly Button _more = CrewButton("\uE70D", "Show all", text: true);
+    private readonly ShowMore _more;
     private readonly TextBlock _empty = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Dictionary<string, Row> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JiraIssue> _issues = new(StringComparer.OrdinalIgnoreCase);
@@ -38,15 +38,14 @@ public sealed class DeadlinesPanel
         _tabs.Root.Width = 300;
         _tabs.Root.HorizontalAlignment = HorizontalAlignment.Left;
         _tabs.Picked += i => { _waitingOnly = i == 0; Arrange(); };
-        _more.HorizontalAlignment = HorizontalAlignment.Left;
-        _more.Visibility = Visibility.Collapsed;
-        _more.Click += (_, _) => { _all = !_all; Arrange(); };
+        _more = new ShowMore(_list, "Show all");
+        _more.Toggled += open => { _all = open; Arrange(); };
 
         _list.Children.Add(SkeletonCards(2));
         Root = Card(new StackPanel
         {
             Spacing = 12,
-            Children = { Text("Your deadlines", "SubtitleTextBlockStyle"), _tabs.Root, _list, _empty, _more },
+            Children = { Text("Your deadlines", "SubtitleTextBlockStyle"), _tabs.Root, _list, _empty, _more.Button },
         });
 
         Action<IssuePatch> patched = p => App.RunOnUi(() => OnPatched(p));
@@ -138,8 +137,7 @@ public sealed class DeadlinesPanel
             if (match) matching++;
             _rows[d.Issue.Key].Root.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
-        _more.Visibility = matching > Few ? Visibility.Visible : Visibility.Collapsed;
-        Relabel(_more, _all ? "\uE70E" : "\uE70D", _all ? "Show less" : "Show all");
+        _more.Long = matching > Few;
         _empty.Text = _waitingOnly ? "Nothing is waiting on you." : "Nothing open with you on it.";
         _empty.Visibility = _loaded && matching == 0 ? Visibility.Visible : Visibility.Collapsed;
     }

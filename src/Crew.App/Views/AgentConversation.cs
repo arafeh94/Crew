@@ -218,11 +218,45 @@ internal sealed class AgentConversation
 
     // ---- turns
 
-    /// <summary>The user's message: a bubble on the right; attached files by name under the words.</summary>
+    /// <summary>The lines a long question shows until Show more (Start plan sends the whole planning prompt).</summary>
+    private const int FoldedLines = 6;
+
+    /// <summary>
+    /// The user's message: a bubble on the right; attached files by name under the words. A long one shows its first
+    /// <see cref="FoldedLines"/> lines, cut with "…", and Show more (<see cref="ShowMore"/>), open or folded for as long
+    /// as the bubble lives (the turn's updates leave it).
+    /// </summary>
     private static (FrameworkElement, Action<ChatTurn>) You()
     {
         var p = Theme.Current;
-        var words = new TextBlock { FontSize = 14, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var words = new TextBlock
+        {
+            FontSize = 14,
+            Foreground = Theme.B(p.Text1),
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            MaxLines = FoldedLines,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var more = new ShowMore(words);
+        more.Button.Margin = new Thickness(-10, -2, 0, -2); // the chevron under the words' first letter
+        more.Toggled += open => words.MaxLines = open ? 0 : FoldedLines;
+        // Long from the layout, not a count of characters, so a resize (lines wrapping differently) shows or hides
+        // Show more by itself. Folded: the words were cut. Open: they take more lines than the fold, i.e. they are
+        // taller than its height (kept from when they were cut) by more than half a line; folding to find out would
+        // flicker.
+        var folded = 0.0;
+        void Measure()
+        {
+            if (!more.Open)
+            {
+                if (words.IsTextTrimmed) folded = words.ActualHeight;
+                more.Long = words.IsTextTrimmed;
+            }
+            else more.Long = folded > 0 && words.ActualHeight > folded * (FoldedLines + 0.5) / FoldedLines;
+        }
+        words.IsTextTrimmedChanged += (_, _) => Measure();
+        words.SizeChanged += (_, _) => Measure();
         var files = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
         var filesRow = new StackPanel
         {
@@ -238,13 +272,14 @@ internal sealed class AgentConversation
             HorizontalAlignment = HorizontalAlignment.Right,
             MaxWidth = 520,
             Margin = new Thickness(48, 0, 0, 0),
-            Child = new StackPanel { Spacing = 6, Children = { words, filesRow } },
+            Child = new StackPanel { Spacing = 6, Children = { words, more.Button, filesRow } },
         };
         return (bubble, turn =>
         {
             var (text, names) = AttachedFiles.Split(turn.Text);
-            words.Text = text;
+            if (words.Text != text) words.Text = text; // the same words again: the selection and the fold stay
             words.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (text.Length == 0) more.Long = false;
             files.Text = string.Join(", ", names);
             filesRow.Visibility = names.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         });
