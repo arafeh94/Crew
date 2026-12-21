@@ -365,13 +365,20 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// A menu's on/off item (the Files tab's Changed only, Hide ignored): its icon like every other item, and the tick
-    /// in front while it's on. <paramref name="changed"/> gets the new state.
+    /// A menu's on/off item (the Files tab's Changed only, Hide ignored): its icon where every item has one, and an
+    /// accent ✓ on the right while it's on. Not WinUI's ToggleMenuFlyoutItem: one of those makes the whole menu keep an
+    /// empty tick column at the left, pushing every icon in. <paramref name="changed"/> gets the new state.
     /// </summary>
-    public static ToggleMenuFlyoutItem ToggleMenuItem(string text, string glyph, bool on, Action<bool> changed)
+    public static MenuFlyoutItem ToggleMenuItem(string text, string glyph, bool on, Action<bool> changed)
     {
-        var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = on, Icon = new FontIcon { Glyph = glyph } };
-        item.Click += (_, _) => changed(item.IsChecked);
+        var item = MenuItem(text, glyph, () => changed(!on), keys: on ? "\u2713" : null);
+        if (on)
+        {
+            var tick = Theme.B(Theme.Current.Accent);
+            foreach (var key in new[] { "MenuFlyoutItemKeyboardAcceleratorTextForeground", "MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver", "MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" })
+                item.Resources[key] = tick;
+        }
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(item, on ? "On" : "Off");
         return item;
     }
 
