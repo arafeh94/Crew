@@ -118,6 +118,10 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   view from `CrewHandler.view` and sends the file's whole new text with `CrewHandler.edit(text)`, which goes into the
   same document Code edits (unsaved until saved, Code's Undo takes it back; nothing when `CrewHandler.readOnly`). The
   `.env` table is the first. A language pack's `language.json` always has `configuration.comments` (Ctrl+/).
+  A viewer writes back only through `_shared/crew-handler.js` and only when `CrewHandler.canWrite`:
+  `saveBytes(bytes)` replaces its own file (atomically; FigCraft's comments), `writeSidecar(suffix, text)` writes
+  `<file><suffix>` beside it (a .fig's `.comments.json`), `saveAs(name, bytes)` saves where the user picks, `ask(text)`
+  fills the Git tab's Ask Claude box (never sends) and `timing(text)` logs a `timing:` line.
   Their logic is tested with `node --test tests/handlers`; a change bumps the `version`, as for widgets.
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
@@ -189,6 +193,9 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   when soon)
 - a meeting's details (the calendar's dropdown row and tab): `MeetingDetails`
 - a title-bar button's mark: `TitleBarPanelButton.SetBadge` (a count) / `SetMark` (a dot with words)
+- Windows notifications: one path, `Toasts`. Add a `Show…` method there and an argument handled in `Toasts.Handle`;
+  passing ones (not kept in the Inbox) go through `ShowPassing`, which drops them while you're away. "Crew in front" is
+  `WindowHelpers.CrewInFront`. Never call `AppNotificationManager` anywhere else.
 - what runs code (a run configuration's Python or node runner, Project settings' defaults): `InterpreterPicker`
 - a project's colour (Settings → Projects, Project settings): `ProjectColorPicker`
 
@@ -234,6 +241,8 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
   uncommitted changes). Read only, and models without an auto mode, change nothing. Rollback (the changes' menu,
   Ctrl+Alt+Z) restores files to HEAD only after its confirm; it keeps them first in `LocalState\rollback` (two weeks)
   and the toast's Undo brings them back.
+- The design viewers (FigCraft, Figma) change a file only when someone comments: FigCraft's `document.json` comments,
+  or a .fig's `<name>.fig.comments.json` beside it. The design itself is never changed there (Ask Claude does that).
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 
