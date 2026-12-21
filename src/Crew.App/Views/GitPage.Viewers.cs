@@ -11,15 +11,16 @@ namespace Crew.App.Views;
 /// in a .figcraft), a file beside it named after it (a .fig's comments), an export where the user picks, and Ask
 /// Claude with a request in the box (not sent). A viewer writes only what its meta.json's "writes" declares
 /// (<see cref="ViewerWrites.Allows"/>: "self" its file, "sidecar" the file beside it); a refusal is logged, without the
-/// content. Every write is whole (<see cref="ViewerWrites.WriteAtomic(string, byte[])"/>) and goes only to the tab's own
-/// file or the file beside it; the tab keeps the new stamp, so the folder's watcher doesn't read it again.
+/// content. Every write is whole (<see cref="ViewerWrites.WriteAtomic(string, byte[])"/>), goes only to the tab's own
+/// file or the file beside it, and only while that's still the copy the page changed (its fingerprint: another app's save
+/// meanwhile isn't lost); the tab keeps the new stamp, so the folder's watcher doesn't read it again.
 /// </summary>
 internal sealed partial class GitPage
 {
     private void ViewerRequestsIn()
     {
         _fileCode.ViewerSaveBytes += (req, key, bytes, fingerprint) => _ = ViewerSaveBytesAsync(req, key, bytes, fingerprint);
-        _fileCode.ViewerSidecar += (req, key, suffix, text) => _ = ViewerSidecarAsync(req, key, suffix, text);
+        _fileCode.ViewerSidecar += (req, key, suffix, text, fingerprint) => _ = ViewerSidecarAsync(req, key, suffix, text, fingerprint);
         _fileCode.ViewerSaveAs += (req, name, bytes) => _ = ViewerSaveAsAsync(req, name, bytes);
         _fileCode.ViewerAsk += ViewerAsk;
     }
@@ -63,7 +64,8 @@ internal sealed partial class GitPage
         finally { Reply(req, r); }
     }
 
-    private async Task ViewerSidecarAsync(int req, string key, string suffix, string text)
+    /// <summary>A file beside a viewer's own (a .fig's comments): only while it's still the copy the page changed, as above.</summary>
+    private async Task ViewerSidecarAsync(int req, string key, string suffix, string text, string fingerprint)
     {
         var r = new ViewerWriteResult(false, "Couldn't save.");
         try
@@ -71,7 +73,7 @@ internal sealed partial class GitPage
             if (ViewerTab(key) is not { } t) { r = new(false, "That file isn't open any more."); return; }
             if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Sidecar)) { r = new(false, ViewerRefused(t, ViewerWrites.Sidecar)); return; }
             var full = RepoFileOps.Full(t.Repo, t.Path);
-            r = await Task.Run(() => ViewerWrites.WriteBeside(full, suffix, text));
+            r = await Task.Run(() => ViewerWrites.WriteBeside(full, suffix, text, fingerprint));
             if (r.Ok && t.Repo == _repo) _ = LoadDirAsync(); // the new file shows in the tree
         }
         catch (Exception ex) { r = ViewerWrites.Failed(ex); }

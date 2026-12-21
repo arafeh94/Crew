@@ -17,8 +17,15 @@
   // Limits on what a file may make the viewer build: a small file must not turn into millions of objects or gigabytes.
   /** The most a chunk unpacks to (zstd or deflate), as for a ZIP entry. */
   const MAX_UNPACKED = 256 * 1024 * 1024;
-  /** Decoded values allowed: about 5 million, or 3 per byte of data for a bigger document (an honest file has fewer). */
-  const BUDGET_MIN = 5e6, BUDGET_PER_BYTE = 3;
+  /**
+   * What decoding may build, weighed by what it costs in memory (a unit is about 8 bytes of heap): an object or a list
+   * WEIGH_OBJECT, a field or a list's item 1, a list of bytes 1 per 8 of them. While it reads, what it has built may not
+   * pass BUDGET_MIN and BUDGET_PER_BYTE units per byte read so far, nor BUDGET_MAX in all (about 300 MB of heap).
+   * Figma-shaped data needs about 1.1 per byte (the tests measure it); data made of empty objects needs 9 per byte, so
+   * a file of them stops after a few MB, whatever it unpacks to.
+   */
+  const WEIGH_OBJECT = 8;
+  const BUDGET_MIN = 1e6, BUDGET_PER_BYTE = 2, BUDGET_MAX = 40e6;
   /** How deep messages and structs may nest. */
   const MAX_DEPTH = 64;
   const TOO_BIG = "This Figma file is too big to show.";
@@ -171,15 +178,16 @@
 
   /**
    * Decodes `bytes` as the schema's `root` message (Figma's is "Message"). Enums come out as their names. Stops with
-   * "too big to show" past its budget of values (opts.budget; about 5 M, 3 per byte for more) or 64 levels deep.
+   * "too big to show" past its budget (the units above: opts.budget in all, BUDGET_MAX by default, and never more than
+   * its pace allows for the bytes read) or 64 levels deep.
    */
   function decode(schema, bytes, root, opts) {
     const r = new Reader(bytes);
-    let left = opts && opts.budget != null ? opts.budget : Math.max(BUDGET_MIN, BUDGET_PER_BYTE * bytes.length);
-    let depth = 0;
+    const total = opts && opts.budget != null ? opts.budget : BUDGET_MAX;
+    let spent = 0, depth = 0;
     const count = (n) => {
-      left -= n;
-      if (left < 0) throw tooBig();
+      spent += n;
+      if (spent > total || spent > BUDGET_MIN + BUDGET_PER_BYTE * r.i) throw tooBig();
     };
     const read = (type) => {
       switch (type) {
@@ -197,12 +205,19 @@
     const readField = (f) => {
       if (!f.isArray) return read(f.type);
       const n = r.uint();
-      count(1);
-      if (f.type === "byte") return r.bytes(n).slice();
+      if (f.type === "byte") {
+        const b = r.bytes(n).slice();
+        count(WEIGH_OBJECT + Math.ceil(n / 8));
+        return b;
+      }
       if (n > r.b.length - r.i + 1) throw new Error("A Kiwi list is longer than the file.");
-      count(n);
-      const out = new Array(n);
-      for (let k = 0; k < n; k++) out[k] = read(f.type);
+      count(WEIGH_OBJECT);
+      // Grown as items are read (each takes a byte at least), so a list costs only what its bytes have shown.
+      const out = [];
+      for (let k = 0; k < n; k++) {
+        count(1);
+        out.push(read(f.type));
+      }
       return out;
     };
     const readDef = (def) => {
@@ -213,6 +228,7 @@
         return f ? f.name : v;
       }
       if (++depth > MAX_DEPTH) throw tooBig();
+      count(WEIGH_OBJECT);
       const out = {};
       if (def.kind === "STRUCT") {
         count(def.fields.length);
@@ -233,6 +249,9 @@
     if (!def) throw new Error(`The schema has no ${root}.`);
     return readDef(def);
   }
+
+  /** The most units a document of `length` bytes may decode to (see WEIGH_OBJECT). */
+  const budgetOf = (length) => Math.min(BUDGET_MAX, BUDGET_MIN + BUDGET_PER_BYTE * length);
 
   // ---------------------------------------------------------------- the container
 
@@ -359,7 +378,7 @@
     const schema = decodeSchema(await unpack(parts[0]));
     const message = decode(schema, await unpack(parts[1]), schema.byName.has("Message") ? "Message" : schema.definitions[schema.definitions.length - 1].name);
     const files = new Map(dir ? dir.entries.map((e) => [e.name, e]) : []);
-    const read = async (name) => (files.has(name) ? Zip.read(b, files.get(name), dir) : null);
+    const read = async (name, limit) => (files.has(name) ? Zip.read(b, files.get(name), dir, limit) : null);
     let meta = null;
     if (files.has("meta.json")) {
       try { meta = JSON.parse(UTF8.decode(await read("meta.json"))); } catch { meta = null; }
@@ -367,5 +386,5 @@
     return { version, schema, message, files, read, meta };
   }
 
-  return { Reader, decodeSchema, decode, isKiwi, chunks, unpack, open, isZstd, zstdBound, MAX_UNPACKED, TOO_BIG };
+  return { Reader, decodeSchema, decode, budgetOf, isKiwi, chunks, unpack, open, isZstd, zstdBound, MAX_UNPACKED, TOO_BIG };
 });

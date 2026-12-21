@@ -647,7 +647,7 @@
   async function load(bytes, opts) {
     const file = await K.open(bytes);
     const side = readSidecar(opts && opts.sidecar);
-    const images = async (key) => (/^[0-9a-f]{8,64}$/.test(String(key)) ? file.read(`images/${key}`) : null);
+    const images = async (key) => (/^[0-9a-f]{8,64}$/.test(String(key)) ? file.read(`images/${key}`, D.MAX_IMAGE) : null);
     const model = toModel(file, side.threads, images);
     if (side.error) model.warnings.push(side.error);
     return model;

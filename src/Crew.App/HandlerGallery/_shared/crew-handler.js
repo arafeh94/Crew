@@ -4,7 +4,7 @@
 //   out: crew:ready · crew:open {path, line} · crew:link {href} · crew:edit {doc, text} · crew:toast {text, error}
 //        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey} · crew:ask {text} · crew:timing {text}
 //   asked, answered with crew:reply {id, ok, error, code, saved, name}:
-//        crew:saveBytes {id, doc, bytes, base} · crew:sidecar {id, doc, suffix, text} · crew:saveAs {id, name, bytes}
+//        crew:saveBytes {id, doc, bytes, base} · crew:sidecar {id, doc, suffix, text, base} · crew:saveAs {id, name, bytes}
 // view is "preview" (the handler's index.html) or "editor" (the page meta.json's "editor" names, which may be index.html
 // itself). An editor sends the file's whole new text (edit); Crew puts it in the same document the Code view edits, so it
 // is unsaved until Ctrl+S or auto-save, and Code's Undo takes it back. readOnly: the file can't be edited (edit does
@@ -264,6 +264,9 @@
   const MAX_BYTES = 256 * 1024 * 1024;
   const tooBig = () => Promise.reject(Object.assign(new Error("That's too big to save here."), { code: "tooBig" }));
 
+  /** The fingerprint for a file that wasn't there (ViewerWrites.NoFile): Crew then only makes it, while there's none. */
+  const NO_FILE = "none";
+
   /** The fingerprint Crew checks before replacing a file (ViewerWrites.Fingerprint): SHA-256 as lower-case hex. */
   async function fingerprint(data) {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", asBytes(data)));
@@ -502,14 +505,19 @@
 
   /**
    * Writes a file beside the shown one, named after it: the file's name and `suffix` (".comments.json" writes
-   * "plan.fig.comments.json"). For what a viewer keeps that the format has no room for (a .fig's comments).
+   * "plan.fig.comments.json"). For what a viewer keeps that the format has no room for (a .fig's comments). opts.base:
+   * the bytes of that file the text was made from, or null when there was none. As for saveBytes, Crew writes only
+   * while the file is still that copy; else the promise rejects with code "changed" (read it again and redo).
    */
-  function writeSidecar(suffix, text, of) {
+  async function writeSidecar(suffix, text, of, opts) {
     const f = of || file;
-    if (!f || !canWrite) return Promise.reject(new Error("This file can't be changed here."));
-    if (!/^(?:\.[a-z0-9][a-z0-9_-]*)+$/.test(String(suffix || "")) || String(suffix).length > 40) return Promise.reject(new Error("Not a file name."));
-    if (typeof text !== "string") return Promise.reject(new Error("Nothing to save."));
-    return request({ type: "crew:sidecar", doc: f.doc, suffix: String(suffix), text }).then(() => true);
+    if (!f || !canWrite) throw new Error("This file can't be changed here.");
+    if (!/^(?:\.[a-z0-9][a-z0-9_-]*)+$/.test(String(suffix || "")) || String(suffix).length > 40) throw new Error("Not a file name.");
+    if (typeof text !== "string") throw new Error("Nothing to save.");
+    if (!opts || opts.base === undefined) throw new Error("Crew can't tell which copy of the file this changes.");
+    const base = opts.base === null ? NO_FILE : await fingerprint(asBytes(opts.base) || new Uint8Array(0));
+    await request({ type: "crew:sidecar", doc: f.doc, suffix: String(suffix), text, base });
+    return true;
   }
 
   /** Saves bytes where the user picks (an export), `name` suggested: { saved, name } (saved false: they cancelled). */

@@ -155,6 +155,7 @@
     let missingFonts = new Set();
     const cache = new Map(); // top-level id → { scale, canvas, box }
     const images = new Map(); // key → { bmp, wait }
+    const loadImage = D.limiter(2); // pictures unpack and decode two at a time
     let lastMove = 0, refineTimer = 0;
     let firstDraw = true;
     let titles = []; // [{ id, x, y, w, h }] frame names on screen
@@ -207,8 +208,13 @@
         if (e) return e.bmp || null;
         e = { bmp: null, wait: null };
         images.set(key, e);
-        e.wait = Promise.resolve(model && model.images ? model.images(key) : null)
-          .then((bytes) => (bytes ? createImageBitmap(new Blob([bytes], { type: D.imageMime(bytes) || "image/png" })) : null))
+        const from = model;
+        // Two at a time (each up to D.MAX_IMAGE unpacked); one asked for by a file since closed is skipped.
+        e.wait = loadImage(async () => {
+          if (images.get(key) !== e || !from || !from.images) return null;
+          const bytes = await from.images(key);
+          return bytes ? createImageBitmap(new Blob([bytes], { type: D.imageMime(bytes) || "image/png" })) : null;
+        })
           .then((bmp) => { if (bmp && images.get(key) === e) { e.bmp = bmp; imagesChanged(); } })
           .catch(() => {});
         return null;

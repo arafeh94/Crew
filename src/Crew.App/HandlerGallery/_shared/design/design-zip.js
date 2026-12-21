@@ -16,7 +16,7 @@
    * and again while it unpacks, so a small file that unpacks to gigabytes stops at the limit instead of filling memory.
    */
   const MAX_ENTRY = 256 * 1024 * 1024;
-  const tooBig = () => Object.assign(new Error("This file unpacks to more than 256 MB: too big to show here."), { code: "tooBig" });
+  const tooBig = (limit = MAX_ENTRY) => Object.assign(new Error(`This file unpacks to more than ${Math.round(limit / 1048576)} MB: too big to show here.`), { code: "tooBig" });
 
   const u8of = (data) => (data instanceof Uint8Array ? data : new Uint8Array(data.buffer ? data.buffer : data, data.byteOffset || 0, data.byteLength));
 
@@ -124,7 +124,7 @@
       total += value.length;
       if (total > limit) {
         reader.cancel().catch(() => {});
-        throw tooBig();
+        throw tooBig(limit);
       }
       parts.push(value);
     }
@@ -140,17 +140,17 @@
   /** Raw inflate (async), at most `limit` bytes out (MAX_ENTRY). */
   const inflate = (bytes, limit) => pipe(bytes, new DecompressionStream("deflate-raw"), limit == null ? MAX_ENTRY : limit);
 
-  /** An entry's bytes, unpacked (null when the archive has no such entry). */
-  async function read(data, name, dir) {
+  /** An entry's bytes, unpacked (null when the archive has no such entry); at most `limit` bytes (MAX_ENTRY). */
+  async function read(data, name, dir, limit = MAX_ENTRY) {
     const b = u8of(data);
     const d = dir || directory(b);
     const e = typeof name === "string" ? d.entries.find((x) => x.name === name) : name;
     if (!e) return null;
     if (e.flags & 1) throw new Error(`${e.name} is encrypted.`);
-    if (e.size > MAX_ENTRY || e.csize > MAX_ENTRY) throw tooBig();
+    if (e.size > limit || e.csize > limit) throw tooBig(limit);
     const raw = b.subarray(e.data, e.data + e.csize);
     if (e.method === 0) return raw.slice();
-    if (e.method === 8) return inflate(raw);
+    if (e.method === 8) return inflate(raw, limit);
     throw new Error(`${e.name} is packed in a way this viewer can't read (method ${e.method}).`);
   }
 

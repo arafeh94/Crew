@@ -6,12 +6,14 @@
 export const MAX_BYTES = 256 * 1024 * 1024;
 
 /**
- * Whether a frame may write the file `doc` names (its own bytes, or the file beside it): only a file its own handler
- * shows (the doc's viewer is the frame's), that Crew said it may write (crew:file's write: the meta.json declares
- * "writes"), and that isn't read-only.
+ * Whether a frame ({ slug, shown }) may write the file `key` names (`doc`: its own bytes, or the file beside it): only a
+ * file this frame was shown and that is still open (frame.shown: main.js adds a file when it shows it there and takes it
+ * out when it closes), that its own handler shows (the doc's viewer is the frame's), that Crew said it may write
+ * (crew:file's write: the meta.json declares "writes"), and that isn't read-only. Another open file of the same viewer,
+ * never shown in this frame, isn't one.
  */
-export function mayWrite(frameSlug, doc) {
-  return !!doc && !!frameSlug && doc.viewer?.slug === frameSlug && !doc.readOnly && !!doc.file?.write;
+export function mayWrite(frame, key, doc) {
+  return !!frame?.slug && !!frame.shown?.has(key) && !!doc && doc.viewer?.slug === frame.slug && !doc.readOnly && !!doc.file?.write;
 }
 
 /** Bytes as base64 for Crew, or null when there are too many (over `max`, or past the longest string the engine builds). */

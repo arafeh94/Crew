@@ -225,13 +225,72 @@ public sealed class ViewerWritesTests : IDisposable
     public void The_file_beside_is_written_whole_or_refused()
     {
         var full = Path.Combine(_dir, "plan.fig");
-        Assert.True(ViewerWrites.WriteBeside(full, ".comments.json", "{}\n").Ok);
+        Assert.True(ViewerWrites.WriteBeside(full, ".comments.json", "{}\n", ViewerWrites.NoFile).Ok);
         Assert.Equal("{}\n", File.ReadAllText(full + ".comments.json"));
-        var bad = ViewerWrites.WriteBeside(full, "/../x", "{}");
+        var bad = ViewerWrites.WriteBeside(full, "/../x", "{}", ViewerWrites.NoFile);
         Assert.False(bad.Ok);
         Assert.Equal("Not a file name.", bad.Error);
-        var gone = ViewerWrites.WriteBeside(Path.Combine(_dir, "no", "plan.fig"), ".comments.json", "{}");
+        var gone = ViewerWrites.WriteBeside(Path.Combine(_dir, "no", "plan.fig"), ".comments.json", "{}", ViewerWrites.NoFile);
         Assert.False(gone.Ok);
         Assert.Null(gone.Code);
+        Assert.Single(Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public void The_file_beside_is_written_only_over_the_copy_the_page_read()
+    {
+        // T14: two comments written at once (two windows, or the file changed by git) each went over the other.
+        var full = Path.Combine(_dir, "plan.fig");
+        var side = full + ".comments.json";
+        Assert.True(ViewerWrites.WriteBeside(full, ".comments.json", "{\"a\":1}", ViewerWrites.NoFile).Ok);
+
+        // The page read no file, but there is one now: not written over.
+        var made = ViewerWrites.WriteBeside(full, ".comments.json", "{\"b\":1}", ViewerWrites.NoFile);
+        Assert.Equal((false, ViewerWrites.Changed), (made.Ok, made.Code));
+        Assert.Equal("{\"a\":1}", File.ReadAllText(side));
+
+        // The page read {"a":1}; someone wrote {"c":1} meanwhile: refused; on the copy it is now, written.
+        var read = ViewerWrites.Fingerprint(File.ReadAllBytes(side));
+        File.WriteAllText(side, "{\"c\":1}");
+        var stale = ViewerWrites.WriteBeside(full, ".comments.json", "{\"a\":1,\"d\":1}", read);
+        Assert.Equal((false, ViewerWrites.Changed, ViewerWrites.ChangedText), (stale.Ok, stale.Code, stale.Error));
+        Assert.Equal("{\"c\":1}", File.ReadAllText(side));
+        Assert.True(ViewerWrites.WriteBeside(full, ".comments.json", "{\"c\":1,\"d\":1}", ViewerWrites.Fingerprint(File.ReadAllBytes(side))).Ok);
+        Assert.Equal("{\"c\":1,\"d\":1}", File.ReadAllText(side));
+
+        // The page read a file that's gone since: not made again from its old copy.
+        var before = ViewerWrites.Fingerprint(File.ReadAllBytes(side));
+        File.Delete(side);
+        Assert.Equal(ViewerWrites.Changed, ViewerWrites.WriteBeside(full, ".comments.json", "{}", before).Code);
+        Assert.False(File.Exists(side));
+
+        // No fingerprint (an older page): nothing written.
+        foreach (var none in new string?[] { null, "", "nothing" })
+            Assert.False(ViewerWrites.WriteBeside(full, ".comments.json", "{}", none).Ok);
+        Assert.False(File.Exists(side));
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public void A_file_held_for_its_check_cant_be_written_replaced_or_deleted_but_can_be_read()
+    {
+        // T14: a FigCraft save between Crew's check and its move was lost. Crew holds the file from the check until its
+        // new copy is ready, so such a save waits (or fails, and FigCraft says so) instead of being written over.
+        var full = Path.Combine(_dir, "plan.figcraft");
+        var other = Path.Combine(_dir, "other.figcraft");
+        File.WriteAllBytes(full, [1, 2, 3]);
+        File.WriteAllBytes(other, [9]);
+        using (var held = ViewerWrites.Hold(full, out var fingerprint))
+        {
+            Assert.NotNull(held);
+            Assert.Equal(ViewerWrites.Fingerprint(new byte[] { 1, 2, 3 }), fingerprint);
+            Assert.ThrowsAny<IOException>(() => File.WriteAllBytes(full, [4]));
+            Assert.ThrowsAny<Exception>(() => File.Move(other, full, overwrite: true)); // an app's own atomic save
+            Assert.ThrowsAny<IOException>(() => File.Delete(full));
+            Assert.Equal([1, 2, 3], File.ReadAllBytes(full));
+        }
+        File.WriteAllBytes(full, [4]); // let go: anyone may save again
+        Assert.Null(ViewerWrites.Hold(Path.Combine(_dir, "none.figcraft"), out var missing));
+        Assert.Equal(ViewerWrites.NoFile, missing);
     }
 }

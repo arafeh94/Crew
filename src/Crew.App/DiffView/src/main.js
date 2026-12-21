@@ -756,6 +756,7 @@ function closeDoc(path) {
   if (one && one.getModel() === d.model) one.setModel(null);
   d.model?.dispose();
   docs.delete(path);
+  for (const f of frames.values()) f.shown.delete(path); // a frame shown it may no longer write it
   if (docOn === path) docOn = null;
 }
 
@@ -763,6 +764,7 @@ function renameDoc(from, to) {
   const d = docs.get(from);
   if (!d || docs.has(to)) return;
   docs.delete(from);
+  for (const f of frames.values()) f.shown.delete(from);
   d.path = to;
   docs.set(to, d);
   if (d.model) monaco.editor.setModelLanguage(d.model, languageOf(to));
@@ -872,11 +874,13 @@ function showViewer(d, view) {
     el.className = 'viewer';
     el.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
     el.src = `https://handlers.crew/${encodeURIComponent(slug)}/${encodeURIComponent(page)}`;
-    f = { el, ready: false, pending: null, doc: null, view: 'preview', slug };
+    // shown: the files this frame was shown that are still open, the only ones it may write (viewerbridge.js).
+    f = { el, ready: false, pending: null, doc: null, view: 'preview', slug, shown: new Set() };
     frames.set(id, f);
     $('frames').append(el);
   }
   f.doc = d.path;
+  f.shown.add(d.path);
   f.view = editor ? 'editor' : 'preview';
   const name = d.path.slice(d.path.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
@@ -953,9 +957,9 @@ window.addEventListener('message', (e) => {
     else if (m.type === 'crew:edit' && typeof m.doc === 'string') viewerEdit(m.doc, m.text);
     else if (m.type === 'crew:toast' && typeof m.text === 'string' && m.text) send({ type: 'toast', text: m.text.slice(0, 300), error: !!m.error });
     else if (m.type === 'crew:key' && typeof m.key === 'string') viewerKey(f, m);
-    else if ((m.type === 'crew:saveBytes' || m.type === 'crew:sidecar') && !mayWrite(f.slug, docs.get(m.doc))) viewerRefuse(f, m, "This viewer can't change that file.");
+    else if ((m.type === 'crew:saveBytes' || m.type === 'crew:sidecar') && !mayWrite(f, m.doc, docs.get(m.doc))) viewerRefuse(f, m, "This viewer can't change that file.");
     else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveBytes', path: m.doc, base: typeof m.base === 'string' ? m.base : '' });
-    else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text });
+    else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text, base: typeof m.base === 'string' ? m.base : '' });
     else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveAs', name: m.name });
     else if (m.type === 'crew:ask' && typeof m.text === 'string' && m.text) send({ type: 'viewerAsk', text: m.text.slice(0, 20000) });
     else if (m.type === 'crew:timing' && typeof m.text === 'string' && m.text) send({ type: 'viewerTiming', text: m.text.slice(0, 300) });

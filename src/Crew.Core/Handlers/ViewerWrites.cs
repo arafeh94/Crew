@@ -61,6 +61,14 @@ public static partial class ViewerWrites
     public const string ChangedText = "Saved elsewhere meanwhile.";
 
     /// <summary>
+    /// The fingerprint a page sends for a file that wasn't there when it read (a .fig with no comments yet): Crew then
+    /// makes it only while there's still none.
+    /// </summary>
+    public const string NoFile = "none";
+
+    private const string CantTell = "Crew can't tell which copy of the file this changes.";
+
+    /// <summary>
     /// The fingerprint of a file's bytes a viewer sends with its new bytes (crew-handler.js's saveBytes): SHA-256, lower
     /// case hex. Crew writes only when the file still has it, so a save made meanwhile (FigCraft's) isn't lost.
     /// </summary>
@@ -77,26 +85,79 @@ public static partial class ViewerWrites
         {
             if (Refuse(bytes.LongLength) is { } why) return new(false, why, TooBig);
             if (!File.Exists(full)) return new(false, $"{Path.GetFileName(full)} isn't in the folder any more.");
-            if (fingerprint is not { Length: 64 } || fingerprint.Any(c => !char.IsAsciiHexDigitLower(c)))
-                return new(false, "Crew can't tell which copy of the file this changes.");
-            if (Fingerprint(File.ReadAllBytes(full)) != fingerprint) return new(false, ChangedText, Changed);
-            WriteAtomic(full, bytes);
-            return new(true);
+            if (!IsFingerprint(fingerprint)) return new(false, CantTell);
+            return WriteChecked(full, bytes, fingerprint!);
         }
         catch (Exception ex) { return Failed(ex); }
     }
 
-    /// <summary>Writes the file beside <paramref name="full"/> named with <paramref name="suffix"/>. Never throws (<see cref="Failed"/>).</summary>
-    public static ViewerWriteResult WriteBeside(string full, string? suffix, string text)
+    /// <summary>
+    /// Writes the file beside <paramref name="full"/> named with <paramref name="suffix"/> when it's still the copy the
+    /// page changed (<paramref name="fingerprint"/>; <see cref="NoFile"/> when it read none): otherwise
+    /// <see cref="Changed"/>, and nothing written. Never throws (<see cref="Failed"/>).
+    /// </summary>
+    public static ViewerWriteResult WriteBeside(string full, string? suffix, string text, string? fingerprint)
     {
         try
         {
             if (text.Length > MaxSidecarChars) return new(false, "That's too big to save here.", TooBig);
             if (SidecarOf(full, suffix) is not { } side) return new(false, "Not a file name.");
-            WriteAtomic(side, text);
-            return new(true);
+            if (fingerprint != NoFile && !IsFingerprint(fingerprint)) return new(false, CantTell);
+            return WriteChecked(side, new UTF8Encoding(false).GetBytes(text), fingerprint!);
         }
         catch (Exception ex) { return Failed(ex); }
+    }
+
+    private static bool IsFingerprint(string? s) => s is { Length: 64 } && s.All(char.IsAsciiHexDigitLower);
+
+    /// <summary>
+    /// Opens <paramref name="path"/> so that nothing else can write, replace, rename or delete it while it's held (others
+    /// may still read it), with its <paramref name="fingerprint"/> read through that handle; null (and
+    /// <see cref="NoFile"/>) when there's no such file.
+    /// </summary>
+    public static FileStream? Hold(string path, out string fingerprint)
+    {
+        FileStream f;
+        try { f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
+        catch (FileNotFoundException) { fingerprint = NoFile; return null; }
+        try
+        {
+            fingerprint = Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant();
+            return f;
+        }
+        catch
+        {
+            f.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="bytes"/> over <paramref name="path"/> while it's still the copy with
+    /// <paramref name="fingerprint"/> (<see cref="NoFile"/>: while there's none). The file is held (<see cref="Hold"/>)
+    /// from its check until the new copy is written beside it, then that copy is moved over it at once, whole (as
+    /// <see cref="WriteAtomic(string, byte[])"/>): a save another app makes meanwhile waits or fails instead of being
+    /// lost. A new file is only created, never moved over one made in the instant between.
+    /// </summary>
+    private static ViewerWriteResult WriteChecked(string path, byte[] bytes, string fingerprint)
+    {
+        var temp = TempBeside(path);
+        try
+        {
+            using (Hold(path, out var now))
+            {
+                if (now != fingerprint) return new(false, ChangedText, Changed);
+                WriteTemp(temp, bytes);
+            }
+            if (fingerprint != NoFile) File.Move(temp, path, overwrite: true);
+            else
+            {
+                try { File.Move(temp, path, overwrite: false); }
+                catch (IOException) when (File.Exists(path)) { return new(false, ChangedText, Changed); }
+            }
+            return new(true);
+        }
+        finally { DeleteQuietly(temp); }
     }
 
     /// <summary>
@@ -146,24 +207,35 @@ public static partial class ViewerWrites
     /// </summary>
     public static void WriteAtomic(string full, byte[] bytes)
     {
-        var dir = Path.GetDirectoryName(full);
-        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) throw new DirectoryNotFoundException("Its folder isn't there.");
-        var temp = Path.Combine(dir, "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N")[..8] + ".crew-tmp");
+        var temp = TempBeside(full);
         try
         {
-            using (var f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                f.Write(bytes);
-                f.Flush(flushToDisk: true);
-            }
+            WriteTemp(temp, bytes);
             File.Move(temp, full, overwrite: true);
         }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
+        finally { DeleteQuietly(temp); }
+    }
+
+    /// <summary>A new file's name beside <paramref name="full"/> (hidden, ".crew-tmp"); throws when its folder isn't there.</summary>
+    private static string TempBeside(string full)
+    {
+        var dir = Path.GetDirectoryName(full);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) throw new DirectoryNotFoundException("Its folder isn't there.");
+        return Path.Combine(dir, "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N")[..8] + ".crew-tmp");
+    }
+
+    private static void WriteTemp(string temp, byte[] bytes)
+    {
+        using var f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        f.Write(bytes);
+        f.Flush(flushToDisk: true);
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Writes text as UTF-8 without a BOM, whole (<see cref="WriteAtomic(string, byte[])"/>).</summary>

@@ -150,9 +150,10 @@ internal sealed class MonacoDiffView
     public event Action<int, string, byte[], string>? ViewerSaveBytes;
     /// <summary>
     /// A viewer's file beside its own (a .fig's comments): the request, the file's key, the suffix (".comments.json"),
-    /// the text. Answered with <see cref="ViewerReply"/>.
+    /// the text, the fingerprint of the copy it changed (<see cref="ViewerWrites.NoFile"/> when there was none). Answered
+    /// with <see cref="ViewerReply"/>.
     /// </summary>
-    public event Action<int, string, string, string>? ViewerSidecar;
+    public event Action<int, string, string, string, string>? ViewerSidecar;
     /// <summary>A viewer's export to save where the user picks: the request, a name for it, the bytes. Answered with <see cref="ViewerReply"/>.</summary>
     public event Action<int, string, byte[]>? ViewerSaveAs;
     /// <summary>A viewer's Ask Claude: the text goes in the Ask box, not sent.</summary>
@@ -602,7 +603,7 @@ internal sealed class MonacoDiffView
                     break;
                 case "viewerSidecar":
                     if (ViewerSidecar is null) ViewerReply(I("req"), false, "This file can't be changed here.");
-                    else ViewerSidecar(I("req"), S("path"), S("suffix"), S("text"));
+                    else ViewerSidecar(I("req"), S("path"), S("suffix"), S("text"), S("base"));
                     break;
                 case "viewerSaveAs":
                     if (ViewerSaveAs is null || Base64(S("data")) is not { } export) ViewerReply(I("req"), false, "It can't be saved from here.");

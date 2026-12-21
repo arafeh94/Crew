@@ -24,34 +24,46 @@
 // it, in "<name>.fig.comments.json", made with the first comment.
 const SUFFIX = ".comments.json";
 
-/** The comments file's text, or null when there's none yet. */
+/** The comments file as it is now: { text, bytes } (bytes: the copy a change is made from), or null when there's none. */
 async function sidecar(of) {
   const f = of || CrewHandler.file;
   if (!f || !f.url) return null;
   const r = await fetch(f.url + SUFFIX, { cache: "no-store" });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`The comments couldn't be read (${r.status}).`);
-  return r.text();
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return { bytes, text: new TextDecoder().decode(bytes) };
 }
 
 const viewer = CrewDesignViewer.mount({
   format: "Figma",
   load: async (bytes, file) => {
-    let text = null;
-    try { text = await sidecar(file); } catch { text = null; }
-    return CrewFigLoader.load(bytes, { sidecar: text });
+    let side = null;
+    try { side = await sidecar(file); } catch { side = null; }
+    return CrewFigLoader.load(bytes, { sidecar: side && side.text });
   },
   comments: {
     canWrite: () => CrewHandler.canWrite,
     async read() {
-      return CrewFigLoader.readSidecar(await sidecar()).threads;
+      const side = await sidecar();
+      return CrewFigLoader.readSidecar(side && side.text).threads;
     },
     async write(op) {
       const of = CrewHandler.file;
-      // The comments file as it is now (someone may have added to it since): the change goes into that.
-      const r = CrewFigLoader.changeSidecar(await sidecar(of), op, of && of.name);
-      await CrewHandler.writeSidecar(SUFFIX, r.text, of);
-      return { threads: r.threads, id: r.id };
+      for (let tries = 0; ; tries++) {
+        // The comments file as it is now (someone may have added to it since): the change goes into that, and Crew
+        // writes it only while it's still that copy.
+        const side = await sidecar(of);
+        const r = CrewFigLoader.changeSidecar(side && side.text, op, of && of.name);
+        try {
+          await CrewHandler.writeSidecar(SUFFIX, r.text, of, { base: side ? side.bytes : null });
+          return { threads: r.threads, id: r.id };
+        } catch (err) {
+          // Changed between the read and the write: once more, on the copy it is now.
+          if (err && err.code === "changed" && tries === 0) continue;
+          throw err;
+        }
+      }
     },
   },
 });

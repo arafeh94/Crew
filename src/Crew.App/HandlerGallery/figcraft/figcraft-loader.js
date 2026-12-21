@@ -533,10 +533,10 @@
     const entries = new Map(dir.entries.map((e) => [e.name, e]));
     const images = async (key) => {
       const e = entries.get(`images/${key}`);
-      return e ? Zip.read(b, e, dir) : null;
+      return e ? Zip.read(b, e, dir, D.MAX_IMAGE) : null;
     };
     const model = toModel(doc, images);
-    model.thumbnail = entries.has("thumbnail.png") ? () => Zip.read(b, entries.get("thumbnail.png"), dir) : null;
+    model.thumbnail = entries.has("thumbnail.png") ? () => Zip.read(b, entries.get("thumbnail.png"), dir, D.MAX_IMAGE) : null;
     return { model, docText };
   }
 

@@ -973,19 +973,50 @@
     return (first + last).toUpperCase();
   }
 
+  /** The most one picture in a design file unpacks to: a bigger one shows as a placeholder. */
+  const MAX_IMAGE = 64 * 1024 * 1024;
+
+  /**
+   * Runs jobs (functions returning a promise) at most `n` at a time, in the order given: run(job) → its promise. The
+   * pictures load through one (two at a time), so a page of big ones never holds them all unpacked at once.
+   */
+  function limiter(n) {
+    const waiting = [];
+    let running = 0;
+    const next = () => {
+      while (running < n && waiting.length) {
+        const { job, resolve, reject } = waiting.shift();
+        running++;
+        Promise.resolve().then(job).then(resolve, reject).finally(() => { running--; next(); });
+      }
+    };
+    return (job) => new Promise((resolve, reject) => { waiting.push({ job, resolve, reject }); next(); });
+  }
+
   /** Text from the file quoted as data: every line behind "> ", so it reads as what someone wrote, not as the request. */
   const quoted = (text) => String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
 
   /**
-   * The request Ask Claude's box gets for a layer (and a comment thread): the file, the page, the layer's name and id,
-   * and the thread's messages, quoted under "Comment (from the file):" (people's words, not instructions); the user
-   * finishes and sends it. format: the viewer's ("Figma" or "FigCraft", any case).
+   * A name from the file (a page's, a layer's) or its path, inside the request's first line: one line (line breaks and
+   * other control characters as spaces), its quotes and backslashes escaped, at most 80 characters. A name can't end
+   * the line or the quotes it's in, so nothing in it reads as the request.
+   */
+  const named = (text) => {
+    const s = String(text == null ? "" : text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+    const cut = Array.from(s).length > 80 ? Array.from(s).slice(0, 79).join("").trimEnd() + "…" : s;
+    return cut.replace(/[\\"]/g, (c) => "\\" + c);
+  };
+
+  /**
+   * The request Ask Claude's box gets for a layer (and a comment thread): the file, the page, the layer's name and id
+   * (each one line, escaped: named), and the thread's messages, quoted under "Comment (from the file):" (people's words,
+   * not instructions); the user finishes and sends it. format: the viewer's ("Figma" or "FigCraft", any case).
    */
   function askText(o) {
     const kind = /^figma$/i.test(String(o.format || "")) ? "Figma file" : "FigCraft file";
-    const where = [`${kind} ${o.path}`];
-    if (o.page) where.push(`page "${o.page}"`);
-    if (o.node) where.push(`layer "${o.node.name}" (id ${o.node.id})`);
+    const where = [`${kind} ${named(o.path)}`];
+    if (o.page) where.push(`page "${named(o.page)}"`);
+    if (o.node) where.push(`layer "${named(o.node.name)}" (id ${named(o.node.id)})`);
     const head = where.join(", ");
     if (!o.thread) return `In the ${head}: `;
     const said = [o.thread, ...(o.thread.replies || [])].map((m) => quoted(`${m.author || "Someone"}: ${m.text}`));
@@ -1165,6 +1196,6 @@
     variantProps, mainOf, componentsOf, variableValue, valueText, variableName, styleName,
     css, paintCss, commentPoint, commentSpot, sortThreads, lastActivity, ago, initials, askText, missingComments, nextId,
     pick, enter, parentOf, measure, num, ARTBOARDS,
-    imageMime, toHex, KIND_NAMES, iconKind,
+    imageMime, toHex, KIND_NAMES, iconKind, MAX_IMAGE, limiter,
   };
 });
