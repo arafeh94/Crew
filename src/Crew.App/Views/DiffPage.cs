@@ -193,6 +193,7 @@ public sealed partial class DiffPage
         _monaco.Resized += ZoomButtons;
         _monaco.Position += (at, count) => { _shownChange = (at, count); UpdatePosition(); };
         _monaco.Reply += ReplyFromView;
+        _monaco.Edit += EditFromView;
         _monaco.Resolve += ResolveFromView;
         _monaco.Mention += MentionFromView;
         _monaco.Discuss += DiscussFromView;
@@ -290,12 +291,13 @@ public sealed partial class DiffPage
     private const double PanelZoom = 1.15;
     private readonly ZoomPanel _zoom;
 
-    private Button? _smaller, _larger; // the code size (DiffText), one for every diff
+    private Button? _smaller, _larger, _wrap; // the code size and wrapping (DiffText), one for every diff
 
     private void ZoomButtons()
     {
         if (_smaller is not null) _smaller.IsEnabled = DiffText.CanShrink;
         if (_larger is not null) _larger.IsEnabled = DiffText.CanGrow;
+        if (_wrap is not null) ShowWrap(_wrap, DiffText.Wrap);
     }
 
     private async Task LoadAsync()
@@ -594,9 +596,12 @@ public sealed partial class DiffPage
         _larger = IconButton("\uE8E8", "Larger text (Ctrl +)");
         _smaller.Click += (_, _) => DiffText.By(-1);
         _larger.Click += (_, _) => DiffText.By(+1);
+        // Long lines scroll sideways by default (a line reads against its other side); this wraps them, in every diff.
+        _wrap = IconButton("\uE751", "Wrap lines");
+        _wrap.Click += (_, _) => DiffText.ToggleWrap();
         ZoomButtons();
         var dividerZ = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { CommentNav(), _smaller, _larger, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { CommentNav(), _smaller, _larger, _wrap, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
         Grid.SetColumn(right, 1);
         bar.Children.Add(right);
         return bar;
@@ -656,10 +661,12 @@ public sealed partial class DiffPage
                 pending = waiting,
                 local = t.Local,
                 thinking,
-                sig = $"{t.Resolved}|{t.ResolvedBy}|{waiting}|{t.Left}{t.Line}|{t.Notes.Count}|{last.Author}|{last.Text.GetHashCode():x}|{thinking}",
+                // Every note's text: an edit of any of them draws the card again.
+                sig = $"{t.Resolved}|{t.ResolvedBy}|{waiting}|{t.Left}{t.Line}|{t.Notes.Count}|{last.Author}|{string.Join('\u001f', t.Notes.Select(n => n.Text)).GetHashCode():x}|{thinking}",
                 notes = t.Notes.Select(n => new
                 {
                     author = n.Author,
+                    mine = n.Editable,
                     claude = n.Claude,
                     when = When(n.At),
                     color = Theme.Project(n.Author),
@@ -721,6 +728,14 @@ public sealed partial class DiffPage
     private async void ReplyFromView(string key, string text)
     {
         if (_current is not { } f || !_shownThreads.TryGetValue(key, out var t) || !await ReplyAsync(f.Range.RepoPath, t, text))
+            _monaco.Failed(key);
+    }
+
+    /// <summary>A comment of your own edited in its card (the thread's key, which comment, the new text): saved, then the card is drawn again.</summary>
+    private async void EditFromView(string key, int index, string text)
+    {
+        if (_current is not { } f || !_shownThreads.TryGetValue(key, out var t) || index < 0 || index >= t.Notes.Count || !t.Notes[index].Editable
+            || !await EditAsync(f.Range.RepoPath, t, index, text))
             _monaco.Failed(key);
     }
 

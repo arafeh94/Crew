@@ -546,7 +546,7 @@ public sealed partial class DiffPage
         try
         {
             if (t.Local || repo.Pr is null)
-                Swap(repo, t, t with { Notes = [.. t.Notes, new ThreadNote(0, "You", DateTimeOffset.Now, text, false)] });
+                Swap(repo, t, t with { Notes = [.. t.Notes, new ThreadNote(0, "You", DateTimeOffset.Now, text, false, Mine: true)] });
             else
             {
                 await Task.Run(() => Gh.ReplyAsync(repoPath, repo.Pr.Number, t.Notes[0].Id, text, CancellationToken.None));
@@ -563,6 +563,30 @@ public sealed partial class DiffPage
         }
     }
 
+    /// <summary>Changes the text of a comment of your own in the thread: on the pull request, or in Crew for a Crew-only thread.</summary>
+    private async Task<bool> EditAsync(string repoPath, ReviewThread t, int index, string text)
+    {
+        var repo = Repo(repoPath);
+        try
+        {
+            if (t.Local || repo.Pr is null)
+                Swap(repo, t, t with { Notes = [.. t.Notes.Select((n, i) => i == index ? n with { Text = text } : n)] });
+            else
+            {
+                await Task.Run(() => Gh.EditAsync(repoPath, t.Notes[index].Id, text, CancellationToken.None));
+                await ReloadAsync(repoPath);
+            }
+            AfterThreadChange();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"diff {_key}: edit: {ex.Message}");
+            Toast(_review, "Couldn't save the edit: " + ex.Message.Split('\n')[0], error: true);
+            return false;
+        }
+    }
+
     /// <summary>Threads Claude is answering (Discuss), by the key the diff view names them with: what it's doing.</summary>
     private readonly Dictionary<string, string> _thinking = [];
 
@@ -575,7 +599,7 @@ public sealed partial class DiffPage
         if (_current is not { } f || !_shownThreads.TryGetValue(key, out var t) || _thinking.ContainsKey(key)) { _monaco.Failed(key); return; }
         var repoPath = f.Range.RepoPath;
         if (!await ReplyAsync(repoPath, t, text)) { _monaco.Failed(key); return; }
-        var thread = Find(repoPath, t) ?? t with { Notes = [.. t.Notes, new ThreadNote(0, "You", DateTimeOffset.Now, text, false)] };
+        var thread = Find(repoPath, t) ?? t with { Notes = [.. t.Notes, new ThreadNote(0, "You", DateTimeOffset.Now, text, false, Mine: true)] };
         var named = DiffDiscuss.Referenced(thread.Notes.Select(n => n.Text), f.Path);
         _thinking[key] = named.Count > 0 ? "reading " + string.Join(", ", named) : "thinking";
         Redraw();

@@ -74,6 +74,42 @@ public class PrCommentsTests
     }
 
     [Fact]
+    public void Your_own_comments_can_be_edited_but_not_claudes_or_other_peoples()
+    {
+        var threads = PrComments.ParseThreads("""
+            {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+              {"id":"T1","isResolved":false,"path":"a.py","line":7,
+               "comments":{"nodes":[
+                 {"databaseId":1,"body":BODY,"createdAt":"2026-12-03T10:00:00Z","viewerDidAuthor":true,"author":{"login":"arafeh94"}},
+                 {"databaseId":2,"body":"Why twice?","createdAt":"2026-12-03T10:05:00Z","viewerDidAuthor":true,"author":{"login":"arafeh94"}},
+                 {"databaseId":3,"body":"Fixed.","createdAt":"2026-12-03T10:09:00Z","viewerDidAuthor":false,"author":{"login":"rana"}},
+                 {"databaseId":4,"body":"Old answer","createdAt":"2026-12-03T10:10:00Z","author":{"login":"sam"}}]}}
+            ]}}}}}
+            """.Replace("BODY", System.Text.Json.JsonSerializer.Serialize(PrComments.Body(Risk))));
+        var notes = Assert.Single(threads).Notes;
+        Assert.Equal([false, true, false, false], notes.Select(n => n.Editable)); // Claude's, mine, rana's, sam's (no flag)
+        Assert.True(notes[0].Mine); // posted from my account, but Claude's words
+    }
+
+    [Fact]
+    public async Task An_edit_changes_the_comments_text_on_github()
+    {
+        Assert.Equal(["api", "repos/{owner}/{repo}/pulls/comments/2905", "-X", "PATCH", "-f", "body=why are you building the same dictionary twice?"],
+            PrComments.EditArgs(2905, "why are you building the same dictionary twice?"));
+        var gh = new FakeGh();
+        await new PrComments(gh).EditAsync("C:/r", 2905, "Fixed typo", CancellationToken.None);
+        Assert.Equal(PrComments.EditArgs(2905, "Fixed typo"), Assert.Single(gh.Calls));
+    }
+
+    [Fact]
+    public void The_thread_query_asks_who_wrote_each_comment()
+    {
+        var gh = new FakeGh();
+        _ = new PrComments(gh).ThreadsAsync("C:/r", 4, CancellationToken.None);
+        Assert.Contains("viewerDidAuthor", Assert.Single(gh.Calls).Last());
+    }
+
+    [Fact]
     public void A_thread_on_a_deleted_line_is_on_the_left()
     {
         var threads = PrComments.ParseThreads("""

@@ -167,7 +167,13 @@ body { display: flex; flex-direction: column; }
 .btn.primary:hover:not(:disabled) { background: var(--accentHover, var(--accent)); }
 .btn.primary:active:not(:disabled) { background: var(--accentPressed, var(--accent)); }
 
+/* Edit on a comment of your own: at the end of its name line, as quiet as the time until pointed at. */
+.head .btn.edit { margin-left: auto; min-height: 26px; padding: 0 8px; color: var(--text2); }
+.head .btn.edit:hover { color: var(--text1); }
+.head .btn.edit[hidden] { display: none; }
+
 .reply { margin: 10px 0 0 38px; display: flex; flex-direction: column; gap: 8px; }
+.note .reply { margin: 6px 0 0 0; } /* editing a comment: the box where its text was */
 .reply .buttons { margin-top: 0; gap: 8px; }
 .reply textarea {
   box-sizing: border-box;

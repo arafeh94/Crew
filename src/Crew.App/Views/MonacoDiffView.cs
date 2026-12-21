@@ -38,6 +38,7 @@ internal sealed class MonacoDiffView
     private string? _threads;
     private bool _whole;
     private double _font = DiffText.Px;
+    private bool _wrapLines = DiffText.Wrap;
 
     public UIElement Root => _root;
 
@@ -45,6 +46,8 @@ internal sealed class MonacoDiffView
     public event Action<int, int>? Position;
     /// <summary>Reply in a thread (its key, the text).</summary>
     public event Action<string, string>? Reply;
+    /// <summary>Edit a comment of your own (its thread's key, its place in the thread, the new text).</summary>
+    public event Action<string, int, string>? Edit;
     /// <summary>Resolve a thread (its key).</summary>
     public event Action<string>? Resolve;
     /// <summary>@ typed in a reply: the thread's key, the letters after @, and the request number to answer with.</summary>
@@ -57,7 +60,7 @@ internal sealed class MonacoDiffView
     public Func<bool, Task<CodePlace?>>? Place { get; set; }
     /// <summary>Ctrl+click led to another file of this diff: open it at this line (of the branch's version).</summary>
     public event Action<string, int>? OpenFile;
-    /// <summary>The code size changed (in this diff or another one).</summary>
+    /// <summary>The code size or the wrapping changed (in this diff or another one).</summary>
     public event Action? Resized;
     /// <summary>A key for Crew pressed in the diff: nextFile or prevFile.</summary>
     public event Action<string>? Key;
@@ -94,8 +97,8 @@ internal sealed class MonacoDiffView
     /// <param name="conflict">A pull request's conflicts (DiffPage.ConflictView): the lines before at each one.</param>
     public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false, object? conflict = null)
     {
-        (_whole, _font, _threads) = (whole, DiffText.Px, null);
-        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = _font, threads, commentable, conflict });
+        (_whole, _font, _wrapLines, _threads) = (whole, DiffText.Px, DiffText.Wrap, null);
+        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, wrap = _wrapLines, fontSize = _font, threads, commentable, conflict });
         Post(_file);
     }
 
@@ -254,9 +257,15 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "whole", on }));
     }
 
-    /// <summary>The code size as it is now (<see cref="DiffText"/>), in place: the file isn't sent again.</summary>
+    /// <summary>The code size and wrapping as they are now (<see cref="DiffText"/>), in place: the file isn't sent again.</summary>
     private void TakeSize()
     {
+        if (_wrapLines != DiffText.Wrap)
+        {
+            _wrapLines = DiffText.Wrap;
+            Post(Json(new { type = "wrap", on = _wrapLines }));
+            Resized?.Invoke();
+        }
         if (_font == DiffText.Px) return;
         _font = DiffText.Px;
         Post(Json(new { type = "fontSize", px = _font }));
@@ -411,6 +420,7 @@ internal sealed class MonacoDiffView
                         Post(_file);
                         if (_threads is not null) Post(_threads);
                         Post(Json(new { type = "whole", on = _whole }));
+                        Post(Json(new { type = "wrap", on = _wrapLines }));
                         Post(Json(new { type = "fontSize", px = _font }));
                     }
                     if (_docs.Count > 0)
@@ -449,6 +459,7 @@ internal sealed class MonacoDiffView
                     break;
                 case "position": Position?.Invoke(I("at"), I("count")); break;
                 case "reply": Reply?.Invoke(S("thread"), S("text")); break;
+                case "edit": Edit?.Invoke(S("thread"), I("note"), S("text")); break;
                 case "resolve": Resolve?.Invoke(S("thread")); break;
                 case "mention": Mention?.Invoke(S("thread"), S("partial"), I("req")); break;
                 case "discuss": Discuss?.Invoke(S("thread"), S("text")); break;

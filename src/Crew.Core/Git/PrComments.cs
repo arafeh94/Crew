@@ -8,7 +8,12 @@ namespace Crew.Core.Git;
 /// <summary>A comment in a review thread: Claude's (posted by Crew, marked in its body) or a person's.</summary>
 /// <param name="Id">GitHub's id for the comment (replies go to it), 0 while only in Crew.</param>
 /// <param name="Severity">Claude's: bug, risk, suggestion or question; null for a person's.</param>
-public sealed record ThreadNote(long Id, string Author, DateTimeOffset At, string Text, bool Claude, string? Severity = null);
+/// <param name="Mine">Written by the user (on GitHub, from their account): they can edit it.</param>
+public sealed record ThreadNote(long Id, string Author, DateTimeOffset At, string Text, bool Claude, string? Severity = null, bool Mine = false)
+{
+    /// <summary>The user can change its text: theirs, and not one of Claude's (posted from their account, but Claude's words).</summary>
+    public bool Editable => Mine && !Claude;
+}
 
 /// <summary>A conversation on a line of a file in a pull request, as GitHub keeps it.</summary>
 /// <param name="Id">GitHub's thread id (to resolve it), or "" for one kept only in Crew (no pull request).</param>
@@ -107,11 +112,18 @@ public sealed partial class PrComments(IGitRunner gh)
     public Task ReplyAsync(string repo, int number, long commentId, string text, CancellationToken ct) =>
         gh.RunAsync(repo, ["api", $"repos/{{owner}}/{{repo}}/pulls/{number}/comments/{commentId}/replies", "-X", "POST", "-f", "body=" + text], ct);
 
+    /// <summary>gh's arguments to change the text of a comment in a thread (one of the user's own).</summary>
+    public static IReadOnlyList<string> EditArgs(long commentId, string text) =>
+        ["api", $"repos/{{owner}}/{{repo}}/pulls/comments/{commentId}", "-X", "PATCH", "-f", "body=" + text];
+
+    /// <summary>Changes the text of a comment of the user's own (<see cref="EditArgs"/>).</summary>
+    public Task EditAsync(string repo, long commentId, string text, CancellationToken ct) => gh.RunAsync(repo, EditArgs(commentId, text), ct);
+
     public Task ResolveAsync(string repo, string threadId, CancellationToken ct) =>
         gh.RunAsync(repo, ["api", "graphql", "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}", "-f", "id=" + threadId], ct);
 
     private const string ThreadFields = "reviewThreads(first:100){nodes{id isResolved resolvedBy{login} path line originalLine diffSide " +
-        "comments(first:50){nodes{databaseId body createdAt author{login}}}}}";
+        "comments(first:50){nodes{databaseId body createdAt viewerDidAuthor author{login}}}}}";
 
     private static string Query(string fields) =>
         "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){" + fields + "}}}";
@@ -158,7 +170,7 @@ public sealed partial class PrComments(IGitRunner gh)
                 notes.Add(new ThreadNote(c.TryGetProperty("databaseId", out var id) && id.TryGetInt64(out var n) ? n : 0,
                     c.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? Str(a, "login") : "ghost",
                     DateTimeOffset.TryParse(Str(c, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : DateTimeOffset.MinValue,
-                    text, claude, severity));
+                    text, claude, severity, c.TryGetProperty("viewerDidAuthor", out var mine) && mine.ValueKind == JsonValueKind.True));
             }
             if (notes.Count == 0) continue;
             int? Int(string name) => t.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;

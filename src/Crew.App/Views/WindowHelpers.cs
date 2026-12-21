@@ -536,6 +536,21 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// Wrap lines on or off (the Diff tab's toolbar, the Git tab Files' strip): one look for both, the icon in the
+    /// accent while lines wrap, its name saying what a click does. <paramref name="b"/> holds a <see cref="FontIcon"/>.
+    /// </summary>
+    public static void ShowWrap(Button b, bool on)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        if (b.Content is FontIcon icon)
+        {
+            icon.Glyph = "\uE751";
+            icon.Foreground = Crew.App.Services.Theme.B(on ? p.AccentText : p.Text2);
+        }
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, on ? "Don't wrap lines" : "Wrap lines");
+    }
+
+    /// <summary>
     /// A short hint shown when the pointer rests on <paramref name="e"/> (WinUI's tooltip, after its hover delay): what
     /// an icon or a block does, in a few words, kept off the page. Empty text takes it away; calling again changes it.
     /// One look everywhere: the card colour, a border, primary text.

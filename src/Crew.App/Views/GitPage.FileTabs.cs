@@ -581,11 +581,16 @@ internal sealed partial class GitPage
         var code = t is { Diff: false, Text: not null } && (t.Viewer is null || t.View == "code");
         _wrapButton.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
         var format = code && t!.Formatter is not null;
-        AutomationProperties.SetName(_wrapButton, format ? $"Format with {t!.Formatter!.Name} · Ctrl+Alt+L" : "Wrap lines");
+        if (!format)
+        {
+            ShowWrap(_wrapButton, _wrapOn);
+            return;
+        }
+        AutomationProperties.SetName(_wrapButton, $"Format with {t!.Formatter!.Name} · Ctrl+Alt+L");
         if (_wrapButton.Content is FontIcon icon)
         {
-            icon.Glyph = format ? "\uE8E4" : "\uE751";
-            icon.Foreground = Theme.B(!format && _wrapOn ? P.AccentText : P.Text2);
+            icon.Glyph = "\uE8E4";
+            icon.Foreground = Theme.B(P.Text2);
         }
     }
 

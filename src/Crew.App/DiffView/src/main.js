@@ -156,7 +156,7 @@ const diff = monaco.editor.createDiffEditor($('editor'), {
   maxComputationTime: 10000,
   maxFileSize: 100,
   hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 },
-  wordWrap: 'on',
+  wordWrap: 'off', // long lines scroll sideways; the toolbar's Wrap lines wraps them (setDiffWrap)
   diffWordWrap: 'inherit',
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
@@ -177,6 +177,18 @@ const diff = monaco.editor.createDiffEditor($('editor'), {
 });
 /** Every option change goes through here: Monaco evens the sides again on one that doesn't say where they split. */
 const setOptions = (o) => diff.updateOptions({ splitViewDefaultRatio: keptSplit(), ...o });
+
+/** Long lines wrap (the toolbar's Wrap lines), or scroll sideways (the default: a diff reads line against line). */
+let diffWrap = false;
+function setDiffWrap(on) {
+  if (!!on === diffWrap) return;
+  diffWrap = !!on;
+  keepLine();
+  setOptions({ wordWrap: diffWrap ? 'on' : 'off' });
+}
+
+/** Before a change that moves every line (wrapping, the text size): the line you're on stays where it is (see below). */
+let keepLine = () => {};
 const sides = () => [diff.getOriginalEditor(), diff.getModifiedEditor()];
 
 // ---------------------------------------------------------------- the file
@@ -209,6 +221,7 @@ function showFile(m) {
   const modified = monaco.editor.createModel(m.new ?? '', lang);
   firstJump = true;
   changeAt = -1;
+  if (m.wrap !== undefined) setDiffWrap(m.wrap);
   diff.setModel({ original, modified });
   was?.original.dispose();
   was?.modified.dispose();
@@ -849,6 +862,7 @@ function setWhole(on) {
 
 function setFont(px) {
   fontSize = px;
+  keepLine();
   setOptions({ fontSize: px });
   peekEditor?.updateOptions({ fontSize: px });
   one?.updateOptions({ fontSize: px });
@@ -955,6 +969,7 @@ for (const ed of sides()) ed.onDidLayoutChange(alignHeaders);
     ed.onDidLayoutChange(() => { if (anchor) settle(); });
   }
   diff.onDidChangeModel(() => { anchor = null; settleUntil = 0; }); // another file: nothing to keep
+  keepLine = () => { if (anchor) settle(); };
 })();
 
 // The line between the sides: where it's dropped is kept; a double-click puts it back in the middle.
@@ -1279,6 +1294,30 @@ const zones = new Map();
 let pendingThreads = [];
 const lineMarks = new Map(); // editor → decorations collection
 
+// A card under a line (a thread, a comment being written, a conflict's lines before) stays where it is when the code
+// scrolls sideways, as wide as the view: Monaco moves a zone with the code, as wide as the longest line.
+const pinned = new Map(); // editor → the cards' zone nodes
+function pin(ed, node) {
+  if (!pinned.has(ed)) pinned.set(ed, new Set());
+  pinned.get(ed).add(node);
+  place(ed, node);
+}
+function place(ed, node) {
+  const info = ed.getLayoutInfo();
+  node.style.width = Math.max(200, info.contentWidth - info.verticalScrollbarWidth) + 'px';
+  node.style.transform = `translateX(${ed.getScrollLeft()}px)`;
+}
+for (const ed of sides()) {
+  const all = () => {
+    for (const node of pinned.get(ed) ?? []) {
+      if (node.isConnected) place(ed, node);
+      else pinned.get(ed).delete(node); // its zone was removed
+    }
+  };
+  ed.onDidScrollChange((e) => { if (e.scrollLeftChanged) all(); });
+  ed.onDidLayoutChange(all);
+}
+
 function clearZones() {
   for (const key of [...zones.keys()]) removeZone(key);
   for (const key of [...drafts.keys()]) removeDraft(key);
@@ -1327,6 +1366,7 @@ function addZone(t) {
   probe.removeChild(node);
   const z = { key: t.key, sig: t.sig, ed, zone, id: null, observer: null };
   ed.changeViewZones((a) => { z.id = a.addZone(zone); });
+  pin(ed, node);
   // Its height follows the card: a reply box opening, a resolved thread unfolding, the window's width.
   z.observer = new ResizeObserver(() => {
     const h = card.offsetHeight;
@@ -1419,7 +1459,8 @@ function body(text) {
   return b;
 }
 
-function note(n, first) {
+/** A comment in a thread; <c>onEdit</c> (for one of your own) gets an Edit button at the end of its line. */
+function note(n, first, onEdit) {
   const row = el('div', 'note');
   row.appendChild(avatar(n, 26));
   const text = el('div', 'text');
@@ -1428,9 +1469,42 @@ function note(n, first) {
   head.appendChild(el('span', 'when', n.when));
   if (first && n.claude && n.severity) head.appendChild(chip(n.severity.label, n.severity.color));
   text.appendChild(head);
-  text.appendChild(body(n.text));
+  const shown = body(n.text);
+  text.appendChild(shown);
+  if (onEdit) {
+    const edit = button('Edit', 'edit');
+    edit.classList.add('edit');
+    edit.setAttribute('aria-label', 'Edit your comment');
+    edit.onclick = () => onEdit({ text, shown, edit });
+    head.appendChild(edit);
+  }
   row.appendChild(text);
   return row;
+}
+
+/**
+ * Edit on one of your own comments: its text in the comment box, in place of the comment. Save (or Ctrl+Enter) sends
+ * it to Crew, which saves it on the pull request (or in Crew) and draws the card again; Cancel or Escape puts it back.
+ */
+function editNote(t, index, n, { text, shown, edit }) {
+  const c = composeBox({
+    key: t.key,
+    placeholder: 'Your comment',
+    label: 'Edit your comment',
+    primary: button('Save', 'check', true),
+    initial: n.text,
+    onSend: (value) => (value === n.text.trim() ? close() : send({ type: 'edit', thread: t.key, note: index, text: value })),
+    onClose: () => close(),
+  });
+  const close = () => {
+    if (c.editor.parentNode === text) text.replaceChild(shown, c.editor);
+    edit.hidden = false;
+  };
+  edit.hidden = true;
+  text.replaceChild(c.editor, shown);
+  c.grow();
+  c.box.focus();
+  c.box.setSelectionRange(c.box.value.length, c.box.value.length);
 }
 
 function button(label, icon, primary) {
@@ -1450,7 +1524,8 @@ function threadCard(t) {
   card.setAttribute('role', 'group');
   card.setAttribute('aria-label', `${first.claude ? 'Claude' : first.author}, line ${t.line}${t.resolved ? ', resolved' : ''}`);
   const notes = el('div', 'notes');
-  t.notes.forEach((n, i) => notes.appendChild(note(n, i === 0)));
+  const editable = !t.pending && !t.thinking;
+  t.notes.forEach((n, i) => notes.appendChild(note(n, i === 0, n.mine && editable ? (at) => editNote(t, i, n, at) : null)));
 
   if (t.resolved) {
     const line = el('button', 'fold');
@@ -1524,21 +1599,23 @@ function threadCard(t) {
 }
 
 /**
- * The box a comment is written in: Reply, Discuss, and a new comment on lines. It grows with the text, @ suggests
- * people (asked of Crew by key), Ctrl+Enter sends, Escape closes. A send Crew refuses gives the box back (failed).
+ * The box a comment is written in: Reply, Discuss, Edit (with the comment's text, <c>initial</c>) and a new comment on
+ * lines. It grows with the text, @ suggests people (asked of Crew by key), Ctrl+Enter sends, Escape closes. A send Crew
+ * refuses gives the box back (failed).
  */
-function composeBox({ key, placeholder, label, primary, hint, onSend, onClose }) {
+function composeBox({ key, placeholder, label, primary, hint, initial, onSend, onClose }) {
   const editor = el('div', 'reply');
   const box = el('textarea');
   box.placeholder = placeholder;
   box.setAttribute('aria-label', label);
+  box.value = initial ?? '';
   const people = el('div', 'people');
   people.setAttribute('role', 'listbox');
   people.hidden = true;
   const row = el('div', 'buttons');
   const comment = primary;
   const cancel = button('Cancel');
-  comment.disabled = true;
+  comment.disabled = box.value.trim().length === 0;
   row.append(comment, cancel);
   if (hint) row.appendChild(el('span', 'hint', hint));
   editor.append(box, people, row);
@@ -1607,7 +1684,7 @@ function composeBox({ key, placeholder, label, primary, hint, onSend, onClose })
   box.onblur = () => setTimeout(() => { picks = []; showPeople(); }, 150);
   comment.onclick = post;
   cancel.onclick = close;
-  return { editor, box };
+  return { editor, box, grow };
 }
 
 // ---------------------------------------------------------------- your own comments (design C1-C3)
@@ -1690,6 +1767,7 @@ function newComment(ed, start, end) {
   const zone = { afterLineNumber: Math.min(Math.max(1, end), lines), heightInPx: 190, domNode: node, suppressMouseDown: true };
   const d = { ed, zone, id: null, observer: null, box: c.box };
   ed.changeViewZones((a) => { d.id = a.addZone(zone); });
+  pin(ed, node);
   d.observer = new ResizeObserver(() => {
     const h = card.offsetHeight;
     if (h === 0 || Math.abs(h + PAD - zone.heightInPx) < 0.5) return;
@@ -1830,6 +1908,7 @@ function beforeZone(ed, side, name, before, c) {
   probe.removeChild(node);
   const z = { ed, zone, card, id: null, observer: null };
   ed.changeViewZones((a) => { z.id = a.addZone(zone); });
+  pin(ed, node);
   return z;
 }
 /** @ suggestions coming back from Crew, by thread. */
@@ -1980,6 +2059,7 @@ host?.addEventListener('message', (e) => {
     case 'posted': removeDraft(m.key); break;
     case 'jump': jump(m.by); break;
     case 'whole': setWhole(m.on); break;
+    case 'wrap': setDiffWrap(m.on); break;
     case 'fontSize': setFont(m.px); break;
     case 'mentions': mentionReplies.get(m.thread)?.(m.req, m.list); break;
     case 'failed': failed.get(m.thread)?.(); break;
