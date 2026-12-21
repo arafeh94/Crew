@@ -145,7 +145,7 @@ public static class BackgroundReviews
         {
             var host = AppHost.Instance; // settings, the Relay key and model health, as the app has them
             var runner = new ReviewRunner(host.Relay, (f, ct) => host.Diff.RowsAsync(f, ct), new PrComments(new ProcessGitRunner("gh")),
-                host.Settings, Store, host.Health, Log.Write);
+                host.Settings, Store, host.Health, Log.Write, new ProcessGitRunner(timeout: TimeSpan.FromMinutes(5)));
             var done = Task.Run(() => runner.RunAsync(job, Environment.ProcessId, CancellationToken.None)).GetAwaiter().GetResult();
             Log.Write($"review {job.Key}: {Summary(done)}");
             return 0;

@@ -104,8 +104,10 @@ public sealed class ReviewStore(string folder)
 /// (one thread each, skipping a line where Claude already has an open one), the rest kept in Crew, then the verdict
 /// posted on each pull request. Progress is saved after every file.
 /// </summary>
+/// <param name="git">Writes each repo's code at the reviewed branch for Claude to check its comments in
+/// (<see cref="ReviewCode"/>); null: Claude sees only the file it reviews.</param>
 public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken, Task<IReadOnlyList<DiffRow>>> rows, PrComments gh,
-    CrewSettings settings, ReviewStore store, IModelHealth? health = null, Action<string>? log = null)
+    CrewSettings settings, ReviewStore store, IModelHealth? health = null, Action<string>? log = null, IGitRunner? git = null)
 {
     /// <summary>Files read by Claude at the same time.</summary>
     public const int Parallel = 4;
@@ -137,63 +139,74 @@ public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken,
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { Log($"#{number}: {ex.Message}"); } // its comments stay in Crew
 
-        var said = new List<ReviewComment>();
-        string? lastError = null;
-        using var slots = new SemaphoreSlim(Parallel);
-        await Task.WhenAll(job.Files.Select(async f =>
+        // The code at each reviewed branch, once per repo, for Claude to read before it comments; removed at the end.
+        var codeRoot = Path.Combine(store.Folder, "code", ReviewStore.Name(job.Key));
+        var code = new Dictionary<(string Repo, string Ref), string?>();
+        if (git is not null)
+            foreach (var (range, i) in job.Files.Select(f => f.Range).DistinctBy(r => (r.RepoPath, r.Ref)).Select((r, i) => (r, i)))
+                code[(range.RepoPath, range.Ref)] = await ReviewCode.SnapshotAsync(git, range, Path.Combine(codeRoot, i.ToString()), ct, log);
+        try
         {
-            await slots.WaitAsync(ct);
-            var failed = false;
-            var local = new List<LocalComment>();
-            var refused = 0;
-            IReadOnlyList<ReviewComment> comments = [];
-            try
+            var said = new List<ReviewComment>();
+            string? lastError = null;
+            using var slots = new SemaphoreSlim(Parallel);
+            await Task.WhenAll(job.Files.Select(async f =>
             {
-                var (found, error) = await DiffReview.ReviewFileAsync(relay, job.Key, job.Task, f, await rows(f, ct), settings, ct, health);
-                if (error is not null) { failed = true; lastError = error; Log($"{f.Path}: {error}"); }
-                comments = found;
-                var repo = f.Range.RepoPath;
-                foreach (var c in found)
+                await slots.WaitAsync(ct);
+                var failed = false;
+                var local = new List<LocalComment>();
+                var refused = 0;
+                IReadOnlyList<ReviewComment> comments = [];
+                try
                 {
-                    if (open.Contains((repo.ToUpperInvariant(), c.Path, c.Line))) continue;
-                    if (!heads.TryGetValue(repo, out var pr)) { local.Add(new(repo, c)); continue; }
-                    try { await gh.PostAsync(repo, pr.Number, pr.Head, c, ct); }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    var (found, error) = await DiffReview.ReviewFileAsync(relay, job.Key, job.Task, f, await rows(f, ct), settings, ct, health,
+                        code.GetValueOrDefault((f.Range.RepoPath, f.Range.Ref)));
+                    if (error is not null) { failed = true; lastError = error; Log($"{f.Path}: {error}"); }
+                    comments = found;
+                    var repo = f.Range.RepoPath;
+                    foreach (var c in found)
                     {
-                        refused++;
-                        local.Add(new(repo, c));
-                        Log($"post on #{pr.Number} {c.Path}:{c.Line}: {ex.Message}");
+                        if (open.Contains((repo.ToUpperInvariant(), c.Path, c.Line))) continue;
+                        if (!heads.TryGetValue(repo, out var pr)) { local.Add(new(repo, c)); continue; }
+                        try { await gh.PostAsync(repo, pr.Number, pr.Head, c, ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            refused++;
+                            local.Add(new(repo, c));
+                            Log($"post on #{pr.Number} {c.Path}:{c.Line}: {ex.Message}");
+                        }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { failed = true; lastError = ex.Message; Log($"{f.Path}: {ex.Message}"); }
-            finally
-            {
-                slots.Release();
-                lock (gate) said.AddRange(comments);
-                Update(x => x with
+                catch (Exception ex) when (ex is not OperationCanceledException) { failed = true; lastError = ex.Message; Log($"{f.Path}: {ex.Message}"); }
+                finally
                 {
-                    Done = x.Done + 1,
-                    Failed = x.Failed + (failed ? 1 : 0),
-                    Comments = x.Comments + comments.Count,
-                    CommentedFiles = x.CommentedFiles + (comments.Count > 0 ? 1 : 0),
-                    Local = [.. x.Local, .. local],
-                    Refused = x.Refused + refused,
-                });
-            }
-        }));
+                    slots.Release();
+                    lock (gate) said.AddRange(comments);
+                    Update(x => x with
+                    {
+                        Done = x.Done + 1,
+                        Failed = x.Failed + (failed ? 1 : 0),
+                        Comments = x.Comments + comments.Count,
+                        CommentedFiles = x.CommentedFiles + (comments.Count > 0 ? 1 : 0),
+                        Local = [.. x.Local, .. local],
+                        Refused = x.Refused + refused,
+                    });
+                }
+            }));
 
-        if (p.Failed == job.Files.Count && job.Files.Count > 0)
-        {
-            Update(x => x with { State = ReviewState.Failed, Error = lastError ?? "no file could be read" });
+            if (p.Failed == job.Files.Count && job.Files.Count > 0)
+            {
+                Update(x => x with { State = ReviewState.Failed, Error = lastError ?? "no file could be read" });
+                return p;
+            }
+            var verdict = await DiffReview.VerdictAsync(relay, job.Key, said, job.Files.Count - p.Failed, settings, ct, health);
+            foreach (var (repo, pr) in heads)
+                try { await gh.PostVerdictAsync(repo, pr.Number, verdict, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { Log($"verdict on #{pr.Number}: {ex.Message}"); }
+            Update(x => x with { State = ReviewState.Done, Verdict = verdict, VerdictAt = DateTimeOffset.Now });
             return p;
         }
-        var verdict = await DiffReview.VerdictAsync(relay, job.Key, said, job.Files.Count - p.Failed, settings, ct, health);
-        foreach (var (repo, pr) in heads)
-            try { await gh.PostVerdictAsync(repo, pr.Number, verdict, ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Log($"verdict on #{pr.Number}: {ex.Message}"); }
-        Update(x => x with { State = ReviewState.Done, Verdict = verdict, VerdictAt = DateTimeOffset.Now });
-        return p;
+        finally { ReviewCode.Remove(codeRoot); }
     }
 
     private void Log(string message) => log?.Invoke($"review: {message}");

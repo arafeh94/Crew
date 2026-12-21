@@ -78,14 +78,27 @@ public static class DiffReview
     }
 
     /// <param name="task">The task as written in Jira (ClaudeTask.Prompt), or null.</param>
-    public static string FilePrompt(string key, string? task, DiffFile f, IReadOnlyList<DiffRow> rows)
+    /// <param name="canLook">The working folder holds the whole project at the branch's version (<see cref="ReviewCode"/>).</param>
+    public static string FilePrompt(string key, string? task, DiffFile f, IReadOnlyList<DiffRow> rows, bool canLook = false)
     {
         var b = new StringBuilder();
         b.AppendLine($"You are reviewing one file of a teammate's change for {key}, the way a friendly senior colleague comments on a pull request.");
         b.AppendLine();
         b.AppendLine("Comment only on what really matters: something that breaks, loses or leaks data, a case that isn't handled, or something the task asks for that this file gets wrong.");
         b.AppendLine($"At most {MaxPerFile} comments. If the file looks fine, answer with no comments: that is a good answer.");
-        b.AppendLine("Skip style, naming, formatting, missing docs and anything a linter would catch. Don't guess about code you can't see.");
+        b.AppendLine("Skip style, naming, formatting, missing docs and anything a linter would catch.");
+        b.AppendLine();
+        if (canLook)
+        {
+            b.AppendLine("Check before you comment. Your working folder holds the whole project at this branch's version (read it with Read, Grep and Glob; change nothing).");
+            b.AppendLine("- When a worry depends on code outside this file (a check the service or a dependency may already do, a caller, a model, a setting), open that code and read it first.");
+            b.AppendLine("- Comment only on what you checked and found to be a real problem. If the code already handles it, say nothing.");
+            b.AppendLine("- Never write \"if `x` doesn't...\" or \"make sure `x`...\" about code you could open: open it, then either say what is wrong or drop the comment.");
+        }
+        else
+        {
+            b.AppendLine("You can't see the rest of the project: comment only on what this file itself shows. Never on what other code might or might not do (\"if the service doesn't check...\").");
+        }
         b.AppendLine();
         b.AppendLine("Write each comment for a person, not a machine:");
         b.AppendLine("- Plain everyday English, as you'd say it to the author. Short sentences, under 60 words in all.");
@@ -141,11 +154,14 @@ public static class DiffReview
     }
 
     /// <summary>Reviews one file: its comments (kept on lines of the branch's version), or the error.</summary>
+    /// <param name="code">The project at the branch's version (<see cref="ReviewCode"/>): Claude's working folder, to check
+    /// its worries in. Null: the file alone.</param>
     public static async Task<(IReadOnlyList<ReviewComment> Comments, string? Error)> ReviewFileAsync(IRelay relay, string key, string? task,
-        DiffFile f, IReadOnlyList<DiffRow> rows, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
+        DiffFile f, IReadOnlyList<DiffRow> rows, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? code = null)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.As("Code review", key);
-        var (ok, error) = await RelayTargets.AskFirstAsync<List<Raw>>(relay, FilePrompt(key, task, f, rows), Schema, s, TryParse, ct, health, job: AiJob.Review, tools: true);
+        var (ok, error) = await RelayTargets.AskFirstAsync<List<Raw>>(relay, FilePrompt(key, task, f, rows, canLook: code is not null), Schema, s, TryParse, ct, health,
+            job: AiJob.Review, shape: code is null ? null : (_, r) => r with { Cwd = code }, tools: true);
         if (ok is not { } r) return ([], error);
         return (Keep(r.Parsed, f, rows), null);
     }

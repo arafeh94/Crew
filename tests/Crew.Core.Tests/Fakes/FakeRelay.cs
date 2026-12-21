@@ -13,9 +13,13 @@ public class FakeRelay : IRelay, IRelayTasks
     public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<RelayProviderModels>>(Models);
 
+    /// <summary>Sees each ask while it runs (a folder it names may be gone after).</summary>
+    public Action<AskRequest>? OnAsk { get; set; }
+
     public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
     {
         Requests.Add(r);
+        OnAsk?.Invoke(r);
         foreach (var soFar in Writes) r.OnText?.Invoke(soFar);
         return Task.FromResult(Results.Dequeue());
     }
