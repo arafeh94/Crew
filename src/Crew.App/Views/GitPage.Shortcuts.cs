@@ -9,8 +9,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The repository shortcuts: four squares under the repository block. An empty one is dashed with a +: a click lists
-/// the repositories, and the one picked fills it (its colour, its initials, its name). A filled one opens its
+/// The repository shortcuts: four squares at the start of the top bar, before the repository block. An empty one is dashed with a +: a click lists
+/// the repositories, and the one picked fills it (its colour and initials; a long hover names it). A filled one opens its
 /// repository in one click; right-click changes or removes it. Saved in Settings (GitShortcuts). Each square is built
 /// once and changed in place.
 /// </summary>
@@ -21,17 +21,15 @@ internal sealed partial class GitPage
     private int _slotEditing = -1;
 
     // Each square owns its brushes (painted once): a change of repository changes their colours in place.
-    private sealed record Slot(Button Button, Rectangle Dashes, FontIcon Plus, Grid Filled, TextBlock Letters, TextBlock Label,
+    private sealed record Slot(Button Button, Rectangle Dashes, FontIcon Plus, Grid Filled, TextBlock Letters,
         SolidColorBrush Bg, SolidColorBrush BgHover, SolidColorBrush Edge, SolidColorBrush EdgeHover);
 
     private FrameworkElement ShortcutsRow()
     {
-        var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(12, 12, 12, 0), Height = 48 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         for (var i = 0; i < _slots.Length; i++)
         {
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var slot = _slots[i] = BuildSlot(i);
-            Grid.SetColumn(slot.Button, i);
             row.Children.Add(slot.Button);
         }
         _slotPicker.More = ("Add project", App.AddProject);
@@ -45,7 +43,14 @@ internal sealed partial class GitPage
         };
         _slotPicker.Closed += () => _slotEditing = -1;
         ShowShortcuts();
-        return row;
+        // A block of the bar like the others: its own divider on the right.
+        return new Border
+        {
+            Padding = new Thickness(14, 0, 14, 0),
+            BorderBrush = Theme.B(Theme.Current.Border),
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = row,
+        };
     }
 
     private Slot BuildSlot(int i)
@@ -62,15 +67,14 @@ internal sealed partial class GitPage
         };
         var plus = new FontIcon { Glyph = "\uE710", FontSize = 12, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var letters = new TextBlock { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center };
-        var label = new TextBlock { FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-        var filled = new Grid { RowSpacing = 0, VerticalAlignment = VerticalAlignment.Center, Children = { new StackPanel { Spacing = 0, Children = { letters, label } } } };
+        var filled = new Grid { VerticalAlignment = VerticalAlignment.Center, Children = { letters } };
         var button = new Button
         {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
+            Width = 36,
+            Height = 36,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
-            Padding = new Thickness(4, 2, 4, 2),
+            Padding = new Thickness(0),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Content = new Grid { Children = { dashes, plus, filled } },
@@ -98,7 +102,7 @@ internal sealed partial class GitPage
             }));
             menu.ShowAt(button, e.GetPosition(button));
         };
-        return new Slot(button, dashes, plus, filled, letters, label, bg, bgHover, edge, edgeHover);
+        return new Slot(button, dashes, plus, filled, letters, bg, bgHover, edge, edgeHover);
     }
 
     private IReadOnlyList<string> Shortcuts() => QuickSwitch.Slots(_host.Settings.GitShortcuts, _host.Settings.GitRepos());
@@ -113,7 +117,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>Each square as its slot is now: dashed with a + when empty; else its repository's colour, initials and
-    /// name, the open one outlined.</summary>
+    /// the open one outlined.</summary>
     private void ShowShortcuts()
     {
         if (_slots[0] is null) return;
@@ -140,8 +144,6 @@ internal sealed partial class GitPage
             var on = string.Equals(path, _repo, StringComparison.OrdinalIgnoreCase);
             s.Letters.Text = QuickSwitch.Initials(name);
             s.Letters.Foreground = Theme.B(Theme.TextOn(tint));
-            s.Label.Text = name;
-            s.Label.Foreground = Theme.B(on ? p.Text1 : p.Text2);
             s.Bg.Color = Theme.Soft(tint).Color;
             s.BgHover.Color = Theme.B(tint, p.Dark ? (byte)0x48 : (byte)0x36).Color; // a step stronger than Soft on hover
             s.Edge.Color = on ? Theme.B(Theme.TextOn(tint)).Color : Theme.B(p.Card, 0).Color;

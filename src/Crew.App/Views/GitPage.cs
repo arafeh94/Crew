@@ -196,7 +196,7 @@ internal sealed partial class GitPage
         // A picker's popup takes the pointer, so its block never hears it leave: unlit when the popup closes.
         _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
         _branchPicker.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
-        var cells = new FrameworkElement[] { repoCell, branchCell, _pullCell, CommitCell() };
+        var cells = new FrameworkElement[] { ShortcutsRow(), repoCell, branchCell, _pullCell, CommitCell() }; // the shortcuts open the bar
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _stash, _stashMenu } };
         for (var i = 0; i < cells.Length; i++)
         {
@@ -398,7 +398,7 @@ internal sealed partial class GitPage
         Grid.SetRow(filter, 1);
         Grid.SetRow(_leftScroll, 2);
         Grid.SetRow(_branchFoot, 3);
-        col.Children.Add(new StackPanel { Children = { ShortcutsRow(), tabsRow } }); // the repository shortcuts over the tabs
+        col.Children.Add(tabsRow);
         col.Children.Add(filter);
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
