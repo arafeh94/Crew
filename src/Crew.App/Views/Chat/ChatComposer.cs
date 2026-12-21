@@ -1,0 +1,195 @@
+using Crew.App.Services;
+using Crew.Core.Teams;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.System;
+using Windows.UI.Core;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The message box at the bottom of a conversation, the same wherever a message is written (a chat, New chat): # (an
+/// issue), the box (Enter sends, Shift+Enter a new line, @ mentions a member, # puts in an issue) and Send. What a
+/// send does is its host's (<see cref="Send"/>): the box empties when the host says it went.
+/// </summary>
+internal sealed class ChatComposer
+{
+    private readonly TextBox _box;
+    private readonly Button _send;
+    private readonly Button _hash;
+    private readonly SearchPicker _issuePicker = new("", "Search issues") { Command = true };
+    private int? _hashAt;
+    private bool _sending;
+
+    public ChatComposer()
+    {
+        var t = Theme.Current;
+        _box = ComposerKit.Prompt("Message", 13, 18, 1, 6);
+        _box.IsSpellCheckEnabled = true;
+        var (ring, _) = ComposerKit.Frame(_box, _box, t.Card2, 18, new Thickness(8, 4, 8, 4), 2);
+        _hash = ChatSession.HeaderButton(new TextBlock { Text = "#", FontSize = 16, FontWeight = FontWeights.SemiBold }, "Add an issue");
+        _hash.VerticalAlignment = VerticalAlignment.Bottom;
+        _hash.Margin = new Thickness(0, 0, 0, 4);
+        _hash.Click += async (_, _) => { _hashAt = null; await OpenIssuesAsync(_hash); };
+        _send = new Button
+        {
+            Content = new FontIcon { Glyph = ChatGlyphs.Send, FontSize = 14 },
+            Width = 36,
+            Height = 36,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 2),
+            IsEnabled = false,
+        };
+        Style(_send, ButtonKind.Contained);
+        _send.CornerRadius = new CornerRadius(18);
+        _send.Translation = default; // flat beside the box: no raised shadow
+        _send.Shadow = null;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_send, "Send");
+        NameHint(_send);
+        _send.Click += async (_, _) => await SendAsync();
+        var root = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 8, 0, 0) };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(ring, 1);
+        Grid.SetColumn(_send, 2);
+        root.Children.Add(_hash);
+        root.Children.Add(ring);
+        root.Children.Add(_send);
+        Root = root;
+
+        MentionPopup.Attach(_box, Suggest); // first: its Enter picks a person before ours sends
+        _box.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Handled || e.Key != VirtualKey.Enter) return;
+            if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down)) return;
+            e.Handled = true;
+            _ = SendAsync();
+        };
+        _box.TextChanged += (_, _) =>
+        {
+            ShowSend();
+            var caret = _box.SelectionStart;
+            if (ChatView.HashTyped(_box.Text, caret))
+            {
+                _hashAt = caret - 1;
+                _ = OpenIssuesAsync(_box);
+            }
+        };
+        _issuePicker.Changed += key =>
+        {
+            var (text, caret) = ChatView.PutKey(_box.Text, _box.SelectionStart, key, _hashAt);
+            _box.Text = text;
+            _box.SelectionStart = Math.Min(caret, text.Length);
+            _hashAt = null;
+        };
+        _issuePicker.Closed += () =>
+        {
+            _hashAt = null;
+            _box.Focus(FocusState.Programmatic);
+        };
+    }
+
+    public FrameworkElement Root { get; }
+
+    /// <summary>The text in the box (a chat's draft going in or out).</summary>
+    public string Text
+    {
+        get => _box.Text;
+        set => _box.Text = value;
+    }
+
+    /// <summary>The box's placeholder: who the message goes to ("Message Layla", <see cref="ChatView.ComposeHint(ChatThread)"/>).</summary>
+    public string Placeholder
+    {
+        set { if (_box.PlaceholderText != value) _box.PlaceholderText = value; }
+    }
+
+    /// <summary>Who @ offers: the chat's members (none before there is a chat).</summary>
+    public Func<IReadOnlyList<ChatPerson>>? Members { get; set; }
+
+    /// <summary>
+    /// Sends the box's text (trimmed) as the host does it: true when it went, and the box empties. Sending is on while
+    /// there is text and nothing else is going out (<see cref="CanSend"/> can hold it).
+    /// </summary>
+    public Func<string, Task<bool>>? Send { get; set; }
+
+    /// <summary>Whether the host takes a message now (New chat: once someone is picked).</summary>
+    public bool CanSend
+    {
+        get => _canSend;
+        set
+        {
+            _canSend = value;
+            ShowSend();
+        }
+    }
+
+    private bool _canSend = true;
+
+    /// <summary>Puts the caret in the box.</summary>
+    public void Focus() => _box.Focus(FocusState.Programmatic);
+
+    /// <summary>A new chat in the same place: the # popup's place forgotten.</summary>
+    public void Reset() => _hashAt = null;
+
+    private void ShowSend() => _send.IsEnabled = !_sending && _canSend && _box.Text.Trim().Length > 0;
+
+    private async Task SendAsync()
+    {
+        var text = _box.Text.Trim();
+        if (text.Length == 0 || _sending || !_canSend || Send is not { } send) return;
+        _sending = true;
+        ShowSend();
+        try
+        {
+            if (await send(text)) _box.Text = "";
+        }
+        finally
+        {
+            _sending = false;
+            ShowSend();
+        }
+    }
+
+    /// <summary>@ in the box: the members, by the word that mentions them.</summary>
+    private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Suggest(string partial)
+    {
+        var members = Members?.Invoke() ?? [];
+        if (members.Count == 0) return [];
+        var words = ChatView.MentionNames(members);
+        return members
+            .Where(m => partial.Length == 0
+                || words[m.UserId].StartsWith(partial, StringComparison.OrdinalIgnoreCase)
+                || m.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(w => w.StartsWith(partial, StringComparison.OrdinalIgnoreCase)))
+            .Take(8)
+            .Select(m => new Crew.Core.Issues.MentionSuggestion(words[m.UserId], words[m.UserId] == m.Name ? m.Name : $"@{words[m.UserId]} · {m.Name}", false))
+            .ToList();
+    }
+
+    /// <summary># typed (or the # button): the projects' open issues to search; the pick goes in the box.</summary>
+    private async Task OpenIssuesAsync(FrameworkElement anchor)
+    {
+        IReadOnlyList<Crew.Core.Jira.JiraIssue> open;
+        try { open = AppHost.Instance.OpenIssues.Kept ?? await AppHost.Instance.OpenIssues.ListAsync(); }
+        catch (Exception ex)
+        {
+            Toast(Root, "Couldn't read the issues: " + ex.Message, error: true);
+            return;
+        }
+        if (open.Count == 0)
+        {
+            Toast(Root, "No open issues in your projects.");
+            return;
+        }
+        _issuePicker.Set(open.Select(i => new SearchPicker.Choice(i.Key, $"{i.Key}  {i.Summary}", Note: i.Status,
+            Icon: () => new FontIcon { Glyph = Glyphs.Type(i.Type ?? "task") })).ToList(), "");
+        _issuePicker.OpenAt(anchor);
+    }
+}

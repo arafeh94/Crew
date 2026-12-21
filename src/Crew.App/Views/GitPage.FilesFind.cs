@@ -34,7 +34,7 @@ internal sealed partial class GitPage
 
     private readonly Grid _findLayer = new() { Visibility = Visibility.Collapsed };
     private readonly Border _findCard = new();
-    private readonly TextBox _find = new() { PlaceholderText = "Search everything", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly TextBox _find = new() { PlaceholderText = "Search everything" };
     private Segments _findTabs = null!;
     private FindKind _findKind = FindKind.All;
     private readonly List<FrameworkElement> _findSwitches = [];

@@ -305,8 +305,9 @@ internal static class ChatIssues
 }
 
 /// <summary>
-/// An issue as a card: its type, key and status, its summary, and who has it. A click opens it in Crew (a tab, never
-/// the browser). Built once per message; <see cref="Show"/> changes it in place.
+/// An issue as a card: its type, key and status, its summary, and who has it (not where every card is that person's:
+/// the details' In progress, their Issues popup). A click opens it in Crew (a tab, never the browser). Built once per
+/// message; <see cref="Show"/> changes it in place.
 /// </summary>
 internal sealed class ChatIssueCard
 {
@@ -315,8 +316,12 @@ internal sealed class ChatIssueCard
     private readonly Border _pill = StatusPill(null);
     private readonly TextBlock _summary;
     private readonly TextBlock _meta;
+    private readonly bool _who;
 
     public string Key { get; }
+
+    /// <summary>The card was clicked (its issue is opening): a popup holding it closes.</summary>
+    public event Action? Clicked;
     public JiraIssue? Issue { get; private set; }
     public Border Root { get; }
     private bool _watching;
@@ -324,10 +329,12 @@ internal sealed class ChatIssueCard
     private DateTimeOffset _askedAt = DateTimeOffset.MinValue;
 
     /// <param name="background">The card's colour (the page's, under a message on the card colour).</param>
-    public ChatIssueCard(string key, string background)
+    /// <param name="who">Who has it, under the summary; off where the cards are all one person's.</param>
+    public ChatIssueCard(string key, string background, bool who = true)
     {
         var t = Theme.Current;
         Key = key;
+        _who = who;
         _type.Foreground = Theme.B(t.AccentText);
         var tile = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(4), Background = Theme.Soft(t.Accent), Child = _type };
         _key = new TextBlock { Text = key, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.AccentText), VerticalAlignment = VerticalAlignment.Center };
@@ -359,7 +366,11 @@ internal sealed class ChatIssueCard
             Padding = new Thickness(12, 10, 12, 12),
             Child = new StackPanel { Spacing = 6, Children = { head, _summary, _meta } },
         };
-        Root = Pressable(card, () => App.OpenIssue(Key));
+        Root = Pressable(card, () =>
+        {
+            App.OpenIssue(Key);
+            Clicked?.Invoke();
+        });
         Show(ChatIssues.Find(key));
         ChatIssues.Track(this);
         if (Issue is not null) return;
@@ -419,7 +430,8 @@ internal sealed class ChatIssueCard
         PaintStatusPill(_pill, i?.Status);
         _summary.Text = i?.Summary ?? "";
         _summary.Visibility = i is null ? Visibility.Collapsed : Visibility.Visible;
-        _meta.Text = i is null ? "Open in Crew" : i.Assignee is { } a ? PeopleNames.Of(a) : "Unassigned";
+        _meta.Text = i is null ? "Open in Crew" : i.Assignee is { } a ? ChatView.Readable(PeopleNames.Of(a)) : "Unassigned";
+        _meta.Visibility = i is not null && !_who ? Visibility.Collapsed : Visibility.Visible;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, i is null ? $"{Key}. Open" : $"{Key}: {i.Summary}, {i.Status}. Open");
     }
 }

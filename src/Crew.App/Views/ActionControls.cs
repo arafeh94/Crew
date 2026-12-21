@@ -651,27 +651,27 @@ public static class ActionControls
         t.BorderBrush = Brush("CrewDivider");
     }
 
-    /// <summary>A small name chip (e.g. who a comment will notify).</summary>
-    public static Border Chip(string name)
+    /// <summary>
+    /// A small name chip: the person's face and name (who a comment will notify, who a new chat is with). With
+    /// <paramref name="remove"/>, a small × at its end takes them away (New chat's To).
+    /// </summary>
+    public static Border Chip(string name, Action? remove = null)
     {
-        var parts = name.Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
-        var initials = string.Concat(parts.Take(2).Select(p => char.ToUpperInvariant(p[0])));
-        var avatar = new Border
+        var avatar = Avatar(name, 18); // the shared face: the person's own colour
+        var row = new StackPanel
         {
-            Width = 18,
-            Height = 18,
-            CornerRadius = new CornerRadius(9),
-            Background = Theme.Soft(Theme.Current.Accent),
-            Child = new TextBlock
-            {
-                Text = initials,
-                FontSize = 8.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Theme.B(Theme.Current.AccentText),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { avatar, new TextBlock { Text = name, FontSize = 12, Foreground = Brush("CrewChipForeground"), VerticalAlignment = VerticalAlignment.Center } },
         };
+        if (remove is not null)
+        {
+            var x = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 8 }, "Remove " + name);
+            x.Width = x.Height = 18;
+            x.Margin = new Thickness(-4, 0, -8, 0);
+            x.Click += (_, _) => remove();
+            row.Children.Add(x);
+        }
         return new Border
         {
             Background = Brush("CrewChipBackground"),
@@ -679,12 +679,7 @@ public static class ActionControls
             Padding = new Thickness(5, 4, 12, 4),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children = { avatar, new TextBlock { Text = name, FontSize = 12, Foreground = Brush("CrewChipForeground"), VerticalAlignment = VerticalAlignment.Center } },
-            },
+            Child = row,
         };
     }
 

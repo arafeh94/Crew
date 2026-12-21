@@ -79,12 +79,30 @@ public static partial class ChatView
         return group && !post.Mine && FirstName(post.FromName) is { Length: > 0 } name ? $"{name} · {time}" : time;
     }
 
-    /// <summary>"Layla" from "Layla Hammoud" ("Hammoud" from "Hammoud, Layla").</summary>
+    /// <summary>
+    /// "Layla" from "Layla Hammoud" ("Layla" from "Hammoud, Layla"), and from a login-like name ("Layla.Hammoud",
+    /// "layla_hammoud", "layla.hammoud@corp.com": <see cref="Readable"/>).
+    /// </summary>
     public static string FirstName(string? name)
     {
-        name = name?.Trim() ?? "";
+        name = Readable(name);
         if (name.Contains(',')) name = name.Split(',', 2, StringSplitOptions.TrimEntries)[1];
         return name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+    }
+
+    /// <summary>
+    /// A name as people read it: a login-like name (no space; dots or underscores between its words, or an email)
+    /// becomes words with capitals ("Lamia.Eid" and "lamia.eid@corp.com": "Lamia Eid"). Any other name is kept as it is.
+    /// </summary>
+    public static string Readable(string? name)
+    {
+        var n = name?.Trim() ?? "";
+        if (n.Length == 0 || n.Contains(' ') || n.Contains(',')) return n;
+        var at = n.IndexOf('@');
+        if (at > 0) n = n[..at];
+        var words = n.Split(['.', '_'], StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0 || (words.Length == 1 && at <= 0)) return n;
+        return string.Join(' ', words.Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
     }
 
     /// <summary>
@@ -240,7 +258,7 @@ public static partial class ChatView
             .ThenBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     /// <summary>
-    /// New chat's line over Start: who it will be with ("Pick people", "One to one with Layla", "2 people with you").
+    /// New chat's line under the faces: who it will be with ("Pick people", "One to one with Layla", "2 people with you").
     /// </summary>
     public static string NewChatLine(IReadOnlyList<string> names) => names.Count switch
     {
@@ -248,6 +266,37 @@ public static partial class ChatView
         1 => "One to one with " + FirstName(names[0]),
         _ => $"{names.Count} people with you",
     };
+
+    /// <summary>
+    /// The message box's placeholder for who a message goes to: "Message Layla" for one person, "Message Release crew"
+    /// for a named group, else "Message group" ("Message" for no one yet).
+    /// </summary>
+    public static string ComposeHint(IReadOnlyList<string> names, string? groupName = null) => names.Count switch
+    {
+        0 => "Message",
+        1 => FirstName(names[0]) is { Length: > 0 } first ? "Message " + first : "Message",
+        _ => groupName?.Trim() is { Length: > 0 } named ? "Message " + named : "Message group",
+    };
+
+    /// <summary>The message box's placeholder in a chat (<see cref="ComposeHint(IReadOnlyList{string}, string?)"/>).</summary>
+    public static string ComposeHint(ChatThread chat) => chat.Kind == ChatKind.OneOnOne
+        ? ComposeHint(chat.With is { } with ? [with.Name] : [])
+        : chat.Topic?.Trim() is { Length: > 0 } named ? "Message " + named : "Message group";
+
+    /// <summary>
+    /// The one-to-one chat the user already has with a Jira person (New chat with one person picked shows it, as Teams
+    /// does): its member matched as <see cref="JiraOf"/> matches. Null when there is none yet.
+    /// </summary>
+    public static ChatThread? OneOnOneWith(IEnumerable<ChatThread> chats, string accountId, IReadOnlyList<TeamMember> team, Func<string, string?> emailOf) =>
+        Ordered(chats.Where(c => c.Kind == ChatKind.OneOnOne && c.With is not null))
+            .FirstOrDefault(c => JiraOf(c.With!, team, emailOf)?.AccountId == accountId);
+
+    /// <summary>
+    /// A person's issues as the board shows them grouped by status (<see cref="Board.BoardGrouping.ByStatus"/>), the
+    /// latest change first in each: the open issues assigned to <paramref name="accountId"/>.
+    /// </summary>
+    public static IReadOnlyList<Board.BoardGrouping.Group> IssuesOf(IEnumerable<Jira.JiraIssue> open, string accountId) =>
+        Board.BoardGrouping.ByStatus(open.Where(i => i.Assignee?.AccountId == accountId).OrderByDescending(i => i.Updated));
 
     // ---- The box: @mentions and #issues ----
 

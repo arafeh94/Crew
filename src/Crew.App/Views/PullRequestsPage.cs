@@ -40,10 +40,6 @@ public sealed partial class PullRequestsPage
     {
         PlaceholderText = "Search title, branch or #number",
         Width = 260,
-        Height = PickerHeight,
-        MinHeight = 0,
-        Padding = new Thickness(32, 4, 8, 0),
-        VerticalAlignment = VerticalAlignment.Center,
     };
     private Grid? _searchField; // built once: the filter row is redrawn
     private readonly Grid _tableHead = new();

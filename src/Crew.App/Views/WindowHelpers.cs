@@ -749,24 +749,28 @@ internal static partial class WindowHelpers
     /// <summary>Every picker button's height.</summary>
     public const double PickerHeight = 30;
 
-    /// <summary>A person's initials in a small accent circle ("?" for no one).</summary>
+    /// <summary>
+    /// A person's initials in a small circle of their own colour (<see cref="Crew.App.Services.Theme.Person"/>: a tint
+    /// with the initials in the colour), the same for them everywhere; "?" for no one.
+    /// </summary>
     public static Border Avatar(string? name, double size = 20)
     {
-        var parts = (name ?? "").Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        var parts = (name ?? "").Split([' ', '.', '_', '-', '@'], StringSplitOptions.RemoveEmptyEntries);
+        if ((name ?? "").Contains('@')) parts = parts.Take(Math.Max(1, parts.Length - 2)).ToArray(); // an email: its name part
         var initials = parts.Length == 0 ? "?" : string.Concat(parts.Take(2).Select(x => char.ToUpperInvariant(x[0])));
-        var t = Crew.App.Services.Theme.Current;
+        var (fill, ink) = Crew.App.Services.Theme.Person(name);
         return new Border
         {
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(size / 2),
-            Background = Crew.App.Services.Theme.Soft(t.Accent),
+            Background = Crew.App.Services.Theme.Soft(fill),
             Child = new TextBlock
             {
                 Text = initials,
                 FontSize = size * 0.43,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = Crew.App.Services.Theme.B(t.AccentText),
+                Foreground = Crew.App.Services.Theme.B(ink),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
@@ -934,23 +938,51 @@ internal static partial class WindowHelpers
 
     // ---- Skeleton loading: grey shapes in the layout of what is coming, gently pulsing. ----
 
-    /// <summary>One pulsing placeholder block.</summary>
+    /// <summary>Every search box's height (<see cref="SearchField"/>).</summary>
+    public const double SearchHeight = 32;
+
     /// <summary>
-    /// A search box with its magnifier inside at the left (the board, Pull Requests, Settings): one look everywhere.
-    /// The box's text starts after the icon. Clear shows at the right for as long as there is text, focused or not
-    /// (Windows' own × shows only while the box has focus, so it's hidden). <paramref name="over"/> sit left of Clear
-    /// (a key hint).
+    /// Crew's one search box (the board, Pull Requests, the Git tab, Settings, chats, the pickers): 32 px high, rounded,
+    /// filled with the theme's card colour inside a 1 px border all round (the accent while typing), 13 px text, a
+    /// muted placeholder, its magnifier inside at the left, and no WinUI underline or accent bar. The look, the height
+    /// and the padding are SearchField's: callers set only the placeholder (and a width or margin). Clear shows at the
+    /// right for as long as there is text, focused or not (Windows' own × shows only while the box has focus, so it's
+    /// hidden). <paramref name="over"/> sit left of Clear (a key hint).
     /// </summary>
     public static Grid SearchField(TextBox box, params UIElement[] over)
     {
+        var p = Crew.App.Services.Theme.Current;
+        var fill = Crew.App.Services.Theme.B(p.Card2);
+        var edge = Crew.App.Services.Theme.B(p.Border);
+        var focus = Crew.App.Services.Theme.B(p.Accent);
+        var ink = Crew.App.Services.Theme.B(p.Text1);
+        var muted = Crew.App.Services.Theme.B(p.Text3);
+        // WinUI's TextBox draws its bottom edge darker (and 2 px in the accent with focus) from these: the theme's in
+        // every state instead, 1 px all round.
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) box.Resources[key] = fill;
+        foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush" }) box.Resources[key] = edge;
+        foreach (var key in new[] { "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" }) box.Resources[key] = focus;
+        foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
+        foreach (var key in new[] { "TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused" }) box.Resources[key] = muted;
+        box.Resources["TextControlBorderThemeThickness"] = new Thickness(1);
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
+        box.Background = fill;
+        box.BorderBrush = edge; // over the style's elevation brush (its darker bottom line)
+        box.BorderThickness = new Thickness(1);
+        box.CornerRadius = new CornerRadius(6);
+        box.FontSize = 13;
+        box.Height = SearchHeight;
+        box.MinHeight = 0;
+        box.VerticalAlignment = VerticalAlignment.Center;
+
         var icon = new FontIcon
         {
             Glyph = "\uE721",
-            FontSize = 13,
-            Margin = new Thickness(12, 0, 0, 0),
+            FontSize = 12,
+            Margin = new Thickness(11, 0, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Theme.B(Theme.Current.Text2),
+            Foreground = muted,
             IsHitTestVisible = false,
         };
         var clear = Style(new Button
@@ -979,13 +1011,13 @@ internal static partial class WindowHelpers
         };
         foreach (var e in over) right.Children.Add(e);
         right.Children.Add(clear);
-        var pad = box.Padding;
-        void Fit() => box.Padding = new Thickness(34, pad.Top, right.ActualWidth > 0 ? right.ActualWidth + 12 : 8, pad.Bottom);
+        // The text sits in the middle of the 32 px (1 px border, 13 px text's line), after the magnifier.
+        void Fit() => box.Padding = new Thickness(31, 6, right.ActualWidth > 0 ? right.ActualWidth + 12 : 10, 0);
         Fit();
         right.SizeChanged += (_, _) => Fit();
         box.Loaded += (_, _) => HideOwnClear(box);
         box.GotFocus += (_, _) => HideOwnClear(box); // loaded while hidden: it had no template then
-        return new Grid { Children = { box, icon, right } };
+        return new Grid { Height = SearchHeight, VerticalAlignment = VerticalAlignment.Center, Children = { box, icon, right } };
     }
 
     /// <summary>Takes away the × Windows puts in a text box with focus (its template shows it by Visibility, so it gets no width).</summary>
@@ -1134,6 +1166,7 @@ internal static partial class WindowHelpers
         FirstDayOfWeek = Windows.Globalization.DayOfWeek.Monday,
     };
 
+    /// <summary>One pulsing placeholder block.</summary>
     public static Border Bone(double width, double height, double radius = 4)
     {
         var p = Crew.App.Services.Theme.Current;

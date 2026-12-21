@@ -27,7 +27,7 @@ internal sealed partial class GitPage
 {
     private const int FilesTab = 2;
 
-    private readonly TextBox _dirFilter = new() { PlaceholderText = "Filter files", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly TextBox _dirFilter = new() { PlaceholderText = "Filter files" };
     private readonly StackPanel _dirHead = new() { Spacing = 6, Margin = new Thickness(12, 0, 12, 8), Visibility = Visibility.Collapsed };
     private readonly Grid _dirBody = new() { Visibility = Visibility.Collapsed };
     private FrameworkElement _dirFilterBox = null!;

@@ -67,7 +67,7 @@ internal sealed partial class GitPage
 
     // Left
     private readonly Segments _tabs = new([("", "Branches"), ("", "PRs"), ("", "Files")], new Thickness(0));
-    private readonly TextBox _filter = new() { PlaceholderText = "Filter branches", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly TextBox _filter = new() { PlaceholderText = "Filter branches" };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
     private readonly StackPanel _stashList = new() { Spacing = 2 };

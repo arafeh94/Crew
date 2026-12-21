@@ -136,9 +136,14 @@ internal sealed class PresenceFace
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_root, (_name ?? "") + (_state is { } s ? ", " + Presence.Words(s) : ""));
 }
 
-/// <summary>A group's look: two members' faces, the second over the first's bottom right, ringed in the colour behind.</summary>
+/// <summary>
+/// A group's look: two members' smaller faces offset diagonally inside the face's square, the first at its top left,
+/// the second at its bottom right over it, ringed in the colour behind. Both stay inside the square, and the second
+/// covers only the first's corner, so neither's initials are cut.
+/// </summary>
 internal sealed class GroupFaces
 {
+    private const double Ring = 2;
     private readonly Grid _root;
     private readonly Border _back;
     private readonly Border _front;
@@ -147,16 +152,16 @@ internal sealed class GroupFaces
 
     public GroupFaces(IReadOnlyList<ChatPerson> members, double size, string behind)
     {
-        _face = Math.Round(size * 0.68);
+        _face = Math.Round(size * 0.58);
         _back = new Border { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         _front = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Padding = new Thickness(2),
-            CornerRadius = new CornerRadius(_face / 2 + 2),
+            Padding = new Thickness(Ring),
+            CornerRadius = new CornerRadius(_face / 2 + Ring),
             Background = Theme.B(behind),
-            Margin = new Thickness(0, 0, -2, -2),
+            Margin = new Thickness(0, 0, -Ring, -Ring), // the ring may pass the square; the face itself ends at its edge
         };
         _root = new Grid { Width = size, Height = size, Children = { _back, _front } };
         Show(members);

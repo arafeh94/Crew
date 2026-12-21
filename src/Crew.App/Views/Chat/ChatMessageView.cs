@@ -79,7 +79,7 @@ internal sealed class ChatMessageView
                 Text = ChatView.FirstName(post.FromName),
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Theme.B(t.Text2),
+                Foreground = Theme.B(Theme.Person(post.FromName).Ink), // the sender's own colour, as their face
             };
             _column.Children.Add(_sender);
             _face = new PresenceFace(post.FromName, 26, behind);

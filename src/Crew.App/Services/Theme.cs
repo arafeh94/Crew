@@ -191,6 +191,20 @@ public static class Theme
         return set[h % (uint)set.Length];
     }
 
+    /// <summary>
+    /// A person's colour, the same everywhere their face shows (the chats, the people picker, comments) and on every run:
+    /// one of the theme's project colours picked by their name (Jira and Teams know a person by different ids, never by
+    /// a different name). Fill is drawn as a <see cref="Soft"/> tint, Ink is the initials' colour on it.
+    /// </summary>
+    public static (string Fill, string Ink) Person(string? name)
+    {
+        var key = new string((name ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        var h = 2166136261u;
+        foreach (var ch in key) h = (h ^ ch) * 16777619u;
+        var i = (int)(h % (uint)ProjectDark.Length);
+        return Current.Dark ? (ProjectDark[i], ProjectDarkText[i]) : (ProjectLight[i], ProjectLightText[i]);
+    }
+
     /// <summary>A due date's colour, everywhere one shows: late = critical, today = warning, later = secondary text.</summary>
     public static string Due(Crew.Core.Board.DueTone tone) => tone switch
     {

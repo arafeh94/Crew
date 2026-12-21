@@ -11,7 +11,8 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The chat list, the same in the title bar's dropdown and the Chats tab: a search, who's online now (the Teams
-/// clock; a click opens their chat), then the chats newest first. One row per chat, built the first time it shows
+/// clock, one row of faces with first names that scrolls sideways; a click opens their chat), then the chats newest
+/// first. One row per chat, built the first time it shows
 /// and kept by id: a new message, a read or a rename changes that row; the search and a new order only re-arrange
 /// the kept rows.
 /// </summary>
@@ -19,13 +20,17 @@ internal sealed class ChatListView
 {
     private readonly string _background;
     private readonly Grid _root = new() { RowSpacing = 12 };
-    private readonly TextBox _search = new() { PlaceholderText = "Search chats…" };
+    /// <summary>An online face's width: a first name of up to about nine letters fits under it without "…".</summary>
+    private const double OnlineWidth = 66;
+
+    private readonly TextBox _search = new() { PlaceholderText = "Search chats" };
     private readonly Grid _onlineHead = new();
     private readonly TextBlock _onlineCount;
-    private readonly VariableSizedWrapGrid _online = new() { Orientation = Orientation.Horizontal, ItemWidth = 60 };
+    private readonly StackPanel _online = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly ScrollViewer _onlineRow;
     private readonly Border _onlineRule;
     private readonly TextBlock _recent = ChatSession.Caps("Recent");
-    private readonly StackPanel _rows = new() { Spacing = 2 };
+    private readonly StackPanel _rows = new() { Spacing = 4 };
     private readonly StackPanel _skeleton = new() { Spacing = 14, Padding = new Thickness(12, 6, 12, 0) };
     private readonly TextBlock _empty;
     private readonly Dictionary<string, Row> _kept = [];
@@ -46,7 +51,10 @@ internal sealed class ChatListView
         _onlineCount = new TextBlock { FontSize = 11, Foreground = Theme.B(t.Text3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         _onlineHead.Children.Add(ChatSession.Caps("Online now"));
         _onlineHead.Children.Add(_onlineCount);
-        _onlineRule = new Border { Height = 1, Background = Theme.B(t.Border), Margin = new Thickness(0, 2, 0, 2) };
+        _onlineRule = new Border { Height = 1, Background = Theme.B(t.Border), Margin = new Thickness(0, 4, 0, 4) };
+        _onlineRow = SidewaysScroll(_online);
+        _onlineHead.Padding = _recentPad;
+        _recent.Margin = _recentPad;
         _empty = new TextBlock
         {
             Text = "No chats yet",
@@ -59,19 +67,23 @@ internal sealed class ChatListView
         _skeleton.Visibility = Visibility.Collapsed;
 
         _search.TextChanged += (_, _) => Render();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search chats");
         var search = SearchField(_search);
         var body = new StackPanel
         {
             Spacing = 10,
-            Children = { _onlineHead, _online, _onlineRule, _recent, _skeleton, _empty, _rows },
+            Children = { _onlineHead, _onlineRow, _onlineRule, _recent, _skeleton, _empty, _rows },
         };
+        // No line down the list: the bar (WinUI's thin indicator) shows only while the pointer is over the list; the
+        // wheel and touch scroll it either way.
         var scroll = new ScrollViewer
         {
             Content = body,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 6, 0),
         };
+        Hover(scroll, () => scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            () => scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden);
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(scroll, 1);
@@ -81,6 +93,9 @@ internal sealed class ChatListView
     }
 
     public FrameworkElement Root => _root;
+
+    /// <summary>The sections' headings sit in line with the rows' faces.</summary>
+    private static readonly Thickness _recentPad = new(4, 0, 4, 0);
 
     /// <summary>The chats are being read for the first time: skeleton rows while there are none to show.</summary>
     public void Loading(bool on)
@@ -141,9 +156,9 @@ internal sealed class ChatListView
     private void ShowOnline()
     {
         var team = TeamsClock.Instance.Team;
-        var online = team.Where(c => c.State == ClockState.In).Take(10).ToList();
+        var online = team.Where(c => c.State == ClockState.In).Take(20).ToList();
         var show = online.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _onlineHead.Visibility = _online.Visibility = _onlineRule.Visibility = _recent.Visibility = show;
+        _onlineHead.Visibility = _onlineRow.Visibility = _onlineRule.Visibility = _recent.Visibility = show;
         _onlineCount.Text = $"{team.Count(c => c.State == ClockState.In)} of {team.Count}";
         var seq = new List<UIElement>(online.Count);
         foreach (var clock in online)
@@ -151,22 +166,24 @@ internal sealed class ChatListView
             if (!_faces.TryGetValue(clock.UserId, out var face))
             {
                 var person = new ChatPerson(clock.UserId, clock.Name);
-                var f = new PresenceFace(clock.Name, 41, _background);
+                var f = new PresenceFace(clock.Name, 38, _background);
+                f.Root.HorizontalAlignment = HorizontalAlignment.Center;
                 var name = new TextBlock
                 {
                     Text = ChatView.FirstName(clock.Name),
                     FontSize = 11.5,
-                    FontWeight = FontWeights.Medium,
                     Foreground = Theme.B(Theme.Current.Text2),
                     TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    MaxWidth = 52,
+                    MaxWidth = OnlineWidth - 4,
                 };
                 var cell = new Border
                 {
+                    Width = OnlineWidth,
                     Background = Theme.B(_background, 0),
                     CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(4, 4, 4, 4),
+                    Padding = new Thickness(2, 4, 2, 4),
                     Child = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Children = { f.Root, name } },
                 };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell, "Message " + clock.Name);
@@ -188,7 +205,7 @@ internal sealed class ChatListView
         var lines = SkeletonLines(2, 10, 0.7);
         lines.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(lines, 1);
-        row.Children.Add(Bone(38, 38, 19));
+        row.Children.Add(Bone(40, 40, 20));
         row.Children.Add(lines);
         return row;
     }
@@ -223,12 +240,12 @@ internal sealed class ChatListView
             FrameworkElement face;
             if (chat.Kind == ChatKind.Group)
             {
-                _group = new GroupFaces(chat.Members, 38, background);
+                _group = new GroupFaces(chat.Members, 40, background);
                 face = _group.Root;
             }
             else
             {
-                _face = new PresenceFace(chat.With?.Name, 38, background);
+                _face = new PresenceFace(chat.With?.Name, 40, background);
                 face = _face.Root;
             }
             face.VerticalAlignment = VerticalAlignment.Center;
@@ -257,7 +274,7 @@ internal sealed class ChatListView
             bottom.Children.Add(_unread);
             bottom.Children.Add(_join);
             Bottom = bottom;
-            var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { top, bottom } };
+            var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { top, bottom } };
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -268,7 +285,7 @@ internal sealed class ChatListView
             {
                 Background = Theme.B(background, 0),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 10, 12, 10),
+                Padding = new Thickness(10, 10, 10, 10),
                 Child = grid,
             };
             Pressable(press, () => list.Opened?.Invoke(Chat), _join);

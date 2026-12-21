@@ -62,7 +62,7 @@ public sealed class SearchPicker : IPicker
 
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
         // own scroll area would otherwise let the list grow sideways).
-        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { _search, _list, _more } };
+        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { SearchField(_search), _list, _more } };
         _groupChips.Root.Margin = new Thickness(2, 2, 2, 4);
         _groupChips.Picked += tag =>
         {

@@ -20,7 +20,7 @@ internal sealed partial class GitPage
     private static readonly string[] PrStates = ["open", "merged", "closed"];
 
     private readonly Segments _prState = new([("", "Open"), ("", "Merged"), ("", "Closed")], new Thickness(0));
-    private readonly TextBox _prSearch = new() { PlaceholderText = "Filter pull requests", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly TextBox _prSearch = new() { PlaceholderText = "Filter pull requests" };
     private readonly PeoplePicker _prAuthor = new(pickGroups: false) { Placeholder = "Author" };
     private readonly SearchPicker _prInto = new("\uE8AB", "Search branches") { Placeholder = "Into" };
     private readonly StackPanel _prHead = new() { Spacing = 8, Margin = new Thickness(12, 0, 12, 8), Visibility = Visibility.Collapsed };

@@ -1,13 +1,10 @@
 using System.Diagnostics;
 using Crew.App.Services;
 using Crew.Core.Teams;
-using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Shapes;
-using Windows.System;
-using Windows.UI.Core;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -39,14 +36,11 @@ internal sealed class ChatThreadView
     private readonly Dictionary<DateTime, TextBlock> _days = [];
     private readonly List<ChatPost> _posts = [];
     private readonly Dictionary<string, string> _drafts = [];
-    private readonly TextBox _box;
-    private readonly Button _send;
-    private readonly Button _hash;
-    private readonly SearchPicker _issuePicker = new("", "Search issues…") { Command = true };
-    private int? _hashAt;
+    private readonly ChatComposer _composer = new();
+    private readonly Grid _header;
+    private readonly Border _rule;
     private DateTimeOffset? _earlier;
     private bool _loadingEarlier;
-    private bool _sending;
     private bool _marking;
     private int _openRun;
     private double _bubbleMax = 260;
@@ -78,7 +72,7 @@ internal sealed class ChatThreadView
         _actions.Children.Add(_meet);
         _actions.Children.Add(teams);
         Special = MeetingCard;
-        var header = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 0, 0, 10) };
+        var header = _header = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 0, 0, 12) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -90,7 +84,7 @@ internal sealed class ChatThreadView
         header.Children.Add(_faceHolder);
         header.Children.Add(names);
         header.Children.Add(_actions);
-        var rule = new Border { Height = 1, Background = Theme.B(t.Border) };
+        var rule = _rule = new Border { Height = 1, Background = Theme.B(t.Border) };
 
         // Messages.
         _skeleton = new StackPanel { Spacing = 14, Padding = new Thickness(4, 12, 4, 0), Visibility = Visibility.Collapsed };
@@ -127,73 +121,10 @@ internal sealed class ChatThreadView
         };
         _scroll.SizeChanged += (_, e) => SetBubbleWidth(e.NewSize.Width);
 
-        // The box: # (an issue), the message, Send.
-        _box = ComposerKit.Prompt("Message…", 13, 18, 1, 6);
-        _box.IsSpellCheckEnabled = true;
-        var (ring, _) = ComposerKit.Frame(_box, _box, t.Card2, 18, new Thickness(8, 4, 8, 4), 2);
-        _hash = ChatSession.HeaderButton(new TextBlock { Text = "#", FontSize = 16, FontWeight = FontWeights.SemiBold }, "Add an issue");
-        _hash.VerticalAlignment = VerticalAlignment.Bottom;
-        _hash.Margin = new Thickness(0, 0, 0, 4);
-        _hash.Click += async (_, _) => { _hashAt = null; await OpenIssuesAsync(_hash); };
-        _send = new Button
-        {
-            Content = new FontIcon { Glyph = ChatGlyphs.Send, FontSize = 14 },
-            Width = 36,
-            Height = 36,
-            Padding = new Thickness(0),
-            MinWidth = 0,
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 2),
-            IsEnabled = false,
-        };
-        Style(_send, ButtonKind.Contained);
-        _send.CornerRadius = new CornerRadius(18);
-        _send.Translation = default; // flat beside the box: no raised shadow
-        _send.Shadow = null;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_send, "Send");
-        NameHint(_send);
-        _send.Click += async (_, _) => await SendAsync();
-        var composer = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 8, 0, 0) };
-        composer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        composer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        composer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(ring, 1);
-        Grid.SetColumn(_send, 2);
-        composer.Children.Add(_hash);
-        composer.Children.Add(ring);
-        composer.Children.Add(_send);
-
-        MentionPopup.Attach(_box, Suggest); // first: its Enter picks a person before ours sends
-        _box.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Handled || e.Key != VirtualKey.Enter) return;
-            if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down)) return;
-            e.Handled = true;
-            _ = SendAsync();
-        };
-        _box.TextChanged += (_, _) =>
-        {
-            _send.IsEnabled = !_sending && _box.Text.Trim().Length > 0;
-            var caret = _box.SelectionStart;
-            if (ChatView.HashTyped(_box.Text, caret))
-            {
-                _hashAt = caret - 1;
-                _ = OpenIssuesAsync(_box);
-            }
-        };
-        _issuePicker.Changed += key =>
-        {
-            var (text, caret) = ChatView.PutKey(_box.Text, _box.SelectionStart, key, _hashAt);
-            _box.Text = text;
-            _box.SelectionStart = Math.Min(caret, text.Length);
-            _hashAt = null;
-        };
-        _issuePicker.Closed += () =>
-        {
-            _hashAt = null;
-            _box.Focus(FocusState.Programmatic);
-        };
+        // The box: # (an issue), the message, Send (the shared composer, as New chat's).
+        _composer.Members = () => Chat?.Members ?? [];
+        _composer.Send = SendAsync;
+        var composer = _composer.Root;
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -255,7 +186,26 @@ internal sealed class ChatThreadView
     }
 
     /// <summary>Puts the caret in the box.</summary>
-    public void FocusBox() => _box.Focus(FocusState.Programmatic);
+    public void FocusBox() => _composer.Focus();
+
+    /// <summary>
+    /// Inside New chat (the chat already there with the one person picked): no header of its own, New chat's is over
+    /// it.
+    /// </summary>
+    public void HideHeader() => _header.Visibility = _rule.Visibility = Visibility.Collapsed;
+
+    /// <summary>Text to find in a chat's box when it opens next (a first message New chat couldn't send).</summary>
+    public void SetDraft(string chatId, string text)
+    {
+        if (Chat?.Id == chatId) _composer.Text = text;
+        else _drafts[chatId] = text;
+    }
+
+    /// <summary>The text in the box now.</summary>
+    public string Draft => _composer.Text;
+
+    /// <summary>A message went into the chat from this view's box.</summary>
+    public event Action<ChatThread>? Sent;
 
     /// <summary>A card drawn in place of a message's bubble (a meeting), or null; set before the first chat opens.</summary>
     public Func<ChatPost, FrameworkElement?>? Special { get; set; }
@@ -275,9 +225,9 @@ internal sealed class ChatThreadView
         var same = Chat?.Id == chat.Id;
         if (!same)
         {
-            if (Chat is { } old) _drafts[old.Id] = _box.Text;
+            if (Chat is { } old) _drafts[old.Id] = _composer.Text;
             Clear();
-            _box.Text = _drafts.GetValueOrDefault(chat.Id, "");
+            _composer.Text = _drafts.GetValueOrDefault(chat.Id, "");
         }
         var run = ++_openRun;
         Chat = chat;
@@ -433,6 +383,7 @@ internal sealed class ChatThreadView
             _faceHolder.Children.Add(face);
         }
         if (_title.Text != chat.Title) _title.Text = chat.Title;
+        _composer.Placeholder = ChatView.ComposeHint(chat);
         foreach (var (button, showFor) in _shownFor) button.Visibility = showFor(chat) ? Visibility.Visible : Visibility.Collapsed;
         ShowPresence();
     }
@@ -447,7 +398,7 @@ internal sealed class ChatThreadView
         SetBar(null);
         _list.Children.Clear();
         _earlier = null;
-        _hashAt = null;
+        _composer.Reset();
     }
 
     /// <summary>Messages read or heard: new ones placed, changed ones changed in place.</summary>
@@ -600,65 +551,22 @@ internal sealed class ChatThreadView
         finally { _marking = false; }
     }
 
-    private async Task SendAsync()
+    /// <summary>The composer's send: into the chat on screen; false (the box keeps its text) when it didn't go.</summary>
+    private async Task<bool> SendAsync(string text)
     {
-        var text = _box.Text.Trim();
-        if (text.Length == 0 || _sending || Chat is not { } chat) return;
-        _sending = true;
-        _send.IsEnabled = false;
-        try
+        if (Chat is not { } chat) return false;
+        var sent = await TeamsChat.Instance.SendAsync(chat.Id, text, ChatView.Mentioned(text, chat.Members));
+        if (!sent.Ok)
         {
-            var sent = await TeamsChat.Instance.SendAsync(chat.Id, text, ChatView.Mentioned(text, chat.Members));
-            if (!sent.Ok)
-            {
-                Toast(_root, sent.Error ?? "Couldn't send.", error: true);
-                return;
-            }
-            if (Chat?.Id != chat.Id) return;
-            _box.Text = "";
-            _drafts.Remove(chat.Id);
-            Take([sent.Value!], toEnd: true);
-            // Nothing checks for messages (the checker is off): read the chat again for replies that came meanwhile.
-            if (!TeamsChat.Instance.Checking) await OpenAsync(chat);
+            Toast(_root, sent.Error ?? "Couldn't send.", error: true);
+            return false;
         }
-        finally
-        {
-            _sending = false;
-            _send.IsEnabled = _box.Text.Trim().Length > 0;
-        }
-    }
-
-    /// <summary>@ in the box: the chat's members, by the word that mentions them.</summary>
-    private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Suggest(string partial)
-    {
-        if (Chat is not { } chat) return [];
-        var words = ChatView.MentionNames(chat.Members);
-        return chat.Members
-            .Where(m => partial.Length == 0
-                || words[m.UserId].StartsWith(partial, StringComparison.OrdinalIgnoreCase)
-                || m.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(w => w.StartsWith(partial, StringComparison.OrdinalIgnoreCase)))
-            .Take(8)
-            .Select(m => new Crew.Core.Issues.MentionSuggestion(words[m.UserId], words[m.UserId] == m.Name ? m.Name : $"@{words[m.UserId]} · {m.Name}", false))
-            .ToList();
-    }
-
-    /// <summary># typed (or the # button): the projects' open issues to search; the pick goes in the box.</summary>
-    private async Task OpenIssuesAsync(FrameworkElement anchor)
-    {
-        IReadOnlyList<Crew.Core.Jira.JiraIssue> open;
-        try { open = AppHost.Instance.OpenIssues.Kept ?? await AppHost.Instance.OpenIssues.ListAsync(); }
-        catch (Exception ex)
-        {
-            Toast(_root, "Couldn't read the issues: " + ex.Message, error: true);
-            return;
-        }
-        if (open.Count == 0)
-        {
-            Toast(_root, "No open issues in your projects.");
-            return;
-        }
-        _issuePicker.Set(open.Select(i => new SearchPicker.Choice(i.Key, $"{i.Key}  {i.Summary}", Note: i.Status,
-            Icon: () => new FontIcon { Glyph = Glyphs.Type(i.Type ?? "task") })).ToList(), "");
-        _issuePicker.OpenAt(anchor);
+        if (Chat?.Id != chat.Id) return false; // another chat came meanwhile: the box is its draft now
+        _drafts.Remove(chat.Id);
+        Take([sent.Value!], toEnd: true);
+        Sent?.Invoke(chat);
+        // Nothing checks for messages (the checker is off): read the chat again for replies that came meanwhile.
+        if (!TeamsChat.Instance.Checking) _ = OpenAsync(chat);
+        return true;
     }
 }

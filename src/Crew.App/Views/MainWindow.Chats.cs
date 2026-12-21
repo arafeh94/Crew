@@ -110,7 +110,7 @@ public sealed partial class MainWindow
     {
         if (_chatsPage is { } built) return built;
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var page = _chatsPage = new ChatsPage(ShowIssuesOf);
+        var page = _chatsPage = new ChatsPage();
         _chatButton.Add(page);
         _chatsSlot.Children.Add(page.Root);
         if (_chatsTab is not null) _chatsTab.Header = page.Header; // with the unread count
@@ -149,12 +149,5 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Show);
         }
         root.Loaded += Loaded;
-    }
-
-    /// <summary>Home's board filtered to one person (a chat's details: their issues).</summary>
-    private void ShowIssuesOf(string accountId)
-    {
-        _tabs.SelectedItem = _home;
-        SetView(accountId);
     }
 }

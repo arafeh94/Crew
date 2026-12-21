@@ -10,8 +10,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Chats tab's right pane: who the chat is with (their face, clock state, Teams and their issues on the board),
-/// what they have in progress, and the issues named in this chat; for a group, its members with their clock state,
+/// The Chats tab's right pane: who the chat is with (their face, clock state, Teams, and Issues: their open issues in a
+/// popup at the button), what they have in progress, and the issues named in this chat; for a group, its members with their clock state,
 /// Add and Rename. Its cards and rows are kept by key: a new message, a change to an issue or someone's clock changes
 /// only what it touches.
 /// </summary>
@@ -42,9 +42,16 @@ internal sealed class ChatDetails
     private readonly StackPanel _body;
     private ChatThread? _chat;
     private TeamMember? _member;
+    private Flyout? _issuesFlyout;
+    private readonly StackPanel _issuesList = new() { Spacing = 16 };
+    private readonly StackPanel _issuesSkeleton = new() { Spacing = 10 };
+    private readonly TextBlock _issuesTitle = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _issuesNone = new() { FontSize = 12.5, Text = "No open issues" };
+    private readonly Dictionary<string, ChatIssueCard> _issueCards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (StackPanel Root, TextBlock Head, StackPanel Cards)> _issueGroups = new(StringComparer.OrdinalIgnoreCase);
+    private int _issuesRun;
 
-    /// <param name="showIssues">The board filtered to a Jira person (their account id).</param>
-    public ChatDetails(string background, Action<string> showIssues)
+    public ChatDetails(string background)
     {
         _background = background;
         var t = Theme.Current;
@@ -63,8 +70,8 @@ internal sealed class ChatDetails
         _teams.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(_teams, _chat?.WebUrl);
         Hint(_teams, "Open this chat in Teams");
         _issues = CrewButton(ChatGlyphs.Issues, "Issues");
-        _issues.Click += (_, _) => { if (_member is { } m) showIssues(m.AccountId); };
-        Hint(_issues, "Their issues on the board");
+        _issues.Click += (_, _) => _ = OpenIssuesAsync();
+        Hint(_issues, "Their open issues");
         _add = CrewButton(ChatGlyphs.Add, "Add");
         _add.Click += (_, _) => OpenAdd();
         Hint(_add, "Add people to this chat");
@@ -309,7 +316,7 @@ internal sealed class ChatDetails
             ? ChatIssues.Open.Where(i => i.Assignee?.AccountId == m.AccountId && i.StatusCategory == "indeterminate")
                 .OrderByDescending(i => i.Updated).Take(6).Select(i => i.Key).ToList()
             : [];
-        ShowCards(_progress, _progressCards, keys);
+        ShowCards(_progress, _progressCards, keys, who: false); // all theirs: the pane is about them
         _progressBlock.Visibility = keys.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -321,14 +328,108 @@ internal sealed class ChatDetails
         _inChatBlock.Visibility = keys.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void ShowCards(StackPanel panel, Dictionary<string, ChatIssueCard> kept, IReadOnlyList<string> keys)
+    private static void ShowCards(StackPanel panel, Dictionary<string, ChatIssueCard> kept, IReadOnlyList<string> keys, bool who = true)
     {
         var seq = new List<UIElement>(keys.Count);
         foreach (var key in keys)
         {
-            if (!kept.TryGetValue(key, out var card)) kept[key] = card = new ChatIssueCard(key, Theme.Current.Card);
+            if (!kept.TryGetValue(key, out var card)) kept[key] = card = new ChatIssueCard(key, Theme.Current.Card, who);
             seq.Add(card.Root);
         }
         ChatThreadView.Arrange(panel, seq);
+    }
+
+    /// <summary>
+    /// Issues: the person's open issues in a popup at the button, grouped by status as the board groups them
+    /// (<see cref="ChatView.IssuesOf"/>), from the projects' open issues Crew keeps (read once if it hasn't yet:
+    /// skeletons meanwhile). Esc or a click outside closes it; a card opens its issue in Crew and closes it. Its cards
+    /// and groups are kept by key from one opening to the next.
+    /// </summary>
+    private async Task OpenIssuesAsync()
+    {
+        if (_member is not { } m) return;
+        var t = Theme.Current;
+        if (_issuesFlyout is null)
+        {
+            _issuesTitle.Foreground = Theme.B(t.Text1);
+            _issuesNone.Foreground = Theme.B(t.Text3);
+            for (var i = 0; i < 3; i++) _issuesSkeleton.Children.Add(Bone(348, 74, 10));
+            var scroll = new ScrollViewer
+            {
+                Content = new StackPanel { Children = { _issuesSkeleton, _issuesNone, _issuesList } },
+                MaxHeight = 520,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 10, 0),
+            };
+            _issuesFlyout = new Flyout
+            {
+                Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom,
+                Content = new StackPanel { Width = 380, Spacing = 12, Children = { _issuesTitle, scroll } },
+                FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+                {
+                    BasedOn = FlyoutBase(),
+                    Setters = { new Setter(FrameworkElement.MaxWidthProperty, 420), new Setter(Control.PaddingProperty, new Thickness(14, 14, 4, 14)) },
+                },
+            };
+        }
+        var name = ChatView.FirstName(_chat?.With?.Name ?? PeopleNames.Of(m));
+        _issuesTitle.Text = name.Length > 0 ? $"{name}'s issues" : "Issues";
+        var run = ++_issuesRun;
+        var kept = AppHost.Instance.OpenIssues.Kept;
+        _issuesSkeleton.Visibility = kept is null ? Visibility.Visible : Visibility.Collapsed;
+        _issuesList.Visibility = _issuesNone.Visibility = Visibility.Collapsed;
+        if (kept is not null) ShowIssues(m.AccountId, kept);
+        _issuesFlyout.ShowAt(_issues);
+        if (kept is not null) return;
+        IReadOnlyList<Crew.Core.Jira.JiraIssue> open;
+        try { open = await AppHost.Instance.OpenIssues.ListAsync(); }
+        catch (Exception ex)
+        {
+            if (run != _issuesRun) return;
+            _issuesFlyout.Hide();
+            Toast(_issues, "Couldn't read the issues: " + ex.Message, error: true);
+            return;
+        }
+        if (run != _issuesRun || _member?.AccountId != m.AccountId) return;
+        ShowIssues(m.AccountId, open);
+    }
+
+    /// <summary>The popup's groups and cards for the person, changing only what differs from last time.</summary>
+    private void ShowIssues(string accountId, IReadOnlyList<Crew.Core.Jira.JiraIssue> open)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var groups = ChatView.IssuesOf(open, accountId);
+        var built = 0;
+        var seq = new List<UIElement>(groups.Count);
+        foreach (var g in groups)
+        {
+            if (!_issueGroups.TryGetValue(g.Key, out var group))
+            {
+                var head = ChatSession.Caps(g.Title);
+                var cards = new StackPanel { Spacing = 8 };
+                _issueGroups[g.Key] = group = (new StackPanel { Spacing = 8, Children = { head, cards } }, head, cards);
+            }
+            var title = $"{g.Title} · {g.Issues.Count}".ToUpperInvariant();
+            if (group.Head.Text != title) group.Head.Text = title;
+            var row = new List<UIElement>(g.Issues.Count);
+            foreach (var i in g.Issues)
+            {
+                if (!_issueCards.TryGetValue(i.Key, out var card))
+                {
+                    _issueCards[i.Key] = card = new ChatIssueCard(i.Key, Theme.Current.Card2, who: false);
+                    card.Clicked += () => _issuesFlyout?.Hide();
+                    built++;
+                }
+                row.Add(card.Root);
+            }
+            ChatThreadView.Arrange(group.Cards, row);
+            seq.Add(group.Root);
+        }
+        ChatThreadView.Arrange(_issuesList, seq);
+        _issuesSkeleton.Visibility = Visibility.Collapsed;
+        _issuesList.Visibility = groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _issuesNone.Visibility = groups.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (built > 3) Log.Write($"timing: chat details' issues drew {built} cards in {watch.ElapsedMilliseconds} ms");
     }
 }

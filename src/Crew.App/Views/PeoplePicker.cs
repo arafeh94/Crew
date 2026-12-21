@@ -43,7 +43,7 @@ public sealed class PeoplePicker : IPicker
         _button.Flyout = _flyout;
         _button.Click += (_, _) => _openInstead?.Invoke();
 
-        _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _countsTitle, _list } };
+        _flyout.Content = new StackPanel { Spacing = 6, Children = { WindowHelpers.SearchField(_search), _countsTitle, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = WindowHelpers.FlyoutBase(),
@@ -82,7 +82,25 @@ public sealed class PeoplePicker : IPicker
         };
     }
 
-    public UIElement Root => _button;
+    public UIElement Root => _root ??= Chips ? ChipRow() : _button;
+    private UIElement? _root;
+
+    /// <summary>
+    /// <see cref="Multiple"/> mode: the picked people as chips in a row (each with × to take them away), the button
+    /// after them saying only <see cref="Placeholder"/> (New chat's To). Set at creation.
+    /// </summary>
+    public bool Chips { get; init; }
+
+    private PullRequestsPage.WrapRow? _chipRow;
+    private readonly Dictionary<string, Border> _chips = [];
+
+    private PullRequestsPage.WrapRow ChipRow()
+    {
+        _chipRow = new PullRequestsPage.WrapRow { Spacing = 6, LineSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        _chipRow.Children.Add(_button);
+        ShowMany();
+        return _chipRow;
+    }
 
     /// <summary>Shown while nothing is chosen. With it, <see cref="Set"/> leaves the picker empty instead of taking the first choice.</summary>
     public string? Placeholder { get; init; }
@@ -222,10 +240,25 @@ public sealed class PeoplePicker : IPicker
         foreach (var (tag, check) in _checks) check.Opacity = IsPicked(tag) ? 1 : 0;
         var chosen = Entries("").Where(e => e.Tag is { } t && IsPicked(t)).DistinctBy(e => e.Tag).ToList();
         // Nobody picked: the placeholder, as in single mode (New chat's "Add people").
-        var none = chosen.Count == 0 && Placeholder is not null;
+        var none = (chosen.Count == 0 || Chips) && Placeholder is not null;
         _label.Text = none ? Placeholder! : string.Join(", ", chosen.Select(e => e.Text));
         _label.Foreground = Theme.B(none ? Theme.Current.Text2 : Theme.Current.Text1);
-        _lead.Child = chosen is [{ Kind: 2 } one] ? Avatar(one.Text) : new FontIcon { Glyph = "\uE716", FontSize = 13 };
+        _lead.Child = chosen is [{ Kind: 2 } one] && !Chips ? Avatar(one.Text) : new FontIcon { Glyph = Chips ? "\uE710" : "\uE716", FontSize = 13 };
+        if (_chipRow is null) return;
+        // Each picked person's chip, kept by tag; the button stays last.
+        var seq = new List<UIElement>(chosen.Count + 1);
+        foreach (var e in chosen)
+        {
+            var tag = e.Tag!;
+            if (!_chips.TryGetValue(tag, out var chip)) _chips[tag] = chip = ActionControls.Chip(e.Text, () => Toggle(tag));
+            seq.Add(chip);
+        }
+        seq.Add(_button);
+        if (!_chipRow.Children.SequenceEqual(seq))
+        {
+            _chipRow.Children.Clear();
+            foreach (var c in seq) _chipRow.Children.Add(c);
+        }
     }
 
     private bool IsPicked(string tag) => tag.Length == 0 ? _picked.Count == 0 : _picked.Contains(tag);

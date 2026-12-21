@@ -22,7 +22,7 @@ internal sealed class ChatsPage : IChatView
     private readonly ChatThreadView _thread;
     private readonly ChatDetails _details;
     private readonly ChatConnect _connect = new();
-    private readonly ChatNewView _new = new(back: false);
+    private readonly ChatNewView _new;
     private readonly FrameworkElement _pick;
     private readonly Border _detailsColumn;
     private readonly Border _detailsRule;
@@ -41,15 +41,15 @@ internal sealed class ChatsPage : IChatView
     /// <summary>A chat asked for before the list had it (Crew started from its notification): opened once the list is read.</summary>
     private string? _wanted;
 
-    /// <param name="showIssues">The board filtered to a Jira person (their account id).</param>
-    public ChatsPage(Action<string> showIssues)
+    public ChatsPage()
     {
         var t = Theme.Current;
         _list = new ChatListView(t.Page);
         _list.Opened += chat => _ = OpenAsync(chat);
         _list.PersonPicked += (person, at) => _ = PersonAsync(person, at);
         _thread = new ChatThreadView(t.Page);
-        _details = new ChatDetails(t.Page, showIssues);
+        _details = new ChatDetails(t.Page);
+        _new = new ChatNewView(back: false, t.Page);
         _thread.MessagesChanged += () => _details.ShowKeys(_thread.Posts);
 
         _detailsToggle = ChatSession.HeaderButton(ChatGlyphs.Details, "Hide details");
@@ -60,7 +60,7 @@ internal sealed class ChatsPage : IChatView
         var head = new Grid { MinHeight = 32 };
         head.Children.Add(new TextBlock { Text = "Chats", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.Text1), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(_listActions);
-        var left = new Grid { RowSpacing = 14, Padding = new Thickness(12, 16, 8, 12) };
+        var left = new Grid { RowSpacing = 14, Padding = new Thickness(12, 16, 12, 12) };
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(_list.Root, 1);
@@ -81,18 +81,20 @@ internal sealed class ChatsPage : IChatView
         };
         _thread.Root.Visibility = Visibility.Collapsed;
         _new.Root.Visibility = Visibility.Collapsed;
-        _new.Root.MaxWidth = 520;
-        _new.Root.HorizontalAlignment = HorizontalAlignment.Left;
-        _new.Created += chat => _ = OpenAsync(chat);
+        _new.Created += (chat, draft) =>
+        {
+            if (draft is not null) _thread.SetDraft(chat.Id, draft);
+            _ = OpenAsync(chat);
+        };
         var newChat = ChatSession.HeaderButton(ChatGlyphs.NewChat, "New chat");
         newChat.Click += (_, _) => ShowNew();
         _listActions.Children.Add(newChat);
-        var middle = new Grid { Padding = new Thickness(20, 16, 20, 14), Children = { _pick, _thread.Root, _new.Root } };
+        var middle = new Grid { Padding = new Thickness(24, 16, 24, 16), Children = { _pick, _thread.Root, _new.Root } };
 
         _detailsRule = new Border { Width = 1, Background = Theme.B(t.Border) };
         _detailsColumn = new Border { Child = _details.Root };
 
-        _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
+        _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
         _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -102,7 +104,7 @@ internal sealed class ChatsPage : IChatView
         Grid.SetColumn(middle, 2);
         Grid.SetColumn(_detailsRule, 3);
         Grid.SetColumn(_detailsColumn, 4);
-        _detailsColumn.Width = 320;
+        _detailsColumn.Width = 300;
         _columns.Children.Add(left);
         _columns.Children.Add(listRule);
         _columns.Children.Add(middle);
@@ -142,17 +144,23 @@ internal sealed class ChatsPage : IChatView
         if (!on)
         {
             _thread.Leave();
+            _new.Leave();
+            return;
+        }
+        _refresh = RefreshAsync();
+        if (InNew)
+        {
+            _new.ChatsChanged(); // the one person's chat, followed again
             return;
         }
         _thread.Showing = true;
-        _refresh = RefreshAsync();
         if (_thread.Chat is { } chat && !ChatConnect.Blocked) _ = _thread.OpenAsync(chat);
     }
 
     /// <summary>The dropdown closed: when it had opened another chat, Teams follows this tab's chat again.</summary>
     public void TakeBack()
     {
-        if (_shown && _thread.Chat is { } chat && TeamsChat.Instance.OpenChatId != chat.Id) _ = _thread.OpenAsync(chat);
+        if (_shown && !InNew && _thread.Chat is { } chat && TeamsChat.Instance.OpenChatId != chat.Id) _ = _thread.OpenAsync(chat);
     }
 
     /// <summary>
@@ -176,6 +184,7 @@ internal sealed class ChatsPage : IChatView
         ShowState();
         _list.Render();
         ShowUnread(TeamsChat.Instance.Unread);
+        _new.ChatsChanged();
         if (_thread.Chat is { } open && TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == open.Id) is { } now)
         {
             _thread.Update(now);
@@ -187,15 +196,20 @@ internal sealed class ChatsPage : IChatView
     {
         _list.ShowPresence();
         _thread.ShowPresence();
+        _new.Existing.ShowPresence();
         _details.ShowPresence();
     }
 
     public void ConversationChanged(string chatId, ConversationChange change)
     {
         if (_thread.Chat?.Id == chatId) _thread.Apply(change);
+        if (_new.Existing.Chat?.Id == chatId) _new.Existing.Apply(change);
     }
 
-    public bool Shows(string chatId) => _shown && _thread.Chat?.Id == chatId;
+    public bool Shows(string chatId) => _shown && (InNew ? _new.Existing.Chat?.Id : _thread.Chat?.Id) == chatId;
+
+    /// <summary>New chat is in the middle.</summary>
+    private bool InNew => _new.Root.Visibility == Visibility.Visible;
 
     /// <summary>The projects' open issues changed: the person's in-progress cards follow.</summary>
     public void IssuesChanged() => _details.ShowInProgress();
@@ -245,6 +259,8 @@ internal sealed class ChatsPage : IChatView
     /// <summary>New chat, in the middle (the chat on show stays behind it).</summary>
     private void ShowNew()
     {
+        _thread.Leave(); // the chat on show stays behind New chat, not followed meanwhile
+        _list.Select(null);
         _new.Reset();
         _pick.Visibility = _thread.Root.Visibility = Visibility.Collapsed;
         _new.Root.Visibility = Visibility.Visible;
@@ -256,6 +272,7 @@ internal sealed class ChatsPage : IChatView
     {
         _wanted = null; // a chat picked meanwhile wins over the one asked for before the list was read
         _list.Select(chat.Id);
+        if (InNew) _new.Leave();
         _pick.Visibility = _new.Root.Visibility = Visibility.Collapsed;
         _thread.Root.Visibility = Visibility.Visible;
         _thread.Showing = _shown;

@@ -22,7 +22,7 @@ internal sealed class WidgetStorePage
     private readonly IReadOnlyList<GalleryItem> _items;
     private readonly Dictionary<string, (Grid Cell, Grid Mark)> _cells = [];
     private readonly List<(string Key, string Label)> _filters = [("all", "All"), ("installed", "Installed")];
-    private readonly TextBox _search = new() { PlaceholderText = "Search Marketplace", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly TextBox _search = new() { PlaceholderText = "Search Marketplace" };
     private readonly TextBlock _featuredHead = Head("Featured");
     private readonly TextBlock _allHead = Head("All");
     /// <summary>The file handlers in the list, by their item's slug (a search finds them by the files they open too).</summary>

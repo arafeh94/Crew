@@ -78,7 +78,7 @@ internal sealed class ChatPanel : IChatView
     private readonly ChatListView _list;
     private readonly ChatThreadView _thread;
     private readonly ChatConnect _connect = new();
-    private readonly ChatNewView _new = new(back: true);
+    private readonly ChatNewView _new;
     private bool _inThread;
     private bool _inNew;
     /// <summary>A chat asked for before the list had it (Crew started from its notification): shown once the list is read.</summary>
@@ -91,8 +91,12 @@ internal sealed class ChatPanel : IChatView
         _list.Opened += chat => _ = ShowThreadAsync(chat);
         _list.PersonPicked += (person, at) => _ = PersonAsync(person, at);
         _thread = new ChatThreadView(t.Card) { Back = ShowList };
-        _new.Back = ShowList;
-        _new.Created += chat => { _inNew = false; _ = ShowThreadAsync(chat); };
+        _new = new ChatNewView(back: true, t.Card) { Back = ShowList };
+        _new.Created += (chat, draft) =>
+        {
+            if (draft is not null) _thread.SetDraft(chat.Id, draft);
+            _ = ShowThreadAsync(chat);
+        };
         var newChat = ChatSession.HeaderButton(ChatGlyphs.NewChat, "New chat");
         newChat.Click += (_, _) => ShowNew();
         _headerActions.Children.Add(newChat);
@@ -128,7 +132,7 @@ internal sealed class ChatPanel : IChatView
     public bool IsOpen { get; private set; }
 
     /// <summary>The chat the conversation shows, while it does.</summary>
-    public string? ShownChat => IsOpen && _inThread ? _thread.Chat?.Id : null;
+    public string? ShownChat => !IsOpen ? null : _inThread ? _thread.Chat?.Id : _inNew ? _new.Existing.Chat?.Id : null;
 
     /// <summary>A header button of the list (New chat, Open in a tab).</summary>
     public void AddListAction(Button b) => _headerActions.Children.Add(b);
@@ -166,6 +170,7 @@ internal sealed class ChatPanel : IChatView
         IsOpen = false;
         _wanted = null;
         _thread.Leave();
+        _new.Leave();
         ChatSession.Show(View, false);
     }
 
@@ -173,6 +178,7 @@ internal sealed class ChatPanel : IChatView
     {
         ShowState();
         _list.Render();
+        _new.ChatsChanged();
         if (_thread.Chat is { } open && TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == open.Id) is { } now) _thread.Update(now);
     }
 
@@ -180,11 +186,13 @@ internal sealed class ChatPanel : IChatView
     {
         _list.ShowPresence();
         _thread.ShowPresence();
+        _new.Existing.ShowPresence();
     }
 
     public void ConversationChanged(string chatId, ConversationChange change)
     {
         if (_thread.Chat?.Id == chatId) _thread.Apply(change);
+        if (_new.Existing.Chat?.Id == chatId) _new.Existing.Apply(change);
     }
 
     public bool Shows(string chatId) => ShownChat == chatId;
@@ -219,6 +227,7 @@ internal sealed class ChatPanel : IChatView
     private async Task ShowThreadAsync(ChatThread chat)
     {
         _wanted = null; // a chat picked meanwhile wins over the one asked for before the list was read
+        if (_inNew) _new.Leave();
         _inNew = false;
         _inThread = true;
         ShowState();
@@ -231,6 +240,7 @@ internal sealed class ChatPanel : IChatView
     private void ShowList()
     {
         if (_inThread) _thread.Leave();
+        if (_inNew) _new.Leave();
         _inThread = _inNew = false;
         ShowState();
         _list.Render();

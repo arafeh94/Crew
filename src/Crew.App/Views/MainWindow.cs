@@ -1478,7 +1478,6 @@ public sealed partial class MainWindow : Window
     private readonly TextBox _search = new()
     {
         PlaceholderText = "Search all issues: key, words, status, type, priority, person",
-        Padding = new Thickness(0, 6, 0, 6), // SearchField adds the room at the sides
     };
     private DispatcherTimer? _searchDelay;
 

@@ -99,7 +99,6 @@ public sealed partial class SettingsPage
         }
 
         // ---- Sidebar: search, then the tabs under their group names.
-        _search.Resources["TextControlBorderBrush"] = Theme.B(p.Border);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search settings");
         var hint = new Border
         {
@@ -112,7 +111,6 @@ public sealed partial class SettingsPage
             IsHitTestVisible = false,
             Child = new TextBlock { Text = "Ctrl F", FontSize = 11, Foreground = Theme.B(p.Text2) },
         };
-        _search.Padding = new Thickness(0, 6, 0, 6); // SearchField adds the room at the sides
         _search.TextChanged += (_, _) => hint.Visibility = _search.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible; // Clear takes its place
         _search.TextChanged += (_, _) => ApplySearch();
         _search.KeyDown += (_, e) =>

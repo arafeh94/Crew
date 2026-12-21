@@ -26,7 +26,7 @@ public sealed class AiLogPage
     private readonly StackPanel _list = new() { Spacing = 1 };
     private readonly Border _listBox;
     private readonly TextBlock _empty;
-    private readonly TextBox _search = new() { PlaceholderText = "Search the log: feature, issue, model, prompt, answer", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly TextBox _search = new() { PlaceholderText = "Search the log: feature, issue, model, prompt, answer" };
     private readonly FilterChips _chips = new();
     private readonly GridPicker _dayPicker = new(columns: 1) { Header = "Day" };
     private readonly TextBlock _footer;

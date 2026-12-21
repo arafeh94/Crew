@@ -272,4 +272,60 @@ public class ChatViewTests
         Assert.Equal(["b"], ChatView.Search(ordered, "release").Select(c => c.Id));
         Assert.Equal(2, ChatView.Search(ordered, " ").Count);
     }
+
+    [Fact]
+    public void First_names_come_from_login_like_names_too()
+    {
+        Assert.Equal("Lamia", ChatView.FirstName("Lamia.Eid"));
+        Assert.Equal("Lamia", ChatView.FirstName("lamia_eid"));
+        Assert.Equal("Lamia", ChatView.FirstName("lamia.eid@corp.com"));
+        Assert.Equal("Lamia Eid", ChatView.Readable("Lamia.Eid"));
+        Assert.Equal("Layla Hammoud", ChatView.Readable("Layla Hammoud"));
+        Assert.Equal("Mohammad", ChatView.Readable("Mohammad"));
+        Assert.Equal("Abdelhamid", ChatView.FirstName("Abdelhamid"));
+        Assert.Equal("", ChatView.FirstName(null));
+    }
+
+    [Fact]
+    public void The_box_names_who_a_message_goes_to()
+    {
+        Assert.Equal("Message", ChatView.ComposeHint([]));
+        Assert.Equal("Message Layla", ChatView.ComposeHint(["Layla Hammoud"]));
+        Assert.Equal("Message Lamia", ChatView.ComposeHint(["Lamia.Eid"]));
+        Assert.Equal("Message group", ChatView.ComposeHint(["Layla Hammoud", "Omar Khalil"]));
+        Assert.Equal("Message Release crew", ChatView.ComposeHint(["Layla Hammoud", "Omar Khalil"], " Release crew "));
+        Assert.Equal("Message Layla", ChatView.ComposeHint(Chat(ChatKind.OneOnOne, [Layla])));
+        Assert.Equal("Message Release crew", ChatView.ComposeHint(Chat(ChatKind.Group, [Layla, Omar], topic: "Release crew")));
+        Assert.Equal("Message group", ChatView.ComposeHint(Chat(ChatKind.Group, [Layla, Omar])));
+    }
+
+    [Fact]
+    public void New_chat_finds_the_one_to_one_chat_a_Jira_person_already_has()
+    {
+        var team = new List<TeamMember> { new("j-1", "Layla Hammoud"), new("j-2", "omar.khalil"), new("j-3", "Sara Nassar") };
+        var withLayla = new ChatThread("a", ChatKind.OneOnOne, null, [Layla], null, false, null, Now.AddDays(-2));
+        var group = new ChatThread("b", ChatKind.Group, "Release crew", [Layla, Sara], null, false, null, Now);
+        var withOmar = new ChatThread("c", ChatKind.OneOnOne, null, [Omar], null, false, null, Now.AddHours(-1));
+        Assert.Equal("a", ChatView.OneOnOneWith([group, withLayla, withOmar], "j-1", team, _ => null)?.Id);
+        Assert.Equal("c", ChatView.OneOnOneWith([group, withLayla, withOmar], "j-2", team, _ => null)?.Id);
+        Assert.Null(ChatView.OneOnOneWith([group, withLayla, withOmar], "j-3", team, _ => null)); // only a group with Sara
+    }
+
+    [Fact]
+    public void A_persons_issues_are_grouped_by_status_latest_first()
+    {
+        Crew.Core.Jira.JiraIssue Issue(string key, string who, string status, string category, int hoursAgo) =>
+            new(key, key + " summary", status, new Crew.Core.Jira.JiraUser(who, who), null, Now.AddHours(-hoursAgo), null, 0, 0, StatusCategory: category);
+        var open = new[]
+        {
+            Issue("P-1", "j-1", "In Progress", "indeterminate", 5),
+            Issue("P-2", "j-2", "In Progress", "indeterminate", 1),
+            Issue("P-3", "j-1", "To Do", "new", 2),
+            Issue("P-4", "j-1", "In Progress", "indeterminate", 1),
+        };
+        var groups = ChatView.IssuesOf(open, "j-1");
+        Assert.Equal(["To Do", "In Progress"], groups.Select(g => g.Title));
+        Assert.Equal(["P-4", "P-1"], groups[1].Issues.Select(i => i.Key));
+        Assert.Empty(ChatView.IssuesOf(open, "j-9"));
+    }
 }
