@@ -2497,6 +2497,10 @@ function setTheme(t) {
   css.setProperty('--critical-soft', tint(t.critical));
   css.setProperty('--occ', t.accent + (t.dark ? '55' : '40'));
   css.setProperty('--occ-on', t.accent + (t.dark ? '99' : '73'));
+  // The item under the pointer (or the arrow keys) in every menu and list here: Monaco's right-click menu, its lists
+  // (Ctrl+Space, Ctrl+G, Find Action) and the page's own (Alt+Enter, @): the accent's soft fill (Theme.Soft), text as is.
+  const menuHover = t.accent + (t.dark ? '2E' : '22');
+  css.setProperty('--menu-hover', menuHover);
   const s = t.syntax;
   // A conflict's two sides differ in one colour: red and green would say one side removed what the other added.
   const added = conflict ? t.warning : t.success;
@@ -2567,7 +2571,10 @@ function setTheme(t) {
       'peekViewResult.matchHighlightBackground': t.accent + '55',
       'peekViewResult.selectionBackground': t.accent + '40',
       'peekViewResult.selectionForeground': t.text1,
-      'list.hoverBackground': t.card2,
+      // Monaco 0.58 paints a menu's hovered item with the lists' hover colours, not menu.selection*: as card2 (the
+      // menu's own background) the item under the pointer didn't show.
+      'list.hoverBackground': menuHover,
+      'list.hoverForeground': t.text1,
       'list.activeSelectionBackground': t.accent + '40',
       'list.activeSelectionForeground': t.text1,
       'scrollbarSlider.background': t.text3 + '40',
@@ -2575,8 +2582,8 @@ function setTheme(t) {
       'scrollbarSlider.activeBackground': t.text3 + '88',
       'menu.background': t.card2,
       'menu.foreground': t.text1,
-      'menu.selectionBackground': t.accent,
-      'menu.selectionForeground': t.onAccent,
+      'menu.selectionBackground': menuHover,
+      'menu.selectionForeground': t.text1,
       'menu.border': t.border,
       // Ctrl+Space's list and Ctrl+G's box
       'editorSuggestWidget.background': t.card2,

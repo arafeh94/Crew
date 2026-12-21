@@ -228,7 +228,7 @@ body { display: flex; flex-direction: column; }
   max-width: 320px;
 }
 .person { padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
-.person.on, .person:hover { background: var(--info-soft); }
+.person.on, .person:hover { background: var(--menu-hover); } /* as every menu here: see --menu-hover in main.js */
 
 /* Alt+Enter's menu at the caret: the @ list's look, floating above the page, an icon by each fix. */
 .fixes {
@@ -245,9 +245,9 @@ body { display: flex; flex-direction: column; }
   color: var(--text1);
 }
 .fix { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
-.fix.on { background: var(--info-soft); }
+.fix.on { background: var(--menu-hover); }
 .fix > .codicon { flex: none; font-size: 14px; color: var(--text2); }
-.fix.on > .codicon { color: var(--info); }
+.fix.on > .codicon { color: var(--accentText); }
 .fix-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fix.none { cursor: default; color: var(--text3); }
 .reply .hint { align-self: center; margin-left: auto; font-size: 12px; color: var(--text3); }
