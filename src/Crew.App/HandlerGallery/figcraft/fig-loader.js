@@ -97,6 +97,8 @@
     };
   }
 
+  /** A list of numbers as decoded (a typed array, fig-kiwi.js) or as anything else: plain numbers, [] when it isn't one. */
+  const numbers = (x) => (Array.isArray(x) || ArrayBuffer.isView(x) ? Array.from(x, Number) : []);
   const JOINS = new Set(["miter", "round", "bevel"]);
   const CAPS = { NONE: "none", ROUND: "round", SQUARE: "square", ARROW_LINES: "arrowLines", ARROW_EQUILATERAL: "arrowEquilateral" };
   function stroke(n) {
@@ -110,7 +112,7 @@
       capStart: CAPS[n.strokeCap] || "none",
       capEnd: CAPS[n.strokeCap] || "none",
       miterLimit: num(n.miterLimit, 4),
-      dashes: Array.isArray(n.dashPattern) ? n.dashPattern.map(Number) : [],
+      dashes: numbers(n.dashPattern),
       sides,
     };
   }
@@ -458,7 +460,7 @@
         const style = textStyle(r);
         const td = r.textData || {};
         const chars = String(td.characters == null ? "" : td.characters);
-        const ids = Array.isArray(td.characterStyleIDs) ? td.characterStyleIDs : [];
+        const ids = numbers(td.characterStyleIDs);
         const table = new Map((td.styleOverrideTable || []).map((o) => [num(o.styleID, 0), o]));
         const runs = [];
         for (let i = 0; i < ids.length && i < chars.length;) {

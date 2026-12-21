@@ -154,8 +154,25 @@
     let fontsVersion = 0;
     let missingFonts = new Set();
     const cache = new Map(); // top-level id → { scale, canvas, box }
-    const images = new Map(); // key → { bmp, wait }
+    const images = new Map(); // key → { bmp, wait, px }
     const loadImage = D.limiter(2); // pictures unpack and decode two at a time
+    let keptPixels = 0; // of the decoded pictures kept (and those decoding): at most D.MAX_KEPT_PIXELS
+    let toldTooBig = false;
+
+    /** Forgets the decoded pictures (another file, or the file read again), closing each so its memory goes now. */
+    function clearImages() {
+      for (const e of images.values()) if (e.bmp && e.bmp.close) e.bmp.close();
+      images.clear();
+      keptPixels = 0;
+      toldTooBig = false;
+    }
+
+    /** A picture left as a placeholder: too many pixels, or past what's kept. Said once a file. */
+    function pictureTooBig() {
+      if (toldTooBig) return;
+      toldTooBig = true;
+      toast("Some pictures are too big to show here.");
+    }
     let lastMove = 0, refineTimer = 0;
     let firstDraw = true;
     let titles = []; // [{ id, x, y, w, h }] frame names on screen
@@ -213,13 +230,33 @@
         e = { bmp: null, wait: null };
         images.set(key, e);
         const from = model;
-        // Two at a time (each up to D.MAX_IMAGE unpacked); one asked for by a file since closed is skipped.
+        // Two at a time (each up to D.MAX_IMAGE unpacked); one asked for by a file since closed is skipped. Decoded only
+        // when its header gives a size within D.MAX_IMAGE_PIXELS and the pictures kept stay within D.MAX_KEPT_PIXELS.
         e.wait = loadImage(async () => {
           if (images.get(key) !== e || !from || !from.images) return null;
           const bytes = await from.images(key);
-          return bytes ? createImageBitmap(new Blob([bytes], { type: D.imageMime(bytes) || "image/png" })) : null;
+          if (!bytes || images.get(key) !== e) return null;
+          const size = D.imageSize(bytes);
+          const px = size ? size.width * size.height : Infinity;
+          if (px > D.MAX_IMAGE_PIXELS || keptPixels + px > D.MAX_KEPT_PIXELS) {
+            if (size) pictureTooBig(); // one whose header says nothing (SVG, another format) just stays a placeholder
+            return null;
+          }
+          keptPixels += px;
+          e.px = px;
+          try {
+            return await createImageBitmap(new Blob([bytes], { type: D.imageMime(bytes) || "image/png" }));
+          } catch (err) {
+            keptPixels -= px;
+            e.px = 0;
+            throw err;
+          }
         })
-          .then((bmp) => { if (bmp && images.get(key) === e) { e.bmp = bmp; imagesChanged(); } })
+          .then((bmp) => {
+            if (!bmp) return;
+            if (images.get(key) === e) { e.bmp = bmp; imagesChanged(); }
+            else if (bmp.close) bmp.close(); // its file closed while it decoded
+          })
           .catch(() => {});
         return null;
       },
@@ -1957,7 +1994,7 @@
       model = next;
       loadedKey = key;
       cache.clear();
-      images.clear();
+      clearImages();
       await loadFonts();
       const keepPage = keep && model.pages.some((p) => p.id === was);
       if (!keepPage) {

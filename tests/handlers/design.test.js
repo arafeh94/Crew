@@ -643,3 +643,89 @@ test("pictures: at most 64 MB each, two unpacking at a time (T14)", async () => 
   assert.deepEqual(all.map((r) => r.status), ["fulfilled", "fulfilled", "fulfilled", "rejected", "fulfilled", "fulfilled"]);
   assert.equal(done.length, 6, "a failure doesn't stop the others");
 });
+
+// ---------------------------------------------------------------- the T18 review
+
+test("Kiwi: a schema that would fill memory is refused before it's read (T18)", async () => {
+  // The review's input: a count, then 3 zero bytes a definition (no name, ENUM, no fields): 30 MB was 989 bytes of
+  // zstd and 10.5 M definitions (+3.15 GB).
+  const defs = 10 * 1024 * 1024;
+  const varint = (v) => { const o = []; do { let b = v & 127; v >>>= 7; if (v) b |= 128; o.push(b); } while (v); return o; };
+  const bomb = new Uint8Array(varint(defs).length + defs * 3);
+  bomb.set(varint(defs));
+  assert.throws(() => K.decodeSchema(bomb), /too big to show/, "over 4 MB");
+  if (zlib.zstdCompressSync) await assert.rejects(K.unpack(new Uint8Array(zlib.zstdCompressSync(bomb)), K.MAX_SCHEMA_BYTES), /too big to show/, "refused before it's unpacked");
+  await assert.rejects(K.unpack(await Zip.deflate(bomb), K.MAX_SCHEMA_BYTES), /too big/);
+  // Small enough, but too many definitions, or too many fields in all.
+  const many = new Uint8Array(varint(20000).length + 20000 * 3);
+  many.set(varint(20000));
+  assert.throws(() => K.decodeSchema(many), /too big to show/);
+  const wide = new Uint8Array([1, 0x45, 0, 2, ...varint(200000), ...new Array(4 * 200000).fill(0)]); // a message of 200 000 fields
+  assert.ok(wide.length < K.MAX_SCHEMA_BYTES);
+  assert.throws(() => K.decodeSchema(wide), /too big to show/);
+  // Figma's own is far inside every limit.
+  const parts = K.chunks(await Zip.read(u8(FIG), "canvas.fig")).chunks;
+  const raw = await K.unpack(parts[0], K.MAX_SCHEMA_BYTES);
+  const schema = K.decodeSchema(raw);
+  const fields = schema.definitions.reduce((n, d) => n + d.fields.length, 0);
+  assert.deepEqual([raw.length, schema.definitions.length, fields], [14833, 144, 844]);
+  assert.ok(raw.length * 50 < K.MAX_SCHEMA_BYTES && schema.definitions.length * 50 < K.MAX_DEFINITIONS && fields * 50 < K.MAX_FIELDS);
+});
+
+test("Kiwi: lists of numbers are typed arrays, so a list of zeros can't take gigabytes (T18)", () => {
+  // message Message { float[] values = 1; uint[] ids = 2; bool[] flags = 3 }
+  const schema = K.decodeSchema(kiwiSchema([["Message", "MESSAGE", [["values", "float", true], ["ids", "uint", true], ["flags", "bool", true]]]]));
+  const m = K.decode(schema, new Uint8Array([1, 3, 0, 0x7f, 0, 0, 0, 0, 2, 2, 5, 200, 1, 3, 2, 1, 0, 0]), "Message");
+  assert.ok(m.values instanceof Float32Array && m.ids instanceof Uint32Array && m.flags instanceof Uint8Array);
+  assert.deepEqual([Array.from(m.values), Array.from(m.ids), Array.from(m.flags)], [[0, 1, 0], [5, 200], [1, 0]]);
+  // The review's input: 100 MB of zero floats went to the 40 M top through a plain list growing by copies (1.08 GB).
+  // A typed array is 4 bytes a float, counted as it doubles: 50 MB of them stops at the top, 1 M decode.
+  const zeros = (count) => { const v = []; let n = count; do { let b = n & 127; n >>>= 7; if (n) b |= 128; v.push(b); } while (n); const d = new Uint8Array(1 + v.length + count * 4 + 1); d[0] = 1; d.set(v, 1); return d; };
+  assert.throws(() => K.decode(schema, zeros(50 * 1024 * 1024), "Message"), /too big to show/);
+  assert.equal(K.decode(schema, zeros(1024 * 1024), "Message").values.length, 1024 * 1024);
+});
+
+test("Ask Claude: bidi and zero-width characters can't turn a name around; the cut counts escapes (T18)", () => {
+  const first = (name) => D.askText({ format: "Figma", path: "p.fig", node: { id: "1:2", name } }).split("\n")[0];
+  assert.equal(first("a\u202Eevil\u202C b\u200Bc\uFEFFd\u2066x\u2069 j\u200Dk\u200E\u200F\u2060"), 'In the Figma file p.fig, layer "a evil b c d x j k" (id 1:2): ');
+  assert.ok(first("family 👨\u200D👩\u200D👧").includes("👨\u200D👩\u200D👧"), "an emoji sequence keeps its joiners");
+  const quotes = first('"'.repeat(60)).match(/layer "(.*)" \(id/)[1];
+  assert.ok(Array.from(quotes).length <= 80, quotes);
+  assert.match(quotes, /^(\\")+…$/, "escapes whole, none cut in half");
+  const cut = first("x".repeat(70) + "👨\u200D👩\u200D👧" + "y".repeat(20)).match(/layer "(.*)" \(id/)[1];
+  assert.equal(cut, "x".repeat(70) + "👨\u200D👩\u200D👧" + "yyyy…");
+  assert.equal(first("Card"), 'In the Figma file p.fig, layer "Card" (id 1:2): ');
+});
+
+test("pictures: their size is read from the header, and one past 64 M pixels isn't decoded (T18)", () => {
+  const b64 = (s) => new Uint8Array(Buffer.from(s, "base64"));
+  const real = {
+    jpeg: "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wgARCAAXACUDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAWAQEBAQAAAAAAAAAAAAAAAAAABQb/2gAMAwEAAhADEAAAAZYTNsAAAAB//8QAFBABAAAAAAAAAAAAAAAAAAAAMP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAwEBPwFf/8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAgEBPwFf/8QAFBABAAAAAAAAAAAAAAAAAAAAMP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAMP/aAAgBAQABPyF//9oADAMBAAIAAwAAABD/AP8A/wD/AP8A/8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAwEBPxBf/8QAFBEBAAAAAAAAAAAAAAAAAAAAIP/aAAgBAgEBPxBf/8QAFBABAAAAAAAAAAAAAAAAAAAAMP/aAAgBAQABPxB//9k=",
+    gif: "R0lGODdhJQAXAIEAAMgKCgAAAAAAAAAAACwAAAAAJQAXAEAIMQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyg/BgQAOw==",
+    webp: "UklGRkwAAABXRUJQVlA4IEAAAABQAwCdASolABcAPm02l0ikIyIhJWgAgA2JZwB2AABYzxq0AAD+8iJf/+xZy2BKD//7nA/7nA/7nA/isc2A0AAA",
+    webpLossless: "UklGRh4AAABXRUJQVlA4TBEAAAAvJIAFAAdQhSJXof+BiOh/AAA=",
+    webpExtended: "UklGRnAAAABXRUJQVlA4WAoAAAAQAAAAJAAAFgAAQUxQSAoAAAABB1DAiAhERP8DVlA4IEAAAABQAwCdASolABcAPm02l0ikIyIhJWgAgA2JZwB2AABYzxq0AAD+8iJf/+xZy2BKD//7nA/7nA/7nA/isc2A0AAA",
+  };
+  for (const [kind, data] of Object.entries(real)) assert.deepEqual(D.imageSize(b64(data)), { width: 37, height: 23 }, kind);
+  const png = new Uint8Array(33);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(png.buffer).setUint32(16, 16000);
+  new DataView(png.buffer).setUint32(20, 16000);
+  const big = D.imageSize(png); // the review's: a few bytes that decode to 1 GB
+  assert.deepEqual(big, { width: 16000, height: 16000 });
+  assert.ok(big.width * big.height > D.MAX_IMAGE_PIXELS);
+  const bmp = new Uint8Array(54);
+  bmp.set([0x42, 0x4d]);
+  new DataView(bmp.buffer).setInt32(18, 640, true);
+  new DataView(bmp.buffer).setInt32(22, -480, true); // top-down
+  assert.deepEqual(D.imageSize(bmp), { width: 640, height: 480 });
+  assert.equal(D.imageSize(new TextEncoder().encode("<svg/>")), null, "no header size: not decoded");
+  assert.equal(D.imageSize(png.subarray(0, 20)), null, "cut short");
+  assert.equal(D.imageSize(b64(real.jpeg).subarray(0, 100)), null);
+  assert.equal(D.MAX_KEPT_PIXELS, 2 * D.MAX_IMAGE_PIXELS);
+  // The viewer decodes only within both limits, and closes what it forgets.
+  const viewer = fs.readFileSync(path.join(GALLERY, "_shared", "design", "design-viewer.js"), "utf8");
+  assert.match(viewer, /px > D\.MAX_IMAGE_PIXELS \|\| keptPixels \+ px > D\.MAX_KEPT_PIXELS/);
+  assert.match(viewer, /function clearImages\(\) \{\s+for \(const e of images\.values\(\)\) if \(e\.bmp && e\.bmp\.close\) e\.bmp\.close\(\);/);
+  assert.doesNotMatch(viewer.replace(/function clearImages[\s\S]*?\n {4}\}/, ""), /images\.clear\(\)/, "every clear goes through clearImages");
+});

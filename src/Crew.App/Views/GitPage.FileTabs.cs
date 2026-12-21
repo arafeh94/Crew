@@ -956,7 +956,7 @@ internal sealed partial class GitPage
     {
         var from = t.Key;
         t.Path = rel;
-        if (t.IsFile) _fileCode.RenameDoc(from, t.Key);
+        if (t.IsFile) _fileCode.RenameDoc(from, t.Key, FileOf(t));
         t.Configs?.Moved(rel);
         t.Icon.Child = TabIcon(t);
         AutomationProperties.SetName(t.Root, rel);

@@ -996,15 +996,30 @@
   /** Text from the file quoted as data: every line behind "> ", so it reads as what someone wrote, not as the request. */
   const quoted = (text) => String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
 
+  // Characters that change how text around them reads without showing: line and paragraph breaks, other controls, the
+  // bidi marks, embeddings, overrides and isolates (they can turn a name's words around), zero-width spaces and joiners,
+  // the word joiner and invisible operators, and the BOM. A joiner between two pictographs (an emoji sequence) stays.
+  const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]|(?<!\p{Extended_Pictographic}\ufe0f?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
+  const graphemes = typeof Intl === "object" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+
   /**
-   * A name from the file (a page's, a layer's) or its path, inside the request's first line: one line (line breaks and
-   * other control characters as spaces), its quotes and backslashes escaped, at most 80 characters. A name can't end
-   * the line or the quotes it's in, so nothing in it reads as the request.
+   * A name from the file (a page's, a layer's) or its path, inside the request's first line: one line (UNSEEN as
+   * spaces), its quotes and backslashes escaped, at most 80 characters once escaped, cut between whole characters (an
+   * emoji sequence or an escape isn't split). A name can't end the line or the quotes it's in, nor turn the words around
+   * it, so nothing in it reads as the request.
    */
   const named = (text) => {
-    const s = String(text == null ? "" : text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
-    const cut = Array.from(s).length > 80 ? Array.from(s).slice(0, 79).join("").trimEnd() + "…" : s;
-    return cut.replace(/[\\"]/g, (c) => "\\" + c);
+    const s = String(text == null ? "" : text).replace(UNSEEN, " ").replace(/\s+/g, " ").trim().slice(0, 400);
+    const esc = (g) => g.replace(/[\\"]/g, (c) => "\\" + c);
+    const parts = (graphemes ? Array.from(graphemes.segment(s), (g) => g.segment) : Array.from(s)).map(esc);
+    const lengths = parts.map((g) => Array.from(g).length);
+    if (lengths.reduce((a, n) => a + n, 0) <= 80) return parts.join("");
+    let out = "", used = 0;
+    for (let i = 0; i < parts.length && used + lengths[i] <= 79; i++) {
+      out += parts[i];
+      used += lengths[i];
+    }
+    return out.trimEnd() + "…";
   };
 
   /**
@@ -1165,6 +1180,51 @@
     return "";
   }
 
+  /**
+   * A picture's size from its header, without decoding it: { width, height } for PNG, JPEG, GIF, WebP and BMP; null for
+   * anything else or a header that doesn't say. A few KB can declare 16 000 × 16 000, which decodes to 1 GB.
+   */
+  function imageSize(bytes) {
+    const b = bytes || [];
+    const n = b.length;
+    const be16 = (i) => (b[i] << 8) | b[i + 1], le16 = (i) => b[i] | (b[i + 1] << 8);
+    const be32 = (i) => ((b[i] << 24) >>> 0) + ((b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]);
+    const le24 = (i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+    const le32 = (i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24));
+    const size = (width, height) => (width > 0 && height > 0 ? { width, height } : null);
+    const mime = imageMime(b);
+    if (mime === "image/png") return n >= 24 && b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52 ? size(be32(16), be32(20)) : null;
+    if (mime === "image/gif") return n >= 10 ? size(le16(6), le16(8)) : null;
+    if (mime === "image/webp") {
+      if (n < 30) return null;
+      const tag = String.fromCharCode(b[12], b[13], b[14], b[15]);
+      if (tag === "VP8 ") return size(le16(26) & 0x3fff, le16(28) & 0x3fff);
+      if (tag === "VP8L") return size(1 + (((b[22] & 0x3f) << 8) | b[21]), 1 + (((b[24] & 0x0f) << 10) | (b[23] << 2) | ((b[22] & 0xc0) >> 6)));
+      if (tag === "VP8X") return size(1 + le24(24), 1 + le24(27));
+      return null;
+    }
+    if (mime === "image/jpeg") {
+      // Segment by segment to the first frame header (SOF0–SOF15 but DHT, JPG and DAC); none before the scan: null.
+      for (let i = 2; i + 9 < n;) {
+        if (b[i] !== 0xff) return null;
+        const m = b[i + 1];
+        if (m === 0xff) { i++; continue; }
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return size(be16(i + 7), be16(i + 5));
+        if (m === 0xda || m === 0xd9) return null;
+        if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) { i += 2; continue; }
+        i += 2 + be16(i + 2);
+      }
+      return null;
+    }
+    if (n >= 26 && b[0] === 0x42 && b[1] === 0x4d) return size(Math.abs(le32(18)), Math.abs(le32(22))); // BMP
+    return null;
+  }
+
+  /** The most pixels one picture may have to be decoded (about 256 MB as RGBA): a bigger one shows as a placeholder. */
+  const MAX_IMAGE_PIXELS = 64 * 1024 * 1024;
+  /** The most pixels of pictures the viewer keeps decoded at once (about 512 MB as RGBA); past it, placeholders. */
+  const MAX_KEPT_PIXELS = 128 * 1024 * 1024;
+
   /** Bytes (Uint8Array) as lowercase hex. */
   function toHex(bytes) {
     let s = "";
@@ -1198,6 +1258,6 @@
     variantProps, mainOf, componentsOf, variableValue, valueText, variableName, styleName,
     css, paintCss, commentPoint, commentSpot, sortThreads, lastActivity, ago, initials, askText, missingComments, nextId,
     pick, enter, parentOf, measure, num, ARTBOARDS,
-    imageMime, toHex, KIND_NAMES, iconKind, MAX_IMAGE, limiter,
+    imageMime, imageSize, toHex, KIND_NAMES, iconKind, MAX_IMAGE, MAX_IMAGE_PIXELS, MAX_KEPT_PIXELS, limiter,
   };
 });

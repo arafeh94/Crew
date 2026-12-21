@@ -28,7 +28,7 @@ import * as Suggest from './suggest.js'; // the code editor's suggestions: match
 import { hasService, serviceSuggestions, warmService } from './services.js'; // Monaco's TS, CSS, HTML, JSON services
 // The standard editing keys and behaviours (PyCharm's keymap, VS Code's where free): see editing.js and keymap.js.
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
-import { mayWrite, base64 } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
+import { mayWrite, base64, writeSent, writeAnswered, followRename } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
 import { askFormat, formatAnswered } from './textops.js'; // Format: one at a time per file
 import { panEditor } from './pan.js'; // the middle button drags the code, as the designer's canvas
 
@@ -837,19 +837,21 @@ function closeDoc(path) {
   if (one && one.getModel() === d.model) one.setModel(null);
   d.model?.dispose();
   docs.delete(path);
-  for (const f of frames.values()) f.shown.delete(path); // a frame shown it may no longer write it
   if (docOn === path) docOn = null;
 }
 
-function renameDoc(from, to) {
+/** A file renamed or moved while open (file: its new place from Crew, for a viewer): its viewer saves under the new name. */
+function renameDoc(from, to, file) {
   const d = docs.get(from);
   if (!d || docs.has(to)) return;
   docs.delete(from);
-  for (const f of frames.values()) f.shown.delete(from);
   d.path = to;
+  if (file && typeof file === 'object') d.file = file;
   docs.set(to, d);
   if (d.model) monaco.editor.setModelLanguage(d.model, languageOf(to));
   if (docOn === from) docOn = to;
+  for (const w of viewerAsks.values()) if (w.key === from) w.key = to;
+  for (const f of frames.values()) if (followRename(f, from, to)) sendFile(f, d);
 }
 
 /** A search result: the match selected and in the middle of the screen (focus: false for the search's preview). */
@@ -955,15 +957,19 @@ function showViewer(d, view) {
     el.className = 'viewer';
     el.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
     el.src = `https://handlers.crew/${encodeURIComponent(slug)}/${encodeURIComponent(page)}`;
-    // shown: the files this frame was shown that are still open, the only ones it may write (viewerbridge.js).
+    // doc: the file it shows; inflight: writes sent for a file while it showed it (viewerbridge.js: what it may write).
     // after: what's said once the file was (a command picked in a menu while the page loads).
-    f = { el, ready: false, pending: null, after: [], doc: null, view: 'preview', slug, shown: new Set() };
+    f = { el, ready: false, pending: null, after: [], doc: null, view: 'preview', slug, inflight: new Map() };
     frames.set(id, f);
     $('frames').append(el);
   }
   f.doc = d.path;
-  f.shown.add(d.path);
   f.view = editor ? 'editor' : 'preview';
+  sendFile(f, d);
+}
+
+/** The file a frame shows (crew:file): sent now, or when the page says it's ready. */
+function sendFile(f, d) {
   const name = d.path.slice(d.path.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
   const message = {
@@ -1041,19 +1047,19 @@ window.addEventListener('message', (e) => {
     else if (m.type === 'crew:toast' && typeof m.text === 'string' && m.text) send({ type: 'toast', text: m.text.slice(0, 300), error: !!m.error });
     else if (m.type === 'crew:key' && typeof m.key === 'string') viewerKey(f, m);
     else if ((m.type === 'crew:saveBytes' || m.type === 'crew:sidecar') && !mayWrite(f, m.doc, docs.get(m.doc))) viewerRefuse(f, m, "This viewer can't change that file.");
-    else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveBytes', path: m.doc, base: typeof m.base === 'string' ? m.base : '' });
-    else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text, base: typeof m.base === 'string' ? m.base : '' });
+    else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveBytes', path: m.doc, base: typeof m.base === 'string' ? m.base : '' }, m.doc);
+    else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text, base: typeof m.base === 'string' ? m.base : '' }, m.doc);
     else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveAs', name: m.name });
     else if (m.type === 'crew:ask' && typeof m.text === 'string' && m.text) send({ type: 'viewerAsk', text: m.text.slice(0, 20000) });
     else if (m.type === 'crew:timing' && typeof m.text === 'string' && m.text) send({ type: 'viewerTiming', text: m.text.slice(0, 300) });
     else if (m.type === 'crew:sql' && typeof m.op === 'string') {
-      // A database viewer's request (its file's database: tables, rows, edits): only for a file it was shown.
-      if (typeof m.doc !== 'string' || !f.shown.has(m.doc) || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
+      // A database viewer's request (its file's database: tables, rows, edits): only for the file it shows.
+      if (typeof m.doc !== 'string' || f.doc !== m.doc || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
       else viewerAsk(f, m, { type: 'viewerSql', path: m.doc, op: m.op.slice(0, 40), args: m.args && typeof m.args === 'object' ? m.args : {} });
     }
     else if (m.type === 'crew:http' && typeof m.op === 'string') {
-      // An HTTP viewer's request (Postman: send one, its environments): only for a file it was shown. Crew sends it.
-      if (typeof m.doc !== 'string' || !f.shown.has(m.doc) || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
+      // An HTTP viewer's request (Postman: send one, its environments): only for the file it shows. Crew sends it.
+      if (typeof m.doc !== 'string' || f.doc !== m.doc || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
       else viewerAsk(f, m, { type: 'viewerHttp', path: m.doc, op: m.op.slice(0, 40), args: m.args && typeof m.args === 'object' ? m.args : {} });
     }
   }
@@ -1074,9 +1080,10 @@ function viewerCommand(path, id) {
 const viewerAsks = new Map();
 let viewerAskId = 0;
 
-function viewerAsk(f, m, out) {
+/** A request passed on to Crew; `doc` for a write to that file (counted in flight while the frame shows it). */
+function viewerAsk(f, m, out, doc = null) {
   const req = ++viewerAskId;
-  viewerAsks.set(req, { f, id: m.id });
+  viewerAsks.set(req, { f, id: m.id, key: doc === null ? null : writeSent(f, doc) });
   send({ ...out, req });
 }
 
@@ -1086,16 +1093,17 @@ function viewerRefuse(f, m, error, code = '') {
 }
 
 /** A request with bytes: sent as base64, or refused here when there are too many to send. */
-function viewerBytes(f, m, out) {
+function viewerBytes(f, m, out, doc = null) {
   const data = base64(m.bytes);
   if (data === null) viewerRefuse(f, m, "That's too big to save here.", 'tooBig');
-  else viewerAsk(f, m, { ...out, data });
+  else viewerAsk(f, m, { ...out, data }, doc);
 }
 
 function viewerReply(m) {
   const w = viewerAsks.get(m.req);
   if (!w) return;
   viewerAsks.delete(m.req);
+  if (w.key !== null) writeAnswered(w.f, w.key);
   w.f.el.contentWindow?.postMessage({ type: 'crew:reply', id: w.id, ok: !!m.ok, error: m.error ?? '', saved: !!m.saved, name: m.name ?? '', code: m.code ?? '', data: m.data ?? null }, '*');
 }
 
@@ -3452,7 +3460,7 @@ host?.addEventListener('message', (e) => {
     case 'doc': openDoc(m); break;
     case 'docShow': showDoc(m.path, m.view, m.reveal); break;
     case 'docClose': closeDoc(m.path); break;
-    case 'docRename': renameDoc(m.from, m.to); break;
+    case 'docRename': renameDoc(m.from, m.to, m.file); break;
     case 'docSaveNow': saveDoc(m.path); break; // Crew saves before a run or a close: never formatted
     case 'docSaveKey': saveKey(m.path); break; // the user's Save outside the page: as Ctrl+S
     case 'docSaved': savedDoc(m.path); break;

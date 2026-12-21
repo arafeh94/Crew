@@ -230,13 +230,16 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "docClose", path }));
     }
 
-    /// <summary>A file renamed or moved while open: its edits and place go with it.</summary>
-    public void RenameDoc(string from, string to)
+    /// <summary>
+    /// A file renamed or moved while open: its edits and place go with it. <paramref name="file"/>: its new place for a
+    /// viewer (the same shape OpenDoc's file has), so a viewer showing it reads and saves it under the new name.
+    /// </summary>
+    public void RenameDoc(string from, string to, object? file = null)
     {
         if (_docs.Remove(from, out var d)) _docs[to] = d;
         if (_rules.Remove(from, out var r)) _rules[to] = r;
         if (_docOn is { } on && on.Path == from) _docOn = (to, on.View);
-        Post(Json(new { type = "docRename", from, to }));
+        Post(Json(new { type = "docRename", from, to, file }));
     }
 
     /// <summary>

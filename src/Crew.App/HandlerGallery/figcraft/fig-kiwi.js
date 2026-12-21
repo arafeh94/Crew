@@ -28,6 +28,20 @@
   const BUDGET_MIN = 1e6, BUDGET_PER_BYTE = 2, BUDGET_MAX = 40e6;
   /** How deep messages and structs may nest. */
   const MAX_DEPTH = 64;
+  /**
+   * The schema's own limits (it's read before any budget applies): its chunk unpacks to at most 4 MB, with at most
+   * 10 000 definitions and 100 000 fields in all. Figma's runs to tens of KB and hundreds of definitions (the test
+   * fixture's: 14 833 bytes, 144 definitions, 844 fields), so a file at a limit is made to fill memory, not a design.
+   */
+  const MAX_SCHEMA_BYTES = 4 * 1024 * 1024, MAX_DEFINITIONS = 10000, MAX_FIELDS = 100000;
+  /**
+   * Lists of numbers decode to typed arrays (Float32Array for float, Int32Array, Uint32Array, Uint8Array for bool,
+   * BigInt64Array / BigUint64Array): 1 to 8 bytes an item, where a list of values takes an 8-byte slot each and copies
+   * itself as it grows.
+   */
+  const TYPED = { float: Float32Array, int: Int32Array, uint: Uint32Array, bool: Uint8Array, int64: BigInt64Array, uint64: BigUint64Array };
+  /** A list's item, counted with what growing the list costs (a slot, and the copy when it doubles). */
+  const WEIGH_ITEM = 2;
   const TOO_BIG = "This Figma file is too big to show.";
   const tooBig = () => Object.assign(new Error(TOO_BIG), { code: "tooBig" });
 
@@ -112,14 +126,19 @@
 
   /** A binary Kiwi schema → { definitions: [{ name, kind, fields: [{ name, type, isArray, value }] }], byName }. */
   function decodeSchema(bytes) {
+    if (bytes.length > MAX_SCHEMA_BYTES) throw tooBig();
     const r = new Reader(bytes);
     const count = r.uint();
+    if (count > MAX_DEFINITIONS) throw tooBig();
     const definitions = [];
+    let fieldsLeft = MAX_FIELDS;
     for (let d = 0; d < count; d++) {
       const name = r.string();
       const kind = KINDS[r.byte()];
       if (!kind) throw new Error("Not a Kiwi schema.");
       const n = r.uint();
+      fieldsLeft -= n;
+      if (fieldsLeft < 0) throw tooBig();
       const fields = [];
       for (let f = 0; f < n; f++) {
         const fname = r.string();
@@ -213,9 +232,26 @@
       if (n > r.b.length - r.i + 1) throw new Error("A Kiwi list is longer than the file.");
       count(WEIGH_OBJECT);
       // Grown as items are read (each takes a byte at least), so a list costs only what its bytes have shown.
+      const Typed = TYPED[f.type];
+      if (Typed) {
+        // Numbers: a typed array doubled as it fills (never past n), each size counted when it's made.
+        let out = new Typed(0);
+        for (let k = 0; k < n; k++) {
+          if (k === out.length) {
+            const size = Math.min(n, Math.max(1024, out.length * 2));
+            count(Math.ceil((size * Typed.BYTES_PER_ELEMENT) / 8));
+            const grown = new Typed(size);
+            grown.set(out);
+            out = grown;
+          }
+          const v = read(f.type);
+          out[k] = f.type === "bool" ? (v ? 1 : 0) : v;
+        }
+        return out;
+      }
       const out = [];
       for (let k = 0; k < n; k++) {
-        count(1);
+        count(WEIGH_ITEM);
         out.push(read(f.type));
       }
       return out;
@@ -343,17 +379,17 @@
     return total;
   }
 
-  /** A chunk's bytes: Zstandard (Figma's newer files) or deflate-raw (older ones), or as they are; at most 256 MB. */
-  async function unpack(b) {
+  /** A chunk's bytes: Zstandard (Figma's newer files) or deflate-raw (older ones), or as they are; at most `limit` (256 MB). */
+  async function unpack(b, limit = MAX_UNPACKED) {
     if (isZstd(b)) {
       if (!fzstd) throw new Error("This Figma file is compressed with Zstandard, which isn't available here.");
-      zstdBound(b);
+      zstdBound(b, limit);
       const out = fzstd.decompress(b);
-      if (out.length > MAX_UNPACKED) throw tooBig();
+      if (out.length > limit) throw tooBig();
       return out;
     }
     try {
-      return await Zip.inflate(b, MAX_UNPACKED);
+      return await Zip.inflate(b, limit);
     } catch (err) {
       if (err && err.code === "tooBig") throw err;
       return b; // stored as is
@@ -375,7 +411,7 @@
     }
     const { version, chunks: parts } = chunks(canvas);
     if (parts.length < 2) throw new Error("The Figma file has no document in it.");
-    const schema = decodeSchema(await unpack(parts[0]));
+    const schema = decodeSchema(await unpack(parts[0], MAX_SCHEMA_BYTES));
     const message = decode(schema, await unpack(parts[1]), schema.byName.has("Message") ? "Message" : schema.definitions[schema.definitions.length - 1].name);
     const files = new Map(dir ? dir.entries.map((e) => [e.name, e]) : []);
     const read = async (name, limit) => (files.has(name) ? Zip.read(b, files.get(name), dir, limit) : null);
@@ -386,5 +422,5 @@
     return { version, schema, message, files, read, meta };
   }
 
-  return { Reader, decodeSchema, decode, budgetOf, isKiwi, chunks, unpack, open, isZstd, zstdBound, MAX_UNPACKED, TOO_BIG };
+  return { Reader, decodeSchema, decode, budgetOf, isKiwi, chunks, unpack, open, isZstd, zstdBound, MAX_UNPACKED, MAX_SCHEMA_BYTES, MAX_DEFINITIONS, MAX_FIELDS, TOO_BIG };
 });
