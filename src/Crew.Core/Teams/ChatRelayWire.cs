@@ -14,7 +14,8 @@ namespace Crew.Core.Teams;
 /// Crew → relay: <c>hello</c> (the Graph subscriptions that are this socket's, each with a hash of its clientState),
 /// <c>token</c> (a fresh sign-in token before the one the socket opened with runs out), <c>ping</c>.
 /// Relay → Crew: <c>ready</c> (hello taken), <c>notice</c> (one of Graph's change or lifecycle notifications, cut to
-/// ids: there is no message text in them), <c>pong</c>, <c>error</c>.
+/// ids: there is no message text in them), <c>pong</c>, <c>error</c>. A close with <see cref="ReconnectReason"/> asks
+/// Crew to connect again at once.
 /// </para>
 /// </summary>
 public static class ChatRelayWire
@@ -35,6 +36,16 @@ public static class ChatRelayWire
 
     /// <summary>Graph's lifecycle events (a notice's <see cref="Notice.LifecycleEvent"/>).</summary>
     public const string ReauthorizationRequired = "reauthorizationRequired", SubscriptionRemoved = "subscriptionRemoved", Missed = "missed";
+
+    /// <summary>
+    /// The close description (with <see cref="WebSocketCloseStatus.EndpointUnavailable"/>, "going away") of a socket the
+    /// relay ends on purpose, such as one open for its longest: Crew connects again at once, without showing a drop.
+    /// </summary>
+    public const string ReconnectReason = "reconnect";
+
+    /// <summary>Whether the other end closed <paramref name="ws"/> asking for a new connection (<see cref="ReconnectReason"/>).</summary>
+    public static bool AsksToReconnect(WebSocket ws) =>
+        ws.CloseStatus == WebSocketCloseStatus.EndpointUnavailable && ws.CloseStatusDescription == ReconnectReason;
 
     /// <summary>A subscription Crew says is its own: its id and the hash of its clientState (<see cref="Hash"/>).</summary>
     public sealed record Registration(string Id, string ClientStateHash);

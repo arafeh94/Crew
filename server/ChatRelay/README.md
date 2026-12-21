@@ -26,11 +26,15 @@ With Docker, from the repository's root (the relay shares one file with Crew):
 ```sh
 docker build -f server/ChatRelay/Dockerfile -t crew-chat-relay .
 docker run -d --name crew-chat-relay --restart unless-stopped -p 127.0.0.1:8080:8080 \
-  -e ChatRelay__TenantId=<tenant id> -e ChatRelay__ClientId=<Crew's application id> crew-chat-relay
+  -e ChatRelay__TenantId=<tenant id> -e ChatRelay__ClientId=<Crew's application id> \
+  -e ChatRelay__TrustedProxies=172.17.0.1 crew-chat-relay
 ```
 
-Without Docker (.NET 8): `dotnet publish server/ChatRelay -c Release -o out`, then start `out/ChatRelay` with the same
-two settings as environment variables and `ASPNETCORE_HTTP_PORTS=8080`.
+In Docker the proxy reaches the relay from the bridge's gateway (`172.17.0.1` on the default bridge; `docker network
+inspect bridge` shows it), not from `127.0.0.1`: `TrustedProxies` must name it, or every client looks like one address
+to the [limits](#limits).
+
+Without Docker: see [Deploying](#deploying) (a systemd service on `http://127.0.0.1:8080`).
 
 It listens on plain HTTP; put HTTPS in front of it in one of these two ways.
 
@@ -43,14 +47,16 @@ chat-relay.example.com {
 }
 ```
 
-WebSockets go through `reverse_proxy` as they are.
+WebSockets go through `reverse_proxy` as they are. Caddy sets `X-Forwarded-For` to the client's address (it drops one
+sent by the client), and the relay takes it only from `127.0.0.1` and `::1`.
 
 **Cloudflare Tunnel** (no open port, for a domain on Cloudflare): `cloudflared tunnel create crew-chat-relay`, then
 `cloudflared tunnel route dns crew-chat-relay chat-relay.example.com`, then run the tunnel with an ingress rule from
 that hostname to `http://localhost:8080`. WebSockets work on every Cloudflare plan. (`cloudflared tunnel --url
 http://localhost:8080` gives a random `trycloudflare.com` address that changes on every start: good for a test only.)
 
-Check it: `https://chat-relay.example.com/health` answers `{"status":"ok","service":"crew-chat-relay",…}`.
+Check it: `https://chat-relay.example.com/health` answers `{"status":"ok","service":"crew-chat-relay","version":"1.0.0+<commit>"}`
+(the commit it was built from).
 
 **Give users the address.** In Crew: Settings → Microsoft → Teams chat → Delivery: **Relay**, paste the address, click
 **Test**. The test signs in to the relay (Microsoft may show its window once) and toasts the result.
@@ -68,7 +74,9 @@ All in the Microsoft Entra admin center → **App registrations** → Crew's reg
    the notifications (`Chat.Read` would too). Where users may not consent themselves, **Grant admin consent**.
 
 If the Application ID URI isn't the default, set `ChatRelay__AppIdUri` on the relay and the same URI with
-`/ChatRelay.Listen` in Crew's `settings.json` as `TeamsChatRelayScope`.
+`/ChatRelay.Listen` in Crew's `settings.json` as `TeamsChatRelayScope`. If the relay's API is a registration of its own
+(not Crew's), set `ChatRelay__ClientId` to that one and `ChatRelay__AllowedClientIds` to Crew's application id: the
+relay takes only tokens that Crew itself asked for.
 
 Graph's notifications come from Microsoft's published ranges (`20.20.32.0/19`, `20.190.128.0/18`,
 `20.231.128.0/19`, `40.126.0.0/18` as of December 2026). Don't limit port 443 to them: every Crew connects to the
@@ -79,18 +87,42 @@ same address.
 - `POST /graph/notify`, `POST /graph/lifecycle`: Graph's validation request gets its token back (text/plain, at once);
   notices are answered `202` at once and passed to their owner's sockets after.
 - `/listen`: each Crew's WebSocket. It signs in with a Microsoft token for `api://<application id>/ChatRelay.Listen`,
-  checked against Microsoft's published keys (issuer the tenant, audience Crew's registration, the scope present).
-  The token's `oid` is the user. Crew then registers its Graph subscription ids, each with a hash of the subscription's
-  secret (clientState). A notice reaches only the sockets of the user who registered its subscription, and only when
-  its clientState matches. Nothing for anyone else.
-- `GET /health`: `200` with the number of open sockets.
+  checked against Microsoft's published keys (issuer the tenant, audience Crew's registration, the scope present, and
+  asked for by Crew itself: the token's `azp`, or `appid` in a v1 token, is Crew's application id). The token's `oid` is
+  the user. Crew then registers its Graph subscription ids, each with a hash of the subscription's secret
+  (clientState). A registration is that user's own: someone else registering the same id (say, a colleague who learnt
+  it) never blocks it. A notice reaches the sockets of each user who registered its subscription with the hash of the
+  notice's clientState, so only the subscription's owner. Nothing for anyone else.
+- `GET /health`: `200` with the service name and version (its commit); the counts of sockets, users and subscriptions
+  only with `HealthDetails` on.
 
-What it keeps, in memory only: each registered subscription id, the hash of its clientState, its user's id and when it
-ends (three days at most). Notices for someone with no socket open are dropped; Crew catches up when it connects. A
-restart forgets the registrations: every Crew connects again within seconds, registers again and catches up.
+What it keeps, in memory only: each registration (subscription id, the hash of its clientState, its user's id, and
+when it ends: three days at most). Notices for someone with no socket open are dropped; Crew catches up when it
+connects. A restart forgets the registrations: every Crew connects again within seconds, registers again and catches up.
 
-The log says what happened (a notice delivered or dropped, a socket opened or closed), never the people's ids, chat
-ids or tokens; a user shows as the first 8 characters of a hash of their id.
+Microsoft's signing keys are read again every 12 hours, and when a token names a key the relay hasn't seen (Microsoft
+rolled its keys early), at most once every 5 minutes, so forged tokens can't make the relay hammer Microsoft. The last
+keys that worked stay in use while Microsoft can't be reached.
+
+A socket is closed after `MaxSocketMinutes` (8 hours, less up to a tenth at random so Crews that connected together
+don't come back together), whatever its sign-in says. The close asks for a new connection (`1001`, `reconnect`): Crew
+connects again at once and stays connected in its settings. Crews from before this close show a drop for a second.
+
+The log says what happened (one line per Graph post with its counts, a socket opened or closed), never the people's
+ids, chat ids or tokens. A user shows as 8 hex digits of an HMAC of their id with a key made at each start: the same
+user has the same name for a whole run, and a name can't be matched to the tenant's users nor to another run's log.
+A Graph post that delivered nothing (a flood of made-up notices) logs at Debug, which the default log level leaves out.
+
+### Limits
+
+Graph's posts and socket connects are limited per client address (an IPv6 client per /64): over the limit the relay
+answers `429` with `Retry-After`, and Crew shows "The chat relay is busy" and tries again. The client address is the
+connection's, or the `X-Forwarded-For` set by a proxy in `TrustedProxies` (Caddy or cloudflared on the same machine):
+anyone else's `X-Forwarded-For` is ignored, so a client can't make itself a new address. An office behind one NAT is
+one address for `ConnectsPerMinute`: raise it for a big office (after a relay restart every Crew connects within
+seconds). A post holds at most `MaxBodyBytes` and only its first `MaxNoticesPerPost` notices are read (Graph's batches
+are far smaller); Kestrel takes `MaxConnections` connections at once (a socket stops counting once it is upgraded;
+`MaxSockets` limits those).
 
 ## Settings
 
@@ -102,12 +134,93 @@ Environment variables (or the `ChatRelay` section of `appsettings.json`):
 | `ChatRelay__ClientId` | required | Crew's app registration (application) id |
 | `ChatRelay__AppIdUri` | `api://<ClientId>` | When the Application ID URI isn't the default |
 | `ChatRelay__Scope` | `ChatRelay.Listen` | The scope Crew's token must carry |
+| `ChatRelay__AllowedClientIds` | empty | Other apps (application ids, comma separated) whose tokens are taken besides Crew's |
 | `ChatRelay__MaxSocketsPerUser` | 5 | Open sockets per person (one per Crew) |
 | `ChatRelay__MaxSockets` | 2000 | Open sockets in all |
 | `ChatRelay__MaxSubscriptionsPerUser` | 10 | Registered subscriptions per person |
-| `ChatRelay__MaxBodyBytes` | 1048576 | The largest post from Graph |
+| `ChatRelay__MaxBodyBytes` | 262144 | The largest post from Graph (256 KB) |
+| `ChatRelay__MaxNoticesPerPost` | 100 | Notices read from one post; the rest are left |
+| `ChatRelay__GraphPostsPerMinute` | 1200 | Posts to `/graph/*` per client address and minute |
+| `ChatRelay__ConnectsPerMinute` | 120 | Socket connects per client address and minute, signed in or not |
+| `ChatRelay__TrustedProxies` | `127.0.0.1,::1` | Proxies whose `X-Forwarded-For` names the client (comma separated) |
+| `ChatRelay__MaxConnections` | 1000 | HTTP connections Kestrel takes at once |
 | `ChatRelay__MaxQueuedPerSocket` | 256 | Notices waiting for one socket before the oldest go |
 | `ChatRelay__IdleSeconds` | 120 | A silent socket is closed (Crew pings every 30 s) |
+| `ChatRelay__MaxSocketMinutes` | 480 | A socket is closed with "reconnect" after this long (less up to a tenth) |
+| `ChatRelay__HellosPerMinute` | 10 | Hellos one socket may send in a minute (Crew sends one per connect or new subscription) |
+| `ChatRelay__HealthDetails` | false | `/health` also gives the counts of sockets, users and subscriptions |
+
+## Deploying
+
+**Deploy a pinned, reviewed commit, never a working branch.** Note the commit (or tag) you reviewed, and build exactly
+that, one of two ways:
+
+- **On a trusted machine** (yours, not the server): check the commit out detached, publish, copy the output over.
+
+  ```sh
+  git fetch origin && git checkout --detach <reviewed commit or tag>
+  dotnet publish server/ChatRelay -c Release -r linux-x64 --self-contained -o out   # linux-arm64 on an Ampere VM
+  scp -r out/ relay-host:/tmp/crew-chat-relay
+  ```
+
+- **On the server, as an unprivileged user** (not root, and not the user the service runs as): clone, check the tag
+  out detached, publish the same way, then copy the output into place as root.
+
+Install it where the service can read but not write it, then restart:
+
+```sh
+sudo rm -rf /opt/crew-chat-relay && sudo cp -r /tmp/crew-chat-relay /opt/crew-chat-relay
+sudo chown -R root:root /opt/crew-chat-relay && sudo chmod -R a+rX,go-w /opt/crew-chat-relay
+sudo systemctl restart crew-chat-relay
+curl -s https://chat-relay.example.com/health    # "version":"1.0.0+<commit>": the one you reviewed
+```
+
+A hardened systemd unit, `/etc/systemd/system/crew-chat-relay.service` (make its user first:
+`sudo useradd --system --no-create-home --shell /usr/sbin/nologin crew-relay`):
+
+```ini
+[Unit]
+Description=Crew chat relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=crew-relay
+Group=crew-relay
+WorkingDirectory=/opt/crew-chat-relay
+ExecStart=/opt/crew-chat-relay/ChatRelay
+Restart=on-failure
+RestartSec=5
+Environment=ASPNETCORE_URLS=http://127.0.0.1:8080
+Environment=ChatRelay__TenantId=<tenant id>
+Environment=ChatRelay__ClientId=<Crew's application id>
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then `sudo systemctl daemon-reload && sudo systemctl enable --now crew-chat-relay`; the log is
+`journalctl -u crew-chat-relay`. It listens only on `127.0.0.1:8080`: Caddy (above) is the only way in. Leave out
+`MemoryDenyWriteExecute`: .NET's JIT needs it off. If the log says Microsoft's signing keys couldn't be read, check the
+machine's outbound HTTPS and DNS. The tenant and client ids aren't secrets; the relay has no secrets at all.
+
+**The address.** A name like `relay.<ip>.sslip.io` gives a certificate without owning a domain: good for a test only.
+In production use a domain the company controls, so the address (and the subscriptions Graph posts to) can't be taken
+over by whoever runs sslip.io or holds that IP next.
 
 ## Tests
 

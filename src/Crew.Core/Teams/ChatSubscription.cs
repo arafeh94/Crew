@@ -10,15 +10,34 @@ namespace Crew.Core.Teams;
 /// notification (a secret: kept in Windows Credential Manager, never in settings.json or the log), when it ends, whose
 /// it is and which relay it sends to.
 /// </summary>
-public sealed record ChatSubscriptionState(string Id, string ClientState, DateTimeOffset Expires, string UserId, string RelayUrl)
+/// <param name="Granted">When Graph granted <paramref name="Expires"/> (made or renewed it); null in a state saved before
+/// Crew kept it, which is then taken as a grant of <see cref="ChatSubscription.Life"/>.</param>
+public sealed record ChatSubscriptionState(string Id, string ClientState, DateTimeOffset Expires, string UserId, string RelayUrl, DateTimeOffset? Granted = null)
 {
     /// <summary>What the relay is told about it: the id and the clientState's hash.</summary>
     public ChatRelayWire.Registration Registration => new(Id, ChatRelayWire.Hash(ClientState));
+
+    /// <summary>
+    /// When to renew it: two-thirds into the life Graph granted (whatever that was: three days, an hour…), and at least
+    /// <see cref="ChatSubscription.RenewLead"/> before it ends, but no sooner than <see cref="ChatSubscription.RenewGap"/>
+    /// after the grant.
+    /// </summary>
+    public DateTimeOffset RenewAt
+    {
+        get
+        {
+            var from = Granted ?? Expires - ChatSubscription.Life;
+            var at = from + (Expires - from) * 2 / 3;
+            if (at > Expires - ChatSubscription.RenewLead) at = Expires - ChatSubscription.RenewLead;
+            return at < from + ChatSubscription.RenewGap ? from + ChatSubscription.RenewGap : at;
+        }
+    }
 }
 
 /// <summary>
-/// Keeps one Graph subscription to all of the user's chat messages pointed at the Crew chat relay: makes it with an
-/// end near Graph's limit for chat messages (<see cref="MaxLife"/>, three days), renews it at about two-thirds of that,
+/// Keeps one Graph subscription to all of the user's chat messages pointed at the Crew chat relay: asks for an end
+/// near Graph's limit for chat messages (<see cref="MaxLife"/>, three days), keeps the end Graph actually grants (some
+/// of Microsoft's pages say an hour), renews it two-thirds into that (<see cref="ChatSubscriptionState.RenewAt"/>),
 /// makes it again when Graph removed it (subscriptionRemoved) or no longer knows it (404), and answers Graph's
 /// reauthorizationRequired with a renewal. Its id and clientState stay in the secret store between runs, so a restart
 /// keeps the same subscription. One call at a time.
@@ -29,8 +48,10 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
     public static readonly TimeSpan MaxLife = TimeSpan.FromMinutes(4320);
     /// <summary>What Crew asks for: the limit, less half an hour so clocks a little apart don't make Graph refuse it.</summary>
     public static readonly TimeSpan Life = MaxLife - TimeSpan.FromMinutes(30);
-    /// <summary>Renewed when less than this is left: at about two-thirds of its life.</summary>
-    public static readonly TimeSpan RenewWhenLeft = Life / 3;
+    /// <summary>A renewal comes at least this long before the end, however short the grant.</summary>
+    public static readonly TimeSpan RenewLead = TimeSpan.FromMinutes(5);
+    /// <summary>…and no sooner than this after the grant, so a very short one isn't renewed over and over.</summary>
+    public static readonly TimeSpan RenewGap = TimeSpan.FromMinutes(1);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -46,9 +67,10 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>
-    /// The subscription, ready for <paramref name="relayUrl"/>: the kept one while it lasts (renewed when due), else a
-    /// new one. One for another account or another relay is deleted first. A renewal that fails for a passing reason
-    /// leaves the kept one as it is (it still runs; the next check tries again).
+    /// The subscription, ready for <paramref name="relayUrl"/>: the kept one while it lasts (renewed once past its
+    /// <see cref="ChatSubscriptionState.RenewAt"/>), else a new one. One for another account or another relay is deleted
+    /// first. A renewal that fails for a passing reason leaves the kept one as it is (it still runs; the next check tries
+    /// again). The caller checks again at <see cref="ChatSubscriptionState.RenewAt"/>.
     /// </summary>
     public async Task<ChatResult<ChatSubscriptionState>> EnsureAsync(string relayUrl, CancellationToken ct)
     {
@@ -67,7 +89,7 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
             }
             if (had is not null && had.Expires > now + TimeSpan.FromMinutes(1))
             {
-                if (had.Expires - now > RenewWhenLeft) return ChatResult<ChatSubscriptionState>.Of(had);
+                if (now < had.RenewAt) return ChatResult<ChatSubscriptionState>.Of(had);
                 var renewed = await RenewAsync(c, had, now, ct);
                 if (renewed.Ok || renewed.Problem != ChatProblem.NotFound) return renewed.Ok ? renewed : ChatResult<ChatSubscriptionState>.Of(had);
             }
@@ -136,7 +158,7 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
             log?.Invoke($"chat relay: renew subscription: {renewed.Problem}");
             return renewed.As<ChatSubscriptionState>();
         }
-        return ChatResult<ChatSubscriptionState>.Of(Save(had with { Expires = renewed.Value }));
+        return ChatResult<ChatSubscriptionState>.Of(Save(had with { Expires = renewed.Value, Granted = now }));
     }
 
     /// <summary>
@@ -165,7 +187,7 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
         }
         var sub = made.Value!;
         log?.Invoke($"chat relay: subscribed until {sub.Expires:yyyy-MM-dd HH:mm} UTC");
-        return ChatResult<ChatSubscriptionState>.Of(Save(new ChatSubscriptionState(sub.Id, clientState, sub.Expires, c.MyUserId, relayUrl)));
+        return ChatResult<ChatSubscriptionState>.Of(Save(new ChatSubscriptionState(sub.Id, clientState, sub.Expires, c.MyUserId, relayUrl, now)));
     }
 
     private static bool SameUrl(string a, string b) => string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
@@ -181,8 +203,9 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
             var user = (string?)o?["userId"];
             var url = (string?)o?["relayUrl"];
             var expires = o?["expires"] is JsonValue v && v.TryGetValue<DateTimeOffset>(out var e) ? e : DateTimeOffset.MinValue;
+            DateTimeOffset? granted = o?["granted"] is JsonValue g && g.TryGetValue<DateTimeOffset>(out var at) ? at : null;
             return id is { Length: > 0 } && state is { Length: > 0 } && user is not null && url is not null
-                ? new ChatSubscriptionState(id, state, expires, user, url) : null;
+                ? new ChatSubscriptionState(id, state, expires, user, url, granted) : null;
         }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { return null; }
@@ -197,6 +220,7 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
             ["id"] = state.Id,
             ["clientState"] = state.ClientState,
             ["expires"] = state.Expires,
+            ["granted"] = state.Granted,
             ["userId"] = state.UserId,
             ["relayUrl"] = state.RelayUrl,
         }.ToJsonString());

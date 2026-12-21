@@ -146,6 +146,50 @@ public class ChatSubscriptionTests
         Assert.NotEqual(first.ClientState, again.ClientState);
     }
 
+    internal static string Renewed(DateTimeOffset expires) =>
+        $$"""{"id":"sub-1","expirationDateTime":"{{expires.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}}"}""";
+
+    [Theory]
+    [InlineData(60)] // an hour, as some of Microsoft's pages say chat message subscriptions last
+    [InlineData(4290)] // three days less half an hour: what Crew asks for
+    public async Task It_is_renewed_two_thirds_into_the_life_graph_granted_whatever_that_is(int minutes)
+    {
+        var (sub, http, secrets, time) = Make();
+        var life = TimeSpan.FromMinutes(minutes);
+        http.Respond(Made("sub-1", Now + life), HttpStatusCode.Created); // Crew asks for three days; Graph grants this
+
+        var made = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+        Assert.Equal(Now + life * 2 / 3, made.RenewAt);
+
+        time.Advance(life * 2 / 3 - TimeSpan.FromMinutes(1));
+        await sub.EnsureAsync(Relay, CancellationToken.None);
+        Assert.Single(http.Requests); // not due yet
+
+        time.Advance(TimeSpan.FromMinutes(2));
+        var at = time.GetUtcNow();
+        http.Respond(Renewed(at + life));
+        var renewed = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+
+        Assert.Equal(HttpMethod.Patch, http.Requests[1].Method);
+        Assert.Equal(at + life, renewed.Expires);
+        Assert.Equal(at + life * 2 / 3, renewed.RenewAt); // the next renewal follows the new grant
+        Assert.Contains("granted", secrets.Values[SecretNames.TeamsChatRelay]);
+        Assert.Equal(at, sub.Current!.Granted); // kept for the next run too
+    }
+
+    [Fact]
+    public async Task A_subscription_kept_before_crew_noted_its_grant_counts_as_a_three_day_one_so_a_short_one_renews_at_once()
+    {
+        var (sub, http, secrets, _) = Make();
+        secrets.Set(SecretNames.TeamsChatRelay, $$"""{"id":"sub-1","clientState":"cs","expires":"{{Now + TimeSpan.FromMinutes(50):O}}","userId":"{{Me}}","relayUrl":"{{Relay}}"}""");
+        http.Respond(Renewed(Now + TimeSpan.FromMinutes(60)));
+
+        var result = await sub.EnsureAsync(Relay, CancellationToken.None);
+
+        Assert.Equal("PATCH https://graph.microsoft.com/v1.0/subscriptions/sub-1", Call(http, 0));
+        Assert.Equal(Now + TimeSpan.FromMinutes(40), result.Value!.RenewAt);
+    }
+
     [Fact]
     public async Task A_renewal_that_fails_for_a_passing_reason_keeps_the_running_one()
     {
@@ -573,6 +617,122 @@ public class ChatRelaySignalTests
         Assert.Equal([null, null], s.Changed); // back: catch up again
         Assert.Single(s.Http.Requests);
         s.Signal.Stop();
+    }
+
+    [Fact]
+    public void The_subscription_is_checked_when_its_renewal_is_due_and_at_least_every_fifteen_minutes()
+    {
+        ChatSubscriptionState Granted(int minutes) => new("sub-1", "cs", Now + TimeSpan.FromMinutes(minutes), Me, Relay, Now);
+        DateTimeOffset At(int minutes) => Now + TimeSpan.FromMinutes(minutes);
+
+        Assert.Equal(At(15), ChatRelaySignal.NextCheck(Now, Granted(4290))); // three days: renewed in 47 h, checked meanwhile
+        Assert.Equal(At(2860), ChatRelaySignal.NextCheck(At(2850), Granted(4290)));
+        Assert.Equal(At(15), ChatRelaySignal.NextCheck(Now, Granted(60))); // an hour: renewed at 40 minutes
+        Assert.Equal(At(40), ChatRelaySignal.NextCheck(At(30), Granted(60)));
+        Assert.Equal(At(5), ChatRelaySignal.NextCheck(Now, Granted(10))); // ten minutes: 5 before the end
+        Assert.Equal(At(42), ChatRelaySignal.NextCheck(At(41), Granted(60))); // due but not renewed (a passing failure): a minute
+    }
+
+    [Fact]
+    public async Task With_an_hour_long_subscription_it_renews_forty_minutes_in_while_connected()
+    {
+        var s = new Setup();
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + TimeSpan.FromMinutes(60)), HttpStatusCode.Created);
+        s.Signal.Start();
+        var server = await s.ServerAsync(1);
+        await NextAsync(server);
+        await Say(server, ChatRelayWire.Ready(1));
+        await Until(() => s.Signal.State == ChatSignalState.Up);
+        var pings = 0;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await ChatRelayWire.ReceiveAsync(server, CancellationToken.None) is { } text)
+                    if (ChatRelayWire.Read(text)?.Type == "ping")
+                    {
+                        await Say(server, ChatRelayWire.Pong());
+                        Interlocked.Increment(ref pings);
+                    }
+            }
+            catch (Exception) { } // the socket goes at Stop
+        });
+        s.Http.Respond(ChatSubscriptionTests.Renewed(Now + TimeSpan.FromMinutes(100)));
+
+        for (var seconds = 30; seconds <= 41 * 60; seconds += 30)
+        {
+            var before = Volatile.Read(ref pings);
+            s.Time.Advance(TimeSpan.FromSeconds(30));
+            await Until(() => Volatile.Read(ref pings) > before); // the relay answered this half minute's ping
+            if (seconds < 40 * 60) Assert.Single(s.Http.Requests); // not renewed before two-thirds of its hour
+        }
+
+        await Until(() => s.Http.Requests.Count == 2);
+        Assert.Equal(HttpMethod.Patch, s.Http.Requests[1].Method);
+        await Until(() => s.Subscription.Current!.Expires == Now + TimeSpan.FromMinutes(100));
+        Assert.Equal(ChatSignalState.Up, s.Signal.State);
+        s.Signal.Stop();
+    }
+
+    [Fact]
+    public async Task When_the_relay_asks_for_a_new_connection_it_connects_again_at_once_without_showing_a_drop()
+    {
+        var s = new Setup();
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        var downs = 0;
+        s.Signal.StateChanged += () => { if (s.Signal.State == ChatSignalState.Down) Interlocked.Increment(ref downs); };
+        s.Signal.Start();
+        var first = await s.ServerAsync(1);
+        await NextAsync(first);
+        await Say(first, ChatRelayWire.Ready(1));
+        await Until(() => s.Changed.Count == 1);
+
+        // The relay ends a socket open for its longest: Crew is straight back (the clock doesn't move: no wait), still Up.
+        await first.CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, ChatRelayWire.ReconnectReason, CancellationToken.None);
+        var second = await s.ServerAsync(2);
+        Assert.Equal("sub-1", (await NextAsync(second)).Subscriptions!.Single().Id); // the same subscription, no new one
+        Assert.Equal(ChatSignalState.Up, s.Signal.State);
+        await Say(second, ChatRelayWire.Ready(1));
+        await Until(() => s.Changed.Count == 2); // caught up on what came between
+        Assert.Equal(0, downs);
+        Assert.Null(s.Signal.Problem);
+        Assert.Single(s.Http.Requests);
+
+        // Asked again within the minute: a relay that keeps asking gets the usual drop and wait.
+        await second.CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, ChatRelayWire.ReconnectReason, CancellationToken.None);
+        await Until(() => s.Signal.State == ChatSignalState.Down);
+        Assert.Equal(1, downs);
+        Assert.Equal(2, s.Connects.Count);
+        s.Signal.Stop();
+    }
+
+    [Theory]
+    [InlineData("Retry-After: 30\r\n", "The chat relay is busy")]
+    [InlineData("", "too many Crew windows")]
+    public async Task A_relay_limiting_connects_is_told_apart_from_too_many_crew_windows(string header, string says)
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serve = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            var request = new byte[16 * 1024];
+            var read = 0;
+            while (!System.Text.Encoding.ASCII.GetString(request, 0, read).Contains("\r\n\r\n"))
+            {
+                var n = await stream.ReadAsync(request.AsMemory(read));
+                if (n == 0) return;
+                read += n;
+            }
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 429 Too Many Requests\r\n{header}Content-Length: 0\r\nConnection: close\r\n\r\n"));
+        });
+
+        var refused = await Assert.ThrowsAsync<ChatRelayException>(() => ChatRelaySignal.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/listen"), "tok", CancellationToken.None));
+
+        Assert.Contains(says, refused.Message);
+        await serve;
     }
 
     [Fact]

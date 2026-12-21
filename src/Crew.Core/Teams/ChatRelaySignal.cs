@@ -14,10 +14,12 @@ public sealed class ChatRelayException(string message) : Exception(message);
 /// and connecting again after a drop, is a catch-up (null), since notices for someone offline are dropped.
 /// <para>
 /// Keeps itself up: a ping every <see cref="PingEvery"/> (the relay answers; nothing heard for <see cref="Silence"/>
-/// and it connects again), a fresh sign-in token every <see cref="TokenEvery"/>, the subscription checked every
-/// <see cref="CheckEvery"/> (renewed when due), and on a drop it tries again after 1 s, 2 s, 4 s … up to
-/// <see cref="BackoffMax"/>. Graph's lifecycle notices are answered: reauthorizationRequired renews,
-/// subscriptionRemoved subscribes again, missed catches up.
+/// and it connects again), a fresh sign-in token every <see cref="TokenEvery"/>, the subscription checked at its renewal
+/// time and at least every <see cref="CheckEvery"/> (<see cref="NextCheck"/>: renewed two-thirds into whatever life
+/// Graph granted), and on a drop it tries again after 1 s, 2 s, 4 s … up to
+/// <see cref="BackoffMax"/>. When the relay closes asking for a new connection (<see cref="ChatRelayWire.ReconnectReason"/>:
+/// a socket open for its longest) it connects again at once, staying Up. Graph's lifecycle notices are answered:
+/// reauthorizationRequired renews, subscriptionRemoved subscribes again, missed catches up.
 /// </para>
 /// </summary>
 public sealed class ChatRelaySignal : IChatSignal
@@ -30,7 +32,10 @@ public sealed class ChatRelaySignal : IChatSignal
     public static readonly TimeSpan ReadyWithin = TimeSpan.FromSeconds(20);
     public static readonly TimeSpan TokenEvery = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan MinCheck = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan BackoffMax = TimeSpan.FromMinutes(5);
+    /// <summary>A second "reconnect" close sooner than this after the last one is treated as a drop (with the usual wait).</summary>
+    public static readonly TimeSpan AskedAgainAfter = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
 
     private readonly string _url;
@@ -87,6 +92,19 @@ public sealed class ChatRelaySignal : IChatSignal
         return null;
     }
 
+    /// <summary>
+    /// When to check the subscription next, from <paramref name="now"/>: at its renewal time
+    /// (<see cref="ChatSubscriptionState.RenewAt"/>, which follows the life Graph actually granted), or in
+    /// <see cref="CheckEvery"/> when that is sooner; never sooner than <see cref="MinCheck"/> (a renewal that failed
+    /// for a passing reason is tried again then).
+    /// </summary>
+    public static DateTimeOffset NextCheck(DateTimeOffset now, ChatSubscriptionState? subscription)
+    {
+        var at = now + CheckEvery;
+        if (subscription is not null && subscription.RenewAt < at) at = subscription.RenewAt;
+        return at < now + MinCheck ? now + MinCheck : at;
+    }
+
     /// <summary>The wait before connecting again: 1 s, 2 s, 4 s … <see cref="BackoffMax"/> at most, give or take a fifth (<paramref name="jitter"/> 0–1).</summary>
     public static TimeSpan Backoff(int attempt, double jitter)
     {
@@ -122,14 +140,26 @@ public sealed class ChatRelaySignal : IChatSignal
     private async Task LoopAsync(CancellationToken ct)
     {
         var attempt = 0;
+        DateTimeOffset? lastAsked = null;
         while (!ct.IsCancellationRequested)
         {
             var wasUp = false;
             string? why = null;
             try
             {
-                wasUp = await SessionAsync(ct);
+                var end = await SessionAsync(ct);
+                wasUp = end.WasUp;
                 why = "The chat relay closed the connection.";
+                // The relay ends sockets after some hours and asks for a new one: connect again at once, still Up (no drop
+                // to show). Only once a minute, so a relay that keeps asking gets the usual wait.
+                var now = _time.GetUtcNow();
+                if (end.WasUp && end.AskedToReconnect && (lastAsked is null || now - lastAsked >= AskedAgainAfter))
+                {
+                    lastAsked = now;
+                    attempt = 0;
+                    _log?.Invoke("chat relay: the relay asked Crew to connect again");
+                    continue;
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (ChatRelayException ex) { why = ex.Message; }
@@ -153,8 +183,11 @@ public sealed class ChatRelaySignal : IChatSignal
         }
     }
 
-    /// <summary>One connection, until it drops. Returns whether it got as far as ready (then the next try is quick).</summary>
-    private async Task<bool> SessionAsync(CancellationToken ct)
+    /// <summary>How a connection ended: whether it got as far as ready (then the next try is quick), and whether the relay asked for a new one.</summary>
+    private readonly record struct SessionEnd(bool WasUp, bool AskedToReconnect);
+
+    /// <summary>One connection, until it drops.</summary>
+    private async Task<SessionEnd> SessionAsync(CancellationToken ct)
     {
         var token = await _token(ct);
         using var ws = await _connect(ListenUri(_url), token, ct);
@@ -202,14 +235,14 @@ public sealed class ChatRelaySignal : IChatSignal
             try { await timers; } catch (OperationCanceledException) { }
         }
         if (dropped is not null) throw new ChatRelayException(dropped);
-        return ready;
+        return new SessionEnd(ready, ChatRelayWire.AsksToReconnect(ws));
 
         // Pings, the silence watch, the token and the subscription, beside the reads.
         async Task TimersAsync()
         {
             var nextPing = opened + PingEvery;
             var nextToken = opened + TokenEvery;
-            var nextCheck = opened + CheckEvery;
+            var nextCheck = NextCheck(opened, sub.Value);
             while (!session.Token.IsCancellationRequested)
             {
                 await Task.Delay(Tick, _time, session.Token);
@@ -230,9 +263,13 @@ public sealed class ChatRelaySignal : IChatSignal
                     }
                     if (now >= nextCheck)
                     {
-                        nextCheck = now + CheckEvery;
+                        nextCheck = now + MinCheck; // a failed check tries again in a minute
                         var again = await _subscription.EnsureAsync(_url, session.Token);
-                        if (again.Ok) await Registered(ws, again.Value!, session.Token);
+                        if (again.Ok)
+                        {
+                            await Registered(ws, again.Value!, session.Token);
+                            nextCheck = NextCheck(now, again.Value);
+                        }
                         else _log?.Invoke($"chat relay: subscription check: {again.Problem}");
                     }
                 }
@@ -311,6 +348,12 @@ public sealed class ChatRelaySignal : IChatSignal
         {
             ws.Dispose();
             throw new ChatRelayException("The chat relay didn't accept your Microsoft sign-in. Your organisation may need to set Crew's app registration up for the relay (see the README).");
+        }
+        catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.TooManyRequests && ws.HttpResponseHeaders?.ContainsKey("Retry-After") == true)
+        {
+            // The relay's limit on connects from one address (an office behind one NAT, after a relay restart).
+            ws.Dispose();
+            throw new ChatRelayException("The chat relay is busy. Crew connects again in a moment.");
         }
         catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.TooManyRequests)
         {

@@ -21,24 +21,36 @@ public interface IRelayAuth
 /// Checks the Microsoft Entra access token Crew connects with, against Microsoft's published signing keys (OpenID
 /// metadata of the tenant, read and refreshed by the IdentityModel configuration manager): signed by Microsoft,
 /// issued by the company's tenant (v1 or v2 token), for Crew's app registration (its client id or Application ID URI),
-/// not expired, with the relay's scope, and with the user's object id. The relay never holds the user's Graph token:
-/// this token is good only for the relay.
+/// asked for by Crew itself (azp, or appid in a v1 token), not expired, with the relay's scope, and with the user's
+/// object id. The relay never holds the user's Graph token: this token is good only for the relay.
+/// <para>
+/// The keys come through the validation's own configuration manager: a token signed with a key the relay hasn't seen
+/// (Microsoft rolled its keys) has the keys read again (at most once per <see cref="BaseConfigurationManager.RefreshInterval"/>,
+/// so forged key ids can't make the relay hammer Microsoft), and the last keys that worked stay in use while Microsoft
+/// can't be reached.
+/// </para>
 /// </summary>
-public sealed class EntraAuth(RelayOptions options, IConfigurationManager<OpenIdConnectConfiguration> keys) : IRelayAuth
+public sealed class EntraAuth(RelayOptions options, BaseConfigurationManager keys) : IRelayAuth
 {
     private readonly JsonWebTokenHandler _handler = new() { MapInboundClaims = false };
+    private readonly IReadOnlySet<string> _clients = options.ClientIds;
 
     /// <summary>The tenant's OpenID metadata (its jwks_uri lists the signing keys; v1 and v2 tokens use the same keys).</summary>
     public static string MetadataUrl(string tenantId) => $"https://login.microsoftonline.com/{tenantId}/v2.0/.well-known/openid-configuration";
 
-    public static IConfigurationManager<OpenIdConnectConfiguration> Keys(string tenantId) =>
-        new ConfigurationManager<OpenIdConnectConfiguration>(MetadataUrl(tenantId), new OpenIdConnectConfigurationRetriever(), new HttpDocumentRetriever { RequireHttps = true });
+    /// <summary>Microsoft's keys for the tenant: read again every 12 hours, and on an unknown key id at most every 5 minutes.</summary>
+    public static ConfigurationManager<OpenIdConnectConfiguration> Keys(string tenantId, IDocumentRetriever? documents = null) =>
+        new(MetadataUrl(tenantId), new OpenIdConnectConfigurationRetriever(), documents ?? new HttpDocumentRetriever { RequireHttps = true })
+        {
+            AutomaticRefreshInterval = TimeSpan.FromHours(12),
+            RefreshInterval = TimeSpan.FromMinutes(5),
+        };
 
     public async Task<AuthResult> CheckAsync(string? token, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(token)) return new(null, "no token");
-        OpenIdConnectConfiguration config;
-        try { config = await keys.GetConfigurationAsync(ct); }
+        // Read first so "Microsoft can't be reached" is told apart from a refused token (then it comes from the cache).
+        try { await keys.GetBaseConfigurationAsync(ct); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new(null, "Microsoft's signing keys couldn't be read: " + ex.GetType().Name, Unavailable: true);
@@ -48,7 +60,7 @@ public sealed class EntraAuth(RelayOptions options, IConfigurationManager<OpenId
         {
             ValidIssuers = [$"https://login.microsoftonline.com/{tenant}/v2.0", $"https://sts.windows.net/{tenant}/"],
             ValidAudiences = [options.Audience1, options.Audience2],
-            IssuerSigningKeys = config.SigningKeys,
+            ConfigurationManager = keys,
             ValidateIssuerSigningKey = true,
             ValidateLifetime = true,
             RequireExpirationTime = true,
@@ -61,6 +73,8 @@ public sealed class EntraAuth(RelayOptions options, IConfigurationManager<OpenId
         var scopes = (Claim("scp") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (!scopes.Contains(options.Scope, StringComparer.Ordinal)) return new(null, "token without the relay's scope");
         if (!string.Equals(Claim("tid"), tenant, StringComparison.OrdinalIgnoreCase)) return new(null, "token from another tenant");
+        // The app that asked for the token: Crew (or one allowed beside it), not any app of the tenant with the scope.
+        if ((Claim("azp") ?? Claim("appid")) is not { } app || !_clients.Contains(app)) return new(null, "token for another app");
         if (Claim("oid") is not { Length: > 0 } oid) return new(null, "token without a user");
         return new(new RelayUser(oid, tenant, new DateTimeOffset(result.SecurityToken.ValidTo, TimeSpan.Zero)));
     }
