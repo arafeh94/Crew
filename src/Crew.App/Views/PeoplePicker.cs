@@ -224,7 +224,7 @@ public sealed class PeoplePicker : IPicker
         // Nobody picked: the placeholder, as in single mode (New chat's "Add people").
         var none = chosen.Count == 0 && Placeholder is not null;
         _label.Text = none ? Placeholder! : string.Join(", ", chosen.Select(e => e.Text));
-        _label.Foreground = Brush(none ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _label.Foreground = Theme.B(none ? Theme.Current.Text2 : Theme.Current.Text1);
         _lead.Child = chosen is [{ Kind: 2 } one] ? Avatar(one.Text) : new FontIcon { Glyph = "\uE716", FontSize = 13 };
     }
 
@@ -356,7 +356,7 @@ public sealed class PeoplePicker : IPicker
         var entry = Entries("").FirstOrDefault(e => e.Tag == Selected && e.Tag is not null);
         var text = entry?.Text;
         _label.Text = text ?? Placeholder ?? "";
-        _label.Foreground = Brush(text is null && Placeholder is not null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _label.Foreground = Theme.B(text is null && Placeholder is not null ? Theme.Current.Text2 : Theme.Current.Text1);
         // A person (or, when assigning, "Unassigned") gets an avatar; a group or "Everyone"-style choice an icon.
         var person = entry is { Kind: 2 } || (entry is { Kind: 0 } && !_pickGroups);
         _lead.Child = entry is null ? null
@@ -448,10 +448,10 @@ public sealed class PeoplePicker : IPicker
                     {
                         new FontIcon { Glyph = "", FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
                         new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = e.Count.ToString(), Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = e.Count.ToString(), Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center },
                     },
                 },
-                3 => new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
+                3 => new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text3) },
                 4 => AutoRow(),
                 2 when Counts is not null && e.Tag is { } id => PersonRow(e.Text, id),
                 _ => new TextBlock { Text = e.Text },
@@ -466,7 +466,9 @@ public sealed class PeoplePicker : IPicker
             _rows[KeyOf(e)] = item;
             _list.Items.Add(item);
         }
-        _noMatch = new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") };
+        var noMatch = Text("No one matches.", "BodyTextBlockStyle");
+        noMatch.Foreground = Theme.B(Theme.Current.Text3);
+        _noMatch = new ListViewItem { IsEnabled = false, Content = noMatch };
         _list.Items.Add(_noMatch);
         Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");
     }
