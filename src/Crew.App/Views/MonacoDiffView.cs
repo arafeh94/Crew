@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Crew.App.Services;
 using Crew.Core.Git;
@@ -5,6 +7,7 @@ using Crew.Core.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.Web.WebView2.Core;
 
 namespace Crew.App.Views;
@@ -387,6 +390,7 @@ internal sealed class MonacoDiffView
     {
         var web = _web = new WebView2 { DefaultBackgroundColor = Theme.Parse(Theme.Current.Card) };
         _ready = false;
+        web.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(WheelSeen), handledEventsToo: true);
         _root.Children.Insert(0, web);
         try
         {
@@ -529,9 +533,60 @@ internal sealed class MonacoDiffView
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case "key": Key?.Invoke(S("key")); break;
+                case "scrollTiming": LogScroll(m); break;
             }
         }
         catch (Exception ex) { Log.Write("diff view: message: " + ex.Message); }
+    }
+
+    // ---- Scroll timing: WinUI's half of the page's (see "Scroll timing" at the end of DiffView/src/main.js) ----------
+
+    private const double WheelQuietMs = 400; // as the page: a burst ends after this long without a wheel event
+    private static readonly Stopwatch WheelClock = Stopwatch.StartNew();
+    private List<double> _wheelGaps = [], _lastBurstGaps = [];
+    private int _wheels, _lastBurstWheels;
+    private double _wheelAt = double.NegativeInfinity;
+
+    /// <summary>A wheel event as WinUI's UI thread takes it, before it goes on to the browser: the gap since the one before.</summary>
+    private void WheelSeen(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)) return; // Ctrl + wheel sizes the code
+        var now = WheelClock.Elapsed.TotalMilliseconds;
+        if (now - _wheelAt > WheelQuietMs)
+        {
+            (_lastBurstGaps, _wheelGaps) = (_wheelGaps, _lastBurstGaps); // a new burst: the one before is kept for its line
+            _wheelGaps.Clear();
+            (_lastBurstWheels, _wheels) = (_wheels, 0);
+        }
+        else _wheelGaps.Add(now - _wheelAt);
+        _wheels++;
+        _wheelAt = now;
+    }
+
+    /// <summary>
+    /// The page measured a scroll burst: its numbers and WinUI's for the same burst, as one line in crew.log. Wheel events
+    /// even in WinUI but bunched or late in the page point at the forwarding; slow frames at the drawing; neither at the
+    /// compositor.
+    /// </summary>
+    private void LogScroll(JsonElement m)
+    {
+        // The page sends its burst 400 ms after its last wheel event: a burst under way here is a newer one.
+        var (gaps, wheels) = WheelClock.Elapsed.TotalMilliseconds - _wheelAt > WheelQuietMs ? (_wheelGaps, _wheels) : (_lastBurstGaps, _lastBurstWheels);
+        double N(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+        string Three(string name) => m.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+            ? string.Join("/", a.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.Number ? v.GetDouble().ToString("0.0", CultureInfo.InvariantCulture) : "?"))
+            : "?";
+        Log.Write(string.Create(CultureInfo.InvariantCulture,
+            $"timing: diff scroll — winui wheel gaps p50/p95/max {Spread(gaps)} ms (n {wheels}); page wheel gaps {Three("gaps")} ms (n {N("wheels"):0}, {N("ms"):0} ms); page input delay {Three("delay")} ms; frames p50/p95/max {Three("frames")} ms, {N("slowFrames"):0} of {N("frameCount"):0} over 33 ms; long tasks {N("longTasks"):0.0} ms"));
+    }
+
+    /// <summary>"p50/p95/max" of a list of ms, counted as the page counts them (spread in main.js).</summary>
+    private static string Spread(List<double> ms)
+    {
+        if (ms.Count == 0) return "0.0/0.0/0.0";
+        var s = ms.Order().ToArray();
+        double Q(double p) => s[Math.Min(s.Length - 1, (int)Math.Floor(p * s.Length))];
+        return string.Create(CultureInfo.InvariantCulture, $"{Q(0.5):0.0}/{Q(0.95):0.0}/{s[^1]:0.0}");
     }
 
     /// <summary>

@@ -2585,4 +2585,73 @@ window.addEventListener('wheel', (e) => {
   wheeled = 0;
 }, { capture: true, passive: false });
 
+// Scroll timing, to find where scrolling lags in Crew (the page alone scrolls smoothly). Each burst of wheel events over
+// the code (until 400 ms without one) is measured: the gaps between the events as the page takes them, how long each
+// waited for the page, the frames drawn meanwhile and the long tasks. Crew logs it beside the gaps WinUI saw (one
+// "timing: diff scroll" line in crew.log): even in WinUI but bunched here is the forwarding, slow frames the drawing,
+// neither the compositor. A passive listener that only stores numbers: it changes nothing about scrolling.
+(() => {
+  const QUIET = 400;    // ms without a wheel event: the burst is over
+  const TAIL = 50;      // frames this soon after the last wheel event still count (the one that draws it)
+  const MIN_WHEELS = 10;
+  const EVERY = 10000;  // at most one message in this many ms
+  let b = null;         // the burst being measured
+  let sentAt = -Infinity;
+  const longTasks = PerformanceObserver.supportedEntryTypes?.includes('longtask')
+    ? new PerformanceObserver((l) => takeLong(l.getEntries())) : null;
+  longTasks?.observe({ type: 'longtask' });
+
+  function takeLong(entries) {
+    if (!b) return;
+    for (const t of entries) if (t.startTime + t.duration > b.start) b.long += t.duration;
+  }
+
+  function wheel(e) {
+    if (e.ctrlKey) return; // Ctrl + wheel sizes the code
+    const now = performance.now();
+    if (b && now - b.last > QUIET) end(); // its frames stopped (a hidden page): over all the same
+    if (!b) {
+      b = { start: now, last: now, wheels: 0, gaps: [], delays: [], frames: [], frameAt: 0, long: 0, raf: 0 };
+      b.raf = requestAnimationFrame(frame);
+    }
+    if (b.wheels++) b.gaps.push(now - b.last);
+    b.delays.push(now - e.timeStamp);
+    b.last = now;
+  }
+
+  // Every frame while the burst lasts: the gap since the last one, until a little after the last wheel event.
+  function frame(t) {
+    if (b.frameAt && b.frameAt <= b.last + TAIL) b.frames.push(t - b.frameAt);
+    b.frameAt = t;
+    if (t - b.last > QUIET) end();
+    else b.raf = requestAnimationFrame(frame);
+  }
+
+  const r = (ms) => Math.round(ms * 10) / 10;
+  /** [p50, p95, max] of a list of ms, to 0.1 ms. */
+  function spread(list) {
+    if (list.length === 0) return [0, 0, 0];
+    const s = list.slice().sort((x, y) => x - y);
+    const q = (p) => r(s[Math.min(s.length - 1, Math.floor(p * s.length))]);
+    return [q(0.5), q(0.95), r(s[s.length - 1])];
+  }
+
+  function end() {
+    cancelAnimationFrame(b.raf);
+    if (longTasks) takeLong(longTasks.takeRecords());
+    const x = b;
+    b = null;
+    if (x.wheels < MIN_WHEELS || x.last - sentAt < EVERY) return;
+    sentAt = x.last;
+    send({
+      type: 'scrollTiming', wheels: x.wheels, ms: r(x.last - x.start),
+      gaps: spread(x.gaps), delay: spread(x.delays),
+      frames: spread(x.frames), frameCount: x.frames.length, slowFrames: x.frames.filter((g) => g > 33).length,
+      longTasks: r(x.long),
+    });
+  }
+
+  for (const id of ['editor', 'one']) $(id).addEventListener('wheel', wheel, { capture: true, passive: true });
+})();
+
 send({ type: 'ready' });
