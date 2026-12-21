@@ -17,7 +17,7 @@ public record CalendarAttendee(string Name, string Email, string Type, MeetingRe
 
 /// <summary>
 /// One event of the user's Outlook calendar (a Teams meeting or any other), as Graph's calendarView gives it, its times
-/// in the user's own time zone (an all-day event from that day's local midnight to the next one's). <see cref="Id"/>
+/// as instants (an all-day event from that day's local midnight to the next one's, in the user's zone). <see cref="Id"/>
 /// is the occurrence's own id: each occurrence of a series has one, and it keys the event's element in the views.
 /// </summary>
 public record CalendarEvent(
@@ -63,11 +63,11 @@ public record CalendarEvent(
     public bool InProgress(DateTimeOffset now) => Start <= now && now < End;
 
     /// <summary>
-    /// The Jira issue keys its subject and preview name ("PROJ-12"), each once, subject first; with
-    /// <paramref name="projects"/>, only those projects' (Crew's issue-key parser, <see cref="ChatText.IssueKeys"/>).
+    /// The Jira issue keys its subject and preview name ("PROJ-12"), each once, subject first: those projects' keys,
+    /// or with none named only the keys Crew <paramref name="known"/> (<see cref="CalendarAgenda.IssueKeys"/>).
     /// </summary>
-    public IReadOnlyList<string> IssueKeys(IEnumerable<string>? projects = null) =>
-        ChatText.IssueKeys(Subject + "\n" + BodyPreview, projects);
+    public IReadOnlyList<string> IssueKeys(IEnumerable<string>? projects, Func<string, bool> known) =>
+        CalendarAgenda.IssueKeys(Subject + "\n" + BodyPreview, projects, known);
 
     /// <summary>The same in every field the views show (a refresh leaves its element alone when it is).</summary>
     public bool SameAs(CalendarEvent? other) =>

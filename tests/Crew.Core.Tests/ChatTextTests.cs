@@ -83,6 +83,8 @@ public class ChatTextTests
     [InlineData("https://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0?context=x")]
     [InlineData("https://teams.microsoft.com/meet/2915684371920?p=Zr8")]
     [InlineData("https://zoom.us/j/123")]
+    [InlineData("https://acme.webex.com/acme/j.php?MTID=m0123456789abcdef")]
+    [InlineData("https://meet.google.com/abc-defg-hij")]
     [InlineData("msteams://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0?context=x")]
     public void A_web_or_teams_app_join_link_is_opened(string link) =>
         Assert.Equal(link, ChatText.SafeJoinLink(link));
@@ -100,6 +102,10 @@ public class ChatTextTests
     [InlineData("javascript:alert(1)")]
     [InlineData("http://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0")]
     [InlineData("msteams://evil.example.com/l/x")]
+    [InlineData("https://teams.microsoft.com@evil.example/x")] // looks like Teams, goes to evil.example
+    [InlineData("https://teams.microsoft.com:x@evil.example/l/meetup-join/19%3ameeting_ab%40thread.v2/0")]
+    [InlineData("https://user:pass@zoom.us/j/123")]
+    [InlineData("msteams://teams.microsoft.com@evil.example/l/x")]
     [InlineData("search-ms:query=x")]
     [InlineData("\\\\server\\share\\x.exe")]
     [InlineData("/l/meetup-join/relative")]

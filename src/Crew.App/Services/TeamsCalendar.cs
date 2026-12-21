@@ -61,7 +61,7 @@ public sealed class TeamsCalendar
     /// <summary>What went wrong last, in words for the user; null when all is well.</summary>
     public string? Error { get; private set; }
 
-    /// <summary>The user's time zone: Graph gives the times in it, the views draw in it.</summary>
+    /// <summary>The user's time zone: the views draw in it, and all-day events take its midnights (Graph gives times in UTC).</summary>
     public static TimeZoneInfo Zone => TimeZoneInfo.Local;
 
     /// <summary>The calendar is on in Settings (its button shows).</summary>
@@ -301,6 +301,8 @@ public sealed class TeamsCalendar
         }
         var count = result.Value is IReadOnlyList<CalendarEvent> list ? $", {list.Count} events" : "";
         Log.Write($"timing: teams calendar {what} in {watch.ElapsedMilliseconds} ms{count}{(result.Ok ? "" : $" ({result.Problem})")}");
+        if (result.Value is CalendarEvents { Cut: true } cut)
+            Log.Write($"teams calendar: {what}: cut at {CalendarClient.MaxPages} pages, Outlook has more than these {cut.Count} events");
         switch (result.Problem)
         {
             case ChatProblem.None:

@@ -7,7 +7,7 @@ namespace Crew.Core.Teams;
 
 /// <summary>
 /// The user's Outlook calendar (Teams meetings and the rest) through Microsoft Graph, as the signed-in user: the events
-/// of a range (/me/calendarView, only the fields Crew shows, in the user's own time zone, page after page), and an
+/// of a range (/me/calendarView, only the fields Crew shows, its times in UTC, page after page), and an
 /// answer to an invitation (accept, tentative, decline, with a short message, the organizer told). Reading needs
 /// delegated Calendars.Read; answering Calendars.ReadWrite, a token of its own asked for the first time the user
 /// answers. Neither needs admin consent. Graph's refusals and a failed connection come back as a
@@ -16,13 +16,19 @@ namespace Crew.Core.Teams;
 /// </summary>
 /// <param name="token">A token with Calendars.Read.</param>
 /// <param name="answerToken">A token with Calendars.ReadWrite, asked for only when the user answers an invitation.</param>
-/// <param name="zone">The user's time zone: Graph gives the times in it (Prefer: outlook.timezone).</param>
+/// <param name="zone">
+/// The user's time zone: an all-day event's dates become its local midnights. Times are asked for in UTC, never in this
+/// zone: a wall-clock time in the hour the clock repeats (the fall-back night) would stand for two instants.
+/// </param>
 public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task<string>> token,
     Func<CancellationToken, Task<string>>? answerToken, TimeZoneInfo zone)
 {
     public const string Graph = ShiftsClient.Graph;
 
-    /// <summary>Events a page (Graph's calendarView gives 10 unless asked), and the pages read at most (a busy week fits in one).</summary>
+    /// <summary>
+    /// Events a page (Graph's calendarView gives 10 unless asked), and the pages read at most (a busy week fits in one;
+    /// past them the read is <see cref="CalendarEvents.Cut"/>).
+    /// </summary>
     public const int PageSize = 50, MaxPages = 10;
 
     /// <summary>A message with an answer: Outlook takes more, but it is a short note.</summary>
@@ -35,8 +41,12 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
     public const string Fields = "subject,start,end,isAllDay,location,organizer,attendees,isOnlineMeeting,onlineMeeting,"
         + "responseStatus,responseRequested,isOrganizer,showAs,isCancelled,bodyPreview,webLink,seriesMasterId,type";
 
-    /// <summary>The time zone Graph is asked to give times in: Windows' name for the user's zone (Outlook's own names).</summary>
-    public string ZoneName => WindowsZone(zone);
+    /// <summary>
+    /// The time zone Graph is asked to give times in (Prefer: outlook.timezone): UTC, so each time is one instant. The
+    /// user's zone would give wall-clock times, and on the fall-back night 01:30 happens twice (05:30Z and 06:30Z in
+    /// New York): turned back into an instant, the second meeting would show and remind an hour early.
+    /// </summary>
+    public const string TimesIn = "UTC";
 
     /// <summary>The address of a range's first page.</summary>
     public static string ViewUrl(CalendarRange range) =>
@@ -45,7 +55,8 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
 
     /// <summary>
     /// The events of <paramref name="range"/> (those partly in it count, as calendarView's rule), all-day ones first
-    /// then by start, each once. Cancelled meetings stay: the views strike them through.
+    /// then by start, each once. Cancelled meetings stay: the views strike them through. More than
+    /// <see cref="MaxPages"/> pages: the first ones, the list marked <see cref="CalendarEvents.Cut"/>.
     /// </summary>
     public async Task<ChatResult<IReadOnlyList<CalendarEvent>>> EventsAsync(CalendarRange range, CancellationToken ct)
     {
@@ -59,7 +70,8 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
                 if (Parse(e, zone) is { } parsed) events.Add(parsed);
             url = Str(json?["@odata.nextLink"]);
         }
-        return ChatResult<IReadOnlyList<CalendarEvent>>.Of(CalendarAgenda.Ordered(events.GroupBy(e => e.Id).Select(g => g.First())));
+        var ordered = CalendarAgenda.Ordered(events.GroupBy(e => e.Id).Select(g => g.First()));
+        return ChatResult<IReadOnlyList<CalendarEvent>>.Of(new CalendarEvents(ordered, cut: url is not null));
     }
 
     /// <summary>
@@ -145,9 +157,9 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
     }
 
     /// <summary>
-    /// Graph's dateTimeTimeZone (a wall-clock time and the zone it is in) as an instant: in the zone Graph names (the
-    /// one asked for, UTC, or another Windows / IANA name), else in <paramref name="zone"/>. An all-day event's ends are
-    /// the user's local midnights of those dates, whatever zone Outlook kept them in.
+    /// Graph's dateTimeTimeZone (a wall-clock time and the zone it is in) as an instant: in the zone Graph names (UTC,
+    /// as asked, or another Windows / IANA name), else in <paramref name="zone"/>. An all-day event's ends are the
+    /// user's local midnights of those dates, whatever zone Outlook kept them in.
     /// </summary>
     public static DateTimeOffset? Time(JsonNode? dateTimeTimeZone, TimeZoneInfo zone, bool allDay = false)
     {
@@ -167,7 +179,7 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
         catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { return zone; }
     }
 
-    /// <summary>Windows' name for a zone (Outlook names zones as Windows does), whatever name the system gave it.</summary>
+    /// <summary>Windows' name for a zone (Outlook names zones as Windows does), whatever name the system gave it: the user's zone when Graph names it.</summary>
     public static string WindowsZone(TimeZoneInfo zone)
     {
         if (zone == TimeZoneInfo.Utc || zone.Id is "Etc/UTC" or "UTC") return "UTC";
@@ -189,7 +201,7 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
         {
             using var request = new HttpRequestMessage(method, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await withToken(ct));
-            request.Headers.TryAddWithoutValidation("Prefer", $"outlook.timezone=\"{ZoneName}\"");
+            request.Headers.TryAddWithoutValidation("Prefer", $"outlook.timezone=\"{TimesIn}\"");
             if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
             response = await http.SendAsync(request, ct);
             text = await response.Content.ReadAsStringAsync(ct);
@@ -240,4 +252,21 @@ public sealed class CalendarClient(HttpClient http, Func<CancellationToken, Task
     private static bool Bool(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+}
+
+/// <summary>
+/// A range's events as Graph gave them. <see cref="Cut"/>: Outlook had more than <see cref="CalendarClient.MaxPages"/>
+/// pages (a shared or room calendar's week) and only the first ones were read.
+/// </summary>
+public sealed class CalendarEvents(IReadOnlyList<CalendarEvent> events, bool cut) : IReadOnlyList<CalendarEvent>
+{
+    public bool Cut { get; } = cut;
+
+    public CalendarEvent this[int index] => events[index];
+
+    public int Count => events.Count;
+
+    public IEnumerator<CalendarEvent> GetEnumerator() => events.GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 }

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Crew.Core.Teams;
 using Crew.Core.Tests.Fakes;
 
@@ -21,6 +23,14 @@ public class CalendarClientTests
     ]);
 
     private static readonly TimeSpan Winter = TimeSpan.FromHours(2);
+
+    /// <summary>New York's rules, made here so the test doesn't hang on the PC's zones: UTC-5, UTC-4 from the second Sunday of March at 02:00 to the first Sunday of November at 02:00.</summary>
+    internal static readonly TimeZoneInfo Eastern = TimeZoneInfo.CreateCustomTimeZone("Eastern Standard Time", TimeSpan.FromHours(-5), "Eastern", "Eastern Standard Time", "Eastern Daylight Time",
+    [
+        TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(new DateTime(2007, 1, 1), new DateTime(2099, 12, 31), TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 2, DayOfWeek.Sunday),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 1, DayOfWeek.Sunday)),
+    ]);
 
     private static (CalendarClient Client, FakeHttpHandler Http, List<string> Tokens) Make()
     {
@@ -57,7 +67,7 @@ public class CalendarClientTests
     private const string Join = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%7d";
 
     [Fact]
-    public async Task A_range_is_read_from_calendarView_with_only_the_fields_shown_in_the_users_time_zone()
+    public async Task A_range_is_read_from_calendarView_with_only_the_fields_shown_its_times_in_UTC()
     {
         var (client, http, tokens) = Make();
         http.Respond("""{"value":[]}""");
@@ -73,7 +83,7 @@ public class CalendarClientTests
         Assert.Contains("$orderby=start/dateTime&$top=50", url);
         Assert.DoesNotContain("body,", url); // the preview only, never the whole body
         Assert.Equal("Bearer read-tok", http.Requests[0].Headers.Authorization!.ToString());
-        Assert.Equal("outlook.timezone=\"Test Standard Time\"", string.Join(";", http.Requests[0].Headers.GetValues("Prefer")));
+        Assert.Equal("outlook.timezone=\"UTC\"", string.Join(";", http.Requests[0].Headers.GetValues("Prefer"))); // instants, not wall-clock times
         Assert.Equal(HttpMethod.Get, http.Requests[0].Method);
         Assert.Equal(["read"], tokens);
     }
@@ -138,8 +148,103 @@ public class CalendarClientTests
 
         Assert.Equal(2, http.Requests.Count);
         Assert.Equal("https://graph.microsoft.com/v1.0/me/calendarView?$skiptoken=abc", Url(http, 1));
-        Assert.Contains("outlook.timezone", string.Join(";", http.Requests[1].Headers.GetValues("Prefer"))); // every page in the user's zone
+        Assert.Contains("outlook.timezone=\"UTC\"", string.Join(";", http.Requests[1].Headers.GetValues("Prefer"))); // every page in UTC
         Assert.Equal(["b", "a"], events.Select(e => e.Id));
+        Assert.False(Assert.IsType<CalendarEvents>(events).Cut);
+    }
+
+    [Fact]
+    public async Task Past_the_most_pages_the_read_stops_and_says_it_was_cut()
+    {
+        var (client, http, _) = Make();
+        for (var i = 0; i < CalendarClient.MaxPages; i++)
+            http.Respond($$"""{"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendarView?$skiptoken=p{{i}}","value":[{{Event("e" + i, "Room booking", "2026-12-21T09:00:00", "2026-12-21T10:00:00")}}]}""");
+
+        var events = (await client.EventsAsync(CalendarRange.Week(new DateOnly(2026, 12, 21), Zone), CancellationToken.None)).Value!;
+
+        Assert.Equal(CalendarClient.MaxPages, http.Requests.Count); // no page past the cap
+        Assert.Equal(CalendarClient.MaxPages, events.Count);
+        Assert.True(Assert.IsType<CalendarEvents>(events).Cut); // Outlook had more
+    }
+
+    /// <summary>
+    /// Graph's calendarView for a few events kept as instants: each time written in the zone the request's
+    /// Prefer: outlook.timezone names (UTC without one), as Graph does; an all-day event by its dates, whatever the zone.
+    /// </summary>
+    private sealed class ZonedGraph(TimeZoneInfo user, params (string Id, DateTimeOffset Start, DateTimeOffset End, bool AllDay)[] events) : HttpMessageHandler
+    {
+        public List<string> Prefer { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var prefer = request.Headers.TryGetValues("Prefer", out var values) ? string.Join(";", values) : "";
+            Prefer.Add(prefer);
+            var name = Regex.Match(prefer, "outlook\\.timezone=\"([^\"]+)\"") is { Success: true } m ? m.Groups[1].Value : "UTC";
+            var zone = name == "UTC" ? TimeZoneInfo.Utc : name == user.Id ? user : TimeZoneInfo.FindSystemTimeZoneById(name);
+            string Wall(DateTimeOffset t, bool allDay) => (allDay ? t.DateTime : TimeZoneInfo.ConvertTime(t, zone).DateTime)
+                .ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture);
+            var body = "{\"value\":[" + string.Join(",", events.Select(e =>
+                Event(e.Id, e.Id, Wall(e.Start, e.AllDay), Wall(e.End, e.AllDay), zone: name, allDay: e.AllDay, join: e.AllDay ? null : Join))) + "]}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private static DateTimeOffset Utc(int month, int day, int hour, int minute) => new(2026, month, day, hour, minute, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task On_the_fall_back_night_two_meetings_at_01_30_on_the_clock_keep_their_own_instants_and_reminders()
+    {
+        // New York, 1 November 2026: 01:00–02:00 happens twice. 05:30Z is 01:30 summer time, 06:30Z 01:30 winter time.
+        var graph = new ZonedGraph(Eastern, ("first", Utc(11, 1, 5, 30), Utc(11, 1, 6, 0), false), ("second", Utc(11, 1, 6, 30), Utc(11, 1, 7, 0), false));
+        var client = new CalendarClient(new HttpClient(graph), _ => Task.FromResult("t"), null, Eastern);
+
+        var events = (await client.EventsAsync(CalendarRange.Day(new DateOnly(2026, 11, 1), Eastern), CancellationToken.None)).Value!;
+
+        Assert.Equal("outlook.timezone=\"UTC\"", graph.Prefer.Single());
+        var first = events.Single(e => e.Id == "first");
+        var second = events.Single(e => e.Id == "second");
+        Assert.Equal(Utc(11, 1, 5, 30), first.Start);
+        Assert.Equal(Utc(11, 1, 6, 30), second.Start); // not 05:30Z: the hour the clock repeats has two 01:30s
+        Assert.Equal(Utc(11, 1, 7, 0), second.End);
+        Assert.Equal(new DateTimeOffset(2026, 11, 1, 1, 30, 0, TimeSpan.FromHours(-4)), TimeZoneInfo.ConvertTime(first.Start, Eastern));
+        Assert.Equal(new DateTimeOffset(2026, 11, 1, 1, 30, 0, TimeSpan.FromHours(-5)), TimeZoneInfo.ConvertTime(second.Start, Eastern));
+
+        // Each reminds 5 minutes before its own start, and the header marks the second only once the first is over.
+        var told = new HashSet<string>();
+        var five = TimeSpan.FromMinutes(5);
+        Assert.Equal(["first"], CalendarAgenda.RemindersDue(events, Utc(11, 1, 5, 25), five, told).Select(e => e.Id));
+        Assert.Empty(CalendarAgenda.RemindersDue(events, Utc(11, 1, 5, 40), five, told));
+        Assert.Equal(["second"], CalendarAgenda.RemindersDue(events, Utc(11, 1, 6, 25), five, told).Select(e => e.Id));
+        Assert.Equal(first, CalendarAgenda.Soon(events, Utc(11, 1, 5, 45)));
+        Assert.Equal("second in 10 min", CalendarAgenda.Hint(CalendarAgenda.Soon(events, Utc(11, 1, 6, 20))!, Utc(11, 1, 6, 20)));
+    }
+
+    [Fact]
+    public async Task On_the_spring_forward_day_meetings_keep_their_instants_and_an_all_day_event_its_23_hours()
+    {
+        // New York, 8 March 2026: 02:00 winter time is 03:00 summer time (07:00Z). 06:30Z is 01:30, 07:30Z is 03:30.
+        var graph = new ZonedGraph(Eastern,
+            ("before", Utc(3, 8, 6, 30), Utc(3, 8, 7, 30), false),
+            ("after", Utc(3, 8, 7, 30), Utc(3, 8, 8, 0), false),
+            ("holiday", Utc(3, 8, 0, 0), Utc(3, 9, 0, 0), true));
+        var client = new CalendarClient(new HttpClient(graph), _ => Task.FromResult("t"), null, Eastern);
+        var day = CalendarRange.Day(new DateOnly(2026, 3, 8), Eastern);
+
+        var events = (await client.EventsAsync(day, CancellationToken.None)).Value!;
+
+        Assert.Equal(TimeSpan.FromHours(23), day.End - day.Start);
+        var before = events.Single(e => e.Id == "before");
+        var after = events.Single(e => e.Id == "after");
+        Assert.Equal(Utc(3, 8, 6, 30), before.Start);
+        Assert.Equal(TimeSpan.FromHours(1), before.End - before.Start); // 01:30 to 03:30 on the clock: an hour
+        Assert.Equal(Utc(3, 8, 7, 30), after.Start);
+        Assert.Equal(new DateTimeOffset(2026, 3, 8, 3, 30, 0, TimeSpan.FromHours(-4)), TimeZoneInfo.ConvertTime(after.Start, Eastern));
+        Assert.Equal("01:30–03:30", CalendarAgenda.TimeRange(before, Eastern));
+        var holiday = events.Single(e => e.Id == "holiday"); // by its date, from local midnight to local midnight
+        Assert.Equal("holiday", events[0].Id);
+        Assert.Equal(day.Start, holiday.Start);
+        Assert.Equal(day.End, holiday.End);
+        Assert.Equal("All day", CalendarAgenda.TimeRange(holiday, Eastern));
     }
 
     [Fact]
@@ -160,7 +265,7 @@ public class CalendarClientTests
     }
 
     [Fact]
-    public void The_zone_Graph_is_asked_for_is_the_Windows_name()
+    public void The_users_zone_is_known_by_its_Windows_name_when_Graph_names_it()
     {
         Assert.Equal("Test Standard Time", CalendarClient.WindowsZone(Zone));
         Assert.Equal("UTC", CalendarClient.WindowsZone(TimeZoneInfo.Utc));
@@ -239,8 +344,23 @@ public class CalendarClientTests
         var e = CalendarClient.Parse(JsonNode.Parse(Event("e", "Review PROJ-7 and OPS-2", "2026-12-21T09:00:00", "2026-12-21T10:00:00",
             preview: "Notes for PROJ-12, PROJ-7 again, ISO-8601 dates")), Zone)!;
 
-        Assert.Equal(["PROJ-7", "OPS-2", "PROJ-12", "ISO-8601"], e.IssueKeys());
-        Assert.Equal(["PROJ-7", "PROJ-12"], e.IssueKeys(["proj"]));
+        Assert.Equal(["PROJ-7", "PROJ-12"], e.IssueKeys(["proj"], _ => false));
+        Assert.Equal(["OPS-2", "PROJ-12"], e.IssueKeys([], k => k is "OPS-2" or "PROJ-12")); // no projects: the keys Crew knows
+    }
+
+    [Fact]
+    public void With_no_projects_set_words_shaped_like_keys_in_a_title_link_nothing_unless_Crew_knows_the_issue()
+    {
+        const string title = "COVID-19 / UTF-8 / SHA-256 / Q4-2026 planning, see PROJ-12";
+        var known = new HashSet<string> { "PROJ-12" };
+
+        Assert.Equal(["PROJ-12"], CalendarAgenda.IssueKeys(title, [], known.Contains));
+        Assert.Equal(["PROJ-12"], CalendarAgenda.IssueKeys(title, null, known.Contains));
+        Assert.Equal(["PROJ-12"], CalendarAgenda.IssueKeys(title, ["  "], known.Contains)); // a blank entry names no project
+        Assert.Empty(CalendarAgenda.IssueKeys("COVID-19 / UTF-8 / SHA-256 / Q4-2026 planning", [], known.Contains));
+        // Projects set: their keys, known or not (Crew opens and reads them), and nothing else.
+        Assert.Equal(["PROJ-12"], CalendarAgenda.IssueKeys(title, ["PROJ"], _ => false));
+        Assert.Equal(["SHA-256"], CalendarAgenda.IssueKeys(title, ["sha"], _ => false));
     }
 
     [Fact]
@@ -368,6 +488,36 @@ public class CalendarAgendaTests
         Assert.Null(CalendarAgenda.Soon([Meeting("a", Nine.AddMinutes(5), 30, allDay: true)], Nine));
         Assert.Null(CalendarAgenda.Soon([Meeting("own", Nine.AddMinutes(5), 30, join: null, attendees: 0)], Nine)); // focus time
         Assert.Equal("A very long meeting name that goes on a…", CalendarAgenda.Short("A very long meeting name that goes on and on forever"));
+    }
+
+    private static readonly Encoding Strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
+
+    [Fact]
+    public void A_long_title_is_cut_between_letters_as_seen_never_inside_an_emoji()
+    {
+        var a38 = new string('a', 38);
+        // 38 letters and two emoji are 40 as seen (42 UTF-16 chars): not cut, where cutting chars left half an emoji.
+        Assert.Equal(a38 + "😀😀", CalendarAgenda.Short(a38 + "😀😀"));
+        var cut = CalendarAgenda.Short(a38 + "😀😀😀");
+        Assert.Equal(a38 + "😀…", cut);
+        Assert.Null(Record.Exception(() => Strict.GetBytes(cut))); // no lone surrogate
+        Assert.Equal(new string('a', 39) + "…", CalendarAgenda.Short(new string('a', 39) + "😀😀"));
+        // A family emoji (people joined by zero-width joiners) is one: kept whole or left out whole.
+        var family = "👨‍👩‍👧";
+        Assert.Equal(a38 + family + "…", CalendarAgenda.Short(a38 + family + family + family));
+        Assert.Equal(new string('a', 39) + "…", CalendarAgenda.Short(new string('a', 39) + family + family));
+    }
+
+    [Fact]
+    public void A_reminder_is_Crews_toast_while_Crew_is_in_front_and_in_use_else_always_a_Windows_notification()
+    {
+        Assert.Equal(ChatNoticeWay.InWindow, CalendarAgenda.ReminderWay(crewInFront: true, idle: TimeSpan.FromSeconds(20)));
+        Assert.Equal(ChatNoticeWay.InWindow, CalendarAgenda.ReminderWay(crewInFront: true, idle: TimeSpan.FromSeconds(59)));
+        // In front, nobody at it for a minute: Windows', which stays in Action Center (and only that one).
+        Assert.Equal(ChatNoticeWay.Windows, CalendarAgenda.ReminderWay(crewInFront: true, idle: CalendarAgenda.ReminderIdle));
+        Assert.Equal(ChatNoticeWay.Windows, CalendarAgenda.ReminderWay(crewInFront: false, idle: TimeSpan.Zero));
+        // Away for long (past the 15 minutes that drop passing notes): still shown, a meeting is about a time.
+        Assert.Equal(ChatNoticeWay.Windows, CalendarAgenda.ReminderWay(crewInFront: false, idle: TimeSpan.FromHours(1)));
     }
 
     [Fact]

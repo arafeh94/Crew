@@ -8,8 +8,8 @@ namespace Crew.App.Views;
 /// The Teams calendar in the title bar (a <see cref="TitleBarPanelButton"/>, beside the chats): the day's meetings drop
 /// down on a click, the Calendar tab opens on a double-click. A dot on the button while a meeting starts within 10
 /// minutes or goes on, with its name and when on a long hover ("Standup in 6 min"). It hears the calendar's events for
-/// the window's life and passes them to the calendar views; a reminder is a toast with Join. Shown while the calendar
-/// is on in Settings.
+/// the window's life and passes them to the calendar views; a reminder is a toast with Join, Crew's or Windows'. Shown
+/// while the calendar is on in Settings.
 /// </summary>
 internal sealed class CalendarButton
 {
@@ -95,20 +95,22 @@ internal sealed class CalendarButton
     }
 
     /// <summary>
-    /// A meeting's reminder: in Crew, a toast with Join (the meeting in Teams) when Crew's window is in front; else a
-    /// Windows notification with Join.
+    /// A meeting's reminder, one way (<see cref="CalendarAgenda.ReminderWay"/>): in Crew, a toast with Join (the
+    /// meeting in Teams) while Crew's window is in front and in use; else a Windows notification with Join, even while
+    /// nobody is at the PC, which stays in Action Center until the meeting ends.
     /// </summary>
     private void Remind(CalendarEvent e)
     {
         var now = DateTimeOffset.Now;
-        var words = CalendarAgenda.Reminder(e, now);
-        Log.Write("teams calendar: reminder"); // never the meeting's name
-        if (WindowShown() && WindowHelpers.CrewInFront)
+        var way = CalendarAgenda.ReminderWay(WindowShown() && WindowHelpers.CrewInFront, UserIdle.For);
+        Log.Write($"teams calendar: reminder ({(way == ChatNoticeWay.InWindow ? "in Crew" : "Windows")})"); // never the meeting's name
+        if (way == ChatNoticeWay.InWindow)
         {
-            CrewToast.Show(_host.Button, words, false,
+            CrewToast.Show(_host.Button, CalendarAgenda.Reminder(e, now), false,
                 new CrewToast.Button("Join", () => _ = MeetingText.JoinAsync(_host.Button, e)));
             return;
         }
-        if (e.JoinUrl is { } url) Toasts.ShowMeeting(CalendarAgenda.Short(e.Title), CalendarAgenda.TimeRange(e, TeamsCalendar.Zone) + (e.Where.Length > 0 ? " · " + e.Where : ""), url);
+        if (e.JoinUrl is { } url)
+            Toasts.ShowMeeting(CalendarAgenda.Short(e.Title), CalendarAgenda.TimeRange(e, TeamsCalendar.Zone) + (e.Where.Length > 0 ? " · " + e.Where : ""), url, e.End);
     }
 }

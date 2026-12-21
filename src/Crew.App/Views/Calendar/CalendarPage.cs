@@ -13,9 +13,10 @@ namespace Crew.App.Views;
 /// <summary>
 /// The Calendar tab: a day or a week as a time grid (an hour per 48 px, an all-day row, a now-line on today), each
 /// meeting a block sized by its length and set side by side with the ones it overlaps; Today, previous / next and a
-/// date picker to move; a meeting's details in a side panel (<see cref="MeetingDetails"/>, with Join). Each block is
-/// built once, kept by its meeting and day, and moved or changed in place on a refresh. Reads Outlook when it comes
-/// to the front (unless read in the last minute) and at most every 5 minutes while it's in front.
+/// date picker to move; a meeting's details in a side panel (<see cref="MeetingDetails"/>, with Join); "Couldn't read"
+/// with Retry when a read failed and Crew has no copy. Each block is built once, kept by its meeting and day, and moved
+/// or changed in place on a refresh. Reads Outlook when it comes to the front (unless read in the last minute) and at
+/// most every 5 minutes while it's in front.
 /// </summary>
 internal sealed class CalendarPage : ICalendarView
 {
@@ -46,6 +47,7 @@ internal sealed class CalendarPage : ICalendarView
     private readonly Button _detailsJoin = ChatSession.JoinButton();
     private readonly MeetingDetails _details = new();
     private readonly StackPanel _skeleton;
+    private readonly CalendarFailed _failed;
     private readonly CalendarConnect _connect = new();
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(30) };
     private DateOnly _day = CalendarRange.Today(DateTimeOffset.Now, TeamsCalendar.Zone);
@@ -144,6 +146,7 @@ internal sealed class CalendarPage : ICalendarView
         };
         _skeleton = new StackPanel { Spacing = 18, Margin = new Thickness(Gutter, 16, 16, 0), Visibility = Visibility.Collapsed };
         for (var i = 0; i < 4; i++) _skeleton.Children.Add(SkeletonLines(2, 12, 0.5));
+        _failed = new CalendarFailed(() => ShowAsync(opening: true));
 
         var main = new Grid { Padding = new Thickness(20, 16, 12, 0) };
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -154,11 +157,13 @@ internal sealed class CalendarPage : ICalendarView
         Grid.SetRow(_allDay, 2);
         Grid.SetRow(_scroll, 3);
         Grid.SetRow(_skeleton, 3);
+        Grid.SetRow(_failed.Root, 3);
         main.Children.Add(bar);
         main.Children.Add(_heads);
         main.Children.Add(_allDay);
         main.Children.Add(_scroll);
         main.Children.Add(_skeleton);
+        main.Children.Add(_failed.Root);
 
         // The side panel: the meeting picked, its answer and Join, then its details.
         _detailsTitle = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -280,7 +285,12 @@ internal sealed class CalendarPage : ICalendarView
             Take(read.Value!);
             return;
         }
-        if (had is null) Take([]);
+        // No copy: "Couldn't read" with Retry over the hours, not an empty week.
+        if (had is null)
+        {
+            Take([]);
+            Failed(true);
+        }
         var blocked = !ShowState() || read.Problem is ChatProblem.NeedsSignIn or ChatProblem.SignedOut or ChatProblem.Forbidden;
         if (!blocked && opening) Toast(_root, read.Error ?? "Couldn't read your calendar.", error: true);
     }
@@ -289,10 +299,19 @@ internal sealed class CalendarPage : ICalendarView
     {
         _skeleton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         _scroll.Opacity = on ? 0 : 1;
+        if (on) _failed.On = false;
+    }
+
+    /// <summary>The read failed with no copy: the hours give way to <see cref="CalendarFailed"/>; or they come back.</summary>
+    private void Failed(bool on)
+    {
+        _failed.On = on;
+        _scroll.Opacity = on ? 0 : 1;
     }
 
     private void Take(IReadOnlyList<CalendarEvent> events)
     {
+        if (_failed.On) Failed(false);
         _events = events;
         Draw(scroll: !_scrolled);
     }
@@ -390,13 +409,18 @@ internal sealed class CalendarPage : ICalendarView
         Draw(scroll: false);
     }
 
+    /// <summary>
+    /// The side panel for the meeting picked: Join follows the time on every draw; the words only when the meeting
+    /// changed (a refresh of the same meeting keeps them, and a selection in them).
+    /// </summary>
     private void ShowDetails(CalendarEvent e, DateTimeOffset now)
     {
+        MeetingText.ShowJoin(_detailsJoin, e, now);
+        if (_details.Event?.SameAs(e) == true) return;
         MeetingText.Linked(_detailsTitle, e.Title);
         _detailsTitle.TextDecorations = e.IsCancelled ? TextDecorations.Strikethrough : TextDecorations.None;
         _detailsAnswer.Visibility = e.IsMeeting && !e.IsCancelled ? Visibility.Visible : Visibility.Collapsed;
         MeetingText.PaintAnswer(_detailsAnswer, e.MyResponse);
-        MeetingText.ShowJoin(_detailsJoin, e, now);
         _details.Show(e);
     }
 

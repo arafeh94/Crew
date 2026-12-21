@@ -11,8 +11,9 @@ namespace Crew.App.Views;
 /// <summary>
 /// The title bar's calendar (a dropdown under the calendar button, the chats' size and look): Today, Tomorrow or the
 /// Week as a list of meetings (<see cref="MeetingRow"/>), a now-line between the past and what's next, a meeting's
-/// details opening under its row; Connect the first time. Reads Outlook when it opens (unless it read in the last
-/// minute) and at most every 5 minutes while it's open; each meeting's row is built once and changed in place.
+/// details opening under its row; Connect the first time; "Couldn't read" with Retry when a read failed and Crew has no
+/// copy. Reads Outlook when it opens (unless it read in the last minute) and at most every 5 minutes while it's open;
+/// each meeting's row is built once and changed in place.
 /// </summary>
 internal sealed class CalendarPanel : ICalendarView
 {
@@ -31,6 +32,7 @@ internal sealed class CalendarPanel : ICalendarView
     private readonly ScrollViewer _scroll;
     private readonly StackPanel _skeleton = new() { Spacing = 14, Margin = new Thickness(10, 6, 10, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock _empty;
+    private readonly CalendarFailed _failed;
     private readonly CalendarConnect _connect = new();
     private readonly FrameworkElement _nowLine = NowLine();
     private readonly Dictionary<string, MeetingRow> _rows = [];
@@ -52,10 +54,11 @@ internal sealed class CalendarPanel : ICalendarView
         _spans.Picked += span => { _ = ShowAsync(opening: true); };
 
         _empty = new TextBlock { Text = "No meetings", FontSize = 12.5, Foreground = Theme.B(t.Text3), Margin = new Thickness(12, 8, 12, 0), Visibility = Visibility.Collapsed };
+        _failed = new CalendarFailed(() => ShowAsync(opening: true));
         for (var i = 0; i < 4; i++) _skeleton.Children.Add(SkeletonRow());
         _scroll = new ScrollViewer
         {
-            Content = new StackPanel { Children = { _skeleton, _empty, _list } },
+            Content = new StackPanel { Children = { _skeleton, _empty, _failed.Root, _list } },
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -149,8 +152,9 @@ internal sealed class CalendarPanel : ICalendarView
             Show(read.Value!, scrollToToday: had is null);
             return;
         }
-        if (had is null) Show([], scrollToToday: false);
-        // Connect or Settings show in its place; a refresh that failed keeps the copy quietly (it tries again in 5 minutes).
+        // No copy: "Couldn't read" with Retry, not "No meetings". Connect or Settings show in its place when that's
+        // the cause; a refresh that failed keeps the copy quietly (it tries again in 5 minutes).
+        if (had is null) Show([], scrollToToday: false, failed: true);
         var blocked = !ShowState() || read.Problem is ChatProblem.NeedsSignIn or ChatProblem.SignedOut or ChatProblem.Forbidden;
         if (!blocked && opening) Toast(_root, read.Error ?? "Couldn't read your calendar.", error: true);
     }
@@ -161,6 +165,7 @@ internal sealed class CalendarPanel : ICalendarView
         if (on)
         {
             _empty.Visibility = Visibility.Collapsed;
+            _failed.On = false;
             _list.Visibility = Visibility.Collapsed;
         }
         else _list.Visibility = Visibility.Visible;
@@ -169,8 +174,9 @@ internal sealed class CalendarPanel : ICalendarView
     /// <summary>
     /// Puts a range's meetings on the list: each meeting's row kept by its id (built the first time, changed in place
     /// when it changed), day headings on the week, the now-line on today; only the order is set again.
+    /// <paramref name="failed"/>: none, because the read failed (not "No meetings").
     /// </summary>
-    private void Show(IReadOnlyList<CalendarEvent> events, bool scrollToToday)
+    private void Show(IReadOnlyList<CalendarEvent> events, bool scrollToToday, bool failed = false)
     {
         var watch = Stopwatch.StartNew();
         var now = DateTimeOffset.Now;
@@ -205,8 +211,9 @@ internal sealed class CalendarPanel : ICalendarView
         // few weeks' worth, only the ones on show.
         if (_rows.Count > KeepRows)
             foreach (var gone in _rows.Where(r => !seq.Contains(r.Value.Root)).Select(r => r.Key).ToList()) _rows.Remove(gone);
-        _empty.Visibility = events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _empty.Visibility = events.Count == 0 && !failed ? Visibility.Visible : Visibility.Collapsed;
         _empty.Text = week ? "No meetings this week" : "No meetings";
+        _failed.On = failed;
         if (scrollToToday)
         {
             // The week at today; today at the now-line, with the last meeting that ended above it; else the top.

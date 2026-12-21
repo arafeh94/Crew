@@ -242,15 +242,17 @@ public static partial class ChatText
             : null;
 
     /// <summary>
-    /// A join link Crew may hand to Windows to open: an absolute https: link, or the msteams:// form <see cref="AppLink"/>
-    /// makes (teams.microsoft.com/l/…). Anything else is "": a file:, ms-settings:, javascript: or any other protocol
-    /// handler's link from a meeting's text or a notification's argument never gets launched, and plain http: neither.
+    /// A join link Crew may hand to Windows to open: an absolute https: link with no user name before its host (Zoom,
+    /// Webex and the rest go too), or the msteams:// form <see cref="AppLink"/> makes (teams.microsoft.com/l/…).
+    /// Anything else is "": a file:, ms-settings:, javascript: or any other protocol handler's link from a meeting's text
+    /// or a notification's argument never gets launched, and plain http: neither; nor a link that only looks like
+    /// Teams' ("https://teams.microsoft.com@other.example/…" goes to other.example).
     /// </summary>
     public static string SafeJoinLink(string? url)
     {
         var link = url?.Trim() ?? "";
         if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Host.Length == 0) return "";
-        if (uri.Scheme == Uri.UriSchemeHttps) return link;
+        if (uri.Scheme == Uri.UriSchemeHttps) return uri.UserInfo.Length == 0 ? link : "";
         return uri.Scheme == "msteams" && link.StartsWith("msteams://teams.microsoft.com/l/", StringComparison.OrdinalIgnoreCase) ? link : "";
     }
 

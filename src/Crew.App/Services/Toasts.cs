@@ -217,11 +217,13 @@ public static class Toasts
     /// <summary>
     /// A notification not kept for the Inbox (a passing note, a meeting's reminder, a chat's messages): shown, or
     /// dropped while you're away (false then), as the away summary only counts what the Inbox has. One rule for all of
-    /// them. Who shows one has already decided Crew isn't in front (<see cref="Views.WindowHelpers.CrewInFront"/>).
+    /// them, but <paramref name="ignoreAway"/>: a meeting's reminder is about a time, not a backlog, so it shows even
+    /// then (it waits in Action Center). Who shows one has already decided where it goes (Crew not in front, or
+    /// <see cref="Crew.Core.Teams.CalendarAgenda.ReminderWay"/>).
     /// </summary>
-    private static bool ShowPassing(AppNotification n)
+    private static bool ShowPassing(AppNotification n, bool ignoreAway = false)
     {
-        if (IsAway) return false;
+        if (IsAway && !ignoreAway) return false;
         Show(n);
         return true;
     }
@@ -245,17 +247,22 @@ public static class Toasts
         Show(new AppNotificationBuilder().AddArgument(ChangeArg, changeId).AddText(title).AddText(body).BuildNotification());
 
     /// <summary>
-    /// A meeting's reminder while Crew isn't in front (the calendar's): its name and when, with Join, which opens the
-    /// meeting in Teams (the app when it's here); a click elsewhere opens Crew. Not kept for the Inbox, and dropped
-    /// while you're away (<see cref="ShowPassing"/>): it's stale by the time you're back.
+    /// A meeting's reminder on Windows (the calendar's, <see cref="Crew.Core.Teams.CalendarAgenda.ReminderWay"/>): its
+    /// name and when, with Join, which opens the meeting in Teams (the app when it's here); a click elsewhere opens
+    /// Crew. Not kept for the Inbox, but shown even while you're away (<see cref="ShowPassing"/>'s ignoreAway): it waits
+    /// in Action Center until the meeting <paramref name="ends"/>, then Windows takes it off.
     /// </summary>
-    public static void ShowMeeting(string title, string body, string joinUrl) =>
-        ShowPassing(new AppNotificationBuilder()
+    public static void ShowMeeting(string title, string body, string joinUrl, DateTimeOffset ends)
+    {
+        var note = new AppNotificationBuilder()
             .AddArgument(ActionArg, MainAction)
             .AddText(title)
             .AddText(body)
             .AddButton(new AppNotificationButton("Join").AddArgument(JoinArg, joinUrl))
-            .BuildNotification());
+            .BuildNotification();
+        if (ends > DateTimeOffset.Now) note.Expiration = ends;
+        ShowPassing(note, ignoreAway: true);
+    }
 
     /// <summary>
     /// A Teams chat's notification while Crew isn't in front (<see cref="ChatNotifications"/> decides and counts): who

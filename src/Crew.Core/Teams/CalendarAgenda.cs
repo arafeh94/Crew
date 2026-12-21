@@ -21,6 +21,9 @@ public static class CalendarAgenda
     /// <summary>Settings' "Remind before" choices, in minutes (0: Off).</summary>
     public static readonly IReadOnlyList<int> RemindChoices = [0, 1, 5, 10];
 
+    /// <summary>Crew in front but nobody has touched the PC this long: a reminder goes to Windows (<see cref="ReminderWay"/>).</summary>
+    public static readonly TimeSpan ReminderIdle = TimeSpan.FromMinutes(1);
+
     /// <summary>All-day events first, then by start, then the shorter first, then by subject (a stable order).</summary>
     public static IReadOnlyList<CalendarEvent> Ordered(IEnumerable<CalendarEvent> events) =>
         events.OrderByDescending(e => e.IsAllDay).ThenBy(e => e.Start).ThenBy(e => e.End).ThenBy(e => e.Subject, StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
@@ -77,6 +80,26 @@ public static class CalendarAgenda
     public static string Reminder(CalendarEvent e, DateTimeOffset now) => Hint(e, now);
 
     /// <summary>
+    /// Where a meeting's reminder shows, one way only: Crew's own toast while Crew is the window in front and in use
+    /// (input in the last <see cref="ReminderIdle"/>); else a Windows notification, which stays in Action Center. A
+    /// reminder is about a time, not a backlog: it never waits for the user to come back, and is never dropped.
+    /// </summary>
+    public static ChatNoticeWay ReminderWay(bool crewInFront, TimeSpan idle) =>
+        crewInFront && idle < ReminderIdle ? ChatNoticeWay.InWindow : ChatNoticeWay.Windows;
+
+    /// <summary>
+    /// The issue keys a meeting's text names that become links: the user's projects' when Settings names some; with
+    /// none named, only the keys Crew <paramref name="known"/> (its issue cache), as meeting titles are full of words
+    /// shaped like keys ("COVID-19", "UTF-8", "SHA-256", "Q4-2026").
+    /// </summary>
+    public static IReadOnlyList<string> IssueKeys(string? text, IEnumerable<string>? projects, Func<string, bool> known)
+    {
+        var only = projects?.Where(p => p.Trim().Length > 0).ToList() ?? [];
+        var keys = ChatText.IssueKeys(text, only);
+        return only.Count > 0 ? keys : keys.Where(known).ToList();
+    }
+
+    /// <summary>
     /// Where the now-line goes in a day's ordered list: before the first timed event that hasn't ended (past ones above
     /// it, the one going on and the next below); the list's length when all are over. All-day events stay on top.
     /// </summary>
@@ -105,11 +128,15 @@ public static class CalendarAgenda
             : $"{start.ToString("ddd", culture)} {from}–{end.ToString("ddd", culture)} {to}";
     }
 
-    /// <summary>A long subject cut to <paramref name="max"/> characters with "…".</summary>
+    /// <summary>
+    /// A long subject cut to <paramref name="max"/> characters with "…", counted as the eye does (text elements): an
+    /// emoji or an accented letter is never cut in half.
+    /// </summary>
     public static string Short(string text, int max = 40)
     {
         text = text.Trim();
-        return text.Length <= max ? text : text[..(max - 1)].TrimEnd() + "…";
+        var letters = new StringInfo(text);
+        return letters.LengthInTextElements <= max ? text : letters.SubstringByTextElements(0, max - 1).TrimEnd() + "…";
     }
 
     /// <summary>

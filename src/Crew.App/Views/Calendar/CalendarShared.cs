@@ -38,6 +38,8 @@ internal static class CalendarGlyphs
     public const string Tentative = "\uE9CE";
     public const string Decline = "\uE711";
     public const string Close = "\uE711";
+    public const string Failed = "\uE783";
+    public const string Retry = "\uE72C";
 }
 
 /// <summary>
@@ -71,11 +73,75 @@ internal sealed class CalendarConnect
     }
 }
 
+/// <summary>
+/// A range Crew couldn't read and has no copy of (offline, Outlook asking Crew to wait): said where the meetings go,
+/// with Retry, never "No meetings", which would tell the user something false. The same in the dropdown and the tab;
+/// why it failed is the toast's.
+/// </summary>
+internal sealed class CalendarFailed
+{
+    private readonly Button _retry;
+    private bool _busy;
+
+    public CalendarFailed(Func<Task> retry)
+    {
+        var t = Theme.Current;
+        var icon = new FontIcon { Glyph = CalendarGlyphs.Failed, FontSize = 20, Foreground = Theme.B(t.Text3), HorizontalAlignment = HorizontalAlignment.Center };
+        var words = new TextBlock
+        {
+            Text = "Couldn't read your calendar",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Theme.B(t.Text2),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        AutomationProperties.SetLiveSetting(words, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        _retry = CrewButton(CalendarGlyphs.Retry, "Retry");
+        _retry.HorizontalAlignment = HorizontalAlignment.Center;
+        _retry.Click += async (_, _) =>
+        {
+            if (_busy) return;
+            _busy = true;
+            _retry.IsEnabled = false;
+            try { await retry(); }
+            finally
+            {
+                _busy = false;
+                _retry.IsEnabled = true;
+            }
+        };
+        Root = new StackPanel
+        {
+            Spacing = 10,
+            Margin = new Thickness(16, 32, 16, 16),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Collapsed,
+            Children = { icon, words, _retry },
+        };
+    }
+
+    public FrameworkElement Root { get; }
+
+    /// <summary>Shown in place of the meetings, or not.</summary>
+    public bool On
+    {
+        get => Root.Visibility == Visibility.Visible;
+        set => Root.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+}
+
 /// <summary>The words and pieces the calendar's views share: a meeting's linked title, its answer, Join, Outlook.</summary>
 internal static class MeetingText
 {
-    /// <summary>The issue keys of the user's Jira projects a text names.</summary>
-    public static IReadOnlyList<string> Keys(string text) => TeamsChat.IssueKeys(text);
+    /// <summary>
+    /// The issue keys a meeting's text names that become links: the user's Jira projects', or with no project in
+    /// Settings only issues Crew has read (<see cref="ChatIssues.Find"/>), so "COVID-19" or "UTF-8" in a title isn't one.
+    /// </summary>
+    public static IReadOnlyList<string> Keys(string text) =>
+        CalendarAgenda.IssueKeys(text, AppHost.Instance.Settings.ProjectKeys, key => ChatIssues.Find(key) is not null);
 
     /// <summary>
     /// Fills <paramref name="block"/> with <paramref name="text"/>, its issue keys as links that open the issue in a
@@ -258,9 +324,13 @@ internal sealed class MeetingDetails
     /// <summary>The meeting shown.</summary>
     public CalendarEvent? Event { get; private set; }
 
-    /// <summary>Shows a meeting, changing only what differs from the one shown.</summary>
+    /// <summary>
+    /// Shows a meeting, changing only what differs from the one shown; the same meeting unchanged (a refresh, a redraw)
+    /// changes nothing, so a selection in its preview stays.
+    /// </summary>
     public void Show(CalendarEvent e)
     {
+        if (Event?.SameAs(e) == true) return;
         var same = Event?.Id == e.Id;
         Event = e;
         var zone = TeamsCalendar.Zone;
