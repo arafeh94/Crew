@@ -259,6 +259,7 @@ public sealed partial class MainWindow : Window
         _titleButtons.Children.Add(_launcherButton);
         // Teams chats, before the Inbox bell: its badge counts the chats with something unread.
         _chatButton = new ChatButton(() => AppWindow.IsVisible);
+        SetupChats();
         _titleButtons.Children.Add(_chatButton.Root);
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
@@ -439,9 +440,6 @@ public sealed partial class MainWindow : Window
     private static readonly SavedWidth HomeSide = new("home-side-width.txt");
     private const double TitleDragMin = 368 + 84 + 46; // + the AI log button (its icon and today's tokens) + Chats
     private ChatButton _chatButton = null!;
-
-    /// <summary>The title bar's chats, at a chat when given (a person's Message, a toast).</summary>
-    public void OpenChat(string? chatId) => _chatButton.Open(chatId);
     private Button _aiButton = null!;
     private readonly TextBlock _aiTokens = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private DateOnly _aiTokensOf;
