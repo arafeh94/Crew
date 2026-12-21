@@ -46,6 +46,9 @@ public sealed class SearchPicker : IPicker
     /// <summary>No popup is wider than this, whatever its button.</summary>
     private const double Ceiling = 560;
 
+    /// <summary>The popup always this wide (the Git tab's repository and branch lists), whatever it lists; 0: it fits.</summary>
+    public double FixedWidth { get; init; }
+
     public SearchPicker(string glyph, string searchHint)
     {
         _icon.Glyph = glyph;
@@ -97,8 +100,8 @@ public sealed class SearchPicker : IPicker
             _open = true;
             _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
             var panel = (StackPanel)_flyout.Content;
-            panel.MaxWidth = Math.Min(Math.Max(MaxPopupWidth, _button.ActualWidth), Ceiling);
-            panel.MinWidth = Math.Min(_button.ActualWidth, panel.MaxWidth);
+            panel.MaxWidth = FixedWidth > 0 ? FixedWidth : Math.Min(Math.Max(MaxPopupWidth, _button.ActualWidth), Ceiling);
+            panel.MinWidth = FixedWidth > 0 ? FixedWidth : Math.Min(_button.ActualWidth, panel.MaxWidth);
         };
         _flyout.Opened += (_, _) =>
         {

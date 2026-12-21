@@ -49,9 +49,14 @@ internal sealed partial class GitPage
     private bool _busy, _fetched;
 
     // Top bar
-    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true, MoreGlyph = "\uE710", MoreCloses = true };
-    private readonly SearchPicker _branchPicker = new("\uE8AB", "Filter") { GroupInLabel = false, Tabs = ["Local", "Origin"] };
+    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 420 };
+    private readonly SearchPicker _branchPicker = new("\uE8AB", "Filter") { GroupInLabel = false, Tabs = ["Local", "Origin"], FixedWidth = 460 };
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
+
+    // The top bar's quick switches: the four repositories and branches used most, where the blocks' icons were.
+    private readonly QuickGrid _repoGrid = new(), _branchGrid = new();
+    private IReadOnlyList<string> _branchUses = [];
+    private static readonly QuickSwitch.UseLog RepoUses = new(Path.Combine(Crew.App.Services.Paths.LocalState, "repo-uses.txt"));
     private Border _pullCell = null!, _pullFill = null!;
     private TextBlock _pullCaption = null!;
     private TextBlock _branchCaption = null!;
@@ -105,6 +110,7 @@ internal sealed partial class GitPage
         FindLayerIn(body); // the Files search popup (Ctrl+Shift+F), over the three columns
         DoubleShift(_root); // …and a double Shift anywhere on the tab
         _root.PreviewKeyDown += NewFileKey; // Ctrl+N anywhere on the tab while Files shows: a new file
+        _root.PreviewKeyDown += SwitcherKey; // Ctrl+P anywhere on the tab: go to a repository and its branch
         // Every panel resizes: drag the line between two (the sizes are kept).
         _leftGrip = ResizeGrip.LeftColumn(body, () => _leftColumn, LeftWidth, 220, 600, 420, "Resize branches");
         _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 440, "Resize Ask Claude");
@@ -153,6 +159,7 @@ internal sealed partial class GitPage
         _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r), Sub: Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? ""),
             Icon: () => new FontIcon { Glyph = "\uE8B7", FontSize = 14 })).ToList(), _repo);
         _repoValue.Text = _repo.Length > 0 ? Name(_repo) : "No repository";
+        ShowRepoGrid();
     }
 
     // ---- Top bar ------------------------------------------------------------------------------------------------
@@ -161,8 +168,10 @@ internal sealed partial class GitPage
     {
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         Border? repoCell = null, branchCell = null;
-        (repoCell, _, _repoValue, _, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
-        (branchCell, _branchCaption, _branchValue, _branchFill, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
+        (repoCell, _, _repoValue, _, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!), tileContent: _repoGrid.Root);
+        (branchCell, _branchCaption, _branchValue, _branchFill, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!), tileContent: _branchGrid.Root);
+        _repoGrid.Picked += path => { if (path != _repo) _ = OpenRepoLoggedAsync(path); };
+        _branchGrid.Picked += name => { if (name != _current) _ = SwitchAsync(name); };
         (_pullCell, _pullCaption, _pullValue, _pullFill, _pullIcon) = TopCell("\uE896", "Pull origin", chevron: false, () => _ = SyncAsync());
         Hint(repoCell, "Switch repository");
         ProjectMenuOn(repoCell); // right-click: its Project settings
@@ -190,7 +199,9 @@ internal sealed partial class GitPage
     /// the caption over the value, and a chevron when it opens a list; it lights on hover. Its fill (hidden) shows
     /// progress across the whole block.
     /// </summary>
-    private static (Border Root, TextBlock Caption, TextBlock Value, Border Fill, FontIcon Icon) TopCell(string glyph, string caption, bool chevron, Action click, double minWidth = 250)
+    /// <param name="tileContent">In the icon's place (the quick switches' grid): its clicks are its own, not the block's.</param>
+    private static (Border Root, TextBlock Caption, TextBlock Value, Border Fill, FontIcon Icon) TopCell(string glyph, string caption, bool chevron, Action click,
+        double minWidth = 250, FrameworkElement? tileContent = null)
     {
         var p = P;
         var tile = new Border
@@ -203,6 +214,11 @@ internal sealed partial class GitPage
         };
         var icon = new FontIcon { Glyph = glyph, FontSize = 15, Foreground = Theme.B(p.AccentText) };
         tile.Child = icon;
+        if (tileContent is not null)
+        {
+            tile.Child = tileContent;
+            tile.Background = Theme.B(p.Card, 0);
+        }
         var value = new TextBlock { FontSize = 14.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text1) };
         var captionText = DescriptionView.Caps(caption, p.Text3);
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { captionText, value } };
@@ -236,7 +252,7 @@ internal sealed partial class GitPage
             BorderThickness = new Thickness(0, 0, 1, 0),
             Child = new Grid { Children = { fill, grid } },
         };
-        var root = Pressable(card, click);
+        var root = tileContent is null ? Pressable(card, click) : Pressable(card, click, tileContent);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, caption);
         return (root, captionText, value, fill, icon);
     }
@@ -900,6 +916,8 @@ internal sealed partial class GitPage
         Remember();
         _repo = path;
         _lastRepo = path;
+        if (path.Length > 0) _ = Task.Run(() => RepoUses.Add(path)); // the repository grid learns what's opened most
+        ShowRepoGrid();
         PlaceChanged();
         _fetched = false;
         _lastPullAll = null;
@@ -979,12 +997,14 @@ internal sealed partial class GitPage
             var dirtyRead = Task.Run(() => _git.DirtyAsync(repo, ct));
             var defaultRead = Task.Run(() => _git.DefaultBranchAsync(repo, ct));
             var recentRead = Task.Run(() => _git.RecentAsync(repo, 8, ct));
+            var usesRead = Task.Run(() => _git.BranchUsesAsync(repo, ct));
             var remotesRead = Task.Run(() => _git.RemoteBranchesAsync(repo, ct));
-            await Task.WhenAll(branchesRead, stashesRead, currentRead, dirtyRead, defaultRead, recentRead, remotesRead);
+            await Task.WhenAll(branchesRead, stashesRead, currentRead, dirtyRead, defaultRead, recentRead, remotesRead, usesRead);
             var (branches, stashes, current, dirty, defaultBranch, recent) =
                 (branchesRead.Result, stashesRead.Result, currentRead.Result, dirtyRead.Result, defaultRead.Result, recentRead.Result);
             if (repo != _repo) return;
             (_branchesRead, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
+            _branchUses = usesRead.Result;
             _branches = BranchPins.Order(branches, BranchPins.Of(_host.Settings, repo));
             _remotes = remotesRead.Result;
             if (stateRead is not null) known = await stateRead;
@@ -1050,10 +1070,29 @@ internal sealed partial class GitPage
         return list;
     }
 
+    /// <summary>The repository grid: the four opened most (the one open always among them).</summary>
+    private void ShowRepoGrid()
+    {
+        var repos = _host.Settings.GitRepos();
+        var four = QuickSwitch.Grid(QuickSwitch.Rank(RepoUses.Read()), _repo, repos.Contains, repos);
+        _repoGrid.Show(four.Select(r => (r, Name(r))).ToList(), _repo);
+    }
+
+    /// <summary>The branch grid: pinned branches first, then the ones switched to most (the reflog), the current always among them.</summary>
+    private void ShowBranchGrid()
+    {
+        var local = _branches.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        var ranked = BranchPins.Of(_host.Settings, _repo).Concat(QuickSwitch.Rank(_branchUses)).ToList();
+        var fill = new[] { _defaultBranch ?? "" }.Concat(_recent);
+        var four = QuickSwitch.Grid(ranked, _current, local.Contains, fill);
+        _branchGrid.Show(four.Select(n => (n, n)).ToList(), _current);
+    }
+
     private void ShowTop()
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git top bar");
         _branchPicker.Set(BranchChoices(), _current);
+        ShowBranchGrid();
         var cur = _branches.FirstOrDefault(b => b.Current);
         if (!_switching) _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD"; // while switching it names the target
         ShowSync(cur); // Pull origin, Push origin or Publish branch; while pulling it says the pull's step

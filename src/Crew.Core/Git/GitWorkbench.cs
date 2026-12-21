@@ -642,6 +642,13 @@ public sealed class GitWorkbench(IGitRunner git)
     }
 
     /// <summary>The branches switched to lately, the latest first (from HEAD's reflog), at most <paramref name="max"/>.</summary>
+    /// <summary>Each branch switched to lately (the reflog's last 1000 entries), the newest first, repeats kept: <see cref="QuickSwitch.Rank"/>.</summary>
+    public async Task<IReadOnlyList<string>> BranchUsesAsync(string repo, CancellationToken ct)
+    {
+        try { return QuickSwitch.BranchUses(await git.RunAsync(repo, ["reflog", "show", "--format=%gs", "-n", "1000", "HEAD"], ct)); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+    }
+
     public async Task<IReadOnlyList<string>> RecentAsync(string repo, int max, CancellationToken ct)
     {
         try { return ParseRecent(await git.RunAsync(repo, ["reflog", "show", "--format=%gs", "-n", "300", "HEAD"], ct), max); }
