@@ -3,28 +3,161 @@ using Crew.Core.Git;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Path = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// A file's icon by its type, as an IDE's file icons: the languages and documents people know by their mark get a
-/// letter badge in their colour (Py, JS, TS, TSX, &lt;&gt;, PDF, W, P, X, J2: Segoe has no such marks), the rest a
-/// Segoe Fluent glyph in the colour that tells the type at a glance. All colours are the theme's. The one icon for a
-/// file everywhere: the Files tree, the changed-file rows, the tabs and the search results.
+/// A file's icon by its type, as an IDE's file icons: the languages people know by their mark get it, drawn in its own
+/// colours (Python's snakes, the TS and JS squares, React's atom for TSX and JSX, C#'s hexagon, JSON's braces, the HTML
+/// and CSS shields, Markdown's M↓: <see cref="Mark"/>); documents a letter badge in their colour (PDF, W, P, X, J2:
+/// Segoe has no such marks); the rest a Segoe Fluent glyph in the colour that tells the type at a glance. The marks'
+/// colours are the languages' own, the one exception to the theme's palette besides the code colours (Syntax.cs). The
+/// one icon for a file everywhere: the Files tree, the changed-file rows, the tabs and the search results.
 /// </summary>
 internal static class FileIcons
 {
-    /// <summary>The width every file icon takes, badge or glyph, so names line up.</summary>
+    /// <summary>The width every file icon takes, mark, badge or glyph, so names line up.</summary>
     public const double Width = 20;
 
     public static FrameworkElement Icon(string path, double size = 13)
     {
-        FrameworkElement mark = BadgeOf(path) is var (text, color)
-            ? Badge(text, color, size)
-            : new FontIcon { Glyph = Glyph(path), FontSize = size, Foreground = Theme.B(Tint(path)), VerticalAlignment = VerticalAlignment.Center };
+        FrameworkElement mark = Mark(path, size)
+            ?? (BadgeOf(path) is var (text, color)
+                ? Badge(text, color, size)
+                : new FontIcon { Glyph = Glyph(path), FontSize = size, Foreground = Theme.B(Tint(path)), VerticalAlignment = VerticalAlignment.Center });
         mark.HorizontalAlignment = HorizontalAlignment.Center;
         return new Grid { Width = Width, VerticalAlignment = VerticalAlignment.Center, Children = { mark } };
     }
+
+    // ------------------------------------------------------------------ the languages' own marks
+
+    /// <summary>A language's mark, drawn on a 24-unit square scaled to the icon's size; null for a type without one.</summary>
+    public static FrameworkElement? Mark(string path, double size = 13)
+    {
+        var dark = Theme.Current.Dark;
+        var art = System.IO.Path.GetExtension(RepoFileOps.NameOf(path)).ToLowerInvariant() switch
+        {
+            ".py" or ".pyi" or ".pyw" => Python(),
+            ".ts" or ".mts" or ".cts" => Square("#3178C6", "TS", "#FFFFFF"),
+            ".js" or ".mjs" or ".cjs" => Square("#F7DF1E", "JS", "#1A1A1A"),
+            ".tsx" => Atom(dark ? "#4FA3F0" : "#2F74C0"),
+            ".jsx" => Atom(dark ? "#61DAFB" : "#0A7EA4"),
+            ".cs" or ".csx" => Hexagon("#9B4F96", "C#"),
+            ".json" or ".jsonc" => Braces(dark ? "#E8C547" : "#B08800"),
+            ".html" or ".htm" or ".xhtml" => Shield("#E44D26", "M8.6 8.2 L5.6 12 L8.6 15.8 M15.4 8.2 L18.4 12 L15.4 15.8"),
+            ".css" => Shield("#1572B6", Hash),
+            ".scss" or ".sass" or ".less" => Shield("#CD6799", Hash),
+            ".md" or ".markdown" => MarkdownMark(dark ? "#5AA9F0" : "#2F74C0"),
+            _ => null,
+        };
+        if (art is null) return null;
+        var side = size + 4;
+        return new Viewbox { Width = side, Height = side, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, Child = art };
+    }
+
+    private const string Hash = "M10.2 7.2 L9.2 16.8 M14.8 7.2 L13.8 16.8 M7 10.2 H17.6 M6.4 13.8 H17";
+
+    private static Canvas Art(params UIElement[] parts)
+    {
+        var c = new Canvas { Width = 24, Height = 24 };
+        foreach (var part in parts) c.Children.Add(part);
+        return c;
+    }
+
+    private static T At<T>(T e, double x, double y) where T : UIElement
+    {
+        Canvas.SetLeft(e, x);
+        Canvas.SetTop(e, y);
+        return e;
+    }
+
+    private static Geometry Geo(string data) => (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data);
+
+    private static Path Fill(string data, string color) => new() { Data = Geo(data), Fill = Theme.B(color) };
+
+    private static Path Stroke(string data, string color, double width) => new()
+    {
+        Data = Geo(data), Stroke = Theme.B(color), StrokeThickness = width,
+        StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+    };
+
+    private static TextBlock Letters(string text, string color, double size, double right, double bottom)
+    {
+        var t = new TextBlock
+        {
+            Text = text, FontSize = size, FontWeight = FontWeights.Bold, Foreground = Theme.B(color),
+            FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), CharacterSpacing = -30, Width = 24 - right,
+            TextAlignment = TextAlignment.Right, LineHeight = size, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+        };
+        Canvas.SetLeft(t, 0);
+        Canvas.SetTop(t, 24 - bottom - size);
+        return t;
+    }
+
+    /// <summary>TypeScript's and JavaScript's mark: their letters at the foot of a square of their colour.</summary>
+    private static Canvas Square(string back, string text, string fore) => Art(
+        At(new Rectangle { Width = 22, Height = 22, RadiusX = 3, RadiusY = 3, Fill = Theme.B(back) }, 1, 1),
+        Letters(text, fore, 11.5, 3, 2.2));
+
+    /// <summary>C#'s: a hexagon with its name.</summary>
+    private static Canvas Hexagon(string back, string text) => Art(
+        Fill("M12 1.2 L21.6 6.6 V17.4 L12 22.8 L2.4 17.4 V6.6 Z", back),
+        Letters(text, "#FFFFFF", 10, 4.6, 6.6));
+
+    /// <summary>Python's two snakes, blue over yellow, each with its eye.</summary>
+    private static Canvas Python()
+    {
+        const string snake = "M12 1.5 C8.6 1.5 7.6 2.8 7.6 4.6 V6.6 H12.3 V7.4 H5.2 C2.9 7.4 1.5 8.9 1.5 12.1 C1.5 15.3 2.9 16.6 5 16.6 " +
+                             "H6.6 V14.3 C6.6 12.6 8 11.2 9.7 11.2 H14.3 C15.7 11.2 16.4 10.4 16.4 9.1 V4.6 C16.4 2.8 15 1.5 12 1.5 Z";
+        var top = Fill(snake, "#3776AB");
+        var bottom = Fill(snake, "#FFD43B");
+        bottom.RenderTransform = new RotateTransform { Angle = 180, CenterX = 12, CenterY = 12 };
+        return Art(top, bottom, Dot(9.6, 4.2, 0.95), Dot(14.4, 19.8, 0.95));
+    }
+
+    private static Ellipse Dot(double x, double y, double r, string color = "#FFFFFF")
+    {
+        var e = new Ellipse { Width = r * 2, Height = r * 2, Fill = Theme.B(color) };
+        Canvas.SetLeft(e, x - r);
+        Canvas.SetTop(e, y - r);
+        return e;
+    }
+
+    /// <summary>React's atom (TSX and JSX): three orbits and the nucleus.</summary>
+    private static Canvas Atom(string color)
+    {
+        var parts = new List<UIElement>();
+        foreach (var angle in new[] { 0.0, 60, 120 })
+        {
+            var orbit = new Ellipse { Width = 21, Height = 8.2, Stroke = Theme.B(color), StrokeThickness = 1.5 };
+            Canvas.SetLeft(orbit, 1.5);
+            Canvas.SetTop(orbit, 7.9);
+            orbit.RenderTransform = new RotateTransform { Angle = angle, CenterX = 10.5, CenterY = 4.1 };
+            parts.Add(orbit);
+        }
+        parts.Add(Dot(12, 12, 2.1, color));
+        return Art([.. parts]);
+    }
+
+    /// <summary>JSON's braces.</summary>
+    private static Canvas Braces(string color) => Art(
+        Stroke("M9 4 C6.6 4 6.8 5.6 6.8 8 C6.8 10.4 6.2 11.6 4.4 12 C6.2 12.4 6.8 13.6 6.8 16 C6.8 18.4 6.6 20 9 20", color, 2),
+        Stroke("M15 4 C17.4 4 17.2 5.6 17.2 8 C17.2 10.4 17.8 11.6 19.6 12 C17.8 12.4 17.2 13.6 17.2 16 C17.2 18.4 17.4 20 15 20", color, 2));
+
+    /// <summary>HTML's and CSS's shield, with their sign on it.</summary>
+    private static Canvas Shield(string back, string sign) => Art(
+        Fill("M3 1.6 L4.7 20.3 L12 22.5 L19.3 20.3 L21 1.6 Z", back),
+        Stroke(sign, "#FFFFFF", 1.9));
+
+    /// <summary>Markdown's M↓ in a frame.</summary>
+    private static Canvas MarkdownMark(string color) => Art(
+        At(new Rectangle { Width = 22, Height = 14.5, RadiusX = 2.5, RadiusY = 2.5, Stroke = Theme.B(color), StrokeThickness = 1.6 }, 1, 4.75),
+        Stroke("M5 15.2 V8.8 L8 12.2 L11 8.8 V15.2", color, 1.7),
+        Stroke("M16 8.6 V15 M13.6 12.6 L16 15.2 L18.4 12.6", color, 1.7));
 
     /// <summary>
     /// A badge of one to three letters on a soft round-cornered tile of <paramref name="color"/> (a file type's, or the

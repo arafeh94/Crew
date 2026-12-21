@@ -124,7 +124,8 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Messages are toasts** (`WindowHelpers.Toast`, `error: true` for failures), never a status line left on the page.
 - **One palette.** Every colour comes from the theme chosen in Settings: `Theme.Current.*`, `Theme.B(...)`,
   `Theme.Soft(...)`. No hard-coded hex, and no WinUI text-colour resources such as `TextFillColorPrimaryBrush` (in a
-  tab they came out grey, as if disabled). The diff view's code colours (`Syntax.cs`) are the one exception.
+  tab they came out grey, as if disabled). The exceptions: the diff view's code colours (`Syntax.cs`) and the
+  languages' own marks on file icons (`FileIcons.Mark`: Python's snakes, the TS square, React's atom…).
 - **Short buttons** through `CrewButton` (one or two words). No status text left behind after a click.
 - **Hints on a long hover, never on the page.** An icon-only button shows its name when the pointer rests on it
   (`IconButton` does it, following the name when it changes); a block or button whose label doesn't say enough gets a
