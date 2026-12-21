@@ -228,12 +228,19 @@ internal sealed partial class GitPage
         };
         _fileCode.Find += text => OpenFind(text);
         _fileCode.DocBookmarks += (key, lines) => { if (TabOf(key) is { Diff: false } t) Bookmarks.Set(t.Repo, t.Path, lines); };
-        // Ctrl+Space: the repo's classes and functions matching what's typed, beside the file's own words.
+        // Suggestions while typing: the repo's classes and functions matching what's typed, after the file's own names;
+        // after `module.`, an imported project module's top-level names.
+        static string KindOf(RepoSymbol s) => s.Kind switch { SymbolKind.Class => "class", SymbolKind.Variable => "variable", _ => "function" };
         _fileCode.Names = async prefix =>
         {
             var symbols = await SymbolsAsync(_repo);
             return RepoSymbols.Find(symbols, prefix, max: 80).DistinctBy(s => s.Name).Take(40)
-                .Select(s => (object)new { name = s.Name, kind = s.Kind switch { SymbolKind.Class => "class", SymbolKind.Variable => "variable", _ => "function" }, path = s.Path }).ToList();
+                .Select(s => (object)new { name = s.Name, kind = KindOf(s), path = s.Path }).ToList();
+        };
+        _fileCode.ModuleNames = async files =>
+        {
+            var symbols = await SymbolsAsync(_repo);
+            return RepoSymbols.ModuleNames(symbols, files).Select(s => (object)new { name = s.Name, kind = KindOf(s), path = s.Path }).ToList();
         };
         // Ctrl+click in an open file, as in the Diff tab: the name is looked up in the folder as it is, and a definition
         // or usage in another file opens in its tab at that line (a diff's base side looks nowhere).

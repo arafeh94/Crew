@@ -121,6 +121,30 @@ public class RepoSymbolsTests : IDisposable
     }
 
     [Fact]
+    public void A_module_s_names_are_its_top_level_ones_found_by_its_path_or_the_end_of_one()
+    {
+        var all = RepoSymbols.Parse([
+            Line("class Repo:", "src/app/db.py", 1),
+            Line("    def list_all(self):", "src/app/db.py", 2),
+            Line("def connect(url):", "src/app/db.py", 5),
+            Line("    def retry():", "src/app/db.py", 6),
+            Line("ENGINE = create_engine()", "src/app/db.py", 9),
+            Line("def connect():", "tests/app/db.py", 1),
+            Line("def helper():", "app/utils.py", 1),
+            Line("export function api() {", "web/lib/api.ts", 1),
+            Line("function local() {", "web/lib/api.ts", 3),
+            Line("export const base = '/api';", "web/lib/api.ts", 5),
+            Line("function only() {", "web/lib/plain.js", 1),
+        ]);
+        // app/db.py: no such path, so the shortest that ends with it; a method and a nested function aren't the module's.
+        Assert.Equal(["Repo", "connect", "ENGINE"], RepoSymbols.ModuleNames(all, ["app/db.py", "app/db/__init__.py"]).Select(s => s.Name));
+        Assert.Equal(["helper"], RepoSymbols.ModuleNames(all, ["app/utils.py"]).Select(s => s.Name));
+        Assert.Equal(["api", "base"], RepoSymbols.ModuleNames(all, ["web/lib/api.ts", "web/lib/api.tsx"]).Select(s => s.Name)); // exported only
+        Assert.Equal(["only"], RepoSymbols.ModuleNames(all, ["web/lib/plain.ts", "web/lib/plain.js"]).Select(s => s.Name)); // exports nothing: all
+        Assert.Empty(RepoSymbols.ModuleNames(all, ["numpy.py", "numpy/__init__.py"]));
+    }
+
+    [Fact]
     public async Task Git_grep_reads_definitions_in_code_files_only()
     {
         await _git.RunAsync(_root, ["init", "-q"], CancellationToken.None);

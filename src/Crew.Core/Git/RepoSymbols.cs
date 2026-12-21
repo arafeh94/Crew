@@ -126,6 +126,36 @@ public static partial class RepoSymbols
             .ToList();
     }
 
+    /// <summary>
+    /// A module's top-level names, for <c>module.</c> in the code editor (an imported project module): the symbols at a
+    /// line's start in the first of <paramref name="files"/> the repo has, as a path from the top or, when none is, the
+    /// end of one (<c>app/db.py</c> finds <c>src/app/db.py</c>; the shortest such path). In a JS or TS file only the
+    /// exported ones, when it exports any. In the file's order, each name once, at most <paramref name="max"/>.
+    /// </summary>
+    public static IReadOnlyList<RepoSymbol> ModuleNames(IEnumerable<RepoSymbol> all, IReadOnlyList<string> files, int max = 300)
+    {
+        var byPath = all.GroupBy(s => s.Path, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var wanted = files.Select(f => f.Replace('\\', '/').TrimStart('/')).Where(f => f.Length > 0).ToList();
+        var path = wanted.FirstOrDefault(byPath.ContainsKey)
+            ?? wanted.Select(f => byPath.Keys.Where(p => p.EndsWith("/" + f, StringComparison.Ordinal)).OrderBy(p => p.Length).FirstOrDefault())
+                .FirstOrDefault(p => p is not null);
+        if (path is null) return [];
+        var top = byPath[path].Where(IsTopLevel).OrderBy(s => s.Line).ToList();
+        if (path.EndsWith(".js") || path.EndsWith(".ts") || path.EndsWith(".jsx") || path.EndsWith(".tsx") || path.EndsWith(".mjs") || path.EndsWith(".cjs"))
+        {
+            var exported = top.Where(s => s.Text.StartsWith("export ", StringComparison.Ordinal)).ToList();
+            if (exported.Count > 0) top = exported;
+        }
+        return top.DistinctBy(s => s.Name).Take(max).ToList();
+    }
+
+    /// <summary>A symbol at its line's start (not a method in a class, nor a function in a function): its name sits where the trimmed line has it.</summary>
+    private static bool IsTopLevel(RepoSymbol s)
+    {
+        var at = Regex.Match(s.Text, $@"(?<![\w$]){Regex.Escape(s.Name)}(?![\w$])");
+        return at.Success && at.Index + 1 == s.Column;
+    }
+
     /// <summary>The files matching <paramref name="query"/> by name (or by path, when it has a /), best first.</summary>
     public static IReadOnlyList<string> Files(IEnumerable<string> paths, string query, int max = 100)
     {

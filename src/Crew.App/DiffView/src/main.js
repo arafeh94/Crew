@@ -24,6 +24,8 @@ import 'monaco-editor/features/gotoSymbol/register'; // Ctrl+click: go to a defi
 import 'monaco-editor/features/referenceSearch/register'; // Ctrl+click on a definition: the list of its usages
 import 'monaco-editor/features/hover/register'; // Ctrl+hover: the definition's first lines
 import 'monaco-editor/languages/definitions/register.all';
+import * as Suggest from './suggest.js'; // the code editor's suggestions: matching, order, a file's names, members
+import { hasService, serviceSuggestions, warmService } from './services.js'; // Monaco's TS, CSS, HTML, JSON services
 
 self.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
@@ -280,14 +282,21 @@ function oneEditor() {
     scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false, alwaysConsumeMouseWheel: false },
     fixedOverflowWidgets: true,
     readOnlyMessage: { value: 'Read only.' },
-    // Suggestions show only on Ctrl+Space, as a list to pick from: nothing pops up while typing, nothing goes in by itself.
-    quickSuggestions: false,
-    suggestOnTriggerCharacters: false,
+    // Suggestions as PyCharm's (see "suggestions while typing"): the list shows by itself while typing code, after a
+    // short pause (not in comments or strings: Monaco reads that from the colouring; not in prose, addSuggest), and
+    // after a member's dot; Ctrl+Space shows it anywhere. Our provider gives only names that fit what's typed, in its
+    // order, so Monaco's typo-tolerant matching, locality bonus and word list (it read every word, comments too) are
+    // off: the file's own names come from the provider. Enter or Tab puts one in, Enter only when it changes the text
+    // (after a word written out Enter is a new line); nothing goes in by itself, with a commit character or alone.
+    quickSuggestions: QUICK_SUGGESTIONS,
+    quickSuggestionsDelay: 60,
+    suggestOnTriggerCharacters: true,
+    acceptSuggestionOnEnter: 'smart',
     acceptSuggestionOnCommitCharacter: false,
     tabCompletion: 'off',
     snippetSuggestions: 'none',
-    wordBasedSuggestions: 'matchingDocuments',
-    suggest: { showSnippets: false, preview: false, filterGraceful: true, localityBonus: true },
+    wordBasedSuggestions: 'off',
+    suggest: { showSnippets: false, preview: false, filterGraceful: false, localityBonus: false, matchOnWordStartOnly: true },
   });
   one.onDidChangeModelContent(markDirty);
   one.onDidChangeCursorPosition(cursorSoon);
@@ -301,6 +310,7 @@ function oneEditor() {
   one.onDidFocusEditorText(() => { navEd = one; });
   addFileActions(one);
   addAssist(one);
+  addSuggest(one);
   return one;
 }
 
@@ -930,6 +940,7 @@ function setLanguages(list) {
   }
   next.prefixes.sort((a, b) => b[0].length - a[0].length);
   packs = next;
+  forgetLanguageWords(list); // their keywords, for the suggestions
   // Files open now take their language again (a pack installed or removed while they're open).
   const again = (model, path) => {
     const id = languageOf(path);
@@ -1294,13 +1305,125 @@ monaco.editor.registerEditorOpener({
   },
 });
 
-// ---------------------------------------------------------------- Ctrl+Space: suggestions in an open file
+// ---------------------------------------------------------------- suggestions while typing (the Git tab's Files)
 
-const SCRIPT_LANGS = ['javascript', 'typescript'];
-const JS_KEYWORDS = ['async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete',
-  'do', 'else', 'export', 'extends', 'false', 'finally', 'for', 'from', 'function', 'if', 'import', 'in', 'instanceof', 'let',
-  'new', 'null', 'of', 'return', 'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'undefined', 'var',
-  'void', 'while', 'yield', 'interface', 'type', 'enum', 'implements', 'readonly', 'private', 'protected', 'public'];
+/*
+ * As PyCharm's completion. The list shows by itself while typing code (after a short pause; never in a comment or a
+ * string, on a blank line or right after a space) and after a member's dot (-> and :: where the language has them);
+ * Ctrl+Space shows it anywhere. It holds only names that fit what's typed: their start, or their words' starts (gtu
+ * finds get_token_usage, iMP isMultiPart), no typo forgiven, at most Suggest.LIMIT. Best match first, then by where a
+ * name is from: this file's code (nearest first), the language's keywords, its built-ins, the project's classes,
+ * functions and variables (Crew's RepoSymbols, with their file). After a dot only members: for JS and TS the
+ * TypeScript worker's (services.js), else for self. / cls. / this. the class's members read from this file, for an
+ * imported project module its top-level names (Crew reads them), else the names this file writes after a dot (those
+ * after the same name first). Keywords and built-ins come from each language's grammar (Monaco's own, or a
+ * Marketplace pack's); CSS, HTML and JSON add their language services' names. Enter or Tab puts the picked one in,
+ * Escape closes it; nothing goes in by itself, and nothing shows while Alt+Enter's menu or a box over the code is open.
+ * The plain logic is in suggest.js (tested: node --test tests/diffview).
+ */
+const QUICK_SUGGESTIONS = { other: 'on', comments: 'off', strings: 'off' };
+const NONE = { suggestions: [] };
+const SCRIPT_LANGS = new Set(['javascript', 'typescript']);
+/** Languages whose project names (RepoSymbols reads their definitions) are worth listing. */
+const PROJECT_LANGS = new Set(['python', 'javascript', 'typescript', 'csharp', 'java', 'kotlin', 'scala', 'go', 'rust',
+  'swift', 'dart', 'ruby', 'php', 'lua', 'cpp', 'c', 'objective-c', 'gdscript']);
+/** A trigger character that means something to a language service when it isn't a member's dot: HTML's tags, CSS's values. */
+const SERVICE_TRIGGERS = { html: '</', css: ':', scss: ':', less: ':' };
+const SuggestKind = monaco.languages.CompletionItemKind;
+const KINDS = {
+  function: SuggestKind.Function, method: SuggestKind.Method, class: SuggestKind.Class, variable: SuggestKind.Variable,
+  field: SuggestKind.Field, property: SuggestKind.Property, module: SuggestKind.Module, keyword: SuggestKind.Keyword,
+  builtin: SuggestKind.Value, constant: SuggestKind.Constant,
+};
+
+/** The editor's suggestions follow the file: none by themselves in prose (Markdown, text: Ctrl+Space still works). */
+function addSuggest(ed) {
+  const follow = () => {
+    const model = ed.getModel();
+    const lang = model?.getLanguageId() ?? '';
+    ed.updateOptions({ quickSuggestions: PROSE.has(lang) ? false : QUICK_SUGGESTIONS });
+    const d = model && docOf(model);
+    if (!d) return;
+    void wordsOfLanguage(lang); // its keywords, ready for the first keystroke
+    if (hasService(lang) && !d.readOnly) warmService(model, d.file?.path ?? d.path);
+  };
+  ed.onDidChangeModel(follow);
+  ed.onDidChangeModelLanguage(follow);
+  follow();
+}
+
+/** Alt+Enter's menu, the blame card, or focus in a box over the code (not the code itself): no list then. */
+function inlineOpen() {
+  if (fixMenu || blameCard) return true;
+  const a = document.activeElement;
+  return !!a && a !== document.body && !$('one').contains(a);
+}
+
+// A language's keywords, built-ins and how to read its comments and strings, from its grammar: Monaco's own (loaded
+// as it colours a file) or a Marketplace pack's (setLanguages). Python's are the lists its colouring above uses.
+const languageWords = new Map(); // language → Promise<{ keywords: Set, builtins: [], syntax }>
+const packLanguages = new Map(); // a pack's language → { grammar, configuration }
+
+/** Packs installed or removed: their languages' words are read again (a pack adding to Monaco's language: Monaco's). */
+function forgetLanguageWords(list) {
+  const ids = new Set();
+  for (const p of list ?? []) {
+    ids.add(p.id);
+    if (p.grammar && !p.existing) packLanguages.set(p.id, { grammar: p.grammar, configuration: p.configuration ?? null });
+    else packLanguages.delete(p.id);
+    languageWords.delete(p.id);
+  }
+  for (const id of [...packLanguages.keys()]) if (!ids.has(id)) { packLanguages.delete(id); languageWords.delete(id); }
+}
+
+function wordsOfLanguage(lang) {
+  let words = languageWords.get(lang);
+  if (words) return words;
+  words = (async () => {
+    let grammar = null;
+    let conf = null;
+    const pack = packLanguages.get(lang);
+    if (pack) [grammar, conf] = [pack.grammar, pack.configuration];
+    else {
+      try {
+        const mod = await monaco.languages.getLanguages().find((l) => l.id === lang)?.loader?.();
+        [grammar, conf] = [mod?.language ?? null, mod?.conf ?? null];
+      } catch { /* a language with no grammar: no keywords */ }
+    }
+    const lists = Suggest.keywordLists(grammar);
+    if (lang === 'python') [lists.keywords, lists.builtins] = [[...PY_KEYWORDS, 'match', 'case'], [...PY_BUILTINS, ...Suggest.PYTHON_MORE_BUILTINS]];
+    if (lang === 'json') lists.keywords = ['true', 'false', 'null'];
+    return { keywords: new Set(lists.keywords), builtins: lists.builtins, syntax: Suggest.syntaxOf(conf, lang) };
+  })();
+  languageWords.set(lang, words);
+  return words;
+}
+
+/** What the caret is in: 'code', 'comment' or 'string', as the colouring says (read from the text when it can't). */
+function placeOf(model, position, syntax) {
+  try {
+    model.tokenization.tokenizeIfCheap(position.lineNumber);
+    const tokens = model.tokenization.getLineTokens(position.lineNumber);
+    const type = tokens.getStandardTokenType(tokens.findTokenIndexAtOffset(Math.max(position.column - 2, 0)));
+    return type === 0 ? 'code' : type === 1 ? 'comment' : 'string';
+  } catch {
+    return Suggest.placeAt(model.getValue(), model.getOffsetAt(position), syntax);
+  }
+}
+
+/** The file's names, read again when it changed, at most every 400 ms while typing (a name typed meanwhile can wait). */
+const scans = new WeakMap();
+function scanOf(model, syntax) {
+  const version = model.getAlternativeVersionId();
+  const was = scans.get(model);
+  if (was && was.syntax === syntax && (was.version === version || performance.now() - was.at < 400)) return was;
+  const text = model.getValueLength() < 3_000_000 ? model.getValue() : '';
+  const scan = { version, syntax, at: performance.now(), starts: Suggest.lineStarts(text), ...Suggest.scanCode(text, syntax) };
+  scans.set(model, scan);
+  return scan;
+}
+
+const within = (promise, ms, otherwise) => Promise.race([promise, new Promise((r) => setTimeout(() => r(otherwise), ms))]);
 
 const namesWaiting = new Map();
 let namesReq = 0;
@@ -1315,32 +1438,128 @@ function askNames(prefix) {
   });
 }
 
-// Monaco adds the words of the open files of the same language (wordBasedSuggestions); this adds the language's
-// keywords and the project's names. Registered for every language ('*'), so both lists show together.
+/** Crew's answers kept a while, by what was asked: typing back and forth doesn't ask again. */
+function remembered(cache, key, ask, ms) {
+  const was = cache.get(key);
+  if (was && performance.now() - was.at < ms) return was.answer;
+  const answer = ask();
+  cache.set(key, { at: performance.now(), answer });
+  if (cache.size > 300) cache.delete(cache.keys().next().value);
+  return answer;
+}
+const namesAsked = new Map();
+const projectNames = (prefix) => remembered(namesAsked, prefix, () => askNames(prefix), 15000);
+
+const modulesWaiting = new Map();
+let modulesReq = 0;
+const modulesAsked = new Map();
+
+/** An imported project module's top-level names: Crew reads them from the first of these files the repo has. */
+function moduleNames(files) {
+  return remembered(modulesAsked, files.join('|'), () => new Promise((resolve) => {
+    const req = ++modulesReq;
+    modulesWaiting.set(req, resolve);
+    send({ type: 'moduleNames', req, files });
+    setTimeout(() => { if (modulesWaiting.delete(req)) resolve([]); }, 4000);
+  }), 30000);
+}
+
+/** A ranked candidate as Monaco takes it: its file or class beside the name, in the list's order. */
+function suggestionOf(c, range) {
+  return {
+    label: c.where ? { label: c.label, description: c.where } : c.label,
+    kind: typeof c.kind === 'number' ? c.kind : KINDS[c.kind] ?? SuggestKind.Text,
+    insertText: c.insertText ?? c.label,
+    range: c.range ?? range,
+    sortText: c.sortText,
+    filterText: c.filterText,
+    insertTextRules: c.insertTextRules,
+    command: c.command,
+    detail: c.detail,
+    documentation: c.documentation,
+    additionalTextEdits: c.additionalTextEdits,
+    tags: c.tags,
+  };
+}
+
 monaco.languages.registerCompletionItemProvider('*', {
-  async provideCompletionItems(model, position) {
-    if (!docOf(model)) return { suggestions: [] };
-    const w = model.getWordUntilPosition(position);
-    const range = new monaco.Range(position.lineNumber, w.startColumn, position.lineNumber, w.endColumn);
-    const K = monaco.languages.CompletionItemKind;
+  triggerCharacters: ['.', '>', ':', '<', '/'],
+  async provideCompletionItems(model, position, context, token) {
+    const d = docOf(model);
+    if (!d || inlineOpen()) return NONE;
     const lang = model.getLanguageId();
-    const out = [];
-    // Monaco lists the file's own words already (wordBasedSuggestions): a keyword or name written here isn't added twice.
-    const seen = new Set(model.getValueLength() < 2_000_000 ? model.getValue().match(/[A-Za-z_]\w*/g) ?? [] : []);
-    seen.delete(w.word);
-    const add = (label, kind, detail, sort) => {
-      if (seen.has(label)) return;
-      seen.add(label);
-      out.push({ label: detail ? { label, description: detail } : label, kind, insertText: label, range, sortText: sort + label });
+    const words = await wordsOfLanguage(lang);
+    if (token.isCancellationRequested) return NONE;
+    const line = model.getLineContent(position.lineNumber);
+    const before = line.slice(0, position.column - 1);
+    const byChar = context.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter;
+    if (byChar && placeOf(model, position, words.syntax) !== 'code') return NONE;
+    const at = Suggest.contextBefore(before, lang);
+    if (!at) return NONE;
+    // A trigger character asks for members (. -> ::), or a language service's names (HTML after <, CSS after :).
+    if (byChar && !at.member && !(SERVICE_TRIGGERS[lang] ?? '').includes(context.triggerCharacter)) return NONE;
+    const w = model.getWordUntilPosition(position);
+    const typed = w.word;
+    const range = new monaco.Range(position.lineNumber, w.startColumn, position.lineNumber, position.column);
+    const offset = model.getOffsetAt(position);
+    const path = (d.file?.path ?? d.path).replace(/\\/g, '/');
+
+    const asking = [
+      hasService(lang) ? within(serviceSuggestions(model, position, path, context, token), 1200, null) : null,
+      !at.member && typed && PROJECT_LANGS.has(lang) ? within(projectNames(typed), 300, []) : null,
+    ];
+    const files = at.member && at.object ? Suggest.moduleFiles(model.getValue(), at.object, lang, path) : null;
+    asking.push(files ? within(moduleNames(files), 600, []) : null);
+    const [service, project, module] = await Promise.all(asking);
+    if (token.isCancellationRequested || model.isDisposed()) return NONE;
+
+    const scan = scanOf(model, words.syntax);
+    const skip = scan.version === model.getAlternativeVersionId() ? 0 : 3; // an older read: the word typed may sit a little off
+    const distance = (name) => {
+      const n = scan.names.get(name);
+      return n ? Suggest.nearest(n.at, offset, offset - typed.length, scan.starts, skip) : Infinity;
     };
-    const keywords = lang === 'python' ? PY_KEYWORDS : SCRIPT_LANGS.includes(lang) ? JS_KEYWORDS : [];
-    for (const k of keywords) add(k, K.Keyword, '', '2');
-    if (lang === 'python') for (const b of PY_BUILTINS) add(b, K.Function, '', '3');
-    if (w.word.length > 0) {
-      for (const n of await askNames(w.word)) add(n.name, n.kind === 'class' ? K.Class : n.kind === 'variable' ? K.Variable : K.Function, n.path, '1');
+    const candidates = [];
+    for (const item of service?.items ?? []) {
+      // An item replacing more than the word (HTML's <div, CSS's -webkit-) matches with what's typed from its start.
+      const r = item.range?.insert ?? item.range;
+      const own = r && r.startLineNumber === position.lineNumber && r.startColumn < w.startColumn ? before.slice(r.startColumn - 1) : undefined;
+      candidates.push({ ...item, typed: own, weight: 3, distance: item.group === 0 ? distance(item.label) : undefined });
     }
-    // Typing on with the list open asks again: the names Crew gives depend on what's typed.
-    return { suggestions: out, incomplete: w.word.length > 0 };
+    if (at.member) {
+      if (!(service?.member && service.items.length)) {
+        let own = [];
+        if (lang === 'python' && /^[A-Za-z_]\w*$/.test(at.object)) own = Suggest.pythonMembers(model.getValue(), position.lineNumber - 1, at.object);
+        else if (SCRIPT_LANGS.has(lang) && at.object === 'this') own = Suggest.jsMembers(model.getValue(), offset, words.syntax);
+        for (const m of own) candidates.push({ label: m.name, kind: m.kind, group: m.inherited ? 1 : 0, where: m.owner, weight: 2 });
+        for (const n of module ?? []) candidates.push({ label: n.name, kind: n.kind, group: 0, where: n.path, weight: 2 });
+        if (!own.length && !module?.length) {
+          // Nothing known about it: the names this file writes after the same name's dot, then after any dot.
+          const used = scan.members.get(at.object.split(/\.|->|::/).pop());
+          for (const name of used ?? []) candidates.push({ label: name, kind: scan.names.get(name)?.kind, group: 0, distance: distance(name) });
+          for (const name of scan.after) if (!used?.has(name)) candidates.push({ label: name, kind: scan.names.get(name)?.kind, group: 1, distance: distance(name) });
+        }
+      }
+    } else {
+      for (const [name, n] of scan.names) {
+        if (!n.bare || words.keywords.has(name) || !Suggest.matchClass(name, typed)) continue;
+        const far = distance(name);
+        if (far !== Infinity) candidates.push({ label: name, kind: n.kind, group: Suggest.GROUP.here, distance: far });
+      }
+      // Nothing typed (Ctrl+Space on its own): this file's names only, not every keyword and built-in there is.
+      const importLine = lang === 'python' && /^\s*(?:from|import)\s/.test(line);
+      if (typed && !importLine) {
+        for (const k of words.keywords) candidates.push({ label: k, kind: 'keyword', group: Suggest.GROUP.keyword, weight: 1 });
+        for (const b of words.builtins) {
+          const kind = lang === 'python' ? (/^[A-Z]/.test(b) ? 'class' : 'function') : 'builtin';
+          candidates.push({ label: b, kind, group: Suggest.GROUP.builtin, weight: 1 });
+        }
+      }
+      for (const n of project ?? []) candidates.push({ label: n.name, kind: n.kind, group: Suggest.GROUP.project, where: n.path, weight: 2 });
+    }
+    const suggestions = Suggest.rank(candidates, typed).map((c) => suggestionOf(c, range));
+    // Typing on asks again: the list narrows by our matching, and Crew's names depend on what's typed.
+    return { suggestions, incomplete: true };
   },
 });
 
@@ -2442,6 +2661,7 @@ function fixRows(found, replace, addImport) {
 /** The menu under the caret's line, at (x, y) on the page; above it when there's no room below. */
 function showFixes(rows, x, y, lineHeight) {
   closeFixes();
+  one?.trigger('fixes', 'hideSuggestWidget', null); // one list at a time
   const menu = el('div', 'fixes');
   menu.setAttribute('role', 'listbox');
   menu.setAttribute('aria-label', 'Fixes');
@@ -2569,6 +2789,7 @@ host?.addEventListener('message', (e) => {
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
+    case 'moduleNames': modulesWaiting.get(m.req)?.(m.list ?? []); modulesWaiting.delete(m.req); break;
     case 'fixes': fixWaiting.get(m.req)?.(m); fixWaiting.delete(m.req); break;
     case 'assistPut': assistPut(m); break;
   }

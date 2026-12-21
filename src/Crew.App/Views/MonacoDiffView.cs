@@ -136,6 +136,8 @@ internal sealed class MonacoDiffView
     public event Action<string, IReadOnlyList<int>>? DocBookmarks;
     /// <summary>Ctrl+Space: the repo's classes and functions matching what's typed ({ name, kind, path }).</summary>
     public Func<string, Task<IReadOnlyList<object>>>? Names { get; set; }
+    /// <summary>After <c>module.</c> in an open file: an imported project module's top-level names ({ name, kind, path }), from the first of these files the repo has.</summary>
+    public Func<IReadOnlyList<string>, Task<IReadOnlyList<object>>>? ModuleNames { get; set; }
 
     /// <summary>
     /// Opens a file of the folder, or takes it in again after it changed there: its text in the code view (null: a file
@@ -375,6 +377,14 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "names", req, list }));
     }
 
+    private async void AnswerModuleNames(int req, IReadOnlyList<string> files)
+    {
+        IReadOnlyList<object> list = [];
+        try { if (ModuleNames is { } names && files.Count > 0) list = await names(files); }
+        catch (Exception ex) { Log.Write("diff view: module names: " + ex.Message); }
+        Post(Json(new { type = "moduleNames", req, list }));
+    }
+
     /// <summary>Puts the cursor on a line of the file just shown (and unfolds it), as Ctrl+click lands on a definition.</summary>
     public void Reveal(int line, bool left) => Post(Json(new { type = "reveal", line, left }));
 
@@ -501,6 +511,10 @@ internal sealed class MonacoDiffView
                     break;
                 }
                 case "names": AnswerNames(I("req"), S("prefix")); break;
+                case "moduleNames":
+                    AnswerModuleNames(I("req"), m.TryGetProperty("files", out var fs) && fs.ValueKind == JsonValueKind.Array
+                        ? fs.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Take(20).ToList() : []);
+                    break;
                 case "link" when Uri.TryCreate(S("href"), UriKind.Absolute, out var link) && link.Scheme is "https" or "http" or "mailto":
                     _ = Windows.System.Launcher.LaunchUriAsync(link);
                     break;
