@@ -199,3 +199,16 @@ test("an SVG's size comes from width/height, else its viewBox", () => {
   assert.equal(Z.svgSize("<svg>"), null);
   assert.equal(Z.svgSize("not svg"), null);
 });
+
+test("the middle button's drag: the content follows the pointer, never past the top or the left", () => {
+  assert.deepEqual(H.panned({ left: 40, top: 300 }, { x: 500, y: 500 }, { x: 470, y: 380 }), { left: 70, top: 420 });
+  assert.deepEqual(H.panned({ left: 10, top: 20 }, { x: 0, y: 0 }, { x: 50, y: 90 }), { left: 0, top: 0 });
+});
+
+test("a box scrolls along an axis only when its overflow lets it and its content is longer", () => {
+  assert.equal(H.scrolls("auto", 900, 400), true);
+  assert.equal(H.scrolls("scroll", 900, 400), true);
+  assert.equal(H.scrolls("hidden", 900, 400), false);
+  assert.equal(H.scrolls("visible", 900, 400), false);
+  assert.equal(H.scrolls("auto", 400, 400), false);
+});

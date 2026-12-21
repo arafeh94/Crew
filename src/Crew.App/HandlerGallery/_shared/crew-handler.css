@@ -94,3 +94,5 @@ a{color:var(--crew-accent-text,#ff9a66)}
 .hljs-strong{font-weight:600}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Dragging with the middle button: a closed hand everywhere. */
+.crew-panning, .crew-panning * { cursor: grabbing !important; }

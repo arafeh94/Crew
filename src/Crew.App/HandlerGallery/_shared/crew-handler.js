@@ -96,7 +96,20 @@
     return dot > 0 ? base.slice(dot).toLowerCase() : "";
   }
 
-  const api = { split, resolvePath, lineOf, isExternal, esc, size, extOf };
+  /**
+   * The middle button's drag: the scroll position after the pointer moved from `from` to `to`, starting at `start`
+   * (the content follows the pointer). The code view has its own (DiffView/src/pan.js: a separate bundle).
+   */
+  function panned(start, from, to) {
+    return { left: Math.max(0, start.left - (to.x - from.x)), top: Math.max(0, start.top - (to.y - from.y)) };
+  }
+
+  /** Whether a box scrolls along an axis: its overflow lets it and its content is longer than it. */
+  function scrolls(overflow, content, box) {
+    return /(auto|scroll|overlay)/.test(overflow || "") && content > box + 1;
+  }
+
+  const api = { split, resolvePath, lineOf, isExternal, esc, size, extOf, panned, scrolls };
   if (!win) return api;
 
   // ---------------------------------------------------------------- the page side
@@ -539,6 +552,40 @@
   function timing(text) {
     if (text) post({ type: "crew:timing", text: String(text).slice(0, 300) });
   }
+
+  // ---------------------------------------------------------------- the middle button pans
+
+  // As the designer's canvas: hold the middle button and drag, a closed hand shows and the page (or the scrolling box
+  // under the pointer) follows it, up, down and sideways. Viewers that pan by themselves (the picture and design
+  // viewers) keep theirs: their stages are skipped.
+  const OWN_PAN = ".cz-stage, .dv, [data-crew-pan='own']";
+  function scroller(el) {
+    for (let e = el; e && e !== doc.body && e !== doc.documentElement; e = e.parentElement) {
+      const st = win.getComputedStyle(e);
+      if (scrolls(st.overflowY, e.scrollHeight, e.clientHeight) || scrolls(st.overflowX, e.scrollWidth, e.clientWidth)) return e;
+    }
+    return doc.scrollingElement || doc.documentElement;
+  }
+  let pan = null;
+  const endPan = () => { pan = null; doc.documentElement.classList.remove("crew-panning"); };
+  doc.addEventListener("mousedown", (e) => {
+    if (e.button !== 1 || !(e.target instanceof win.Element) || e.target.closest(OWN_PAN)) return;
+    e.preventDefault(); // no autoscroll circle
+    const box = scroller(e.target);
+    pan = { box, from: { x: e.clientX, y: e.clientY }, start: { left: box.scrollLeft, top: box.scrollTop } };
+    doc.documentElement.classList.add("crew-panning");
+  }, true);
+  doc.addEventListener("auxclick", (e) => { if (e.button === 1 && pan) e.preventDefault(); }, true);
+  win.addEventListener("mousemove", (e) => {
+    if (!pan) return;
+    if (!(e.buttons & 4)) { endPan(); return; } // released outside the page
+    e.preventDefault();
+    const p = panned(pan.start, pan.from, { x: e.clientX, y: e.clientY });
+    pan.box.scrollLeft = p.left;
+    pan.box.scrollTop = p.top;
+  }, true);
+  win.addEventListener("mouseup", (e) => { if (pan && e.button === 1) { e.preventDefault(); endPan(); } }, true);
+  win.addEventListener("blur", endPan);
 
   function ready() { post({ type: "crew:ready" }); }
   // After the page's own scripts (they register onFile) have run.

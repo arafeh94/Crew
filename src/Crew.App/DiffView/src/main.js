@@ -30,6 +30,7 @@ import { hasService, serviceSuggestions, warmService } from './services.js'; // 
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
 import { mayWrite, base64 } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
 import { askFormat, formatAnswered } from './textops.js'; // Format: one at a time per file
+import { panEditor } from './pan.js'; // the middle button drags the code, as the designer's canvas
 
 self.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
@@ -188,6 +189,7 @@ const diff = monaco.editor.createDiffEditor($('editor'), {
   domReadOnly: true,
   readOnlyMessage: { value: 'This is a diff: edit the file in your editor.' },
 });
+panEditor($('editor'), diff.getModifiedEditor());
 /** Every option change goes through here: Monaco evens the sides again on one that doesn't say where they split. */
 const setOptions = (o) => diff.updateOptions({ splitViewDefaultRatio: keptSplit(), ...o });
 
@@ -319,6 +321,7 @@ function oneEditor() {
   addFileActions(one);
   addAssist(one);
   addSuggest(one);
+  panEditor($('one'), one);
   return one;
 }
 
