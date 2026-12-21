@@ -455,7 +455,7 @@ public sealed class TeamsChat
         }
         catch (MsalException ex)
         {
-            Log.Write($"teams chat: allow: {ex.GetType().Name} {ex.ErrorCode}: {ex.Message}");
+            Log.Write("teams chat: allow: " + Said(ex)); // its kind and codes, no Microsoft text (it can name the account)
             SetState(ChatState.NeedsConsent, ex.ErrorCode == MsalError.AuthenticationCanceledError ? "Cancelled." : "Microsoft didn't allow chat: " + ex.Message);
             return false;
         }

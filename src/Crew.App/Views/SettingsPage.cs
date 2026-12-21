@@ -25,9 +25,9 @@ public sealed partial class SettingsPage
     private readonly SearchPicker _teamsTeam = new("\uE716", "Search your teams") { Placeholder = "Connect to pick a team" };
     private readonly TextBlock _teamsResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
     private string _teamsAccount = "";
-    // Teams chat → Delivery (ChatDelivery): Relay (the Crew chat relay at this address; empty, the built-in one, whose
-    // address is the placeholder), Checking or Off.
-    private readonly TextBox _chatRelayUrl = new() { PlaceholderText = Services.TeamsClock.DefaultChatRelayUrl, Width = 300 };
+    // Teams chat → Delivery (ChatDelivery): Relay (the Crew chat relay at this address; empty, the built-in one, as the
+    // placeholder says), Checking or Off.
+    private readonly TextBox _chatRelayUrl = new() { PlaceholderText = "Built-in relay", Width = 300 };
     private string _chatDelivery = ChatDelivery.Relay;
     private List<Crew.Core.Teams.TeamInfo> _teamsList = [];
     private readonly TextBox _email = new() { Header = "Jira email" };

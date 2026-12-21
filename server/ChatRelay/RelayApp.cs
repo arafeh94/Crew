@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Crew.Core.Teams;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Crew.ChatRelay;
@@ -16,7 +17,7 @@ namespace Crew.ChatRelay;
 /// <item>POST /graph/notify and /graph/lifecycle: Graph's validation request answered with its token (text/plain, at
 /// once); notices answered 202 at once, then handed to their owner's sockets. Limited per client address.</item>
 /// <item>/listen: each Crew's WebSocket, signed in with a Microsoft token for Crew's app registration. Connects are
-/// limited per client address.</item>
+/// limited per client address, and refused ones from all addresses together (<see cref="ConnectGate"/>).</item>
 /// <item>GET /health: 200 with the service name and version (the counts only with <see cref="RelayOptions.HealthDetails"/>).</item>
 /// </list>
 /// The client address is the connection's, or the X-Forwarded-For of a proxy in <see cref="RelayOptions.TrustedProxies"/>
@@ -41,10 +42,13 @@ public static class RelayApp
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<RelayHub>();
         builder.Services.TryAddSingleton<IRelayAuth>(sp => new EntraAuth(options, EntraAuth.Keys(options.TenantId)));
+        builder.Services.TryAddSingleton<RelayTally>();
+        builder.Services.TryAddSingleton<ConnectGate>();
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.Limits.MaxRequestBodySize = options.MaxBodyBytes;
             k.Limits.MaxConcurrentConnections = options.MaxConnections;
+            k.AddServerHeader = false; // no "Server: Kestrel" (/health's version says which build, on purpose)
         });
         builder.Services.Configure<ForwardedHeadersOptions>(f =>
         {
@@ -60,20 +64,29 @@ public static class RelayApp
             r.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             r.OnRejected = (context, _) =>
             {
-                // No log line per refusal (that would be the flood again); Retry-After tells Crew this is a busy relay.
+                // No log line per refusal (that would be the flood again): counted for the minute's line, by limit.
+                // Retry-After tells Crew this is a busy relay.
+                var ctx = context.HttpContext;
+                ctx.RequestServices.GetRequiredService<RelayTally>().Count(
+                    ctx.Items.ContainsKey(ConnectGate.Turned) ? Refusal.RefusedCap
+                    : ctx.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == GraphLimit ? Refusal.GraphPosts
+                    : Refusal.Connects);
                 var after = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait) ? Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)) : 60;
-                context.HttpContext.Response.Headers.RetryAfter = after.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                ctx.Response.Headers.RetryAfter = after.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 return ValueTask.CompletedTask;
             };
             r.AddPolicy(GraphLimit, ctx => PerMinute(ctx, options.GraphPostsPerMinute));
             r.AddPolicy(ConnectLimit, ctx => PerMinute(ctx, options.ConnectsPerMinute));
         });
+        // The cap on refused connects from all addresses goes first, before a per-address partition is made.
+        builder.Services.AddOptions<RateLimiterOptions>().Configure<ConnectGate>((r, gate) => r.GlobalLimiter = gate);
         // ASP.NET's own request lines stay out (they'd log every notice); the relay's lines say what happened, no ids.
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
     }
 
     public static void Map(WebApplication app)
     {
+        app.Services.GetRequiredService<RelayTally>(); // the minute's line runs from the start
         app.UseForwardedHeaders();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseRateLimiter();
@@ -181,9 +194,11 @@ public static class RelayApp
 
     /// <summary>
     /// A Crew's socket: its Microsoft token checked first (401 without a good one, 503 when Microsoft's keys can't be
-    /// read, 429 when the person has too many open), then the session.
+    /// read, 429 when the person has too many open), then the session. A refused sign-in is a Debug line, counted for the
+    /// minute's line (<see cref="RelayTally"/>), and takes one of the minute's refused connects (<see cref="ConnectGate"/>).
     /// </summary>
-    internal static async Task ListenAsync(HttpContext ctx, RelayHub hub, IRelayAuth auth, RelayOptions options, TimeProvider time, ILoggerFactory logs)
+    internal static async Task ListenAsync(HttpContext ctx, RelayHub hub, IRelayAuth auth, RelayOptions options, TimeProvider time, ILoggerFactory logs,
+        RelayTally tally, ConnectGate gate)
     {
         var log = logs.CreateLogger("ChatRelay.Listen");
         if (!ctx.WebSockets.IsWebSocketRequest)
@@ -197,7 +212,14 @@ public static class RelayApp
         var checkedIn = await auth.CheckAsync(bearer, ctx.RequestAborted);
         if (checkedIn.User is not { } user)
         {
-            log.LogWarning("socket refused: {Why}", checkedIn.Why);
+            // Anyone can try (from every /64 of a routed /48): one line each would be a flood, so Debug, and the count.
+            log.LogDebug("socket refused: {Why}", checkedIn.Why);
+            if (checkedIn.Unavailable) tally.Count(Refusal.KeysUnreadable); // Microsoft's side, not the caller's: not against the cap
+            else
+            {
+                tally.Count(Refusal.SignIn);
+                gate.Refused();
+            }
             ctx.Response.StatusCode = checkedIn.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status401Unauthorized;
             return;
         }

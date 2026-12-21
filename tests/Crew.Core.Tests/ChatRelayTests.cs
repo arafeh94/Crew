@@ -191,7 +191,7 @@ public class ChatSubscriptionTests
     }
 
     [Fact]
-    public async Task A_renewal_that_fails_for_a_passing_reason_keeps_the_running_one()
+    public async Task A_renewal_that_fails_for_a_passing_reason_keeps_the_running_one_and_says_it_failed()
     {
         var (sub, http, _, time) = Make();
         http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
@@ -201,9 +201,79 @@ public class ChatSubscriptionTests
 
         var result = await sub.EnsureAsync(Relay, CancellationToken.None);
 
-        Assert.True(result.Ok);
-        Assert.Equal("sub-1", result.Value!.Id);
+        Assert.False(result.Ok); // the renewal failed…
+        Assert.Equal(ChatProblem.Failed, result.Problem);
+        Assert.Equal("sub-1", result.Value!.Id); // …and the running one is still the one to use
+        Assert.Equal(TimeSpan.FromMinutes(2), result.RetryAfter); // when the renewal is tried again
         Assert.Equal(2, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_renewal_graph_refuses_for_hours_is_tried_a_handful_of_times_and_a_renewal_resets_the_wait()
+    {
+        var (sub, http, _, time) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        var made = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+        time.Advance(made.RenewAt - Now);
+
+        // Graph refuses every PATCH (a 403 after a consent change, an outage); Crew checks every minute for three hours.
+        // Only these minutes ask Graph (an unexpected request would find no answer queued and fail the test).
+        int[] tries = [0, 2, 6, 14, 30, 60, 90, 120, 150, 180];
+        for (var minute = 0; minute <= 180; minute++)
+        {
+            if (tries.Contains(minute)) http.Respond("""{"error":{"code":"Forbidden","message":"No."}}""", HttpStatusCode.Forbidden);
+            var check = await sub.EnsureAsync(Relay, CancellationToken.None);
+            Assert.Equal(("sub-1", ChatProblem.Forbidden), (check.Value!.Id, check.Problem)); // still running, still refused
+            Assert.Equal(1 + tries.Count(t => t <= minute), http.Requests.Count);
+            time.Advance(TimeSpan.FromMinutes(1));
+        }
+        Assert.All(http.Requests.Skip(1), r => Assert.Equal(HttpMethod.Patch, r.Method)); // 10 PATCHes in 3 h, not 180
+
+        // Graph takes it again at the next try: renewed, and the wait starts over.
+        time.Advance(TimeSpan.FromMinutes(29)); // 210: the next try
+        http.Respond(Renewed(time.GetUtcNow() + ChatSubscription.Life));
+        var renewed = await sub.EnsureAsync(Relay, CancellationToken.None);
+        Assert.True(renewed.Ok);
+        Assert.Equal(12, http.Requests.Count);
+
+        time.Advance(renewed.Value!.RenewAt - time.GetUtcNow());
+        http.Respond("{}", HttpStatusCode.ServiceUnavailable);
+        Assert.Equal(TimeSpan.FromMinutes(2), (await sub.EnsureAsync(Relay, CancellationToken.None)).RetryAfter); // 2 min again, not 30
+    }
+
+    [Fact]
+    public async Task A_429_waits_graphs_retry_after_even_past_the_usual_wait()
+    {
+        var (sub, http, _, time) = Make();
+        http.Respond(Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        var made = (await sub.EnsureAsync(Relay, CancellationToken.None)).Value!;
+        time.Advance(made.RenewAt - Now);
+        http.Respond("""{"error":{"code":"TooManyRequests","message":"Slow down."}}""", (HttpStatusCode)429, ("Retry-After", "3600"));
+
+        var throttled = await sub.EnsureAsync(Relay, CancellationToken.None);
+        Assert.Equal((ChatProblem.Throttled, TimeSpan.FromHours(1)), (throttled.Problem, throttled.RetryAfter));
+
+        time.Advance(TimeSpan.FromMinutes(59)); // past 2 minutes, not past Graph's hour: nothing asked
+        Assert.Equal(TimeSpan.FromMinutes(1), (await sub.EnsureAsync(Relay, CancellationToken.None)).RetryAfter);
+        Assert.Equal(2, http.Requests.Count);
+        time.Advance(TimeSpan.FromMinutes(1));
+        http.Respond(Renewed(time.GetUtcNow() + ChatSubscription.Life));
+        Assert.True((await sub.EnsureAsync(Relay, CancellationToken.None)).Ok);
+        Assert.Equal(3, http.Requests.Count);
+    }
+
+    [Fact]
+    public void A_refused_renewal_waits_longer_each_time_but_comes_before_the_subscription_ends()
+    {
+        ChatSubscriptionState Ends(int minutes) => new("sub-1", "cs", Now + TimeSpan.FromMinutes(minutes), Me, Relay, Now - TimeSpan.FromDays(2));
+        DateTimeOffset At(int minutes) => Now + TimeSpan.FromMinutes(minutes);
+
+        Assert.Equal([2, 4, 8, 16, 30, 30, 30], Enumerable.Range(1, 7).Select(n => ChatSubscription.RetryWait(n).TotalMinutes));
+        Assert.Equal(At(8), ChatSubscription.RetryAt(Now, Ends(1000), 3, null));
+        Assert.Equal(At(15), ChatSubscription.RetryAt(Now, Ends(20), 5, null)); // 30 would be past its last chance (5 before the end)
+        Assert.Equal(At(1), ChatSubscription.RetryAt(Now, Ends(4), 5, null)); // that's gone already: a minute
+        Assert.Equal(At(2), ChatSubscription.RetryAt(Now, Ends(1000), 1, TimeSpan.FromSeconds(10))); // a short Retry-After doesn't hurry it
+        Assert.Equal(At(120), ChatSubscription.RetryAt(Now, Ends(20), 1, TimeSpan.FromHours(2))); // Graph's Retry-After wins
     }
 
     [Fact]
@@ -630,7 +700,82 @@ public class ChatRelaySignalTests
         Assert.Equal(At(15), ChatRelaySignal.NextCheck(Now, Granted(60))); // an hour: renewed at 40 minutes
         Assert.Equal(At(40), ChatRelaySignal.NextCheck(At(30), Granted(60)));
         Assert.Equal(At(5), ChatRelaySignal.NextCheck(Now, Granted(10))); // ten minutes: 5 before the end
-        Assert.Equal(At(42), ChatRelaySignal.NextCheck(At(41), Granted(60))); // due but not renewed (a passing failure): a minute
+        Assert.Equal(At(42), ChatRelaySignal.NextCheck(At(41), Granted(60))); // due, the check's own floor: a minute
+    }
+
+    [Fact]
+    public void After_graph_refused_a_check_the_next_waits_for_the_renewals_own_time_or_longer_and_longer()
+    {
+        var kept = new ChatSubscriptionState("sub-1", "cs", Now + TimeSpan.FromHours(20), Me, Relay, Now - TimeSpan.FromDays(2));
+        DateTimeOffset At(int minutes) => Now + TimeSpan.FromMinutes(minutes);
+
+        // The running one kept: when the subscription says its renewal may go again.
+        Assert.Equal(At(8), ChatRelaySignal.RetryCheck(Now, new(kept, ChatProblem.Forbidden, null, TimeSpan.FromMinutes(8)), 5));
+        Assert.Equal(At(1), ChatRelaySignal.RetryCheck(Now, new(kept, ChatProblem.Failed, null, TimeSpan.Zero), 5));
+        // None at all (a new one refused): 2, 4 … 30 minutes, or Graph's Retry-After when longer.
+        Assert.Equal(At(2), ChatRelaySignal.RetryCheck(Now, new(null, ChatProblem.Failed), 1));
+        Assert.Equal(At(30), ChatRelaySignal.RetryCheck(Now, new(null, ChatProblem.Failed), 9));
+        Assert.Equal(At(45), ChatRelaySignal.RetryCheck(Now, new(null, ChatProblem.Throttled, null, TimeSpan.FromMinutes(45)), 1));
+    }
+
+    [Fact]
+    public async Task While_connected_a_renewal_graph_refuses_is_tried_later_and_later_with_no_new_hello()
+    {
+        var s = new Setup();
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + TimeSpan.FromMinutes(60)), HttpStatusCode.Created); // renewed at 40 min
+        s.Signal.Start();
+        var server = await s.ServerAsync(1);
+        Assert.Equal("hello", (await NextAsync(server)).Type);
+        await Say(server, ChatRelayWire.Ready(1));
+        await Until(() => s.Signal.State == ChatSignalState.Up);
+        int pings = 0, hellos = 0;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await ChatRelayWire.ReceiveAsync(server, CancellationToken.None) is { } text)
+                    switch (ChatRelayWire.Read(text)?.Type)
+                    {
+                        case "ping":
+                            await Say(server, ChatRelayWire.Pong());
+                            Interlocked.Increment(ref pings);
+                            break;
+                        case "hello":
+                            Interlocked.Increment(ref hellos);
+                            break;
+                    }
+            }
+            catch (Exception) { } // the socket goes at Stop
+        });
+        // Graph refuses the renewals at 40, 42 and 46 minutes (each answer queued once: a try more would find none).
+        for (var i = 0; i < 3; i++) s.Http.Respond("{}", HttpStatusCode.ServiceUnavailable);
+
+        var clock = TimeSpan.Zero;
+        async Task HalfMinute()
+        {
+            var before = Volatile.Read(ref pings);
+            s.Time.Advance(TimeSpan.FromSeconds(30));
+            clock += TimeSpan.FromSeconds(30);
+            await Until(() => Volatile.Read(ref pings) > before); // that half minute's ping, answered
+            await Task.Delay(5); // and the check after it done
+        }
+        var at = new Dictionary<int, int> { [39] = 1, [41] = 2, [43] = 3, [45] = 3, [47] = 4, [53] = 4 }; // requests by minute
+        while (clock < TimeSpan.FromMinutes(53.5))
+        {
+            await HalfMinute();
+            if (clock.Seconds == 30 && at.TryGetValue((int)clock.TotalMinutes, out var requests)) Assert.Equal(requests, s.Http.Requests.Count);
+        }
+        Assert.Equal(ChatSignalState.Up, s.Signal.State); // the running subscription still works: no drop
+        Assert.Single(s.Connects);
+
+        // The next try (54 min, the last before its end) goes through.
+        s.Http.Respond(ChatSubscriptionTests.Renewed(Now + TimeSpan.FromMinutes(114)));
+        await HalfMinute();
+        await Until(() => s.Http.Requests.Count == 5);
+        await Until(() => s.Subscription.Current!.Expires == Now + TimeSpan.FromMinutes(114));
+        Assert.All(s.Http.Requests.Skip(1), r => Assert.Equal(HttpMethod.Patch, r.Method));
+        Assert.Equal(0, Volatile.Read(ref hellos)); // the same subscription throughout: the relay was told once
+        s.Signal.Stop();
     }
 
     [Fact]

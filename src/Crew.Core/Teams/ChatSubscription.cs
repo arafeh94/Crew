@@ -40,7 +40,9 @@ public sealed record ChatSubscriptionState(string Id, string ClientState, DateTi
 /// of Microsoft's pages say an hour), renews it two-thirds into that (<see cref="ChatSubscriptionState.RenewAt"/>),
 /// makes it again when Graph removed it (subscriptionRemoved) or no longer knows it (404), and answers Graph's
 /// reauthorizationRequired with a renewal. Its id and clientState stay in the secret store between runs, so a restart
-/// keeps the same subscription. One call at a time.
+/// keeps the same subscription. A renewal Graph refuses (a 403 after a consent change, a 429, an outage) is tried again
+/// later and later (<see cref="RetryAt"/>: 2, 4, 8 … <see cref="RetryMax"/> minutes, never before a 429's Retry-After),
+/// however often the subscription is checked, while the running one keeps working. One call at a time.
 /// </summary>
 public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> client, ISecretStore secrets, TimeProvider? time = null, Action<string>? log = null)
 {
@@ -52,9 +54,37 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
     public static readonly TimeSpan RenewLead = TimeSpan.FromMinutes(5);
     /// <summary>…and no sooner than this after the grant, so a very short one isn't renewed over and over.</summary>
     public static readonly TimeSpan RenewGap = TimeSpan.FromMinutes(1);
+    /// <summary>A refused try waits 2, 4, 8 … minutes before the next, this at most…</summary>
+    public static readonly TimeSpan RetryMax = TimeSpan.FromMinutes(30);
+    /// <summary>…and at least this.</summary>
+    public static readonly TimeSpan RetryMin = TimeSpan.FromMinutes(1);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    // Renewals of one subscription Graph refused in a row, the last refusal, and when the next try may go (all reset by
+    // a renewal or a new subscription).
+    private int _refusals;
+    private string? _refusedId;
+    private ChatResult<DateTimeOffset>? _refused;
+    private DateTimeOffset _retryAt;
+
+    /// <summary>The wait after the <paramref name="refusals"/>th refused try in a row: 2, 4, 8, 16 minutes, then <see cref="RetryMax"/>.</summary>
+    public static TimeSpan RetryWait(int refusals) =>
+        TimeSpan.FromMinutes(Math.Min(Math.Pow(2, Math.Clamp(refusals, 1, 10)), RetryMax.TotalMinutes));
+
+    /// <summary>
+    /// When to try a refused renewal of <paramref name="had"/> again: after <see cref="RetryWait"/>, but by the last
+    /// moment a renewal still helps (<see cref="RenewLead"/> before its end); never sooner than <see cref="RetryMin"/>,
+    /// nor than Graph's Retry-After (<paramref name="retryAfter"/>, a 429's, which wins over that last moment).
+    /// </summary>
+    public static DateTimeOffset RetryAt(DateTimeOffset now, ChatSubscriptionState had, int refusals, TimeSpan? retryAfter)
+    {
+        var at = now + RetryWait(refusals);
+        var last = had.Expires - RenewLead;
+        if (at > last) at = last;
+        var soonest = now + (retryAfter is { } graph && graph > RetryMin ? graph : RetryMin);
+        return at < soonest ? soonest : at;
+    }
 
     /// <summary>The subscription as last kept, or null when there is none.</summary>
     public ChatSubscriptionState? Current => Load();
@@ -69,8 +99,12 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
     /// <summary>
     /// The subscription, ready for <paramref name="relayUrl"/>: the kept one while it lasts (renewed once past its
     /// <see cref="ChatSubscriptionState.RenewAt"/>), else a new one. One for another account or another relay is deleted
-    /// first. A renewal that fails for a passing reason leaves the kept one as it is (it still runs; the next check tries
-    /// again). The caller checks again at <see cref="ChatSubscriptionState.RenewAt"/>.
+    /// first. The caller checks again at <see cref="ChatSubscriptionState.RenewAt"/>.
+    /// <para>
+    /// A renewal Graph refuses (anything but 404, which makes a new one) leaves the kept one as it is: it still runs.
+    /// The result then says so: the kept one as its Value, not Ok, with the refusal's problem and, as RetryAfter, the wait
+    /// until the renewal is tried again (<see cref="RetryAt"/>). A check before then asks Graph nothing and says the same.
+    /// </para>
     /// </summary>
     public async Task<ChatResult<ChatSubscriptionState>> EnsureAsync(string relayUrl, CancellationToken ct)
     {
@@ -90,8 +124,10 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
             if (had is not null && had.Expires > now + TimeSpan.FromMinutes(1))
             {
                 if (now < had.RenewAt) return ChatResult<ChatSubscriptionState>.Of(had);
+                if (_refused is { } waiting && _refusedId == had.Id && now < _retryAt) return Kept(had, waiting, now); // backing off: Graph isn't asked
                 var renewed = await RenewAsync(c, had, now, ct);
-                if (renewed.Ok || renewed.Problem != ChatProblem.NotFound) return renewed.Ok ? renewed : ChatResult<ChatSubscriptionState>.Of(had);
+                if (renewed.Ok) return renewed;
+                if (renewed.Problem != ChatProblem.NotFound) return Kept(had, _refused!, now);
             }
             return await CreateAsync(c, relayUrl, now, ct);
         }
@@ -150,15 +186,44 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
         finally { _gate.Release(); }
     }
 
+    /// <summary>
+    /// Renews <paramref name="had"/>. A refusal (but 404: Graph lost it, a new one follows) is counted and sets when the
+    /// next try may go (<see cref="RetryAt"/>); a renewal resets that.
+    /// </summary>
     private async Task<ChatResult<ChatSubscriptionState>> RenewAsync(ChatClient c, ChatSubscriptionState had, DateTimeOffset now, CancellationToken ct)
     {
         var renewed = await c.RenewSubscriptionAsync(had.Id, now + Life, ct);
-        if (!renewed.Ok)
+        if (renewed.Ok)
         {
-            log?.Invoke($"chat relay: renew subscription: {renewed.Problem}");
+            Calm();
+            return ChatResult<ChatSubscriptionState>.Of(Save(had with { Expires = renewed.Value, Granted = now }));
+        }
+        if (renewed.Problem == ChatProblem.NotFound)
+        {
+            Calm();
+            log?.Invoke("chat relay: renew subscription: Graph no longer has it");
             return renewed.As<ChatSubscriptionState>();
         }
-        return ChatResult<ChatSubscriptionState>.Of(Save(had with { Expires = renewed.Value, Granted = now }));
+        if (_refusedId != had.Id) Calm();
+        _refusals++;
+        _refusedId = had.Id;
+        _refused = renewed;
+        _retryAt = RetryAt(now, had, _refusals, renewed.RetryAfter);
+        log?.Invoke($"chat relay: renew subscription: {renewed.Problem} ({_refusals} in a row); again in {(_retryAt - now).TotalMinutes:0} min");
+        return renewed.As<ChatSubscriptionState>();
+    }
+
+    /// <summary>The kept subscription whose renewal Graph refused: still its Value, with the refusal and the wait until the next try.</summary>
+    private ChatResult<ChatSubscriptionState> Kept(ChatSubscriptionState had, ChatResult<DateTimeOffset> refused, DateTimeOffset now) =>
+        new(had, refused.Problem, refused.Error, _retryAt > now ? _retryAt - now : TimeSpan.Zero);
+
+    /// <summary>No refusals pending: the next renewal goes when it is due.</summary>
+    private void Calm()
+    {
+        _refusals = 0;
+        _refusedId = null;
+        _refused = null;
+        _retryAt = default;
     }
 
     /// <summary>
@@ -186,6 +251,7 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
             return made.As<ChatSubscriptionState>();
         }
         var sub = made.Value!;
+        Calm();
         log?.Invoke($"chat relay: subscribed until {sub.Expires:yyyy-MM-dd HH:mm} UTC");
         return ChatResult<ChatSubscriptionState>.Of(Save(new ChatSubscriptionState(sub.Id, clientState, sub.Expires, c.MyUserId, relayUrl, now)));
     }
@@ -211,7 +277,11 @@ public sealed class ChatSubscription(Func<CancellationToken, Task<ChatClient>> c
         catch (InvalidOperationException) { return null; }
     }
 
-    private void Clear() => secrets.Remove(SecretNames.TeamsChatRelay);
+    private void Clear()
+    {
+        secrets.Remove(SecretNames.TeamsChatRelay);
+        Calm();
+    }
 
     private ChatSubscriptionState Save(ChatSubscriptionState state)
     {

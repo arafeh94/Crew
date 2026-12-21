@@ -21,15 +21,22 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Crew.ChatRelay.Tests;
 
-/// <summary>Signs in by token text: "user-a" is A, "user-b" is B; anything else is refused.</summary>
+/// <summary>Signs in by token text: "user-a" is A, "user-b" is B; anything else is refused. Counts the checks.</summary>
 internal sealed class FakeAuth(TimeProvider time) : IRelayAuth
 {
-    public Task<AuthResult> CheckAsync(string? token, CancellationToken ct) => Task.FromResult(token switch
+    private int _checks;
+    public int Checks => Volatile.Read(ref _checks);
+
+    public Task<AuthResult> CheckAsync(string? token, CancellationToken ct)
     {
-        "user-a" => new AuthResult(new RelayUser(RelayTests.A, RelayTests.Tenant, time.GetUtcNow().AddHours(1))),
-        "user-b" => new AuthResult(new RelayUser(RelayTests.B, RelayTests.Tenant, time.GetUtcNow().AddHours(1))),
-        _ => new AuthResult(null, "bad token"),
-    });
+        Interlocked.Increment(ref _checks);
+        return Task.FromResult(token switch
+        {
+            "user-a" => new AuthResult(new RelayUser(RelayTests.A, RelayTests.Tenant, time.GetUtcNow().AddHours(1))),
+            "user-b" => new AuthResult(new RelayUser(RelayTests.B, RelayTests.Tenant, time.GetUtcNow().AddHours(1))),
+            _ => new AuthResult(null, "bad token"),
+        });
+    }
 }
 
 /// <summary>The log lines written, with their category and level.</summary>
@@ -58,6 +65,7 @@ public sealed class RelayTests : IAsyncLifetime
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
     private readonly ListLogs _logs = new();
+    private FakeAuth _auth = null!;
     private WebApplication _app = null!;
     private TestServer _server = null!;
     private HttpClient _http = null!;
@@ -77,7 +85,7 @@ public sealed class RelayTests : IAsyncLifetime
         builder.Configuration["ChatRelay:MaxBodyBytes"] = "8192";
         foreach (var (key, value) in settings) builder.Configuration["ChatRelay:" + key] = value;
         builder.Services.AddSingleton<TimeProvider>(_time);
-        builder.Services.AddSingleton<IRelayAuth>(new FakeAuth(_time));
+        builder.Services.AddSingleton<IRelayAuth>(_auth = new FakeAuth(_time));
         builder.Logging.SetMinimumLevel(LogLevel.Debug).AddProvider(_logs);
         RelayApp.Configure(builder);
         _app = builder.Build();
@@ -95,10 +103,14 @@ public sealed class RelayTests : IAsyncLifetime
 
     private RelayHub Hub => _app.Services.GetRequiredService<RelayHub>();
 
-    private async Task<WebSocket> ConnectAsync(string token)
+    private async Task<WebSocket> ConnectAsync(string token, string? from = null)
     {
         var client = _server.CreateWebSocketClient();
-        client.ConfigureRequest = r => r.Headers.Authorization = "Bearer " + token;
+        client.ConfigureRequest = r =>
+        {
+            r.Headers.Authorization = "Bearer " + token;
+            if (from is not null) r.HttpContext.Connection.RemoteIpAddress = IPAddress.Parse(from);
+        };
         return await client.ConnectAsync(new Uri(_server.BaseAddress, ChatRelayWire.ListenPath), CancellationToken.None);
     }
 
@@ -139,8 +151,19 @@ public sealed class RelayTests : IAsyncLifetime
             if (forwardedFor is not null) ctx.Request.Headers["X-Forwarded-For"] = forwardedFor;
         });
 
-    private IReadOnlyList<(string Category, LogLevel Level, string Text)> GraphLines() =>
-        _logs.Lines.Where(l => l.Category == "ChatRelay.Graph").ToList();
+    private IReadOnlyList<(string Category, LogLevel Level, string Text)> GraphLines() => Lines("ChatRelay.Graph");
+
+    private IReadOnlyList<(string Category, LogLevel Level, string Text)> Lines(string category) =>
+        _logs.Lines.Where(l => l.Category == category).ToList();
+
+    /// <summary>A plain GET of /listen from <paramref name="peer"/> (no upgrade): the connect limits still apply to it.</summary>
+    private Task<HttpContext> ListenFromAsync(string peer) =>
+        _server.SendAsync(ctx =>
+        {
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = ChatRelayWire.ListenPath;
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        });
 
     [Theory]
     [InlineData(ChatRelayWire.NotifyPath)]
@@ -358,12 +381,105 @@ public sealed class RelayTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refused_graph_posts_leave_one_line_a_minute_with_their_count_and_no_address()
+    {
+        await RestartAsync(("GraphPostsPerMinute", "2"));
+        for (var i = 0; i < 5; i++) await PostFromAsync("127.0.0.1", "203.0.113.1");
+        Assert.Empty(Lines("ChatRelay.Refused")); // nothing per refusal
+
+        _time.Advance(RelayTally.Every);
+
+        var line = Assert.Single(Lines("ChatRelay.Refused"));
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("3 Graph post(s) over the per-address limit", line.Text);
+        Assert.Contains("0 over the per-address limit, 0 over the cap", line.Text); // sockets: none
+        Assert.DoesNotContain(_logs.Lines, l => l.Text.Contains("203.0.113"));
+
+        _time.Advance(RelayTally.Every); // a quiet minute: no line
+        Assert.Single(Lines("ChatRelay.Refused"));
+        await PostFromAsync("127.0.0.1", "203.0.113.1");
+        _time.Advance(RelayTally.Every);
+        Assert.Contains("1 Graph post(s)", Lines("ChatRelay.Refused")[1].Text); // counted again from 0
+    }
+
+    [Fact]
+    public async Task A_refused_socket_is_a_debug_line_and_counts_in_the_minutes_line()
+    {
+        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync("forged"));
+        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(""));
+
+        var listen = Lines("ChatRelay.Listen");
+        Assert.Equal(2, listen.Count(l => l.Level == LogLevel.Debug && l.Text.StartsWith("socket refused")));
+        Assert.DoesNotContain(listen, l => l.Level >= LogLevel.Warning);
+
+        _time.Advance(RelayTally.Every);
+        var line = Assert.Single(Lines("ChatRelay.Refused"));
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("2 without a good sign-in", line.Text);
+    }
+
+    [Fact]
+    public async Task Past_the_cap_on_refused_connects_every_connect_waits_out_the_minute_before_its_token_is_read()
+    {
+        await RestartAsync(("ConnectsPerMinute", "2"), ("RefusedConnectsPerMinute", "3"));
+        // Forged tokens from three addresses (three /64s of one /48, say), each within its own limit.
+        foreach (var from in new[] { "2001:db8:1:1::1", "2001:db8:1:2::1", "2001:db8:1:3::1" })
+            await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync("forged", from));
+        Assert.Equal(3, _auth.Checks);
+
+        // Spent: a fourth address, even with a good sign-in, waits out the minute; its token isn't read.
+        var turned = await ListenFromAsync("2001:db8:1:4::1");
+        Assert.Equal(429, turned.Response.StatusCode);
+        Assert.Equal("60", turned.Response.Headers.RetryAfter.ToString());
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync("user-a", "198.51.100.7"));
+        Assert.Contains("429", refused.Message);
+        Assert.Equal(3, _auth.Checks);
+        Assert.Equal(HttpStatusCode.Accepted, (await PostAsync(ChatRelayWire.NotifyPath, """{"value":[]}""")).StatusCode); // Graph isn't held up
+
+        _time.Advance(RelayTally.Every);
+        var line = Assert.Single(Lines("ChatRelay.Refused"));
+        Assert.Contains("2 over the cap on refused connects, 3 without a good sign-in", line.Text);
+        Assert.DoesNotContain(_logs.Lines, l => l.Text.Contains("2001:db8") || l.Text.Contains("198.51.100"));
+
+        // The next minute: signed-in connects go through again (and never take from the cap).
+        using var a = await ConnectAsync("user-a", "198.51.100.7");
+        using var b = await ConnectAsync("user-b", "198.51.100.8");
+        Assert.Equal("pong", (await SayAsync(a, ChatRelayWire.Ping())).Type);
+        Assert.Equal(400, (await ListenFromAsync("2001:db8:1:4::1")).Response.StatusCode); // "WebSocket only.": past the limits
+    }
+
+    [Fact]
     public void Kestrel_takes_a_limited_number_of_connections_and_body_size()
     {
         var kestrel = _app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
 
         Assert.Equal(new RelayOptions().MaxConnections, kestrel.Limits.MaxConcurrentConnections);
         Assert.Equal(8192, kestrel.Limits.MaxRequestBodySize);
+        Assert.False(kestrel.AddServerHeader);
+    }
+
+    [Fact]
+    public async Task Kestrel_doesnt_name_itself_and_health_still_gives_the_build()
+    {
+        // A real Kestrel on a loopback port (the test server sends no Server header of its own, so it can't tell).
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration["ChatRelay:TenantId"] = Tenant;
+        builder.Configuration["ChatRelay:ClientId"] = Client;
+        builder.Services.AddSingleton<IRelayAuth>(new FakeAuth(_time));
+        RelayApp.Configure(builder);
+        await using var app = builder.Build();
+        RelayApp.Map(app);
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+
+        using var health = await http.GetAsync(ChatRelayWire.HealthPath);
+
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        Assert.Empty(health.Headers.Server);
+        Assert.False(health.Headers.Contains("Server"));
+        Assert.Contains($"\"version\":\"{RelayApp.Version}\"", await health.Content.ReadAsStringAsync());
+        await app.StopAsync();
     }
 
     [Fact]
@@ -547,12 +663,16 @@ public sealed class RelayOptionsTests
         Assert.NotNull(new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, TrustedProxies = "caddy" }.Problem());
         Assert.NotNull(new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, MaxSocketMinutes = 1 }.Problem());
         Assert.NotNull(new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, MaxNoticesPerPost = 0 }.Problem());
+        Assert.NotNull(new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, RefusedConnectsPerMinute = 0 }.Problem());
+        Assert.Contains("RefusedConnectsPerMinute", new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, RefusedConnectsPerMinute = 119 }.Problem());
+        Assert.Null(new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, ConnectsPerMinute = 10, RefusedConnectsPerMinute = 10 }.Problem());
         var extra = new RelayOptions { TenantId = RelayTests.Tenant, ClientId = RelayTests.Client, AllowedClientIds = "11111111-2222-3333-4444-555555555555, 66666666-7777-8888-9999-000000000000" };
         Assert.Null(extra.Problem());
         Assert.Equal(3, extra.ClientIds.Count);
         Assert.Equal([IPAddress.Loopback, IPAddress.IPv6Loopback], Good().Proxies()!);
         Assert.Equal(256 * 1024, Good().MaxBodyBytes);
         Assert.False(Good().HealthDetails);
+        Assert.Equal(10 * Good().ConnectsPerMinute, Good().RefusedConnectsPerMinute);
     }
 
     [Fact]

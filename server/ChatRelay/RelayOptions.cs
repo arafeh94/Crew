@@ -48,6 +48,15 @@ public sealed class RelayOptions
     public int ConnectsPerMinute { get; set; } = 120;
 
     /// <summary>
+    /// Socket connects refused for their sign-in, from all addresses together, the relay takes in a minute; past it every
+    /// connect gets 429 until the minute ends, before its token is read (a flood from many addresses, such as the /64s
+    /// of a routed IPv6 /48, makes no per-address entry, token check or log line each). Signed-in connects don't count,
+    /// so a restart that brings every Crew back at once doesn't touch it. At least <see cref="ConnectsPerMinute"/>: one
+    /// address alone can't spend it.
+    /// </summary>
+    public int RefusedConnectsPerMinute { get; set; } = 1200;
+
+    /// <summary>
     /// The proxies (comma separated addresses) whose X-Forwarded-For names the client: Caddy or cloudflared on the same
     /// machine. Anyone else's X-Forwarded-For is ignored, so a client can't pick its own address for the limits.
     /// </summary>
@@ -105,6 +114,8 @@ public sealed class RelayOptions
           || GraphPostsPerMinute < 1 || ConnectsPerMinute < 1 || MaxConnections < 10 || MaxQueuedPerSocket < 1 || IdleSeconds < 45
           || MaxSocketMinutes < 5 || HellosPerMinute < 1
             ? "A ChatRelay limit is too small."
+        : RefusedConnectsPerMinute < ConnectsPerMinute
+            ? "ChatRelay__RefusedConnectsPerMinute can't be below ChatRelay__ConnectsPerMinute: one address alone could then shut every new connect out."
         : null;
 
     private static IEnumerable<string> Split(string list) =>

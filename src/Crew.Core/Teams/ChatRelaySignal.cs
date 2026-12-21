@@ -36,7 +36,8 @@ public sealed class ChatRelayException(string message, bool notReady = false, st
 /// Keeps itself up: a ping every <see cref="PingEvery"/> (the relay answers; nothing heard for <see cref="Silence"/>
 /// and it connects again), a fresh sign-in token every <see cref="TokenEvery"/>, the subscription checked at its renewal
 /// time and at least every <see cref="CheckEvery"/> (<see cref="NextCheck"/>: renewed two-thirds into whatever life
-/// Graph granted), and on a drop it tries again after 1 s, 2 s, 4 s … up to
+/// Graph granted; a check Graph refused comes again later and later, <see cref="RetryCheck"/>, with no new hello while
+/// the subscription is the same), and on a drop it tries again after 1 s, 2 s, 4 s … up to
 /// <see cref="BackoffMax"/>. When the relay closes asking for a new connection (<see cref="ChatRelayWire.ReconnectReason"/>:
 /// a socket open for its longest) it connects again at once, staying Up. Graph's lifecycle notices are answered:
 /// reauthorizationRequired renews, subscriptionRemoved subscribes again, missed catches up.
@@ -124,14 +125,27 @@ public sealed class ChatRelaySignal : IChatSignal
     /// <summary>
     /// When to check the subscription next, from <paramref name="now"/>: at its renewal time
     /// (<see cref="ChatSubscriptionState.RenewAt"/>, which follows the life Graph actually granted), or in
-    /// <see cref="CheckEvery"/> when that is sooner; never sooner than <see cref="MinCheck"/> (a renewal that failed
-    /// for a passing reason is tried again then).
+    /// <see cref="CheckEvery"/> when that is sooner; never sooner than <see cref="MinCheck"/>.
     /// </summary>
     public static DateTimeOffset NextCheck(DateTimeOffset now, ChatSubscriptionState? subscription)
     {
         var at = now + CheckEvery;
         if (subscription is not null && subscription.RenewAt < at) at = subscription.RenewAt;
         return at < now + MinCheck ? now + MinCheck : at;
+    }
+
+    /// <summary>
+    /// When to check again after Graph refused (<paramref name="refused"/>, the <paramref name="refusals"/>th check in a
+    /// row): a renewal of the running subscription when the subscription says it may be tried again (its RetryAfter: it
+    /// backs off by itself, <see cref="ChatSubscription.RetryAt"/>); no subscription at all, after
+    /// <see cref="ChatSubscription.RetryWait"/> (2, 4, 8 … 30 minutes) or Graph's Retry-After when longer. Never sooner
+    /// than <see cref="MinCheck"/>.
+    /// </summary>
+    public static DateTimeOffset RetryCheck(DateTimeOffset now, ChatResult<ChatSubscriptionState> refused, int refusals)
+    {
+        var wait = refused.Value is not null && refused.RetryAfter is { } kept ? kept : ChatSubscription.RetryWait(refusals);
+        if (refused.Value is null && refused.RetryAfter > wait) wait = refused.RetryAfter.Value;
+        return now + (wait < MinCheck ? MinCheck : wait);
     }
 
     /// <summary>The wait before connecting again after a drop: 1 s, 2 s, 4 s … <see cref="BackoffMax"/> at most, give or take a fifth (<paramref name="jitter"/> 0–1).</summary>
@@ -291,9 +305,10 @@ public sealed class ChatRelaySignal : IChatSignal
         var token = await _token(ct);
         using var ws = await _connect(ListenUri(_url), token, ct);
         var sub = await _subscription.EnsureAsync(_url, ct);
-        if (!sub.Ok) throw new ChatRelayException(SubscribeProblem(sub));
+        // A renewal Graph refused keeps the running subscription (Value, not Ok): connected with it all the same.
+        if (sub.Value is null) throw new ChatRelayException(SubscribeProblem(sub));
         lock (_gate) _current = sub.Value;
-        await SendAsync(ws, ChatRelayWire.Hello([sub.Value!.Registration]), ct);
+        await SendAsync(ws, ChatRelayWire.Hello([sub.Value.Registration]), ct);
 
         using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var opened = _time.GetUtcNow();
@@ -341,7 +356,8 @@ public sealed class ChatRelaySignal : IChatSignal
         {
             var nextPing = opened + PingEvery;
             var nextToken = opened + TokenEvery;
-            var nextCheck = NextCheck(opened, sub.Value);
+            var refusals = sub.Ok ? 0 : 1; // checks Graph refused in a row
+            var nextCheck = sub.Ok ? NextCheck(opened, sub.Value) : RetryCheck(opened, sub, refusals);
             while (!session.Token.IsCancellationRequested)
             {
                 await Task.Delay(Tick, _time, session.Token);
@@ -362,14 +378,21 @@ public sealed class ChatRelaySignal : IChatSignal
                     }
                     if (now >= nextCheck)
                     {
-                        nextCheck = now + MinCheck; // a failed check tries again in a minute
+                        nextCheck = now + MinCheck; // should the check itself throw
                         var again = await _subscription.EnsureAsync(_url, session.Token);
+                        // The relay hears only of a new subscription: a kept one (renewed or not) is no new hello.
+                        if (again.Value is { } kept) await Registered(ws, kept, session.Token);
                         if (again.Ok)
                         {
-                            await Registered(ws, again.Value!, session.Token);
+                            refusals = 0;
                             nextCheck = NextCheck(now, again.Value);
                         }
-                        else _log?.Invoke($"chat relay: subscription check: {again.Problem}");
+                        else
+                        {
+                            nextCheck = RetryCheck(now, again, ++refusals);
+                            // A refused renewal is logged by the subscription; no subscription at all, here.
+                            if (again.Value is null) _log?.Invoke($"chat relay: subscription check: {again.Problem}; again in {(nextCheck - now).TotalMinutes:0} min");
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

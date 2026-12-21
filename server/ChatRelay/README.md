@@ -113,6 +113,10 @@ The log says what happened (one line per Graph post with its counts, a socket op
 ids, chat ids or tokens. A user shows as 8 hex digits of an HMAC of their id with a key made at each start: the same
 user has the same name for a whole run, and a name can't be matched to the tenant's users nor to another run's log.
 A Graph post that delivered nothing (a flood of made-up notices) logs at Debug, which the default log level leaves out.
+So does each thing the relay turns away (a Graph post or socket connect over a [limit](#limits), a socket without a good
+sign-in): instead, one line a minute, when there was any, counts them by reason (`refused in the last minute: …`), with
+no addresses or ids. Graph's notices arriving late with that line in the log means Graph is being held up by
+`GraphPostsPerMinute`.
 
 ### Limits
 
@@ -124,6 +128,15 @@ one address for `ConnectsPerMinute`: raise it for a big office (after a relay re
 seconds). A post holds at most `MaxBodyBytes` and only its first `MaxNoticesPerPost` notices are read (Graph's batches
 are far smaller); Kestrel takes `MaxConnections` connections at once (a socket stops counting once it is upgraded;
 `MaxSockets` limits those).
+
+Socket connects refused for their sign-in are also capped for all addresses together (`RefusedConnectsPerMinute`): a
+client with many addresses (a routed IPv6 /48 holds 65,536 /64s) gets past the per-address limit, but once the minute's
+refused connects are spent every connect gets `429` until the minute ends, before its token is read or an address is
+noted. Crews already connected stay connected; a Crew connecting then waits and tries again. Signed-in connects never
+count towards it, so a relay restart that brings every Crew back at once doesn't touch it. It can't be below
+`ConnectsPerMinute` (one address alone can't spend it).
+
+The relay's responses carry no `Server` header; `/health`'s version names the build on purpose (to check a deploy).
 
 ## Settings
 
@@ -143,6 +156,7 @@ Environment variables (or the `ChatRelay` section of `appsettings.json`):
 | `ChatRelay__MaxNoticesPerPost` | 100 | Notices read from one post; the rest are left |
 | `ChatRelay__GraphPostsPerMinute` | 1200 | Posts to `/graph/*` per client address and minute |
 | `ChatRelay__ConnectsPerMinute` | 120 | Socket connects per client address and minute, signed in or not |
+| `ChatRelay__RefusedConnectsPerMinute` | 1200 | Socket connects refused for their sign-in per minute, all addresses together; past it every connect waits for the next minute (at least `ConnectsPerMinute`) |
 | `ChatRelay__TrustedProxies` | `127.0.0.1,::1` | Proxies whose `X-Forwarded-For` names the client (comma separated) |
 | `ChatRelay__MaxConnections` | 1000 | HTTP connections Kestrel takes at once |
 | `ChatRelay__MaxQueuedPerSocket` | 256 | Notices waiting for one socket before the oldest go |
