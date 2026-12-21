@@ -52,6 +52,10 @@
   .best { font: 600 13px var(--mono); color: var(--muted); }
   .rules { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
   .rules b { color: var(--text); font-weight: 600; }
+  .opt { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+  .opt b { color: var(--text); font-weight: 600; }
+  .opt input { margin: 2px 0 0; width: 14px; height: 14px; flex: none; accent-color: var(--accent); cursor: pointer; }
+  .opt.off span { opacity: .55; }
   .keys { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 6px 10px; font-size: 12px; color: var(--muted); align-items: center; }
   kbd { font: 600 11px var(--mono); padding: 2px 7px; border-radius: 5px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); justify-self: start; white-space: nowrap; }
   .score { font: 700 40px var(--mono); line-height: 1; }
@@ -101,8 +105,7 @@
   <p>Tickets fall into the sprint. Fill a row to ship it, and don't let the backlog reach the top.</p>
   <div class="best" id="bestLine"></div>
   <div class="row"><button id="play" class="btn primary" type="button">Play</button><button id="raceBtn" class="btn" type="button" hidden>Race</button><button id="joinBtn" class="btn" type="button" aria-pressed="false" hidden>Join room</button></div>
-  <div class="rules">
-    <div><b>Bugs.</b> A full row with a bug in it won't ship until a row next to it ships.</div>
+  <div class="rules" id="rules">
     <div><b>Releases.</b> Ship 2 or more rows at once. In a race they send tech debt to the leader.</div>
     <div><b>Hotfix.</b> Once a game, removes the bottom row.</div>
   </div>
@@ -187,6 +190,18 @@
     async set(k, v) { try { if (crew) await crew.storage.set(k, v); else localStorage.setItem("backlog." + k, JSON.stringify(v)); } catch { } },
   };
 
+  // ---------- bugs: on (the usual rule) or off, kept with the widget. A race plays its host's choice.
+  let bugsOn = true;
+  const bugsOpt = (() => {
+    const label = el("label", "opt"), box = el("input"), text = el("span");
+    box.type = "checkbox"; box.checked = true; box.dataset.id = "bugs";
+    text.append(el("b", null, "Bugs."), document.createTextNode(" A full row with a bug in it won't ship until a row next to it ships."));
+    const show = v => { bugsOn = v; box.checked = v; label.classList.toggle("off", !v); };
+    box.onchange = () => { show(box.checked); store.set("bugs", bugsOn); };
+    label.append(box, text);
+    return { label, show };
+  })();
+
   // ---------- notes
   function note(text, kind) {
     const box = $("notes");
@@ -212,6 +227,7 @@
   }
 
   function renderStart() {
+    if (bugsOpt.label.parentElement !== $("rules")) $("rules").prepend(bugsOpt.label); // back from the race room
     $("bestLine").textContent = best ? `Best ${fmt(best)}` : "";
     const canRace = !!(crew && me && me.accountId && typeof RTCPeerConnection === "function");
     $("raceBtn").hidden = !canRace; $("joinBtn").hidden = !canRace;
@@ -242,7 +258,7 @@
   // ---------- a solo game
   function startGame() {
     if (net) return;
-    G.start(s, (Math.random() * 4294967295) >>> 0);
+    G.start(s, (Math.random() * 4294967295) >>> 0, bugsOn);
     paused = false; newBest = false; flashes = [];
     $("notes").replaceChildren();
     setScreen("play");
@@ -261,7 +277,7 @@
     if (race) return raceOut();
     $("overScore").textContent = fmt(s.score);
     $("overBest").textContent = newBest ? "New best" : `Best ${fmt(best)}`;
-    $("oLines").textContent = s.lines; $("oLevel").textContent = s.level; $("oBugs").textContent = s.squashed;
+    $("oLines").textContent = s.lines; $("oLevel").textContent = s.level; $("oBugs").textContent = s.bugs ? s.squashed : "Off";
     newGame({ score: s.score, lines: s.lines, level: s.level, bugs: s.squashed });
     overAt = performance.now(); // a drop still held when the board filled doesn't start the next game
     setScreen("over");
@@ -611,7 +627,7 @@
   function onRace(m) {
     if (!race || !net) return;
     const p = m.from ? race.players.get(m.from) : null;
-    if (m.t === "start" && net.role === "guest" && race.phase === "lobby") countdown(m.at - net.hostNow() + Date.now(), m.seed);
+    if (m.t === "start" && net.role === "guest" && race.phase === "lobby") countdown(m.at - net.hostNow() + Date.now(), m.seed, m.bugs);
     else if (m.t === "snap" && (race.phase === "play" || race.phase === "count")) {
       if (!p) return; // only players in this race have a board
       const v = R.readSnap(m.raw);
@@ -689,7 +705,7 @@
       const go = el("button", "btn primary", ready > 1 ? `Start · ${ready} players` : "Start");
       go.id = "startRace"; go.type = "button"; go.disabled = ready < 2 || net.connecting() > 0;
       go.onclick = () => hostStart();
-      box.append(go);
+      box.append(bugsOpt.label, go); // the start screen's switch, moved here: everyone plays the host's choice
       box.append(el("p", null, ready < 2 ? "Invite someone: Jira tells them, and they press Join room in Backlog." : "Everyone gets the same tickets. Last board standing wins."));
     } else {
       box.append(el("p", null, players.length ? `Waiting for ${hostName.split(" ")[0]} to start…` : "Asking the host to let you in…"));
@@ -753,18 +769,19 @@
     if (!net || net.role !== "host" || !race || race.phase !== "lobby") return;
     net.setState("playing");
     const at = Date.now() + 3500, seed = ((Math.random() * 4294967294) >>> 0) + 1;
-    net.broadcast({ t: "start", at, seed });
-    countdown(at, seed);
+    net.broadcast({ t: "start", at, seed, bugs: bugsOn });
+    countdown(at, seed, bugsOn);
   }
 
-  function countdown(at, seed) {
+  function countdown(at, seed, bugs) {
     race.roster = net.players().filter(p => p.state === "open");
     race.players = new Map();
     for (const p of race.roster) if (p.id !== me.accountId) race.players.set(p.id, { id: p.id, name: p.name, snap: null, out: 0, result: null, left: false, at: 0 });
-    Object.assign(race, { phase: "count", startAt: at, seed, myOut: false, outs: 0, myOrder: 0, playAt: 0 });
-    s = G.create({ seed }); // the tickets show while counting down; they start falling at go
+    Object.assign(race, { phase: "count", startAt: at, seed, bugs: bugs !== false, myOut: false, outs: 0, myOrder: 0, playAt: 0 });
+    s = G.create({ seed, bugs: race.bugs }); // the tickets show while counting down; they start falling at go
     letGo(); flashes = []; paused = false;
     $("notes").replaceChildren();
+    if (!race.bugs) note("No bugs this race");
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     setScreen("count");
     layout();
@@ -775,7 +792,7 @@
     $("count").textContent = left > 2000 ? "3" : left > 1000 ? "2" : "1";
     if (left > 0) return;
     race.phase = "play"; race.playAt = performance.now();
-    G.start(s, race.seed);
+    G.start(s, race.seed, race.bugs);
     lastSnap = 0;
     setScreen("play");
     $("count").hidden = false; $("count").textContent = "GO";
@@ -1002,6 +1019,7 @@
   requestAnimationFrame(frame);
   (async () => {
     best = Number(await store.get("best")) || 0;
+    if (await store.get("bugs") === false) bugsOpt.show(false);
     renderStart();
     if (!crew) return;
     try { const k = await store.get("task"); if (typeof k === "string" && KEY.test(k)) task = k.toUpperCase(); } catch { }

@@ -42,14 +42,14 @@
   }
 
   /**
-   * Backlog's own messages (the shared ones are in crew-room.js): start (the host's clock time to start at and the
-   * tickets' seed) · snap (a board) · debt (rows of tech debt for player `to`) · out (a board filled up) · results
+   * Backlog's own messages (the shared ones are in crew-room.js): start (the host's clock time to start at, the
+   * tickets' seed and whether they carry bugs) · snap (a board) · debt (rows of tech debt for player `to`) · out (a board filled up) · results
    * (the ranking).
    */
   const scheme = CrewRoom.make({
     prefix: "backlog", game: "Backlog", emoji: "\u{1F9F1}", play: "race",
     messages: {
-      start: m => ({ at: num(m.at, 0, 1e15), seed: int(m.seed, 1, 4294967295) }),
+      start: m => ({ at: num(m.at, 0, 1e15), seed: int(m.seed, 1, 4294967295), bugs: m.bugs !== false }),
       snap: m => ({ raw: m }),
       debt: (m, c) => { const to = c.account(m.to); return to ? { to, n: int(m.n, 1, 10) } : null; },
       out: m => result(m),

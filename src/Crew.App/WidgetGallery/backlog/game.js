@@ -8,7 +8,8 @@
 //
 // The rules that aren't the usual ones:
 //   bugs      some tickets carry a bug on one cell. A full row with a bug in it doesn't ship: it waits until a row
-//             next to it ships, which squashes the bug, and then it ships with it (worth extra points).
+//             next to it ships, which squashes the bug, and then it ships with it (worth extra points). A game can
+//             be played without them (start's `bugs` false): the same seed then deals the same tickets, bug-free.
 //   hotfix    once a game, removes the bottom row.
 //   releases  shipping 2 or more rows at once is a release; in a race it sends rows of tech debt to the leader.
 (function (root, make) {
@@ -93,16 +94,16 @@
 
   function create(o = {}) {
     const s = { cols: COLS, rows: ROWS, hidden: HIDDEN };
-    start(s, o.seed == null ? 1 : o.seed);
+    start(s, o.seed == null ? 1 : o.seed, o.bugs);
     s.mode = "ready";
     return s;
   }
 
-  /** A new game; the seed decides the tickets and the bugs on them. */
-  function start(s, seed) {
+  /** A new game; the seed decides the tickets and the bugs on them. `bugs` false: no ticket carries one. */
+  function start(s, seed, bugs = true) {
     seed = (seed >>> 0) || 1;
     Object.assign(s, {
-      seed, rng: rngOf(seed), debtRng: rngOf(seed ^ 0x9E3779B9),
+      seed, bugs: bugs !== false, rng: rngOf(seed), debtRng: rngOf(seed ^ 0x9E3779B9),
       board: Array.from({ length: ROWS }, emptyRow), queue: [], dealt: 0, piece: null, held: null, canHold: true,
       score: 0, lines: 0, level: 1, combo: -1, squashed: 0, hotfix: 1, incoming: [], sent: 0, pieces: 0,
       fall: 0, lock: 0, resets: 0, lowest: 0, time: 0, mode: "run", events: [],
@@ -119,7 +120,8 @@
       for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(s.rng() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
       for (const type of bag) {
         const odds = s.rng(), cell = Math.floor(s.rng() * 4);
-        s.queue.push({ type, bug: s.dealt >= C.BUG_FROM && odds < C.BUG_ODDS ? cell : -1 });
+        // drawn either way, so a game without bugs deals the same tickets as one with them
+        s.queue.push({ type, bug: s.bugs && s.dealt >= C.BUG_FROM && odds < C.BUG_ODDS ? cell : -1 });
         s.dealt++;
       }
     }

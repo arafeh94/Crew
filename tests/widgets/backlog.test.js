@@ -238,7 +238,8 @@ test("room: messages are checked, boards must be well formed", () => {
   assert.equal(R.readSnap({ b: board.slice(1) }), null);
   assert.deepEqual(R.read(JSON.stringify({ t: "debt", to: "acc-1", n: 40, from: "acc-2" })), { from: "acc-2", t: "debt", to: "acc-1", n: 10 });
   assert.equal(R.read(JSON.stringify({ t: "debt", to: "bad id!", n: 2 })), null);
-  assert.deepEqual(R.read(JSON.stringify({ t: "start", at: 5, seed: 99 })), { t: "start", at: 5, seed: 99 });
+  assert.deepEqual(R.read(JSON.stringify({ t: "start", at: 5, seed: 99 })), { t: "start", at: 5, seed: 99, bugs: true });
+  assert.deepEqual(R.read(JSON.stringify({ t: "start", at: 5, seed: 99, bugs: false })), { t: "start", at: 5, seed: 99, bugs: false });
   assert.deepEqual(R.read(JSON.stringify({ t: "out", score: "120", lines: 3, level: 1 })), { t: "out", score: 120, lines: 3, level: 1 });
   assert.equal(R.read(JSON.stringify({ t: "rocket" })), null);
   assert.equal(R.roomOf("backlog.room.abc123"), "abc123");
@@ -286,4 +287,21 @@ test("scores: a posted game reads back, and Bug Hop's lines don't count", () => 
   assert.deepEqual(SC.places(list, { id: "b", score: 20000, at: "2026-12-05T00:00:00Z" }), { before: 2, after: 1 });
   assert.deepEqual(SC.places(list, { id: "c", score: 10, at: "2026-12-05T00:00:00Z" }), { before: null, after: 3 });
   assert.deepEqual(SC.view(board, "b", 5).map(r => [r.rank, r.me]), [[1, false], [2, true]]);
+});
+
+test("bugs can be turned off: the same seed deals the same tickets, none carrying a bug", () => {
+  const deal = (bugs) => {
+    const s = G.start({}, 42, bugs);
+    const tickets = [];
+    for (let i = 0; i < 60; i++) { tickets.push(s.queue[0]); s.queue.shift(); G.refill(s); }
+    return { s, tickets };
+  };
+  const on = deal(true), off = deal(false);
+  assert.equal(on.s.bugs, true);
+  assert.equal(off.s.bugs, false);
+  assert.ok(on.tickets.some(t => t.bug >= 0), "with bugs, some tickets carry one");
+  assert.ok(off.tickets.every(t => t.bug === -1), "without, none does");
+  assert.deepEqual(off.tickets.map(t => t.type), on.tickets.map(t => t.type));
+  assert.equal(G.create({ seed: 3, bugs: false }).bugs, false);
+  assert.equal(G.create({ seed: 3 }).bugs, true);
 });
