@@ -119,6 +119,36 @@ test("facet toggles rewrite the search and counts ignore the toggles", () => {
   assert.equal(L.toggleFacet("", "group", "a b", false), '-group:"a b"');
 });
 
+test("a facet group's All and None tick or untick the whole group, leaving the rest of the search", () => {
+  const values = ["/chat", "/auth", "a b"];
+  const none = L.toggleGroup("tenant_id:46 -level:INFO -group:/chat", "group", values, false);
+  assert.equal(none, 'tenant_id:46 -level:INFO -group:/chat -group:/auth -group:"a b"');
+  assert.deepEqual([...L.excluded(none).group], ["/chat", "/auth", "a b"]);
+  const all = L.toggleGroup(none, "group", values, true);
+  assert.equal(all, "tenant_id:46 -level:INFO");
+  assert.equal(L.toggleGroup("-group:/old", "group", ["/chat"], true), ""); // ticks one no longer listed too
+});
+
+test("facet groups list every item, and a long one shows its busiest until Show more", () => {
+  const evs = Array.from({ length: 20 }, (_, i) => ({ level: "INFO", title: "t", text: "", fields: { group: `/g${i}`, tenant: i } }));
+  for (let i = 0; i < 5; i++) evs.push({ level: "INFO", title: "t", text: "", fields: { group: "/g19", tenant: 19 } });
+  const group = L.facets(evs, L.backend, "-group:/g15").find(g => g.key === "group");
+  assert.equal(group.items.length, 20); // no longer cut at 12
+  assert.equal(group.items[0].value, "/g19"); // busiest first
+  const { shown, hidden } = L.shownFacets(group.items, false);
+  assert.equal(shown.length, L.FACETS_SHOWN + 1); // the first 8, and /g15 (past them) because it's unticked
+  assert.ok(shown.some(it => it.value === "/g15" && !it.on));
+  assert.equal(hidden, 20 - shown.length);
+  assert.deepEqual(L.shownFacets(group.items, true), { shown: group.items, hidden: 0 });
+  // After None (all unticked): the busiest 8 and Show more, plus the one ticked again past them.
+  const none = group.items.map(it => ({ ...it, on: it.value === "/g15" }));
+  const afterNone = L.shownFacets(none, false);
+  assert.deepEqual(afterNone.shown.map(it => it.value), [...none.slice(0, L.FACETS_SHOWN).map(it => it.value), "/g15"]);
+  assert.equal(afterNone.hidden, 20 - L.FACETS_SHOWN - 1);
+  const short = group.items.slice(0, 3);
+  assert.deepEqual(L.shownFacets(short, false), { shown: short, hidden: 0 });
+});
+
 test("endpoint groups keep version and public parts together", () => {
   assert.equal(L.endpointGroup("/v1/public/tamm/t4k-ahmad"), "/v1/public/tamm");
   assert.equal(L.endpointGroup("/teacher_students/gradebook/3006?x=1"), "/teacher_students");

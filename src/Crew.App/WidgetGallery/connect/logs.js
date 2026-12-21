@@ -507,6 +507,31 @@
     return rest.join(' ');
   }
 
+  /**
+   * The search with a whole facet group ticked (its exclusions removed, whatever was unticked) or unticked (each of
+   * `values` excluded): the group's All and None.
+   */
+  function toggleGroup(q, key, values, on) {
+    let next = withoutExclusions(q, [key]).replace(/\s+/g, ' ').trim();
+    if (!on) for (const v of values) next = toggleFacet(next, key, v, false);
+    return next;
+  }
+
+  /**
+   * The facet items a group lists: all of them while it's opened (Show more) or short; else the first `limit` (the
+   * busiest) and, past them, the exceptions: unticked ones while most are ticked, ticked ones while most aren't (after
+   * None), so what the search singles out stays in sight. `hidden`: how many more there are.
+   */
+  function shownFacets(items, open, limit = FACETS_SHOWN) {
+    if (open || items.length <= limit) return { shown: items, hidden: 0 };
+    const mostlyOn = items.filter(it => it.on).length * 2 >= items.length;
+    const shown = items.filter((it, i) => i < limit || it.on !== mostlyOn);
+    return { shown, hidden: items.length - shown.length };
+  }
+
+  /** How many items a long facet group lists before its Show more. */
+  const FACETS_SHOWN = 8;
+
   /** The facet items the search excludes: {key: Set(values)}. */
   function excluded(q) {
     const out = {};
@@ -526,7 +551,7 @@
   }
 
   /**
-   * Facet groups with their items and counts: [{key, title, items: [{value, label, count, on}]}]. Counted over the
+   * Facet groups with all their items and counts: [{key, title, items: [{value, label, count, on}]}]. Counted over the
    * events the search matches without its facet exclusions, so an unticked item keeps its count. Items that drop to 0
    * stay listed (`seen` remembers them).
    */
@@ -558,7 +583,7 @@
       else if (g.key === 'status') items.sort((a, b) => a.value.localeCompare(b.value));
       else items.sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, undefined, { numeric: true }));
       if (g.key === 'level') items = items.map(it => ({ ...it, label: it.value === 'WARN' ? 'Warning' : it.value[0] + it.value.slice(1).toLowerCase() }));
-      return { key: g.key, title: g.title, items: items.slice(0, 12) };
+      return { key: g.key, title: g.title, items };
     });
   }
 
@@ -793,7 +818,7 @@
   return {
     LEVELS, levelOf, normLevel, pyLiteral, tailObject, traceback, shortPath, endpointGroup, parseTime,
     backend, requestCell, Pairer,
-    parseQuery, compile, valueOf, toggleFacet, excluded, facets, histogram, summary,
+    parseQuery, compile, valueOf, toggleFacet, toggleGroup, shownFacets, FACETS_SHOWN, excluded, facets, histogram, summary,
     Cursor, explain, fatal, initials, isLive, colorSlot, guessKind, clock, day, csv, jsonLines,
     zoneId, zoneOffset, fromZone, offsetText, zoneCity, zoneLabel,
   };

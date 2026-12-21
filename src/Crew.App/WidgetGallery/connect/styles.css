@@ -115,6 +115,13 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .body { flex: 1; display: flex; min-height: 0; position: relative; }
 .sidebar { width: var(--side-w, 232px); flex: none; padding: 16px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 20px; overflow: auto; }
 .sidebar h2 { margin: 0 0 8px; }
+.fhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.sidebar .fhead h2 { margin: 0; }
+.fall { display: flex; gap: 10px; }
+.fall .link, .sidebar .link.more { font-size: 11.5px; color: var(--text-muted); }
+.fall .link:hover:not(:disabled), .sidebar .link.more:hover { color: var(--link); text-decoration: none; }
+.fall .link:disabled { opacity: .35; cursor: default; }
+.sidebar .link.more { display: block; padding: 5px 0 2px; }
 .facet { display: flex; align-items: center; gap: 8px; padding: 5px 0; color: var(--text-2); cursor: pointer; user-select: none; }
 .facet input { accent-color: var(--accent); margin: 0; }
 .facet .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--text-muted); }

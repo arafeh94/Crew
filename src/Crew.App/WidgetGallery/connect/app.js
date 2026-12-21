@@ -618,13 +618,28 @@
     const side = $('#sidebar');
     const groups = L.facets(v.source.events, v.kind, v.query, v.seen);
     if (!v.facetEls) { v.facetEls = new Map(); side.replaceChildren(); }
+    v.openFacets = v.openFacets || new Set();
     for (const g of groups) {
       let sec = v.facetEls.get(g.key);
       if (!sec) {
-        sec = { el: el('section', {}, el('h2', { class: 'label', text: g.title })), items: new Map() };
+        // The group's heading with All and None (tick or untick the whole group), and Show more under a long one.
+        const all = el('button', { class: 'link', type: 'button', text: 'All', title: 'Tick all' });
+        const none = el('button', { class: 'link', type: 'button', text: 'None', title: 'Untick all' });
+        const more = el('button', { class: 'link more', type: 'button', hidden: true });
+        sec = { el: el('section', {}, el('div', { class: 'fhead' }, el('h2', { class: 'label', text: g.title }), el('span', { class: 'fall' }, all, none)), more),
+          items: new Map(), all, none, more, values: [] };
+        all.addEventListener('click', () => applyQuery(v, L.toggleGroup(v.query, g.key, sec.values, true)));
+        none.addEventListener('click', () => applyQuery(v, L.toggleGroup(v.query, g.key, sec.values, false)));
+        more.addEventListener('click', () => {
+          if (v.openFacets.has(g.key)) v.openFacets.delete(g.key); else v.openFacets.add(g.key);
+          renderFacets(v);
+        });
         v.facetEls.set(g.key, sec);
         side.append(sec.el);
       }
+      sec.values = g.items.map(it => it.value);
+      const { shown, hidden } = L.shownFacets(g.items, v.openFacets.has(g.key));
+      const visible = new Set(shown.map(it => it.value));
       const order = [];
       for (const it of g.items) {
         let row = sec.items.get(it.value);
@@ -641,10 +656,16 @@
         row.box.checked = it.on;
         row.el.querySelector('.n').textContent = it.count.toLocaleString();
         row.el.classList.toggle('zero', it.count === 0);
+        row.el.hidden = !visible.has(it.value);
         order.push(row.el);
       }
       for (const [val, row] of sec.items) if (!order.includes(row.el)) { row.el.remove(); sec.items.delete(val); }
       order.forEach((r, i) => { if (sec.el.children[i + 1] !== r) sec.el.insertBefore(r, sec.el.children[i + 1] || null); });
+      sec.all.disabled = g.items.every(it => it.on);
+      sec.none.disabled = g.items.length === 0 || g.items.every(it => !it.on);
+      const open = v.openFacets.has(g.key);
+      sec.more.hidden = !open && hidden === 0;
+      sec.more.textContent = open ? 'Show less' : `Show ${hidden.toLocaleString()} more`;
     }
   }
 
