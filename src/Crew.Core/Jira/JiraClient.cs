@@ -433,7 +433,9 @@ public partial class JiraClient : IJiraClient
 
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
-        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks,duedate", ct);
+        // With the Development field once it's known (FindDevFieldAsync): what Jira's GitHub link knows comes with the issue.
+        var dev = _devField;
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks,duedate{(dev is null ? "" : "," + dev)}", ct);
         var i = doc.RootElement;
         var f = i.GetProperty("fields");
         var (comments, total) = ParseComments(f);
@@ -463,7 +465,60 @@ public partial class JiraClient : IJiraClient
                     par.TryGetProperty("fields", out var pf2) && pf2.TryGetProperty("issuetype", out var pt) && pt.ValueKind == JsonValueKind.Object ? Str(pt, "name") : null)
                 : null,
             f.TryGetProperty("issuelinks", out var links) ? WorkLinks.Parse(links) : [],
-            ParseDue(f));
+            ParseDue(f),
+            Str(i, "id"),
+            dev is null ? null : DevStatus.FromField(f.TryGetProperty(dev, out var dv) ? dv : default));
+    }
+
+    private volatile string? _devField;
+
+    /// <summary>The Development field's id once <see cref="FindDevFieldAsync"/> found it (null before, or when the site has none).</summary>
+    public string? DevField => _devField;
+
+    /// <summary>
+    /// Finds the site's Development field (Jira's GitHub/Bitbucket/GitLab summary, customfield_10000 on most sites) once,
+    /// so each issue read carries it from then on. One read of /rest/api/3/field; the app calls it at start.
+    /// </summary>
+    public async Task FindDevFieldAsync(CancellationToken ct)
+    {
+        if (_devField is not null) return;
+        using var doc = await GetAsync("/rest/api/3/field", ct);
+        _devField = DevStatus.FieldId(doc.RootElement);
+    }
+
+    /// <summary>
+    /// The issue's pull requests, branches and commits as Jira's Development panel shows them (its GitHub, Bitbucket or
+    /// GitLab link): no git needed. <paramref name="known"/>: what the issue's Development field said (null: ask Jira's
+    /// summary first). The three details are read at once. Null when Jira knows of nothing.
+    /// </summary>
+    public async Task<DevInfo?> DevInfoAsync(string issueId, DevSummary? known, CancellationToken ct)
+    {
+        var id = Uri.EscapeDataString(issueId);
+        var summary = known;
+        if (summary is null)
+        {
+            using var doc = await GetAsync($"/rest/dev-status/latest/issue/summary?issueId={id}", ct);
+            summary = DevStatus.Summary(doc.RootElement);
+        }
+        if (!summary.Any) return null;
+        // The detail read wants the link's type ("GitHub"); the summary names it, by name and by id: the first that answers.
+        foreach (var type in summary.ApplicationTypes.DefaultIfEmpty("GitHub"))
+        {
+            var parts = await Task.WhenAll(new[] { "pullrequest", "branch", "repository" }.Select(data => DevDetailAsync(id, type, data, ct)));
+            var info = DevStatus.Join(parts);
+            if (info.Any) return info;
+        }
+        return null;
+    }
+
+    private async Task<DevInfo> DevDetailAsync(string id, string type, string data, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = await GetAsync($"/rest/dev-status/latest/issue/detail?issueId={id}&applicationType={Uri.EscapeDataString(type)}&dataType={data}", ct);
+            return DevStatus.Detail(doc.RootElement);
+        }
+        catch (JiraException ex) when (ex.Status is 400 or 404) { return DevInfo.None; } // not that link's name: the next one
     }
 
     /// <summary>Jira's duedate ("2026-12-11"), or null when the issue has none.</summary>

@@ -22,20 +22,39 @@ public record GitCommit(string Repo, string Hash, string Subject, string Author,
 /// base branches don't have; for a branch merged with a merge commit (its commits are in the base now), the author of
 /// the oldest commit naming the issue. Null with no commit of its own yet.
 /// </param>
+/// <param name="Pr">The branch's latest pull request, when Jira's Development panel told (<see cref="GitFacts.From"/>).</param>
 public record GitBranch(string Repo, string Name, DateTimeOffset LastCommit, IReadOnlyList<string>? MergedInto = null, IReadOnlyList<string>? Tags = null,
-    string? Author = null)
+    string? Author = null, GitPr? Pr = null)
 {
     public IReadOnlyList<string> Into => MergedInto ?? [];
     public IReadOnlyList<string> TagList => Tags ?? [];
     public bool Merged => Into.Count > 0;
 
-    /// <summary>"merged into dev", "not merged".</summary>
-    public string State => Merged ? "merged into " + string.Join(", ", Into) : "not merged";
+    /// <summary>"merged into dev", "pull request #12 open into dev", "pull request #12 declined", "not merged".</summary>
+    public string State => Merged ? "merged into " + string.Join(", ", Into)
+        : Pr is { Declined: true } declined ? $"pull request {declined.Ref}declined"
+        : Pr is { } open ? $"pull request {open.Ref}open into {open.Target}"
+        : "not merged";
 }
 
-/// <summary>What the lead's local git repos say about one issue.</summary>
-public record GitFacts(string IssueKey, IReadOnlyList<GitBranch> Branches, IReadOnlyList<GitCommit> Commits, IReadOnlyList<string> Errors)
+/// <summary>A pull request as Jira's Development panel shows it. State: OPEN, MERGED or DECLINED.</summary>
+public record GitPr(string Title, string State, string Target, string Url, int? Number)
 {
+    public bool Declined => State.Equals("DECLINED", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"#12 " (with its space), or "" when the number isn't known.</summary>
+    public string Ref => Number is { } n ? $"#{n} " : "";
+}
+
+/// <summary>What the code says about one issue: the lead's local git repos, or (none of them knowing it) Jira's Development panel.</summary>
+/// <param name="From">Null: the local repos. <see cref="Jira"/>: Jira's Development panel (its GitHub, Bitbucket or GitLab
+/// link), read when the local repos have nothing on the issue; those branches may not exist here (no Diff on them).</param>
+public record GitFacts(string IssueKey, IReadOnlyList<GitBranch> Branches, IReadOnlyList<GitCommit> Commits, IReadOnlyList<string> Errors, string? From = null)
+{
+    public const string Jira = "Jira";
+
+    public bool FromJira => From == Jira;
+
     public bool Any => Branches.Count > 0 || Commits.Count > 0;
 
     /// <summary>Lines for an AI prompt: plain facts, newest first. Empty string when git knows nothing.</summary>
@@ -46,9 +65,11 @@ public record GitFacts(string IssueKey, IReadOnlyList<GitBranch> Branches, IRead
         string Ago(DateTimeOffset t) => (now - t).TotalDays.ToString("0.#", inv) + "d ago";
         var sb = new StringBuilder();
         foreach (var b in Branches.OrderByDescending(b => b.LastCommit))
-            sb.AppendLine($"- branch {b.Name} ({b.Repo}): last commit {Ago(b.LastCommit)}, {(b.Merged ? "MERGED into " + string.Join(", ", b.Into) : "not merged yet")}{(b.TagList.Count > 0 ? ", released in tag " + string.Join(", ", b.TagList) : "")}");
+            sb.AppendLine($"- branch {b.Name} ({b.Repo}): last commit {Ago(b.LastCommit)}, {(b.Merged ? "MERGED into " + string.Join(", ", b.Into) : b.Pr is not null ? "not merged yet, " + b.State : "not merged yet")}{(b.TagList.Count > 0 ? ", released in tag " + string.Join(", ", b.TagList) : "")}");
+        // Jira doesn't say where a commit got to: only the local repos do.
         foreach (var c in Commits.OrderByDescending(c => c.At).Take(8))
-            sb.AppendLine($"- commit {c.Hash[..Math.Min(8, c.Hash.Length)]} ({c.Repo}) {Ago(c.At)} by {c.Author}: \"{c.Subject}\" — {(c.Merged ? "in " + string.Join(", ", c.Targets) : "not merged yet")}");
+            sb.AppendLine($"- commit {c.Hash[..Math.Min(8, c.Hash.Length)]} ({c.Repo}) {Ago(c.At)} by {c.Author}: \"{c.Subject}\"{(FromJira ? "" : " — " + (c.Merged ? "in " + string.Join(", ", c.Targets) : "not merged yet"))}");
+        if (FromJira) sb.AppendLine("(from Jira's Development panel: its GitHub/Bitbucket link, not a local clone)");
         return sb.ToString();
     }
 

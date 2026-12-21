@@ -145,6 +145,12 @@ public interface IJiraClient
     /// <summary>The people fields searches read (<see cref="KnowPeopleFields"/>).</summary>
     IReadOnlyCollection<string> PeopleFields => [];
 
+    /// <summary>Finds the site's Development field once, so issue reads carry Jira's pull request summary (<see cref="IssueDetail.Dev"/>).</summary>
+    Task FindDevFieldAsync(CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>The issue's pull requests, branches and commits from Jira's Development panel; null when it knows of none.</summary>
+    Task<DevInfo?> DevInfoAsync(string issueId, DevSummary? known, CancellationToken ct) => Task.FromResult<DevInfo?>(null);
+
     /// <summary>The assignment fields (<see cref="AssignmentFields"/>) Jira's create screen has for a project's issue type.</summary>
     async Task<IReadOnlyList<AssignmentField>> AssignmentFieldsAsync(string projectKey, string issueType, CancellationToken ct)
     {
@@ -299,7 +305,9 @@ public record IssueDetail(
     IReadOnlyList<JiraAttachment>? Attachments = null,
     IssueParent? Parent = null,
     IReadOnlyList<WorkLink>? Links = null,
-    DateOnly? Due = null); // Jira's Due date (the deadline); null when unset
+    DateOnly? Due = null, // Jira's Due date (the deadline); null when unset
+    string? Id = null, // Jira's number for the issue (11448): the dev-status API wants it, not the key
+    DevSummary? Dev = null); // what Jira's Development field says (its GitHub link); null when not read
 
 /// <summary>The issue another one belongs to (Jira's parent field).</summary>
 public record IssueParent(string Key, string Summary, string? Type);

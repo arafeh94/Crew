@@ -140,7 +140,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var issue = Jira.GetIssueAsync(key, ct);
         var history = Jira.ChangelogAsync(key, ct);
         var transitions = Jira.TransitionsAsync(key, ct);
-        var git = GitFactsAsync([key], ct, fetch: false, urgent: true); // opening a tab never waits on the network, nor on the poll
+        var git = CodeFactsAsync(key, issue, ct); // local git (never waiting on the network, nor on the poll), else Jira's Development panel
         var timed = Task.WhenAll(Timed(issue, 0), Timed(history, 1), Timed(transitions, 2), Timed(git, 3));
         if (issueFirst is not null) issueFirst(await issue);
         if (gitFirst is not null)
@@ -241,6 +241,49 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         lock (_knownGit) return _knownGit.TryGetValue(issueKey.Trim(), out var g) ? g : null;
     }
 
+    /// <summary>
+    /// What the code says about one issue, from one place: the local repos first; when they have nothing on it (none set
+    /// up, git missing, no branch or commit naming it here), Jira's Development panel (its GitHub, Bitbucket or GitLab
+    /// link). Jira is asked as soon as the issue itself is read, never behind its history, and only when the issue's
+    /// Development field says there is something (or isn't known yet).
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> CodeFactsAsync(string key, Task<IssueDetail> issue, CancellationToken ct)
+    {
+        var local = await GitFactsAsync([key], ct, fetch: false, urgent: true);
+        if (local?.GetValueOrDefault(key) is { Any: true }) return local;
+        IssueDetail read;
+        try { read = await issue; }
+        catch { return local; } // the issue's own read reports it
+        if (read.Id is not { } id || read.Dev is { Any: false }) return local;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var info = await Jira.DevInfoAsync(id, read.Dev, ct);
+            Log.Write($"timing: jira development info for {key} in {watch.ElapsedMilliseconds} ms ({info?.PullRequests.Count ?? 0} pull requests, {info?.Branches.Count ?? 0} branches, {info?.Commits.Count ?? 0} commits)");
+            if (info is not { Any: true }) return local;
+            var facts = Crew.Core.Jira.DevStatus.Facts(key, info);
+            lock (_knownGit) _knownGit[key] = facts;
+            return new Dictionary<string, Crew.Core.Git.GitFacts>(StringComparer.OrdinalIgnoreCase) { [key] = facts };
+        }
+        catch (Exception ex) when (ex is JiraException or HttpRequestException or JsonException)
+        {
+            Log.Write($"jira development info for {key}: {ex.Message}");
+            return local;
+        }
+    }
+
+    /// <summary>Finds Jira's Development field once (in the background), so each issue read says what Jira's GitHub link knows.</summary>
+    private void FindDevField()
+    {
+        if (string.IsNullOrWhiteSpace(Settings.JiraBaseUrl)) return;
+        var jira = Jira;
+        _ = Task.Run(async () =>
+        {
+            try { await jira.FindDevFieldAsync(CancellationToken.None); }
+            catch (Exception ex) { Log.Write("jira: development field: " + ex.Message); }
+        });
+    }
+
     /// <summary>Git facts per issue key, or null when no repos are set. Fetches first (at most every 15 minutes).</summary>
     /// <param name="fetch">Wait for the fetch; otherwise use what is local and fetch in the background for next time.</param>
     /// <param name="urgent">An issue tab is waiting: read in the urgent lane, not behind the board's poll.</param>
@@ -287,7 +330,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             {
                 foreach (var e in facts.Errors) Log.Write("git: " + e);
                 result[facts.IssueKey] = facts;
-                lock (_knownGit) _knownGit[facts.IssueKey] = facts;
+                // Not over what Jira said when the local repos have nothing: an issue opening shows that at once.
+                lock (_knownGit)
+                    if (facts.Any || !(_knownGit.TryGetValue(facts.IssueKey, out var known) && known.FromJira)) _knownGit[facts.IssueKey] = facts;
             }
             Log.Write($"timing: git facts for {result.Count} issue(s) in {watch.ElapsedMilliseconds} ms");
             return (IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>)result;
@@ -1322,6 +1367,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Crew.Core.Issues.Handles.Me = Settings.Me();
         Jira = new JiraClient(_http, Settings.JiraBaseUrl, Settings.JiraEmail, Secrets.Get(SecretNames.Jira) ?? "");
         Jira.KnowPeopleFields(SavedPeopleFields()); // the role fields learned before: searches read who holds them
+        FindDevField();
         if (Settings.MyAccountId is not null && Settings.MyDisplayName is null) _ = LearnMyNameAsync(); // needs the Jira client above
         Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
 

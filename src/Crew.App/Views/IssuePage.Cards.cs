@@ -1277,11 +1277,17 @@ public sealed partial class IssuePage
         _tabs?.SetLabel(TabGit, GitLabel(g));
     }
 
-    /// <summary>The Git card, a skeleton while git runs, or null when no repo is set up.</summary>
-    private FrameworkElement? GitSection(IssueContext ctx, bool partial, bool mini) =>
-        ctx.Git is { } g ? GitCard(g, ctx.Issue, mini)
-        : partial && _host.Settings.GitRepos().Count > 0 ? Loading()
-        : null;
+    /// <summary>
+    /// The Git card, a skeleton while it loads, or null when there's nothing to show: no repo set up and Jira's
+    /// Development panel (its GitHub link) knows of nothing either.
+    /// </summary>
+    private FrameworkElement? GitSection(IssueContext ctx, bool partial, bool mini)
+    {
+        var repos = _host.Settings.GitRepos().Count > 0;
+        return ctx.Git is { } g && (g.Any || repos) ? GitCard(g, ctx.Issue, mini)
+            : partial && (repos || ctx.Issue.Dev is { Any: true }) ? Loading()
+            : null;
+    }
 
     /// <summary>
     /// The Git card: "{n} branches · {m} merged" with Diff (the files the branches change; opens the Diff tab), Create
@@ -1292,8 +1298,9 @@ public sealed partial class IssuePage
     {
         var now = DateTimeOffset.UtcNow;
         var buttons = new List<UIElement>();
-        if (g.Branches.Count > 0) buttons.Add(DiffButton(g.Branches));
-        else
+        // From Jira (no local repo has the issue): its branches aren't on this PC, so no Diff and no Create.
+        if (g.Branches.Count > 0) { if (!g.FromJira) buttons.Add(DiffButton(g.Branches)); }
+        else if (!g.FromJira)
         {
             // No branch yet: Create opens Create git branch, which switches to the branch it makes.
             var create = CrewButton(BranchIcon(), "Create");
@@ -1302,7 +1309,8 @@ public sealed partial class IssuePage
         }
         // Merge while a branch isn't merged yet (whatever the status), or in review (the pull request may be from a
         // branch Crew can't see locally). The picker finds the issue's open pull request itself.
-        if (g.Branches.Any(b => !b.Merged) || i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
+        if ((!g.FromJira || _host.Settings.GitRepos().Count > 0)
+            && (g.Branches.Any(b => !b.Merged) || i.Status.Contains("review", StringComparison.OrdinalIgnoreCase)))
         {
             var merge = CrewButton("\uE73E", "Merge");
             merge.Click += (_, _) => OpenMergePicker(merge);
@@ -1310,6 +1318,7 @@ public sealed partial class IssuePage
         }
         var merged = g.Branches.Count(b => b.Merged);
         var note = g.Branches.Count == 0 ? null : $"{g.Branches.Count} {(g.Branches.Count == 1 ? "branch" : "branches")} · {merged} merged";
+        if (g.FromJira) note = note is null ? "from Jira" : note + " · from Jira";
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(Head("Git", note, buttons.ToArray()));
         if (!g.Any)
@@ -1367,7 +1376,7 @@ public sealed partial class IssuePage
             line.Inlines.Add(new Run { Text = who, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
         }
         var text = new StackPanel { Spacing = 2, Children = { name, line } };
-        var ago = new TextBlock { Text = BoardView.Ago(b.LastCommit, now), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Top };
+        var ago = new TextBlock { Text = b.LastCommit == DateTimeOffset.MinValue ? "" : BoardView.Ago(b.LastCommit, now), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Top };
         Grid.SetColumn(text, 1);
         Grid.SetColumn(ago, 2);
         g.Children.Add(dot);
@@ -1382,7 +1391,10 @@ public sealed partial class IssuePage
         var line = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         // Which repo the commit is in, in its project colour (the list mixes repos).
         line.Inlines.Add(new Run { Text = c.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.ProjectText(Theme.Project(c.Repo))) });
-        line.Inlines.Add(new Run { Text = $" · {Names.Short(c.Author)} · {BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")} · ", Foreground = Theme.B(P.Text2) });
+        // Jira may not say who or when (a commit from its Development panel): only what's known.
+        var parts = new[] { c.Author.Length > 0 ? Names.Short(c.Author) : "", c.At == DateTimeOffset.MinValue ? "" : BoardView.Ago(c.At, now),
+            c.Merged ? "in " + string.Join(", ", c.Targets) : "" }.Where(x => x.Length > 0);
+        line.Inlines.Add(new Run { Text = " · " + string.Concat(parts.Select(x => x + " · ")), Foreground = Theme.B(P.Text2) });
         // The short hash last, in the code font.
         line.Inlines.Add(new Run { Text = c.Hash[..Math.Min(7, c.Hash.Length)], FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Theme.B(P.Text3) });
         return new StackPanel { Spacing = 2, Padding = new Thickness(0, 7, 0, 7), Children = { subject, line } };
