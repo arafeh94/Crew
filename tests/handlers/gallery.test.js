@@ -47,11 +47,27 @@ for (const slug of slugs) {
       assert.ok(["text", "binary"].includes(m.mode), `mode ${m.mode}`);
       if (m.mode === "text") assert.ok(["preview", "code"].includes(m.start), `start ${m.start}`);
       else assert.equal(m.start, undefined, "a binary viewer has no start");
+      if (m.editor !== undefined) {
+        // The page that edits the format (the Editor view): one of the handler's own pages, for a text file.
+        assert.equal(m.mode, "text", "only a text viewer has an editor");
+        assert.match(m.editor, /^[a-z0-9][a-z0-9_-]*\.html$/i, `editor ${m.editor} is a page of the handler's folder`);
+        assert.ok(fs.existsSync(path.join(GALLERY, slug, m.editor)), `editor ${m.editor} exists`);
+      }
     } else {
       assert.equal(m.mode, undefined, "a language pack has no mode");
       assert.equal(m.start, undefined, "a language pack has no start");
+      assert.equal(m.editor, undefined, "a language pack has no editor");
     }
   });
+
+  if (metas[slug].editor) {
+    test(`${slug}: its editor page loads the helper and the shared look`, () => {
+      const html = read(slug, metas[slug].editor);
+      assert.match(html, /<script src="\.\.\/_shared\/crew-handler\.js"><\/script>/);
+      assert.match(html, /\.\.\/_shared\/crew-handler\.css/);
+      assert.doesNotMatch(html.replace(/<script>[\s\S]*?<\/script>|<style>[\s\S]*?<\/style>/g, ""), /\stitle="/, "no hover tooltips: data-hint");
+    });
+  }
 
   if (metas[slug].type === "viewer") {
     test(`${slug}: the page and every file it loads are there, nothing from the internet`, () => {
@@ -85,6 +101,11 @@ for (const slug of slugs) {
     });
   }
 }
+
+test("the .env viewer has an editor (its own page, in the Editor view)", () => {
+  assert.equal(metas.env.editor, "index.html");
+  assert.match(metas.env.version, /^2\./);
+});
 
 test("no two viewers, and no two language packs, claim the same file", () => {
   for (const type of ["viewer", "language"]) {

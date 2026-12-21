@@ -107,12 +107,13 @@ public sealed class Segments
         var view = _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : _scroll.ActualWidth;
         if (view <= 0) return;
         var needs = _items.Select(it => FeedRow.MeasuredWidth(it.Box.Content as UIElement ?? it.Label) + it.Box.Padding.Left + it.Box.Padding.Right + 2).ToList();
-        var labelled = Enumerable.Range(0, _items.Count).Where(i => _items[i].Label.Visibility == Visibility.Visible).ToList();
-        var spacing = _row.ColumnSpacing * Math.Max(0, _items.Count - 1);
-        var fits = needs.Sum() + spacing <= view + 0.5;
+        var shown = Enumerable.Range(0, _items.Count).Where(i => _items[i].Box.Visibility == Visibility.Visible).ToList();
+        var labelled = shown.Where(i => _items[i].Label.Visibility == Visibility.Visible).ToList();
+        var spacing = _row.ColumnSpacing * Math.Max(0, shown.Count - 1);
+        var fits = shown.Sum(i => needs[i]) + spacing <= view + 0.5;
         if (fits && labelled.Count > 0)
         {
-            var share = (view - spacing - Enumerable.Range(0, _items.Count).Except(labelled).Sum(i => needs[i])) / labelled.Count;
+            var share = (view - spacing - shown.Except(labelled).Sum(i => needs[i])) / labelled.Count;
             var equal = labelled.All(i => needs[i] <= share);
             foreach (var i in labelled) SetWidth(i, new GridLength(equal ? 1 : needs[i], GridUnitType.Star));
         }
@@ -127,10 +128,29 @@ public sealed class Segments
         });
     }
 
-    private void SetWidth(int column, GridLength width)
+    private void SetWidth(int item, GridLength width)
     {
-        var definition = _row.ColumnDefinitions[column];
+        var definition = _row.ColumnDefinitions[Grid.GetColumn(_items[item].Box)];
         if (definition.Width != width) definition.Width = width;
+    }
+
+    /// <summary>
+    /// Shows or hides a segment (one that doesn't apply to what's on screen: the file view's Editor for a type that has
+    /// none). The shown ones close up: a hidden one leaves no gap.
+    /// </summary>
+    public void SetShown(int index, bool shown)
+    {
+        var box = _items[index].Box;
+        if (box.Visibility == Visibility.Visible == shown) return;
+        box.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        // A column per shown segment only: a hidden one's column would still take the row's spacing.
+        _row.ColumnDefinitions.Clear();
+        foreach (var it in _items.Where(it => it.Box.Visibility == Visibility.Visible))
+        {
+            Grid.SetColumn(it.Box, _row.ColumnDefinitions.Count);
+            _row.ColumnDefinitions.Add(new ColumnDefinition { Width = it.Label.Visibility == Visibility.Visible ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        }
+        Balance();
     }
 
     /// <summary>Scrolls the row (only the row: not the page around it) to show the picked segment whole, clear of the fades.</summary>

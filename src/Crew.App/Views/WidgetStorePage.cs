@@ -325,7 +325,8 @@ internal sealed class WidgetStorePage
         body.Children.Add(files);
         body.Children.Add(Head("Where"));
         body.Children.Add(UseLine(h.IsViewer ? "\uE8A1" : "\uE943",
-            h.IsViewer ? "Shows these files in the Git tab's Files, with Code beside Preview for text"
+            h.IsViewer ? h.Editor is null ? "Shows these files in the Git tab's Files, with Code beside Preview for text"
+                    : "Shows these files in the Git tab's Files, with Code and its Editor beside Preview"
                 : "Colours these files in Files, diffs and pull requests"));
         _details.Children.Add(body);
     }

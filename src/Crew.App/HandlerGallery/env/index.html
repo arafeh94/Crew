@@ -6,13 +6,16 @@
 <title>Environment</title>
 <link rel="stylesheet" href="../_shared/crew-handler.css">
 <style>
-#list{width:100%;max-width:1100px;margin:0 auto;padding:8px 16px 48px}
+#list{position:relative;width:100%;max-width:1100px;margin:0 auto;padding:8px 16px 48px}
 #vars{width:100%;table-layout:fixed}
+#vars:focus{outline:none}
 #vars col.key{width:34%}
 #vars col.acts{width:76px}
+#vars.edit col.acts{width:136px}
 #vars td{vertical-align:middle}
 .key{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;color:var(--syntax-constant,#c77dbb);overflow-wrap:anywhere}
 .key .ex{color:var(--syntax-keyword,#cf8e6d);margin-right:6px}
+.key .hash{color:var(--syntax-comment,#7a7e85);margin-right:6px}
 .val{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .val.mask{letter-spacing:2px;color:var(--crew-text2,#a3a3a3)}
 .val.none{font-family:inherit;font-style:italic;color:var(--crew-text2,#a3a3a3)}
@@ -24,85 +27,178 @@
 .flag.bad{background:color-mix(in srgb,var(--crew-critical,#f05252) 18%,transparent);color:var(--crew-critical-text,#f58989)}
 .acts{text-align:right;white-space:nowrap}
 tr.comment td{color:var(--crew-text2,#a3a3a3);font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;padding-top:12px}
-tr.comment td::before{content:"# "}
+tr.comment td:first-child::before{content:"# "}
 tr.invalid td{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px}
 .ok .crew-ico{color:var(--crew-success-text,#4cc986)}
+
+/* the Editor view: rows to pick (Ctrl+/ comments them), cells edited in place, an insert line between rows */
+#vars.edit tbody tr{user-select:none}
+#vars.edit tr.comment td{padding-top:5px}
+#vars.edit tr.comment td.acts{font-family:inherit}
+#vars.edit tbody tr.sel td{background:color-mix(in srgb,var(--crew-accent,#c2410c) 13%,transparent)}
+#vars.edit tbody tr.sel:hover td{background:color-mix(in srgb,var(--crew-accent,#c2410c) 17%,transparent)}
+tr.off .key,tr.off .val,tr.off .note{opacity:.55}
+.crew-ibtn[aria-pressed=true]{color:var(--crew-accent-text,#ff9a66)}
+.cell-edit{display:block;width:100%;margin:-3px 0;padding:2px 6px;border:1px solid var(--crew-accent,#c2410c);border-radius:4px;
+  background:var(--crew-card,#222);color:var(--crew-text1,#ededed);font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;
+  line-height:1.5;outline:none;resize:none;overflow:hidden;user-select:text}
+#ins{position:absolute;left:0;right:16px;height:0;z-index:4;pointer-events:none}
+#ins .ins-line{position:absolute;left:16px;right:0;top:-1px;height:2px;border-radius:1px;background:var(--crew-accent,#c2410c)}
+#ins .ins-add{position:absolute;left:5px;top:-9px;width:18px;height:18px;padding:0;border:0;border-radius:50%;display:flex;
+  align-items:center;justify-content:center;background:var(--crew-accent,#c2410c);color:var(--crew-on-accent,#ffffff);cursor:pointer;pointer-events:auto}
+#ins .ins-add:hover{background:var(--crew-accent-hover,#d14b13)}
+#ins .ins-add .crew-ico{font-size:10px}
 </style>
 </head>
 <body>
 <div class="crew-bar">
   <button type="button" class="crew-btn" id="all" aria-pressed="false"><span class="crew-ico" aria-hidden="true">&#xE890;</span><span>Show all</span></button>
+  <button type="button" class="crew-btn" id="add" hidden><span class="crew-ico" aria-hidden="true">&#xE710;</span><span>Add</span></button>
   <span class="crew-grow"></span>
   <span id="count" class="crew-count"></span>
 </div>
 <div id="list">
   <table id="vars" class="crew-table"><colgroup><col class="key"><col><col class="acts"></colgroup><tbody></tbody></table>
   <div id="none" class="crew-empty crew-inline" hidden><p class="crew-empty-title">No variables in this file.</p></div>
+  <div id="ins" hidden><span class="ins-line"></span><button type="button" class="ins-add" aria-label="Add variable" data-hint="Add variable"><span class="crew-ico" aria-hidden="true">&#xE710;</span></button></div>
 </div>
 <script src="../_shared/crew-handler.js"></script>
 <script src="dotenv.js"></script>
 <script>
 "use strict";
-// A .env file as a table of variables. Values are hidden until asked for, one by one (the eye) or all at once.
-// Duplicates and empty values are flagged; comments stay where they are, dimmed.
+// A .env file as a table of variables, in two views (Crew tells which). Preview reads: values hidden until asked for,
+// one by one (the eye) or all at once; duplicates and empty values flagged; comments where they are, dimmed.
+// Editor is the same table to edit: a double-click edits a cell in place (Enter or leaving it keeps it, Esc drops it, Tab
+// goes on to the next), + between two rows adds a variable there, each row can be commented out (Ctrl+/ on the picked
+// rows) or deleted. Every edit rewrites only its own lines (dotenv.js) and goes to Crew as the file's new text, into the
+// same document the Code view edits: unsaved until saved, and Code's Undo (or Ctrl+Z here) takes it back.
 const { esc } = CrewHandler;
-const body = document.querySelector("#vars tbody");
+const table = document.getElementById("vars");
+const body = table.querySelector("tbody");
 const allBtn = document.getElementById("all");
+const addBtn = document.getElementById("add");
 const countEl = document.getElementById("count");
 const none = document.getElementById("none");
+const list = document.getElementById("list");
+const ins = document.getElementById("ins");
 const MASK = "••••••••";
-let entries = [], shown = new Set(), showAll = false;
+let text = "", entries = [], shown = new Set(), showAll = false;
+/** The file shown (CrewHandler's object for it): an edit goes to the file it was made in. */
+let cur = null;
+/** Picked rows (Editor), by line; `anchor` is where a Shift+click range starts. */
+let sel = new Set(), anchor = 0;
+/** The cell being edited: { line, field: "key" | "value" | "raw", input, of, row } (row: its place among the rows). */
+let editing = null;
+/** A new variable being named, after this line (0: at the top); its line is written when the name is. */
+let pendingNew = null;
 
-function valueCell(e) {
-  if (e.empty) return `<span class="val none">empty</span>`;
-  const open = showAll || shown.has(e.line);
-  return `<span class="val${open ? "" : " mask"}">${open ? esc(e.value) : MASK}</span>`;
+const editor = () => CrewHandler.view === "editor" && !CrewHandler.readOnly;
+const rows = () => entries.filter((e) => e.kind !== "blank");
+const entryAt = (line) => entries.find((e) => e.kind !== "blank" && e.line === line) || null;
+const rowEl = (line) => body.querySelector(`tr[data-line="${line}"]`);
+const isOpen = (v) => showAll || shown.has(v.line);
+
+function valueCell(v) {
+  if (v.empty) return `<span class="val none">empty</span>`;
+  return `<span class="val${isOpen(v) ? "" : " mask"}">${isOpen(v) ? esc(v.value) : MASK}</span>`;
+}
+
+function flags(v) {
+  return (v.duplicate ? `<span class="flag dup" data-hint="Last one wins">Duplicate</span>` : "")
+    + (v.noKey ? `<span class="flag bad" data-hint="Programs skip it">No name</span>` : "")
+    + (v.badKey ? `<span class="flag bad" data-hint="Use A–Z, 0–9, _">Bad name</span>` : "")
+    + (v.empty ? `<span class="flag empty">Empty</span>` : "")
+    + (v.unclosed ? `<span class="flag bad">Quote not closed</span>` : "");
+}
+
+const ibtn = (data, line, glyph, name, pressed) => `<button type="button" class="crew-ibtn" data-${data}="${line}" aria-label="${name}" data-hint="${name}"`
+  + `${pressed == null ? "" : ` aria-pressed="${pressed}"`}><span class="crew-ico" aria-hidden="true">${glyph}</span></button>`;
+
+/** The eye and copy (a value to show), then in Editor Comment or Uncomment and Delete. */
+function actions(e, v, edit) {
+  const open = v && isOpen(v);
+  let html = v && !v.empty ? ibtn("eye", e.line, open ? "&#xED1A;" : "&#xE890;", open ? "Hide value" : "Show value") + ibtn("copy", e.line, "&#xE8C8;", "Copy value") : "";
+  if (edit) {
+    const off = e.kind === "comment";
+    html += ibtn("cmt", e.line, "&#xE90A;", off ? "Uncomment" : "Comment", off) + ibtn("del", e.line, "&#xE74D;", "Delete");
+  }
+  return html;
 }
 
 function row(e) {
-  if (e.kind === "comment") return `<tr class="comment"><td colspan="3">${esc(e.text)}</td></tr>`;
-  if (e.kind === "invalid") return `<tr class="invalid"><td colspan="3">${esc(e.text)}<span class="flag bad">Not KEY=value</span></td></tr>`;
-  if (e.kind !== "pair") return "";
-  const flags = (e.duplicate ? `<span class="flag dup">Duplicate</span>` : "") + (e.empty ? `<span class="flag empty">Empty</span>` : "")
-    + (e.unclosed ? `<span class="flag bad">Quote not closed</span>` : "");
-  const dupNote = e.duplicate ? `<span class="note">Also on line ${e.duplicate.filter((l) => l !== e.line).join(", ")}</span>` : "";
-  const open = showAll || shown.has(e.line);
-  const acts = e.empty ? "" : `<button type="button" class="crew-ibtn" data-eye="${e.line}" aria-label="${open ? "Hide value" : "Show value"}">`
-    + `<span class="crew-ico" aria-hidden="true">${open ? "&#xED1A;" : "&#xE890;"}</span></button>`
-    + `<button type="button" class="crew-ibtn" data-copy="${e.line}" aria-label="Copy value"><span class="crew-ico" aria-hidden="true">&#xE8C8;</span></button>`;
-  return `<tr data-line="${e.line}"><td><span class="key">${e.exported ? `<span class="ex">export</span>` : ""}${esc(e.key)}</span>${flags}${dupNote}</td>`
-    + `<td>${valueCell(e)}${e.comment ? `<span class="note"># ${esc(e.comment)}</span>` : ""}</td><td class="acts">${acts}</td></tr>`;
+  const edit = editor();
+  const v = Dotenv.varOf(e);
+  const picked = edit && sel.has(e.line) ? " sel" : "";
+  if (e.kind === "comment" && !(edit && v)) {
+    return edit ? `<tr class="comment${picked}" data-line="${e.line}"><td colspan="2" class="raw">${esc(e.text)}</td><td class="acts">${actions(e, null, true)}</td></tr>`
+      : `<tr class="comment"><td colspan="3">${esc(e.text)}</td></tr>`;
+  }
+  if (e.kind === "invalid") {
+    const raw = `${esc(e.text)}<span class="flag bad">Not KEY=value</span>`;
+    return edit ? `<tr class="invalid${picked}" data-line="${e.line}"><td colspan="2" class="raw">${raw}</td><td class="acts">${actions(e, null, true)}</td></tr>`
+      : `<tr class="invalid"><td colspan="3">${raw}</td></tr>`;
+  }
+  if (!v) return "";
+  const dupNote = v.duplicate ? `<span class="note">Also on line ${v.duplicate.filter((l) => l !== v.line).join(", ")}</span>` : "";
+  const key = `<span class="key">${v.commented ? `<span class="hash">#</span>` : ""}${v.exported ? `<span class="ex">export</span>` : ""}${esc(v.key)}</span>`;
+  const value = `${valueCell(v)}${v.comment ? `<span class="note"># ${esc(v.comment)}</span>` : ""}`;
+  if (!edit) return `<tr data-line="${e.line}"><td>${key}${flags(v)}${dupNote}</td><td>${value}</td><td class="acts">${actions(e, v, false)}</td></tr>`;
+  return `<tr class="${v.commented ? "off" : "var"}${picked}" data-line="${e.line}"><td class="k">${key}${flags(v)}${dupNote}</td>`
+    + `<td class="v">${value}</td><td class="acts">${actions(e, v, true)}</td></tr>`;
+}
+
+const NEW_ROW = `<tr class="var sel" data-new="1"><td class="k"></td><td class="v"></td><td class="acts"></td></tr>`;
+
+function html() {
+  const out = [];
+  let placed = !pendingNew;
+  for (const e of entries) {
+    if (!placed && e.line > pendingNew.after && e.kind !== "blank") { out.push(NEW_ROW); placed = true; }
+    out.push(row(e));
+  }
+  if (!placed) out.push(NEW_ROW);
+  return out.join("");
 }
 
 function draw() {
-  body.innerHTML = entries.map(row).join("");
+  const edit = editor();
+  table.classList.toggle("edit", edit);
+  table.tabIndex = edit ? 0 : -1;
+  CrewHandler.morph(body, html());
   const n = entries.filter((e) => e.kind === "pair").length;
   countEl.textContent = `${n} ${n === 1 ? "variable" : "variables"}`;
-  none.hidden = entries.some((e) => e.kind !== "blank");
+  none.hidden = entries.some((e) => e.kind !== "blank") || !!pendingNew;
+  addBtn.hidden = !edit;
   allBtn.setAttribute("aria-pressed", String(showAll));
   allBtn.querySelector(".crew-ico").innerHTML = showAll ? "&#xED1A;" : "&#xE890;";
   allBtn.lastElementChild.textContent = showAll ? "Hide all" : "Show all";
-  allBtn.disabled = !entries.some((e) => e.kind === "pair" && !e.empty);
+  allBtn.disabled = !entries.some((e) => { const v = Dotenv.varOf(e); return v && !v.empty && (e.kind === "pair" || edit); });
+  if (!edit) hideInsert();
 }
 
-/** Redraws one variable's row in place (after its eye is clicked). */
+/** Redraws one row in place (after its eye is clicked). */
 function redrawRow(line) {
-  const e = entries.find((x) => x.kind === "pair" && x.line === line);
-  const tr = body.querySelector(`tr[data-line="${line}"]`);
+  const e = entryAt(line);
+  const tr = rowEl(line);
   if (!e || !tr) return;
   const t = document.createElement("template");
   t.innerHTML = `<table><tbody>${row(e)}</tbody></table>`;
   tr.replaceWith(t.content.querySelector("tr"));
 }
 
+/** The picked rows marked, in place (a redraw between the two clicks of a double-click would lose its cell). */
+function paintSel() {
+  for (const tr of body.querySelectorAll("tr[data-line]")) tr.classList.toggle("sel", sel.has(+tr.dataset.line));
+}
+
 /** Copies text: the async clipboard when the frame may use it, else the classic copy command. */
-async function copy(text) {
+async function copy(t) {
   try {
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText(t);
     return true;
   } catch {
     const ta = document.createElement("textarea");
-    ta.value = text;
+    ta.value = t;
     ta.setAttribute("readonly", "");
     ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
     document.body.appendChild(ta);
@@ -114,6 +210,208 @@ async function copy(text) {
   }
 }
 
+// ---------------------------------------------------------------- edits
+
+/** Keys shown before a change, shown again after it (lines move when lines come or go above them). */
+function keepShown(change) {
+  const keys = new Set(entries.map(Dotenv.varOf).filter((v) => v && shown.has(v.line)).map((v) => v.key));
+  change();
+  shown = new Set(entries.map(Dotenv.varOf).filter((v) => v && keys.has(v.key)).map((v) => v.line));
+}
+
+/** The file's new text: read again, sent to Crew, drawn. */
+function apply(next, of, pick) {
+  keepShown(() => {
+    text = next;
+    entries = Dotenv.parse(next);
+  });
+  CrewHandler.edit(next, of || cur);
+  if (pick) sel = new Set(pick);
+  CrewHandler.keepScroll(draw);
+}
+
+function rawLine(line) {
+  return String(text).replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)[line - 1] || "";
+}
+
+/** The cells in order (each row's name and value, or its whole line), for Tab. */
+function cells() {
+  const out = [];
+  rows().forEach((e, row) => {
+    if (Dotenv.varOf(e)) out.push({ row, line: e.line, field: "key" }, { row, line: e.line, field: "value" });
+    else out.push({ row, line: e.line, field: "raw" });
+  });
+  return out;
+}
+
+function sizeBox(input) {
+  if (input.tagName !== "TEXTAREA") return;
+  input.rows = Math.min(8, Math.max(1, input.value.split("\n").length));
+}
+
+/** Opens a cell to edit: its name, its value (shown in clear) or its whole line. */
+function startEdit(line, field) {
+  if (!editor()) return;
+  finish(true);
+  const e = entryAt(line);
+  const v = Dotenv.varOf(e);
+  const tr = rowEl(line);
+  if (!e || !tr || (field !== "raw" && !v)) return;
+  if (field === "raw" && v) field = "key";
+  const td = tr.querySelector(field === "key" ? "td.k" : field === "value" ? "td.v" : "td.raw");
+  if (!td) return;
+  const input = document.createElement(field === "value" ? "textarea" : "input");
+  input.className = "cell-edit";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", field === "key" ? "Name" : field === "value" ? "Value" : "Line");
+  input.value = field === "key" ? v.key : field === "value" ? v.value : rawLine(e.line);
+  sizeBox(input);
+  td.replaceChildren(input);
+  sel = new Set([e.line]);
+  anchor = e.line;
+  paintSel();
+  hideInsert();
+  editing = { line: e.line, field, input, of: cur, row: rows().indexOf(e) };
+  wire(input);
+  input.focus();
+  if (field !== "value") input.select();
+}
+
+/** A new variable's row, after line `after`, its name being typed (its line is written once it has one). */
+function startNew(after) {
+  if (!editor()) return;
+  finish(true);
+  pendingNew = { after };
+  sel.clear();
+  draw();
+  const tr = body.querySelector("tr[data-new]");
+  const input = document.createElement("input");
+  input.className = "cell-edit";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Name");
+  tr.querySelector("td.k").replaceChildren(input);
+  hideInsert();
+  editing = { line: 0, field: "key", input, of: cur, row: rows().filter((e) => e.line <= after).length, isNew: true, after };
+  wire(input);
+  input.focus();
+  tr.scrollIntoView({ block: "nearest" });
+}
+
+function wire(input) {
+  input.addEventListener("keydown", (ev) => {
+    if (editing?.input !== input) return;
+    if (ev.key === "Enter" && !(ev.shiftKey && input.tagName === "TEXTAREA")) finish(true);
+    else if (ev.key === "Escape") finish(false);
+    else if (ev.key === "Tab") finish(true, ev.shiftKey ? -1 : 1);
+    else {
+      if (ev.key === "Enter") requestAnimationFrame(() => sizeBox(input));
+      return;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+  input.addEventListener("input", () => sizeBox(input));
+  input.addEventListener("blur", () => { if (editing?.input === input) finish(true); });
+}
+
+/**
+ * Closes the open cell: kept (commit) or dropped. A kept change goes to Crew as the file's new text; `move` (+1 or −1)
+ * opens the next or previous cell after it, as Tab does.
+ */
+function finish(commit, move) {
+  const ed = editing;
+  if (!ed) return;
+  editing = null;
+  const typed = ed.input.value;
+  let next = text, pick = [ed.line];
+  if (ed.isNew) {
+    pendingNew = null;
+    const key = typed.trim();
+    if (commit && key) {
+      next = Dotenv.add(text, ed.after, key, "");
+      pick = [ed.after + 1];
+    } else pick = [];
+  } else if (commit) {
+    const e = entryAt(ed.line);
+    if (e) next = ed.field === "key" ? Dotenv.setKey(text, e, typed.trim()) : ed.field === "value" ? Dotenv.setValue(text, e, typed) : Dotenv.setLine(text, e.line, typed);
+  }
+  if (next !== text) apply(next, ed.of, pick);
+  else {
+    sel = new Set(pick);
+    CrewHandler.keepScroll(draw);
+  }
+  if (ed.of !== cur) return;
+  if (move && !(ed.isNew && pick.length === 0)) {
+    const all = cells();
+    const at = all.findIndex((c) => c.row === ed.row && (c.field === ed.field || (ed.field === "raw" && c.field === "key")));
+    const to = all[at + move];
+    if (at >= 0 && to) { startEdit(to.line, to.field); return; }
+  }
+  table.focus({ preventScroll: true });
+}
+
+/** Comment / Uncomment rows (Ctrl+/ on the picked ones, or a row's button). */
+function toggleRows(lines) {
+  if (!editor()) return;
+  finish(true);
+  const picked = lines.map(entryAt).filter(Boolean);
+  if (!picked.length) return;
+  apply(Dotenv.toggleComment(text, picked), cur, picked.map((e) => e.line));
+}
+
+function deleteRow(line) {
+  if (!editor()) return;
+  finish(true);
+  const e = entryAt(line);
+  if (!e) return;
+  const v = Dotenv.varOf(e);
+  const at = rows().indexOf(e);
+  const next = Dotenv.remove(text, [e]);
+  keepShown(() => { text = next; entries = Dotenv.parse(next); });
+  const left = rows();
+  const stay = left[Math.min(at, left.length - 1)];
+  CrewHandler.edit(next, cur);
+  sel = new Set(stay ? [stay.line] : []);
+  CrewHandler.keepScroll(draw);
+  CrewHandler.toast(v && v.key ? `Deleted ${v.key}` : "Deleted line");
+}
+
+// ---------------------------------------------------------------- the insert line between rows
+
+function hideInsert() {
+  ins.hidden = true;
+}
+
+/** Near the line between two rows (or above the first, under the last): the + to add a variable there. */
+list.addEventListener("pointermove", (ev) => {
+  if (!editor() || editing) return hideInsert();
+  if (ev.target.closest("#ins")) return; // on the + itself
+  const trs = [...body.querySelectorAll("tr[data-line]")];
+  if (!trs.length) return hideInsert();
+  const box = list.getBoundingClientRect();
+  const y = ev.clientY - box.top;
+  const marks = [{ y: trs[0].getBoundingClientRect().top - box.top, after: +trs[0].dataset.line - 1 }];
+  for (const tr of trs) {
+    const e = entryAt(+tr.dataset.line);
+    marks.push({ y: tr.getBoundingClientRect().bottom - box.top, after: e ? e.endLine || e.line : +tr.dataset.line });
+  }
+  const near = marks.find((m) => Math.abs(m.y - y) <= 6);
+  if (!near) return hideInsert();
+  ins.style.top = `${near.y}px`;
+  ins.dataset.after = String(near.after);
+  ins.hidden = false;
+});
+list.addEventListener("pointerleave", hideInsert);
+ins.querySelector("button").addEventListener("click", () => startNew(+ins.dataset.after));
+
+addBtn.addEventListener("click", () => {
+  const picked = [...sel].map(entryAt).filter(Boolean);
+  const last = picked.length ? picked.reduce((a, b) => (b.line > a.line ? b : a)) : rows()[rows().length - 1];
+  startNew(last ? last.endLine || last.line : 0);
+});
+
+// ---------------------------------------------------------------- clicks and keys
+
 body.addEventListener("click", async (ev) => {
   const eye = ev.target.closest("[data-eye]");
   if (eye) {
@@ -121,7 +419,7 @@ body.addEventListener("click", async (ev) => {
     if (showAll) {
       // Hiding one value while all are shown: the rest stay shown.
       showAll = false;
-      for (const e of entries) if (e.kind === "pair") shown.add(e.line);
+      for (const v of entries.map(Dotenv.varOf)) if (v) shown.add(v.line);
       shown.delete(line);
       draw();
     } else {
@@ -132,14 +430,73 @@ body.addEventListener("click", async (ev) => {
   }
   const c = ev.target.closest("[data-copy]");
   if (c) {
-    const e = entries.find((x) => x.kind === "pair" && x.line === +c.dataset.copy);
-    if (!e) return;
-    const ok = await copy(e.value);
+    const v = Dotenv.varOf(entryAt(+c.dataset.copy));
+    if (!v) return;
+    const ok = await copy(v.value);
     const ico = c.querySelector(".crew-ico");
     ico.innerHTML = ok ? "&#xE73E;" : "&#xE783;";
     c.classList.toggle("ok", ok);
     setTimeout(() => { ico.innerHTML = "&#xE8C8;"; c.classList.remove("ok"); }, 1200);
+    return;
   }
+  const cmt = ev.target.closest("[data-cmt]");
+  if (cmt) return toggleRows([+cmt.dataset.cmt]);
+  const del = ev.target.closest("[data-del]");
+  if (del) return deleteRow(+del.dataset.del);
+  // A click picks the row; Ctrl adds or takes one out, Shift picks down to it.
+  const tr = ev.target.closest("tr[data-line]");
+  if (!tr || !editor() || ev.target.closest(".cell-edit")) return;
+  const line = +tr.dataset.line;
+  if (ev.ctrlKey || ev.metaKey) sel.has(line) ? sel.delete(line) : sel.add(line);
+  else if (ev.shiftKey && anchor) {
+    const [a, b] = anchor < line ? [anchor, line] : [line, anchor];
+    sel = new Set(rows().filter((e) => e.line >= a && e.line <= b).map((e) => e.line));
+  } else sel = new Set([line]);
+  if (!ev.shiftKey) anchor = line;
+  paintSel();
+  table.focus({ preventScroll: true });
+});
+
+body.addEventListener("dblclick", (ev) => {
+  const tr = ev.target.closest("tr[data-line]");
+  if (!tr || ev.target.closest("button, .cell-edit")) return;
+  if (CrewHandler.view === "editor" && CrewHandler.readOnly) { CrewHandler.toast("Read only."); return; }
+  const td = ev.target.closest("td.k, td.v, td.raw");
+  if (!td) return;
+  startEdit(+tr.dataset.line, td.classList.contains("k") ? "key" : td.classList.contains("v") ? "value" : "raw");
+});
+
+// Ctrl+/ as Monaco reads it (the key where US keyboards have "/", whatever it types: # on a German one), or a "/" typed
+// another way (Ctrl+Shift+7 on a German keyboard), or the keypad's.
+const isCommentKey = (ev) => (ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === "/" || ev.keyCode === 191 || ev.code === "NumpadDivide");
+
+document.addEventListener("keydown", (ev) => {
+  if (!editor()) return;
+  if (isCommentKey(ev)) {
+    ev.preventDefault();
+    const lines = sel.size ? [...sel] : editing && !editing.isNew ? [editing.line] : [];
+    toggleRows(lines.sort((a, b) => a - b));
+    return;
+  }
+  if (editing || ev.target.closest?.("input, textarea, button")) return;
+  const all = rows();
+  const at = all.findIndex((e) => sel.has(e.line));
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    const last = all.findLastIndex((e) => sel.has(e.line));
+    const to = all[ev.key === "ArrowDown" ? (at < 0 ? 0 : Math.min(all.length - 1, last + 1)) : Math.max(0, at - 1)];
+    if (!to) return;
+    sel = new Set([to.line]);
+    anchor = to.line;
+    paintSel();
+    rowEl(to.line)?.scrollIntoView({ block: "nearest" });
+  } else if ((ev.key === "Enter" || ev.key === "F2") && at >= 0) {
+    const e = all[at];
+    startEdit(e.line, !Dotenv.varOf(e) ? "raw" : ev.key === "F2" ? "key" : "value");
+  } else if (ev.key === "Escape" && sel.size) {
+    sel.clear();
+    paintSel();
+  } else return;
+  ev.preventDefault();
 });
 
 allBtn.addEventListener("click", () => {
@@ -148,25 +505,43 @@ allBtn.addEventListener("click", () => {
   draw();
 });
 
+// ---------------------------------------------------------------- the file
+
 CrewHandler.onFile(async (file, info) => {
-  const text = await CrewHandler.text();
-  if (!info.same) { showAll = false; shown.clear(); }
-  entries = Dotenv.parse(text);
-  draw();
+  // A cell still open is kept for the file it was opened in, first; dropped if this file's text changed under it (it
+  // was changed outside Crew): it would put the old text back.
+  if (editing) finish(!(info.same && typeof file.text === "string" && file.text !== text));
+  pendingNew = null;
+  const t = await CrewHandler.text();
+  if (!info.same) { showAll = false; shown.clear(); sel.clear(); anchor = 0; }
+  cur = file;
+  keepShown(() => {
+    text = t;
+    entries = Dotenv.parse(t);
+  });
+  const lines = new Set(rows().map((e) => e.line));
+  sel = new Set([...sel].filter((l) => lines.has(l)));
+  if (info.same) CrewHandler.keepScroll(draw);
+  else draw();
 });
 
+// The document changed under the page (Ctrl+Z here, an undo in Crew): drawn again, an open cell dropped.
 let pending = null;
-CrewHandler.onText((text) => {
+CrewHandler.onText((t) => {
   if (pending == null) setTimeout(() => {
-    const t = pending;
+    const next = pending;
     pending = null;
-    // Lines move when text is added above them: keep shown the keys that were shown.
-    const keys = new Set(entries.filter((e) => e.kind === "pair" && shown.has(e.line)).map((e) => e.key));
-    entries = Dotenv.parse(t);
-    shown = new Set(entries.filter((e) => e.kind === "pair" && keys.has(e.key)).map((e) => e.line));
+    if (editing) finish(false);
+    pendingNew = null;
+    keepShown(() => {
+      text = next;
+      entries = Dotenv.parse(next);
+    });
+    const lines = new Set(rows().map((e) => e.line));
+    sel = new Set([...sel].filter((l) => lines.has(l)));
     CrewHandler.keepScroll(draw);
   }, 150);
-  pending = text;
+  pending = t;
 });
 </script>
 </body>

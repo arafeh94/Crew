@@ -19,7 +19,8 @@ namespace Crew.App.Views;
 /// its file's icon and name, and × (● while it has unsaved edits; middle-click closes too); the picked one joins the
 /// page below it. Tabs can be dragged into another order and have a right-click menu (Close others, Close to the right
 /// …). Text files are edited in place (Ctrl+S saves, in the file's own encoding and line endings); a file a viewer
-/// shows (Markdown, PDF, Word, images … from the Marketplace) opens in its viewer, with Code beside Preview. Show
+/// shows (Markdown, PDF, Word, images … from the Marketplace) opens in its viewer, with Code beside Preview, and Editor
+/// too when the viewer brings one (the .env table): all three show and edit the same text, saved the same way. Show
 /// changes and Compare open a diff in a tab too. Each repo keeps its own tabs; Branches or PRs hide them, Files shows
 /// them again. A slim line at the foot says where the file is, the cursor's line and column, the language, encoding and
 /// line endings. The folder is watched: what changes there (another editor, Claude, Explorer) shows in the tree, and
@@ -41,9 +42,13 @@ internal sealed partial class GitPage
     private readonly TextBlock _footPath = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _footInfo = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private Button _wrapButton = null!;
-    /// <summary>Preview | Code, for a file a viewer shows that has text too (Markdown, SVG, CSV …).</summary>
+    /// <summary>
+    /// Preview | Code, for a file a viewer shows that has text too (Markdown, SVG, CSV …); | Editor when the viewer has an
+    /// editor page (meta.json "editor": the .env table to edit).
+    /// </summary>
     private Segments _viewSwitch = null!;
-    /// <summary>The view last picked for a type ("preview" or "code", by extension): files of that type open in it, this run.</summary>
+    private static readonly string[] Views = ["preview", "code", "editor"];
+    /// <summary>The view last picked for a type ("preview", "code" or "editor", by extension): files of that type open in it, this run.</summary>
     private readonly Dictionary<string, string> _viewPick = new(StringComparer.OrdinalIgnoreCase);
     private bool _wrapOn = true;
 
@@ -128,12 +133,13 @@ internal sealed partial class GitPage
             actions.Children.Add(b);
             return b;
         }
-        _viewSwitch = new Segments([("\uE890", "Preview"), ("\uE943", "Code")], new Thickness(0, 0, 6, 0));
+        _viewSwitch = new Segments([("\uE890", "Preview"), ("\uE943", "Code"), ("\uE70F", "Editor")], new Thickness(0, 0, 6, 0));
         _viewSwitch.Root.Padding = new Thickness(2);
+        _viewSwitch.SetShown(2, false);
         _viewSwitch.Picked += i =>
         {
             if (_activeTab is not { Viewer: not null, Text: not null } t) return;
-            var view = i == 0 ? "preview" : "code";
+            var view = Views[i];
             _viewPick[System.IO.Path.GetExtension(t.Path)] = view;
             SetView(t, view);
         };
@@ -499,6 +505,9 @@ internal sealed partial class GitPage
                     : t.Text is null ? "preview"
                     : _viewPick.TryGetValue(System.IO.Path.GetExtension(t.Path), out var picked) ? picked
                     : v.Preview ? "preview" : "code";
+            // Editor only for a viewer that has one (it may have been picked for another file of the type, or the
+            // viewer changed since).
+            if (t.View == "editor" && (t.Viewer?.Editor is null || t.Text is null)) t.View = t.Viewer is null ? "code" : "preview";
             if (t.Viewer is not null || t.Text is not null)
             {
                 _fileCode.OpenDoc(t.Key, t.Text, readOnly: false, t.View, ViewerOf(t), FileOf(t), Reveal(at), Bookmarks.Lines(t.Repo, t.Path));
@@ -516,7 +525,7 @@ internal sealed partial class GitPage
 
     private static object? Reveal((int Line, int Col, int Len)? at) => at is { } a ? new { line = a.Line, col = a.Col, len = a.Len } : null;
 
-    private static object? ViewerOf(FileTab t) => t.Viewer is { } v ? new { slug = v.Slug, binary = v.Binary } : null;
+    private static object? ViewerOf(FileTab t) => t.Viewer is { } v ? new { slug = v.Slug, binary = v.Binary, editor = v.Editor } : null;
 
     /// <summary>Where a viewer reads the file and what's beside it (https://repo.crew/…).</summary>
     private static object FileOf(FileTab t)
@@ -570,15 +579,20 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// The strip's actions for the picked tab: Code/Preview only for a file with a viewer and text; for code, Format when
-    /// it has a formatter (Ctrl+Alt+L), else Wrap lines (then in ⋯ for a formatted one).
+    /// The strip's actions for the picked tab: Preview/Code only for a file with a viewer and text, and Editor when its
+    /// viewer has one; for code, Format when it has a formatter (Ctrl+Alt+L), else Wrap lines (then in ⋯ for a
+    /// formatted one).
     /// </summary>
     private void ShowActions()
     {
         var t = _activeTab;
         var both = t is { Diff: false, Viewer: not null, Text: not null };
         _viewSwitch.Root.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
-        if (both) _viewSwitch.Select(t!.View == "preview" ? 0 : 1);
+        if (both)
+        {
+            _viewSwitch.SetShown(2, t!.Viewer!.Editor is not null);
+            _viewSwitch.Select(Math.Max(0, Array.IndexOf(Views, t.View)));
+        }
         var code = t is { Diff: false, Text: not null } && (t.Viewer is null || t.View == "code");
         _wrapButton.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
         var format = code && t!.Formatter is not null;

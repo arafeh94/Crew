@@ -107,6 +107,35 @@ public class FileHandlerTests : IDisposable
         Assert.Equal("// v2", File.ReadAllText(Path.Combine(_installed, HandlerGallery.Shared, "crew-handler.js")));
     }
 
+    [Theory]
+    [InlineData("""{"type":"viewer","mode":"text","editor":"index.html"}""", "index.html")]
+    [InlineData("""{"type":"viewer","mode":"text","editor":"editor.html"}""", "editor.html")]
+    [InlineData("""{"type":"viewer","mode":"text","editor":"missing.html"}""", null)]
+    [InlineData("""{"type":"viewer","mode":"text","editor":"../markdown/index.html"}""", null)]
+    [InlineData("""{"type":"viewer","mode":"text","editor":"C:\\x\\editor.html"}""", null)]
+    [InlineData("""{"type":"viewer","mode":"text","editor":"editor.js"}""", null)]
+    [InlineData("""{"type":"viewer","mode":"text","editor":true}""", null)]
+    [InlineData("""{"type":"viewer","mode":"binary","editor":"editor.html"}""", null)]
+    [InlineData("""{"type":"viewer","mode":"text"}""", null)]
+    public void A_viewer_names_its_editor_page_in_its_own_folder(string meta, string? editor)
+    {
+        Viewer("csv", meta);
+        File.WriteAllText(Path.Combine(_gallery, "csv", "editor.html"), "<html></html>");
+        File.WriteAllText(Path.Combine(_gallery, "csv", "editor.js"), "");
+        Assert.Equal(editor, HandlerGallery.Read(Path.Combine(_gallery, "csv"))!.Editor);
+    }
+
+    [Fact]
+    public void A_language_pack_has_no_editor()
+    {
+        Language("toml", """{"name":"TOML","type":"language","extensions":[".toml"],"editor":"language.json"}""");
+        File.WriteAllText(Path.Combine(_gallery, "toml", "editor.html"), "<html></html>");
+        Assert.Null(HandlerGallery.Read(Path.Combine(_gallery, "toml"))!.Editor);
+        Language("ini", """{"name":"INI","type":"language","extensions":[".ini"],"editor":"editor.html"}""");
+        File.WriteAllText(Path.Combine(_gallery, "ini", "editor.html"), "<html></html>");
+        Assert.Null(HandlerGallery.Read(Path.Combine(_gallery, "ini"))!.Editor);
+    }
+
     [Fact]
     public void Shipped_handlers_all_read_and_take_some_file()
     {
@@ -116,5 +145,6 @@ public class FileHandlerTests : IDisposable
         var listed = HandlerGallery.List(shipped);
         Assert.Equal(folders.Count, listed.Count);
         Assert.All(listed, h => Assert.True(h.Extensions.Count + h.Filenames.Count + h.Prefixes.Count > 0, h.Slug + " takes no file"));
+        Assert.Equal("index.html", listed.Single(h => h.Slug == "env").Editor); // the .env table's Editor view
     }
 }

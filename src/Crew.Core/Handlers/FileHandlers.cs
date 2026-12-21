@@ -13,10 +13,16 @@ namespace Crew.Core.Handlers;
 /// <param name="Binary">A viewer that reads the file itself (a PDF): no Code view for it.</param>
 /// <param name="Preview">A text viewer that a file opens in (Markdown); otherwise the file opens as code with a Preview switch.</param>
 /// <param name="Preinstalled">Installed on the first start (and only then: one removed stays removed).</param>
+/// <param name="Editor">
+/// The page of the handler's folder that edits the format (meta.json "editor": "editor.html", or "index.html" when the
+/// viewer's own page does both): the file view's third view, Editor, beside Preview and Code. Null: no Editor. Only a
+/// text viewer has one; the page is told it's the editor (crew:file's view) and sends the file's new text back.
+/// </param>
 public sealed record FileHandler(
     string Slug, string Name, string Icon, string Description, string Dir, string Kind,
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
-    bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null)
+    bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
+    string? Editor = null)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
@@ -67,12 +73,25 @@ public static class HandlerGallery
                 : true) return null;
             var (name, icon, description) = Meta.Read(meta);
             var slug = Path.GetFileName(dir);
+            var binary = Str("mode") == "binary";
             return new FileHandler(slug, name ?? slug, icon ?? "\uE8A5", description ?? "", dir, kind!,
                 Names("extensions", true).Select(e => e.StartsWith('.') ? e : "." + e).ToList(), Names("filenames", false), Names("prefixes", true),
-                Binary: Str("mode") == "binary", Preview: Str("start") == "preview", Preinstalled: Flag("preinstalled"),
-                Color: Meta.Color(meta), Version: Meta.Version(meta));
+                Binary: binary, Preview: Str("start") == "preview", Preinstalled: Flag("preinstalled"),
+                Color: Meta.Color(meta), Version: Meta.Version(meta),
+                Editor: kind == HandlerKinds.Viewer && !binary ? EditorPage(dir, Str("editor")) : null);
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
+    }
+
+    /// <summary>
+    /// A viewer's editor page: a page (.html) of its own folder, named without a path ("editor.html"), that is there.
+    /// Null for anything else, so a handler can't point the Editor out of its folder.
+    /// </summary>
+    private static string? EditorPage(string dir, string? page)
+    {
+        if (string.IsNullOrEmpty(page) || page.Length > 64 || page.StartsWith('.') || !page.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+            || page.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))) return null;
+        return File.Exists(Path.Combine(dir, page)) ? page : null;
     }
 
     /// <summary>

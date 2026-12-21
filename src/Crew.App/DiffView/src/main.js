@@ -19,6 +19,7 @@ import 'monaco-editor/editor/contrib/suggest/browser/suggestController'; // Ctrl
 import 'monaco-editor/features/smartSelect/register';
 import 'monaco-editor/features/cursorUndo/register';
 import 'monaco-editor/features/readOnlyMessage/register';
+import 'monaco-editor/features/comment/register'; // Ctrl+/ comments lines out and back in, Shift+Alt+A a block
 import 'monaco-editor/features/gotoSymbol/register'; // Ctrl+click: go to a definition
 import 'monaco-editor/features/referenceSearch/register'; // Ctrl+click on a definition: the list of its usages
 import 'monaco-editor/features/hover/register'; // Ctrl+hover: the definition's first lines
@@ -43,6 +44,12 @@ monaco.languages.setMonarchTokensProvider('json', {
     comment: [[/\*\//, 'comment', '@pop'], [/./, 'comment']],
   },
 });
+
+// Ctrl+/ needs a language's comment marks. Monaco's own Dockerfile and Julia come without them, and the JSON above has
+// no configuration at all (Crew's .json are often JSONC: tsconfig, VS Code's settings).
+monaco.languages.setLanguageConfiguration('json', { comments: { lineComment: '//', blockComment: ['/*', '*/'] }, brackets: [['{', '}'], ['[', ']']] });
+monaco.languages.setLanguageConfiguration('dockerfile', { comments: { lineComment: '#' } });
+monaco.languages.setLanguageConfiguration('julia', { comments: { lineComment: '#', blockComment: ['#=', '=#'] } });
 
 // Python coloured as PyCharm does. Monaco's own Python colouring knows only keywords, strings, numbers and comments at
 // a line's start (and counts built-ins as keywords): here def/class names, self, built-ins, keyword arguments,
@@ -547,9 +554,9 @@ function showDoc(path, view, at) {
     if (was) autoSave(was); // left with edits: written now
   }
   docOn = path;
-  if ((view === 'preview' || !d.model) && d.viewer) {
+  if ((view === 'preview' || view === 'editor' || !d.model) && d.viewer) {
     showPane('frame');
-    showViewer(d);
+    showViewer(d, view);
   } else if (d.model) {
     showPane('one');
     const ed = oneEditor();
@@ -571,6 +578,11 @@ function showDoc(path, view, at) {
 function markDirty() {
   const d = docs.get(docOn);
   if (!d?.model || one.getModel() !== d.model) return;
+  checkDirty(d);
+}
+
+/** Tells Crew when a file gets unsaved edits or loses them (saved, or undone back); an edited one is saved soon. */
+function checkDirty(d) {
   const dirty = d.model.getAlternativeVersionId() !== d.saved;
   if (dirty !== d.dirty) {
     d.dirty = dirty;
@@ -633,10 +645,17 @@ function formatDoc(path) {
 function formatted(path, text, version) {
   const d = docs.get(path);
   if (!d?.model || d.model.getAlternativeVersionId() !== version) return;
-  const model = d.model;
+  if (putText(d.model, text)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
+}
+
+/**
+ * Puts a file's new text in its model as one edit that Ctrl+Z takes back: only the stretch between the first and the
+ * last character that differ is replaced, so the cursor, folds and bookmarks outside it stay. False: no change.
+ */
+function putText(model, text) {
   const old = model.getValue();
-  const want = text.replace(/\r\n|\n/g, model.getEOL());
-  if (old === want) return; // already formatted
+  const want = text.replace(/\r\n|\r|\n/g, model.getEOL());
+  if (old === want) return false;
   const most = Math.min(old.length, want.length);
   let head = 0;
   while (head < most && old[head] === want[head]) head++;
@@ -646,9 +665,10 @@ function formatted(path, text, version) {
   if (tail > 0 && old[old.length - tail] === '\n' && old[old.length - tail - 1] === '\r') tail--;
   const range = monaco.Range.fromPositions(model.getPositionAt(head), model.getPositionAt(old.length - tail));
   const shown = one && one.getModel() === model;
-  if (shown) one.pushUndoStop();
+  model.pushStackElement();
   model.pushEditOperations(shown ? one.getSelections() : [], [{ range, text: want.slice(head, want.length - tail) }], () => null);
-  if (shown) one.pushUndoStop();
+  model.pushStackElement();
+  return true;
 }
 
 /** Crew didn't write it (an error, or the user kept the folder's version): auto-save waits for Ctrl+S. */
@@ -773,37 +793,91 @@ function sendCursor() {
   send({ type: 'docCursor', line: p?.lineNumber ?? 1, col: p?.column ?? 1, lang, eol: d.model.getEOL() === '\r\n' ? 'CRLF' : 'LF' });
 }
 
-// Viewers: a Marketplace file handler's page in a frame (one per handler, kept), told which file to show.
+// Viewers: a Marketplace file handler's page in a frame (one per page of a handler, kept), told which file to show and
+// in which view: "preview" (its index.html) or "editor" (the page its meta.json names as its editor, which may be
+// index.html too: then one frame serves both). An editor's edits come back as the file's new text (crew:edit) and go
+// into the same model the Code view edits: unsaved the same way, saved by the same Ctrl+S, and Code's Undo takes them back.
 const frames = new Map();
 
 function viewerTheme() {
   return { css: themeData?.css ?? '', dark: !!themeData?.dark, syntax: themeData?.syntax ?? {} };
 }
 
-function showViewer(d) {
+function showViewer(d, view) {
   const slug = d.viewer.slug;
-  for (const [s, f] of frames) f.el.style.display = s === slug ? '' : 'none';
-  let f = frames.get(slug);
+  const editor = view === 'editor' && typeof d.viewer.editor === 'string' && d.viewer.editor ? d.viewer.editor : null;
+  const page = editor ?? 'index.html';
+  const id = `${slug}/${page}`;
+  for (const [s, f] of frames) f.el.style.display = s === id ? '' : 'none';
+  let f = frames.get(id);
   if (!f) {
     const el = document.createElement('iframe');
     el.className = 'viewer';
     el.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
-    el.src = `https://handlers.crew/${encodeURIComponent(slug)}/index.html`;
-    f = { el, ready: false, pending: null };
-    frames.set(slug, f);
+    el.src = `https://handlers.crew/${encodeURIComponent(slug)}/${encodeURIComponent(page)}`;
+    f = { el, ready: false, pending: null, doc: null, view: 'preview' };
+    frames.set(id, f);
     $('frames').append(el);
   }
+  f.doc = d.path;
+  f.view = editor ? 'editor' : 'preview';
   const name = d.path.slice(d.path.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
   const message = {
     type: 'crew:file',
-    // The viewer reads links from the file's place in the repo (file.path), not from the page's own key for it.
+    // The viewer reads links from the file's place in the repo (file.path), not from the page's own key for it (doc,
+    // which its edits name).
     file: { path: d.file?.path ?? d.path, name, ext: dot >= 0 ? name.slice(dot).toLowerCase() : '', url: d.file?.url ?? '', base: d.file?.base ?? '', text: d.model ? d.model.getValue() : null, size: d.file?.size ?? 0 },
+    doc: d.path,
+    view: f.view,
+    readOnly: !d.model || !!d.readOnly,
     theme: viewerTheme(),
     fontSize,
   };
   if (f.ready) f.el.contentWindow.postMessage(message, '*');
   else f.pending = message;
+}
+
+/** The frame showing a file now, or null. */
+function frameOf(d) {
+  if (docOn !== d.path || $('frames').style.display === 'none') return null;
+  for (const f of frames.values()) if (f.doc === d.path && f.el.style.display !== 'none') return f;
+  return null;
+}
+
+/** A file's text changed under its editor (an undo, a format): the page shows the text it has now. */
+function textToViewer(d) {
+  const f = frameOf(d);
+  if (f?.ready && f.view === 'editor') f.el.contentWindow.postMessage({ type: 'crew:text', text: d.model.getValue() }, '*');
+}
+
+/** An editor's edit: the file's whole new text, into its model as one undo step (dropped for a read-only file). */
+function viewerEdit(path, text) {
+  const d = docs.get(path);
+  if (!d?.model || d.readOnly || typeof text !== 'string') return;
+  if (putText(d.model, text)) checkDirty(d);
+}
+
+/**
+ * A key pressed in a viewer: in an editor Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) undo and redo the file, as in Code; any other
+ * goes through the page's own keys (Ctrl+S, Ctrl+W, Ctrl+Tab …) as if pressed here.
+ */
+function viewerKey(f, m) {
+  const key = String(m.key ?? '');
+  const d = docs.get(f.doc);
+  const z = /^z$/i.test(key), y = /^y$/i.test(key);
+  if (f.view === 'editor' && m.ctrlKey && !m.altKey && (z || y) && d?.model && !d.readOnly) {
+    const back = z && !m.shiftKey;
+    if (back ? !d.model.canUndo() : !d.model.canRedo()) return;
+    Promise.resolve(back ? d.model.undo() : d.model.redo()).then(() => {
+      checkDirty(d);
+      textToViewer(d);
+    });
+    return;
+  }
+  window.dispatchEvent(new KeyboardEvent('keydown', {
+    key, code: String(m.code ?? ''), ctrlKey: !!m.ctrlKey, shiftKey: !!m.shiftKey, altKey: !!m.altKey, metaKey: !!m.metaKey, cancelable: true,
+  }));
 }
 
 window.addEventListener('message', (e) => {
@@ -815,6 +889,9 @@ window.addEventListener('message', (e) => {
       if (f.pending) { f.el.contentWindow.postMessage(f.pending, '*'); f.pending = null; }
     } else if (m.type === 'crew:open' && typeof m.path === 'string') send({ type: 'viewerOpen', path: m.path, line: m.line | 0 });
     else if (m.type === 'crew:link' && typeof m.href === 'string') send({ type: 'link', href: m.href });
+    else if (m.type === 'crew:edit' && typeof m.doc === 'string') viewerEdit(m.doc, m.text);
+    else if (m.type === 'crew:toast' && typeof m.text === 'string' && m.text) send({ type: 'toast', text: m.text.slice(0, 300), error: !!m.error });
+    else if (m.type === 'crew:key' && typeof m.key === 'string') viewerKey(f, m);
   }
 });
 

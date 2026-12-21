@@ -139,8 +139,9 @@ internal sealed class MonacoDiffView
 
     /// <summary>
     /// Opens a file of the folder, or takes it in again after it changed there: its text in the code view (null: a file
-    /// only its viewer shows), its viewer ({ slug, binary } or null) with the file's address ({ url, base, size }), shown
-    /// as "code" or "preview"; <paramref name="reveal"/> ({ line, col, len, focus }) selects a search result;
+    /// only its viewer shows), its viewer ({ slug, binary, editor } or null; editor: its editor page) with the file's
+    /// address ({ url, base, size }), shown as "code", "preview" or "editor" (the viewer's editor page, whose edits go into
+    /// the same text the code view edits); <paramref name="reveal"/> ({ line, col, len, focus }) selects a search result;
     /// <paramref name="bookmarks"/> are its bookmarked lines (drawn when the file is first opened).
     /// </summary>
     public void OpenDoc(string path, string? text, bool readOnly, string view, object? viewer, object? file, object? reveal = null, IReadOnlyList<int>? bookmarks = null)
@@ -152,7 +153,7 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "doc", path, text, readOnly, view, viewer, file, reveal, bookmarks, fontSize = _font }));
     }
 
-    /// <summary>Shows an open file again (another tab picked), as code or its preview, at a search result if given.</summary>
+    /// <summary>Shows an open file again (another tab picked), as code, its preview or its editor, at a search result if given.</summary>
     public void ShowDoc(string path, string view, object? reveal = null)
     {
         _docOn = (path, view);

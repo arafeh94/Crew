@@ -1,9 +1,15 @@
 // Crew's file-handler helper. Every viewer page in the handler gallery loads it first (../_shared/crew-handler.js).
 // It speaks Crew's protocol with the code view around the page:
-//   in:  crew:file {file, theme, fontSize} · crew:text {text} · crew:theme {theme} · crew:font {px}
-//   out: crew:ready · crew:open {path, line} · crew:link {href}
+//   in:  crew:file {file, doc, view, readOnly, theme, fontSize} · crew:text {text} · crew:theme {theme} · crew:font {px}
+//   out: crew:ready · crew:open {path, line} · crew:link {href} · crew:edit {doc, text} · crew:toast {text, error}
+//        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey}
+// view is "preview" (the handler's index.html) or "editor" (the page meta.json's "editor" names, which may be index.html
+// itself). An editor sends the file's whole new text (edit); Crew puts it in the same document the Code view edits, so it
+// is unsaved until Ctrl+S or auto-save, and Code's Undo takes it back. readOnly: the file can't be edited (edit does
+// nothing). crew:text is the document's text when it changed under the page (an undo).
 // It applies the theme (--crew-* from theme.css, --syntax-* from theme.syntax), follows links (#id in the page, http(s)
-// and mailto in the browser, anything else as a repo file in a Crew tab) and shows a message when a file can't be shown.
+// and mailto in the browser, anything else as a repo file in a Crew tab), shows a message when a file can't be shown,
+// passes Crew's keys on (Ctrl+S, Ctrl+W, Ctrl+Tab … pressed in the page) and shows [data-hint] after a long hover.
 // Loaded by the viewer pages (window.CrewHandler) and by the node tests (module.exports: the pure helpers only).
 (function (root, make) {
   const api = make(typeof window !== "undefined" && typeof document !== "undefined" ? window : null);
@@ -93,6 +99,7 @@
   const SYNTAX = ["plain", "keyword", "str", "number", "comment", "constant", "builtin", "self", "decorator", "tag", "function", "doc"];
   const fns = { file: [], text: [], theme: [], font: [] };
   let file = null;
+  let view = "preview";
   let theme = null;
   let fontSize = 13;
   let failEl = null;
@@ -174,14 +181,20 @@
       base: str(f.base),
       text: typeof f.text === "string" ? f.text : null,
       size: Number.isFinite(f.size) ? f.size : null,
+      // Crew's own name for the open file (two repos can both have a .env): edits go back to it.
+      doc: str(m.doc) || path,
+      // Not editable: a read-only file, one Crew has no text for, or a Crew that takes no edits (no "readOnly" sent).
+      readOnly: m.readOnly !== false || typeof f.text !== "string",
     };
+    const was = view;
+    view = m.view === "editor" ? "editor" : "preview";
     if (m.theme) applyTheme(m.theme);
     if (m.fontSize != null) applyFont(m.fontSize);
     applyBase(file.base);
     clearFail();
-    const same = !!prev && prev.path === file.path;
+    const same = !!prev && prev.doc === file.doc;
     if (!same) win.scrollTo(0, 0);
-    for (const fn of fns.file) call(fn, file, { same });
+    for (const fn of fns.file) call(fn, file, { same, view, viewChanged: view !== was, readOnly: file.readOnly });
   }
 
   function receiveText(text) {
@@ -259,6 +272,69 @@
     if (failEl) failEl.remove();
   }
 
+  // ---------------------------------------------------------------- Crew's keys
+
+  // A key pressed in the page that the page doesn't use itself goes on to Crew, so its file keys work here as in the
+  // code: Ctrl+S saves, Ctrl+W closes the tab, Ctrl+Tab changes tab, Ctrl+Shift+F searches; in an editor Ctrl+Z / Ctrl+Y
+  // undo and redo the file. Typing in a box keeps the box's own editing keys (its Ctrl+Z is its own).
+  // On the window, as the event bubbles out last: after every handler of the page's own.
+  const TYPING_KEYS_OUT = /^(?:s|w|tab|pageup|pagedown)$/i;
+  win.addEventListener("keydown", (e) => {
+    if (!embedded || e.defaultPrevented || e.isComposing || /^(?:Control|Shift|Alt|Meta|AltGraph)$/.test(e.key)) return;
+    if (!e.ctrlKey && !e.altKey && !e.metaKey) return; // a bare key (F11 marks a line in the code) stays the page's
+    const t = e.target;
+    const typing = !!t && (t.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
+    if (typing && !(e.ctrlKey && !e.altKey && TYPING_KEYS_OUT.test(e.key))) return;
+    post({ type: "crew:key", key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey });
+  });
+
+  // ---------------------------------------------------------------- hints
+
+  // An element with data-hint shows it after a long hover, in a small card under it (over it near the page's foot), as
+  // Crew's own hints do: a few words, never left on the page. Moving away, a click, a key, the wheel or a scroll hides it.
+  const HINT_MS = 600;
+  let hintEl = null, hintFor = null, hintTimer = 0;
+
+  function hideHint() {
+    clearTimeout(hintTimer);
+    hintTimer = 0;
+    hintFor = null;
+    if (hintEl) hintEl.hidden = true;
+  }
+
+  function showHint(t) {
+    const words = t.getAttribute("data-hint");
+    if (!words || !t.isConnected || !t.getClientRects().length) return; // gone, or hidden meanwhile
+    if (!hintEl) {
+      hintEl = doc.createElement("div");
+      hintEl.className = "crew-hint";
+      hintEl.setAttribute("role", "tooltip");
+      doc.body.appendChild(hintEl);
+    }
+    hintEl.textContent = words;
+    hintEl.hidden = false;
+    const r = t.getBoundingClientRect();
+    const w = hintEl.offsetWidth, h = hintEl.offsetHeight;
+    const below = r.bottom + 6 + h <= win.innerHeight - 4;
+    hintEl.style.left = `${Math.max(4, Math.min(win.innerWidth - w - 4, r.left + r.width / 2 - w / 2))}px`;
+    hintEl.style.top = `${below ? r.bottom + 6 : Math.max(4, r.top - h - 6)}px`;
+  }
+
+  doc.addEventListener("pointerover", (e) => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-hint]") : null;
+    if (t === hintFor) return;
+    hideHint();
+    if (!t) return;
+    hintFor = t;
+    hintTimer = setTimeout(() => showHint(t), HINT_MS);
+  });
+  doc.addEventListener("pointerout", (e) => {
+    if (hintFor && !(e.relatedTarget && hintFor.contains(e.relatedTarget))) hideHint();
+  });
+  for (const type of ["pointerdown", "keydown", "wheel"]) doc.addEventListener(type, hideHint, true);
+  win.addEventListener("scroll", hideHint, true);
+  win.addEventListener("blur", hideHint);
+
   // ---------------------------------------------------------------- API
 
   function onFile(fn) {
@@ -285,6 +361,24 @@
 
   function resolve(href) {
     return resolvePath(file ? file.path : "", href);
+  }
+
+  /**
+   * An editor's new text for the file, all of it: Crew puts it in the file's document as Code's typing goes (unsaved
+   * until Ctrl+S or auto-save; Code's Undo takes it back). `of` is the file it was made for (default: the one shown), so
+   * an edit finished after another file arrived still goes to its own. False when that file can't be edited.
+   */
+  function edit(text, of) {
+    const f = of || file;
+    if (!f || f.readOnly || typeof text !== "string") return false;
+    f.text = text;
+    post({ type: "crew:edit", doc: f.doc, text });
+    return true;
+  }
+
+  /** A short message in Crew's toast (error: in the failure colour). Nothing is left on the page. */
+  function toast(message, error) {
+    if (message) post({ type: "crew:toast", text: String(message), error: !!error });
   }
 
   /** The file's bytes (fetched from file.url). */
@@ -338,10 +432,12 @@
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, { once: true });
   else setTimeout(ready, 0);
 
-  Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, fail, clearFail, keepScroll, morph });
+  Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, edit, toast, fail, clearFail, keepScroll, morph, hideHint });
   // Live getters: Object.assign would copy today's values (null) instead.
   return Object.defineProperties(api, {
     file: { get: () => file, enumerable: true },
+    view: { get: () => view, enumerable: true },
+    readOnly: { get: () => !file || file.readOnly, enumerable: true },
     theme: { get: () => theme, enumerable: true },
     fontSize: { get: () => fontSize, enumerable: true },
   });
