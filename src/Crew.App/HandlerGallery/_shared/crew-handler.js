@@ -567,24 +567,34 @@
     return doc.scrollingElement || doc.documentElement;
   }
   let pan = null;
-  const endPan = () => { pan = null; doc.documentElement.classList.remove("crew-panning"); };
-  doc.addEventListener("mousedown", (e) => {
+  const endPan = () => {
+    if (!pan) return;
+    if (doc.documentElement.hasPointerCapture && doc.documentElement.hasPointerCapture(pan.id)) doc.documentElement.releasePointerCapture(pan.id);
+    pan = null;
+    doc.documentElement.classList.remove("crew-panning");
+  };
+  // Pointer events, caught first (a viewer's own pointer handlers never see the middle button's press).
+  doc.addEventListener("pointerdown", (e) => {
     if (e.button !== 1 || !(e.target instanceof win.Element) || e.target.closest(OWN_PAN)) return;
     e.preventDefault(); // no autoscroll circle
+    e.stopPropagation();
     const box = scroller(e.target);
-    pan = { box, from: { x: e.clientX, y: e.clientY }, start: { left: box.scrollLeft, top: box.scrollTop } };
+    pan = { id: e.pointerId, box, from: { x: e.clientX, y: e.clientY }, start: { left: box.scrollLeft, top: box.scrollTop } };
+    doc.documentElement.setPointerCapture(e.pointerId); // keeps following outside the page
     doc.documentElement.classList.add("crew-panning");
   }, true);
-  doc.addEventListener("auxclick", (e) => { if (e.button === 1 && pan) e.preventDefault(); }, true);
-  win.addEventListener("mousemove", (e) => {
-    if (!pan) return;
-    if (!(e.buttons & 4)) { endPan(); return; } // released outside the page
+  doc.addEventListener("pointermove", (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    if (!(e.buttons & 4)) { endPan(); return; } // released where we didn't hear it
     e.preventDefault();
     const p = panned(pan.start, pan.from, { x: e.clientX, y: e.clientY });
     pan.box.scrollLeft = p.left;
     pan.box.scrollTop = p.top;
   }, true);
-  win.addEventListener("mouseup", (e) => { if (pan && e.button === 1) { e.preventDefault(); endPan(); } }, true);
+  doc.addEventListener("pointerup", (e) => { if (pan && e.button === 1) { e.preventDefault(); e.stopPropagation(); endPan(); } }, true);
+  doc.addEventListener("pointercancel", endPan, true);
+  for (const type of ["mousedown", "mouseup", "auxclick"])
+    doc.addEventListener(type, (e) => { if (e.button === 1 && (pan || type !== "mousedown" || !(e.target instanceof win.Element) || !e.target.closest(OWN_PAN))) e.preventDefault(); }, true);
   win.addEventListener("blur", endPan);
 
   function ready() { post({ type: "crew:ready" }); }
