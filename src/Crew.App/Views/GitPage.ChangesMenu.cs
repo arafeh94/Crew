@@ -10,9 +10,10 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The uncommitted changes' right-click menu, one for every list of them (the Files tab's Changes pane, Commit's list;
-/// Files' tree takes the same items for a changed file): <see cref="FileOpenItems"/> (Open, Run, Open with app, Show
-/// changes, Ask Claude, as the tree has them), Rollback, Locate, Show in Explorer, the paths, and for a file git doesn't
-/// track yet Add to .gitignore and Delete. A folder's row: Rollback (everything under it) and Show in Explorer.
+/// Files' tree takes the same items for a changed file): <see cref="FileOpenItems"/> (Open, Run, Run with…, Open with
+/// app, Show changes, Ask Claude, as the tree has them), Rollback, Locate, Show in Explorer, the paths, and for a file
+/// git doesn't track yet Add to .gitignore and Delete. A folder's row: Rollback (everything under it) and Show in
+/// Explorer.
 /// Rollback (Ctrl+Alt+Z, as in PyCharm) asks at the row (<see cref="InlineConfirm"/>), then puts the files back as the
 /// last commit has them (<see cref="GitRollback"/>, which keeps them first): the toast's Undo, or the Changes pane's ⋯ →
 /// Undo rollback, brings them back. Only a click rolls back.
@@ -29,8 +30,8 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// A file's own items, the same in every menu the file has (Files' tree, the Changes pane, Commit's list): Open, Run,
-    /// Open with app, Show changes (when it changed), Ask Claude. <paramref name="leaving"/> runs first for each (the
-    /// Commit panel closes before the file opens).
+    /// Run with… (<see cref="AddRunItems"/>), Open with app, Show changes (when it changed), Ask Claude.
+    /// <paramref name="leaving"/> runs first for each (the Commit panel closes before the file opens or runs).
     /// </summary>
     private void FileOpenItems(MenuFlyout menu, string path, string status, Action? leaving = null)
     {
@@ -38,7 +39,7 @@ internal sealed partial class GitPage
             menu.Items.Add(MenuItem(text, glyph, () => { leaving?.Invoke(); run(); }, keys, enabled));
         var there = File.Exists(FullOf(path));
         Add("Open", "\uE8E5", () => _ = OpenTabAsync(path, focus: true), "Enter", enabled: there);
-        if (there && RunOf(path) is { } run) Add(run.Title.StartsWith("Test ") ? "Run tests" : "Run", "\uE768", () => RunFile(path), "Ctrl+Shift+F10");
+        if (there) AddRunItems(menu.Items, path, leaving);
         if (there) Add("Open with app", "\uE7AC", () => OpenWithApp(FullOf(path)));
         if (status is "M" or "R") Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(path));
         Add("Ask Claude", "\uE8BD", () => _ = AskAboutAsync(path));

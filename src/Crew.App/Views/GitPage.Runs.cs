@@ -36,35 +36,38 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Run and Run with… for a file, as every menu that runs files has them (the Files tree's, the tab's): Run uses the
-    /// file's default configuration, Run with… lists them all (<see cref="RunWithItems"/>).
+    /// Run and Run with… for a file, as every menu that runs files has them (the Files tree's, the Changes pane's,
+    /// Commit's list, the tab's): Run uses the file's default configuration, Run with… lists them all
+    /// (<see cref="RunWithItems"/>). <paramref name="leaving"/> runs first for each item (Commit's panel closes before a
+    /// run or a tab opens).
     /// </summary>
-    private void AddRunItems(IList<MenuFlyoutItemBase> items, string rel)
+    private void AddRunItems(IList<MenuFlyoutItemBase> items, string rel, Action? leaving = null)
     {
         if (RunLabel(rel) is not { } label) return;
-        items.Add(MenuItem(label, "\uE768", () => RunFile(rel), "Ctrl+Shift+F10"));
+        items.Add(MenuItem(label, "\uE768", () => { leaving?.Invoke(); RunFile(rel); }, "Ctrl+Shift+F10"));
         var with = new MenuFlyoutSubItem { Text = "Run with…", Icon = new FontIcon { Glyph = RunConfigView.Glyph } };
-        foreach (var item in RunWithItems(rel)) with.Items.Add(item);
+        foreach (var item in RunWithItems(rel, leaving)) with.Items.Add(item);
         items.Add(with);
     }
 
     /// <summary>
-    /// Run with…'s items, the same in every menu (the Files tree's, the tab's, the editor's): the file's configurations,
-    /// the one used last first (its database or program at the right), then New configuration… and Edit configurations….
+    /// Run with…'s items, the same in every menu (the Files tree's, the Changes pane's, Commit's list, the tab's, the
+    /// editor's): the file's configurations, the one used last first (its database or program at the right), then New
+    /// configuration… and Edit configurations…. <paramref name="leaving"/> runs first for each.
     /// </summary>
-    private List<MenuFlyoutItemBase> RunWithItems(string rel)
+    private List<MenuFlyoutItemBase> RunWithItems(string rel, Action? leaving = null)
     {
         var list = new List<MenuFlyoutItemBase>();
         var runs = Runs.For(_repo);
         foreach (var c in runs.For(rel))
         {
-            var item = MenuItem(c.Name, RunConfigView.KindGlyph(c.Kind), () => RunFile(rel, c));
+            var item = MenuItem(c.Name, RunConfigView.KindGlyph(c.Kind), () => { leaving?.Invoke(); RunFile(rel, c); });
             item.KeyboardAcceleratorTextOverride = RunConfigView.Describe(c, runs);
             list.Add(item);
         }
         if (list.Count > 0) list.Add(new MenuFlyoutSeparator());
-        list.Add(MenuItem("New configuration…", "\uE710", () => _ = OpenRunsTabAsync(rel, add: true)));
-        list.Add(MenuItem("Edit configurations…", RunConfigView.Glyph, () => _ = OpenRunsTabAsync(rel)));
+        list.Add(MenuItem("New configuration…", "\uE710", () => { leaving?.Invoke(); _ = OpenRunsTabAsync(rel, add: true); }));
+        list.Add(MenuItem("Edit configurations…", RunConfigView.Glyph, () => { leaving?.Invoke(); _ = OpenRunsTabAsync(rel); }));
         return list;
     }
 
