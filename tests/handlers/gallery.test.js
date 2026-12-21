@@ -18,7 +18,7 @@ const TOKENS = ["keyword", "keyword.flow", "storage", "string", "string.escape",
 
 test("the gallery has the handlers Crew expects", () => {
   for (const s of ["markdown", "pdf", "word", "spreadsheet", "csv", "image", "svg", "media", "json", "html", "notebook", "env", "font",
-    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode"]) {
+    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode", "sql"]) {
     assert.ok(slugs.includes(s), `missing handler ${s}`);
   }
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
@@ -62,6 +62,26 @@ for (const slug of slugs) {
       // What the viewer may write, checked by Crew on each write (ViewerWrites.Allows): its own file, or the file
       // beside it. None declared: it writes nothing (an export through the user's picker is always allowed).
       if (m.writes !== undefined) assert.ok(["self", "sidecar"].includes(m.writes), `writes ${JSON.stringify(m.writes)} is "self" or "sidecar"`);
+      // A database viewer (its file's database through Crew: the SQL package), its commands in Crew's menus, and a
+      // script of its own folder the code view loads for its language's suggestions (FileHandlers.cs reads the same).
+      if (m.database !== undefined) {
+        assert.equal(typeof m.database, "boolean");
+        assert.equal(m.mode, "text", "only a text viewer has a database");
+      }
+      if (m.commands !== undefined) {
+        assert.ok(Array.isArray(m.commands) && m.commands.length <= 8, "commands is a short list");
+        for (const c of m.commands) {
+          assert.match(c.id, /^[a-z][a-z0-9-]{0,31}$/, `command id ${c.id}`);
+          assert.ok(typeof c.label === "string" && c.label.length > 0 && c.label.length <= 40, `command label ${c.label}`);
+          if (c.icon !== undefined) assert.equal([...c.icon].length, 1, "a command's icon is one glyph");
+        }
+        assert.equal(new Set(m.commands.map((c) => c.id)).size, m.commands.length, "command ids differ");
+      }
+      if (m.completion !== undefined) {
+        assert.match(m.completion, /^[a-z0-9][a-z0-9_-]*\.js$/i, `completion ${m.completion} is a script of the handler's folder`);
+        assert.ok(fs.existsSync(path.join(GALLERY, slug, m.completion)), `completion ${m.completion} exists`);
+        assert.match(m.language, /^[a-z][a-z0-9-]{0,31}$/, "a completion names its code language");
+      }
     } else {
       assert.equal(m.mode, undefined, "a language pack has no mode");
       assert.equal(m.writes, undefined, "a language pack writes nothing");

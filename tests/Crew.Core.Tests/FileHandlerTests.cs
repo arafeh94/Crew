@@ -59,6 +59,27 @@ public class FileHandlerTests : IDisposable
         Assert.Equal(HandlerKinds.Language, all.Single(h => h.Slug == "makefile").Kind);
     }
 
+    [Fact]
+    public void A_viewer_declares_its_database_commands_and_completion_and_nothing_outside_its_folder()
+    {
+        Viewer("sql", """
+            {"name":"SQL","type":"viewer","extensions":[".sql"],"mode":"text","start":"code","database":true,"completion":"complete.js","language":"sql",
+             "commands":[{"id":"uml","label":"Show UML","icon":"\uE8A1"},{"id":"uml","label":"Again"},{"id":"Bad Id","label":"x"},{"id":"rows","label":""},{"id":"tables","label":"Tables"}]}
+            """);
+        File.WriteAllText(Path.Combine(_gallery, "sql", "complete.js"), "// engine");
+        Viewer("away", """{"name":"Away","type":"viewer","extensions":[".x"],"mode":"binary","database":true,"completion":"../sql/complete.js","language":"Not OK"}""");
+
+        var sql = HandlerGallery.Read(Path.Combine(_gallery, "sql"))!;
+        Assert.True(sql.Database);
+        Assert.Equal(("complete.js", "sql"), (sql.Completion, sql.Language));
+        Assert.Equal(["uml:Show UML", "tables:Tables"], sql.Commands!.Select(c => $"{c.Id}:{c.Label}"));
+        Assert.Equal("\uE8A1", sql.Commands![0].Icon);
+
+        var away = HandlerGallery.Read(Path.Combine(_gallery, "away"))!;
+        Assert.Equal((false, (string?)null, (string?)null), (away.Database, away.Completion, away.Language));
+        Assert.False(HandlerGallery.Read(Path.Combine(_gallery, "markdown"))!.Database);
+    }
+
     [Theory]
     [InlineData("docs/README.md", "viewer", "markdown")]
     [InlineData("NOTES.MD", "viewer", "markdown")]

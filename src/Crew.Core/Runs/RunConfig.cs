@@ -112,6 +112,19 @@ public sealed class RepoRuns
             .OrderByDescending(x => x.c.LastUsed ?? DateTimeOffset.MinValue).ThenBy(x => x.i)
             .Select(x => x.c).ToList();
 
+    /// <summary>
+    /// The database a .sql file works on: its own SQL configuration used last, else the repository's SQL configuration
+    /// used last (a new file has none of its own yet), with its connection. Null: no SQL configuration with a connection.
+    /// </summary>
+    public (RunConfig Config, SqlConnectionInfo Connection)? SqlFor(string file)
+    {
+        var own = For(file).Where(c => c.Kind == RunKinds.Sql).Select(c => (c, x: ConnectionOf(c))).FirstOrDefault(p => p.x is not null);
+        if (own.x is { } mine) return (own.c, mine);
+        var any = Configs.Where(c => c.Kind == RunKinds.Sql).Select((c, i) => (c, i, x: ConnectionOf(c))).Where(p => p.x is not null)
+            .OrderByDescending(p => p.c.LastUsed ?? DateTimeOffset.MinValue).ThenBy(p => p.i).FirstOrDefault();
+        return any.x is { } theirs ? (any.c, theirs) : null;
+    }
+
     /// <summary>What plain Run uses for the file: its configuration used last, else its first (null: none yet).</summary>
     public RunConfig? Default(string file) => For(file).FirstOrDefault();
 

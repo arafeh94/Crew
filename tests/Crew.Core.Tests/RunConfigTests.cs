@@ -19,6 +19,23 @@ public class RunConfigTests
     }
 
     [Fact]
+    public void A_sql_file_works_on_its_own_configuration_else_the_repositorys_used_last()
+    {
+        var runs = new RepoRuns();
+        var dev = new SqlConnectionInfo { Name = "dev" };
+        var prod = new SqlConnectionInfo { Name = "prod" };
+        runs.Connections.AddRange([dev, prod]);
+        runs.Configs.Add(new RunConfig { Name = "old", File = "a.sql", Kind = RunKinds.Sql, Connection = dev.Id, LastUsed = DateTimeOffset.UnixEpoch });
+        runs.Configs.Add(new RunConfig { Name = "new", File = "b.sql", Kind = RunKinds.Sql, Connection = prod.Id, LastUsed = DateTimeOffset.UnixEpoch.AddDays(1) });
+        runs.Configs.Add(new RunConfig { Name = "gone", File = "c.sql", Kind = RunKinds.Sql, Connection = "removed", LastUsed = DateTimeOffset.UnixEpoch.AddDays(2) });
+
+        Assert.Equal("old", runs.SqlFor("A.sql")!.Value.Config.Name);
+        Assert.Equal(("new", "prod"), (runs.SqlFor("notes/new.sql")!.Value.Config.Name, runs.SqlFor("notes/new.sql")!.Value.Connection.Name));
+        Assert.Equal("new", runs.SqlFor("c.sql")!.Value.Config.Name); // its own has no connection left
+        Assert.Null(new RepoRuns().SqlFor("a.sql"));
+    }
+
+    [Fact]
     public void Made_from_the_project_as_plain_Run_was()
     {
         var py = RunConfigs.Detect(Repo, "tests/test_api.py", f => f == Path.Combine(Repo, "venv", "Scripts", "python.exe"), _ => null)!;

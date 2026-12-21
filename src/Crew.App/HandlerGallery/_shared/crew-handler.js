@@ -3,8 +3,10 @@
 //   in:  crew:file {file, doc, view, readOnly, theme, fontSize} · crew:text {text} · crew:theme {theme} · crew:font {px}
 //   out: crew:ready · crew:open {path, line} · crew:link {href} · crew:edit {doc, text} · crew:toast {text, error}
 //        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey} · crew:ask {text} · crew:timing {text}
-//   asked, answered with crew:reply {id, ok, error, code, saved, name}:
+//   asked, answered with crew:reply {id, ok, error, code, saved, name, data}:
 //        crew:saveBytes {id, doc, bytes, base} · crew:sidecar {id, doc, suffix, text, base} · crew:saveAs {id, name, bytes}
+//        · crew:sql {id, doc, op, args}
+//   in, later: crew:command {id} (a command of meta.json "commands" picked in a menu, after the file it's for)
 // view is "preview" (the handler's index.html) or "editor" (the page meta.json's "editor" names, which may be index.html
 // itself). An editor sends the file's whole new text (edit); Crew puts it in the same document the Code view edits, so it
 // is unsaved until Ctrl+S or auto-save, and Code's Undo takes it back. readOnly: the file can't be edited (edit does
@@ -14,7 +16,9 @@
 // whose meta.json declares it ("writes": "self" for saveBytes, "sidecar" for writeSidecar; Crew refuses the other), and
 // crew:file then says write: true. saveAs saves bytes where the user picks (an export); ask puts text in Ask Claude's
 // box (not sent) when crew:file says ask: true; timing puts a "timing:" line in crew.log. crew:file's user is the Crew
-// user's name.
+// user's name. A database viewer (meta.json "database": true) asks its file's database through sql(op, args): info,
+// schema, rows, preview, apply, choose (Crew holds the connection and its password; the page only sees results).
+// onCommand(fn) hears its commands.
 // It applies the theme (--crew-* from theme.css, --syntax-* from theme.syntax), follows links (#id in the page, http(s)
 // and mailto in the browser, anything else as a repo file in a Crew tab), shows a message when a file can't be shown,
 // passes Crew's keys on (Ctrl+S, Ctrl+W, Ctrl+Tab … pressed in the page) and shows [data-hint] after a long hover.
@@ -118,7 +122,7 @@
   const parent = win.parent;
   const embedded = !!parent && parent !== win;
   const SYNTAX = ["plain", "keyword", "str", "number", "comment", "constant", "builtin", "self", "decorator", "tag", "function", "doc"];
-  const fns = { file: [], text: [], theme: [], font: [] };
+  const fns = { file: [], text: [], theme: [], font: [], command: [] };
   let file = null;
   let view = "preview";
   let theme = null;
@@ -243,6 +247,7 @@
     } else if (m.type === "crew:font") {
       if (applyFont(m.px)) for (const fn of fns.font) call(fn, fontSize);
     } else if (m.type === "crew:reply") receiveReply(m);
+    else if (m.type === "crew:command" && typeof m.id === "string") for (const fn of fns.command) call(fn, m.id);
   });
 
   // ---------------------------------------------------------------- what Crew is asked and answers (crew:reply)
@@ -548,6 +553,19 @@
     return true;
   }
 
+  /**
+   * Asks Crew about the file's database (a viewer whose meta.json says "database": true): resolves with the answer's
+   * data, rejects with why not. `op`: info, schema ({refresh}), rows ({schema, table, order, desc, where, limit,
+   * offset}), preview / apply ({schema, table, edits, prod}), choose (the file's run configurations open).
+   */
+  function sql(op, args) {
+    if (!file) return Promise.reject(new Error("No file yet."));
+    return request({ type: "crew:sql", doc: file.doc, op: String(op), args: args || {} }).then((r) => r.data);
+  }
+
+  /** A command of the viewer's (meta.json "commands") picked in Crew's menus: fn(id). */
+  function onCommand(fn) { fns.command.push(fn); }
+
   /** A "timing:" line in crew.log (how long the viewer took to open or draw something heavy). */
   function timing(text) {
     if (text) post({ type: "crew:timing", text: String(text).slice(0, 300) });
@@ -603,7 +621,7 @@
   else setTimeout(ready, 0);
 
   Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, edit, toast, fail, clearFail, keepScroll, morph, hideHint,
-    saveBytes, writeSidecar, saveAs, ask, timing });
+    saveBytes, writeSidecar, saveAs, ask, timing, sql, onCommand });
   // Live getters: Object.assign would copy today's values (null) instead.
   return Object.defineProperties(api, {
     file: { get: () => file, enumerable: true },

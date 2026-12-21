@@ -158,6 +158,13 @@ internal sealed class MonacoDiffView
     public event Action<int, string, byte[]>? ViewerSaveAs;
     /// <summary>A viewer's Ask Claude: the text goes in the Ask box, not sent.</summary>
     public event Action<string>? ViewerAsk;
+    /// <summary>
+    /// A database viewer's request (meta.json "database", CrewHandler.sql): the request, the tab's key, the operation
+    /// (info, schema, rows, preview, apply, choose) and its arguments. Answered with <see cref="ViewerData"/>.
+    /// </summary>
+    public event Action<int, string, string, JsonElement>? ViewerSql;
+    /// <summary>A viewer's command picked in the code's menu (Show UML): the tab's key and the command's id.</summary>
+    public event Action<string, string>? ViewerCommandPicked;
     /// <summary>Ctrl+Shift+F in an open file: search, starting from the selected text ("" when none).</summary>
     public event Action<string>? Find;
     /// <summary>F11 marked or cleared a line, or a save moved the marks: an open file's bookmarked lines now.</summary>
@@ -222,6 +229,12 @@ internal sealed class MonacoDiffView
     /// </summary>
     public void ViewerReply(int req, bool ok, string? error = null, bool saved = false, string? name = null, string? code = null)
         => Post(Json(new { type = "viewerReply", req, ok, error, saved, name, code }));
+
+    /// <summary>Answers a <see cref="ViewerSql"/> request: its data, or why not.</summary>
+    public void ViewerData(int req, bool ok, object? data, string? error = null) => Post(Json(new { type = "viewerReply", req, ok, error, data }));
+
+    /// <summary>Runs a viewer's command (meta.json "commands") in the tab's viewer: the page hears it once it's ready.</summary>
+    public void ViewerCommand(string key, string id) => Post(Json(new { type = "viewerCommand", path = key, id }));
 
     /// <summary>
     /// Asks the page for the file's text to save (it answers with <see cref="DocSave"/>). <paramref name="asKey"/>: the
@@ -624,6 +637,11 @@ internal sealed class MonacoDiffView
                     else ViewerSaveAs(I("req"), S("name"), export);
                     break;
                 case "viewerAsk": ViewerAsk?.Invoke(S("text")); break;
+                case "viewerSql":
+                    if (ViewerSql is null) ViewerData(I("req"), false, null, "This file has no database here.");
+                    else ViewerSql(I("req"), S("path"), S("op"), m.TryGetProperty("args", out var sqlArgs) ? sqlArgs.Clone() : default);
+                    break;
+                case "viewerCommandPicked": ViewerCommandPicked?.Invoke(S("path"), S("id")); break;
                 case "viewerTiming": Log.Write("timing: " + ViewerWrites.Line(S("text"))); break;
                 case "find": Find?.Invoke(S("text")); break;
                 case "bookmarks":

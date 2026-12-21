@@ -44,6 +44,12 @@ internal sealed partial class GitPage
     /// </summary>
     private void AddRunItems(IList<MenuFlyoutItemBase> items, string rel, Action? leaving = null)
     {
+        // The file's viewer's own commands first (the SQL package's Show UML): they open the file in Preview.
+        if (FileHandlerHost.ViewerFor(rel)?.Commands is { Count: > 0 } commands)
+        {
+            foreach (var c in commands) items.Add(MenuItem(c.Label, c.Icon, () => { leaving?.Invoke(); RunViewerCommand(rel, c.Id); }));
+            items.Add(new MenuFlyoutSeparator());
+        }
         if (RunLabel(rel) is not { } label) return;
         items.Add(MenuItem(label, "\uE768", () => { leaving?.Invoke(); RunFile(rel); }, "Ctrl+Shift+F10"));
         var with = new MenuFlyoutSubItem { Text = "Run with…", Icon = new FontIcon { Glyph = RunConfigView.Glyph } };
@@ -261,15 +267,13 @@ internal sealed partial class GitPage
     /// A .sql file's database (its default run configuration's connection): tables, columns and foreign keys, read
     /// once and kept 5 minutes per connection (a minute when it couldn't be read). Null: no SQL configuration.
     /// </summary>
-    private Task<SqlSchemaInfo?> SqlSchemaAsync(string repo, string rel)
+    private Task<SqlSchemaInfo?> SqlSchemaAsync(string repo, string rel, bool fresh = false)
     {
-        var runs = Runs.For(repo);
-        if (runs.For(rel).FirstOrDefault(x => x.Kind == RunKinds.Sql) is not { } c || runs.ConnectionOf(c) is not { } connection)
-            return Task.FromResult<SqlSchemaInfo?>(null);
+        if (Runs.For(repo).SqlFor(rel) is not var (_, connection)) return Task.FromResult<SqlSchemaInfo?>(null);
         var key = $"{connection.Id}|{connection.Engine}|{connection.Host}|{connection.Port}|{connection.Database}|{connection.User}";
         lock (SqlSchemas)
         {
-            if (SqlSchemas.TryGetValue(key, out var kept) && DateTime.UtcNow - kept.At < TimeSpan.FromMinutes(kept.Read is { IsCompletedSuccessfully: true, Result: null } ? 1 : 5))
+            if (!fresh && SqlSchemas.TryGetValue(key, out var kept) && DateTime.UtcNow - kept.At < TimeSpan.FromMinutes(kept.Read is { IsCompletedSuccessfully: true, Result: null } ? 1 : 5))
                 return kept.Read;
             var copy = connection.Copy();
             var password = Runs.Password(connection.Id);
@@ -291,8 +295,7 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task<string?> SqlContextAsync(string repo, string rel)
     {
-        var runs = Runs.For(repo);
-        if (runs.For(rel).FirstOrDefault(x => x.Kind == RunKinds.Sql) is not { } c || runs.ConnectionOf(c) is not { } connection) return null;
+        if (Runs.For(repo).SqlFor(rel) is not var (c, connection)) return null;
         var schema = await SqlSchemaAsync(repo, rel);
         var text = new System.Text.StringBuilder();
         text.Append($"{rel} runs on {SqlConnectionInfo.EngineName(connection.Engine)}, database \"{connection.Database}\" (run configuration \"{c.Name}\"");

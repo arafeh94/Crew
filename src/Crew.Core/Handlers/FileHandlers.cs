@@ -23,14 +23,30 @@ namespace Crew.Core.Handlers;
 /// its comments in the .figcraft), <see cref="ViewerWrites.Sidecar"/> only the file beside it named after it (a .fig's
 /// comments). Null: neither. Crew checks it on every write (<see cref="ViewerWrites.Allows"/>).
 /// </param>
+/// <param name="Database">
+/// A text viewer that works on its file's database (meta.json "database": true, the SQL viewer): Crew answers its
+/// database requests (tables, a page of rows, edits) on the file's SQL run configuration. Refused for any other viewer.
+/// </param>
+/// <param name="Commands">
+/// What the viewer adds to its files' menus (meta.json "commands": [{"id", "label", "icon"}]): the Files tree's
+/// right-click and the code's menu run one by showing the file in Preview and telling the page its id.
+/// </param>
+/// <param name="Completion">
+/// A script of the viewer's folder the code view loads for its files' suggestions (meta.json "completion":
+/// "complete.js"), for the code language <paramref name="Language"/> (meta.json "language", Monaco's id: "sql").
+/// </param>
 public sealed record FileHandler(
     string Slug, string Name, string Icon, string Description, string Dir, string Kind,
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
     bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
-    string? Editor = null, string? Writes = null)
+    string? Editor = null, string? Writes = null, bool Database = false, IReadOnlyList<HandlerCommand>? Commands = null,
+    string? Completion = null, string? Language = null)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
+
+/// <summary>A viewer's command on its files: an id the page is told, the menu's words, a Segoe Fluent glyph.</summary>
+public sealed record HandlerCommand(string Id, string Label, string Icon);
 
 public static class HandlerKinds
 {
@@ -84,7 +100,11 @@ public static class HandlerGallery
                 Binary: binary, Preview: Str("start") == "preview", Preinstalled: Flag("preinstalled"),
                 Color: Meta.Color(meta), Version: Meta.Version(meta),
                 Editor: kind == HandlerKinds.Viewer && !binary ? EditorPage(dir, Str("editor")) : null,
-                Writes: kind == HandlerKinds.Viewer ? ViewerWrites.KindOf(Str("writes")) : null);
+                Writes: kind == HandlerKinds.Viewer ? ViewerWrites.KindOf(Str("writes")) : null,
+                Database: kind == HandlerKinds.Viewer && !binary && Flag("database"),
+                Commands: kind == HandlerKinds.Viewer ? CommandsOf(r) : null,
+                Completion: kind == HandlerKinds.Viewer && !binary ? OwnFile(dir, Str("completion"), ".js") : null,
+                Language: Str("language") is { } lang && System.Text.RegularExpressions.Regex.IsMatch(lang, "^[a-z][a-z0-9-]{0,31}$") ? lang : null);
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
     }
@@ -93,11 +113,31 @@ public static class HandlerGallery
     /// A viewer's editor page: a page (.html) of its own folder, named without a path ("editor.html"), that is there.
     /// Null for anything else, so a handler can't point the Editor out of its folder.
     /// </summary>
-    private static string? EditorPage(string dir, string? page)
+    private static string? EditorPage(string dir, string? page) => OwnFile(dir, page, ".html");
+
+    /// <summary>A file of the handler's own folder with that ending, named without a path, that is there; else null.</summary>
+    private static string? OwnFile(string dir, string? page, string ending)
     {
-        if (string.IsNullOrEmpty(page) || page.Length > 64 || page.StartsWith('.') || !page.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+        if (string.IsNullOrEmpty(page) || page.Length > 64 || page.StartsWith('.') || !page.EndsWith(ending, StringComparison.OrdinalIgnoreCase)
             || page.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))) return null;
         return File.Exists(Path.Combine(dir, page)) ? page : null;
+    }
+
+    /// <summary>meta.json's commands: each with an id (lower-case letters, digits, dashes) and a label; at most 8.</summary>
+    private static IReadOnlyList<HandlerCommand> CommandsOf(JsonElement r)
+    {
+        if (!r.TryGetProperty("commands", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var found = new List<HandlerCommand>();
+        foreach (var c in list.EnumerateArray())
+        {
+            if (c.ValueKind != JsonValueKind.Object) continue;
+            string? S(string n) => c.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()?.Trim() : null;
+            if (S("id") is not { } id || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[a-z][a-z0-9-]{0,31}$")) continue;
+            if (S("label") is not { Length: > 0 and <= 40 } label || found.Any(x => x.Id == id)) continue;
+            found.Add(new HandlerCommand(id, label, S("icon") is { Length: 1 } icon ? icon : "\uE756"));
+            if (found.Count == 8) break;
+        }
+        return found;
     }
 
     /// <summary>

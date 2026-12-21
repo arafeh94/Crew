@@ -233,6 +233,7 @@ internal sealed partial class GitPage
             _ = OpenTabAsync(rel, focus: true, line > 0 ? (line, 1, 0) : null);
         };
         ViewerRequestsIn();
+        ViewerSqlIn();
         _fileCode.Key += key =>
         {
             switch (key)
@@ -262,12 +263,8 @@ internal sealed partial class GitPage
                 .Select(s => (object)new { name = s.Name, kind = KindOf(s), path = s.Path }).ToList();
         };
         _fileCode.SqlSchema = async key => TabOf(key) is { } t && t.Path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
-            && await SqlSchemaAsync(t.Repo, t.Path) is { } s
-            ? new
-            {
-                tables = s.Tables.Select(x => new { name = x.Name, schema = x.Schema, columns = x.Columns }),
-                keys = s.Keys.Select(k => new { table = k.Table, column = k.Column, refTable = k.RefTable, refColumn = k.RefColumn }),
-            }
+            && Runs.For(t.Repo).SqlFor(t.Path) is var (_, connection) && await SqlSchemaAsync(t.Repo, t.Path) is { } s
+            ? SqlWire(s, connection.Engine)
             : null;
         _fileCode.ModuleNames = async files =>
         {
@@ -664,7 +661,9 @@ internal sealed partial class GitPage
 
     private static object? Reveal((int Line, int Col, int Len)? at) => at is { } a ? new { line = a.Line, col = a.Col, len = a.Len } : null;
 
-    private static object? ViewerOf(FileTab t) => t.Viewer is { } v ? new { slug = v.Slug, binary = v.Binary, editor = v.Editor } : null;
+    private static object? ViewerOf(FileTab t) => t.Viewer is { } v
+        ? new { slug = v.Slug, binary = v.Binary, editor = v.Editor, database = v.Database, commands = v.Commands?.Select(c => new { id = c.Id, label = c.Label }) }
+        : null;
 
     /// <summary>
     /// Where a viewer reads the file and what's beside it (https://repo.crew/…); the Crew user's name (a comment's

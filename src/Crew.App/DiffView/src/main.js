@@ -30,7 +30,6 @@ import { hasService, serviceSuggestions, warmService } from './services.js'; // 
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
 import { mayWrite, base64 } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
 import { askFormat, formatAnswered } from './textops.js'; // Format: one at a time per file
-import { suggestSql } from './sql.js'; // a .sql file's tables, columns and joins from its database
 import { panEditor } from './pan.js'; // the middle button drags the code, as the designer's canvas
 
 self.MonacoEnvironment = {
@@ -334,6 +333,7 @@ function oneEditor() {
 let runKey = null;
 let formatKey = null;
 function addFileActions(ed) {
+  fileEditor = ed;
   runKey = ed.createContextKey('crewRun', '');
   formatKey = ed.createContextKey('crewFormat', false);
   const { KeyMod, KeyCode } = monaco;
@@ -492,6 +492,25 @@ function setTools(path, run, format, formatOnSave) {
 function showTools(d) {
   runKey?.set(d?.run ?? '');
   formatKey?.set(!!d?.format);
+  showViewerCommands(d);
+}
+
+// A viewer's commands on its files (meta.json "commands": the SQL package's Show UML) at the top of the code's menu:
+// one action per command, shown for the files whose viewer has it. Crew shows the file in Preview and tells the page.
+let fileEditor = null;
+const commandKeys = new Map(); // a command's id -> its context key
+function showViewerCommands(d) {
+  const list = Array.isArray(d?.viewer?.commands) ? d.viewer.commands : [];
+  for (const c of list) {
+    if (!fileEditor || commandKeys.has(c.id) || !/^[a-z][a-z0-9-]{0,31}$/.test(c.id ?? '')) continue;
+    const key = 'crewCommand_' + c.id.replace(/-/g, '_');
+    commandKeys.set(c.id, fileEditor.createContextKey(key, false));
+    fileEditor.addAction({
+      id: 'crew.command.' + c.id, label: String(c.label ?? c.id), precondition: key, contextMenuGroupId: '0_crew', contextMenuOrder: 0.5,
+      run: () => { if (docOn) send({ type: 'viewerCommandPicked', path: docOn, id: c.id }); },
+    });
+  }
+  for (const [id, key] of commandKeys) key.set(list.some((c) => c.id === id));
 }
 
 /**
@@ -882,7 +901,8 @@ function showViewer(d, view) {
     el.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
     el.src = `https://handlers.crew/${encodeURIComponent(slug)}/${encodeURIComponent(page)}`;
     // shown: the files this frame was shown that are still open, the only ones it may write (viewerbridge.js).
-    f = { el, ready: false, pending: null, doc: null, view: 'preview', slug, shown: new Set() };
+    // after: what's said once the file was (a command picked in a menu while the page loads).
+    f = { el, ready: false, pending: null, after: [], doc: null, view: 'preview', slug, shown: new Set() };
     frames.set(id, f);
     $('frames').append(el);
   }
@@ -959,6 +979,7 @@ window.addEventListener('message', (e) => {
     if (m.type === 'crew:ready') {
       f.ready = true;
       if (f.pending) { f.el.contentWindow.postMessage(f.pending, '*'); f.pending = null; }
+      for (const later of f.after.splice(0)) f.el.contentWindow.postMessage(later, '*');
     } else if (m.type === 'crew:open' && typeof m.path === 'string') send({ type: 'viewerOpen', path: m.path, line: m.line | 0 });
     else if (m.type === 'crew:link' && typeof m.href === 'string') send({ type: 'link', href: m.href });
     else if (m.type === 'crew:edit' && typeof m.doc === 'string') viewerEdit(m.doc, m.text);
@@ -970,8 +991,24 @@ window.addEventListener('message', (e) => {
     else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveAs', name: m.name });
     else if (m.type === 'crew:ask' && typeof m.text === 'string' && m.text) send({ type: 'viewerAsk', text: m.text.slice(0, 20000) });
     else if (m.type === 'crew:timing' && typeof m.text === 'string' && m.text) send({ type: 'viewerTiming', text: m.text.slice(0, 300) });
+    else if (m.type === 'crew:sql' && typeof m.op === 'string') {
+      // A database viewer's request (its file's database: tables, rows, edits): only for a file it was shown.
+      if (typeof m.doc !== 'string' || !f.shown.has(m.doc) || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
+      else viewerAsk(f, m, { type: 'viewerSql', path: m.doc, op: m.op.slice(0, 40), args: m.args && typeof m.args === 'object' ? m.args : {} });
+    }
   }
 });
+
+/** A viewer's command picked in a menu (Show UML): the frame showing that file hears it, once it has the file. */
+function viewerCommand(path, id) {
+  for (const f of frames.values()) {
+    if (f.doc !== path || f.el.style.display === 'none') continue;
+    const message = { type: 'crew:command', id };
+    if (f.ready && !f.pending) f.el.contentWindow.postMessage(message, '*');
+    else f.after.push(message);
+    return;
+  }
+}
 
 // A viewer's request Crew answers (write its file, a file beside it, an export): Crew's answer goes back to that frame.
 const viewerAsks = new Map();
@@ -999,7 +1036,7 @@ function viewerReply(m) {
   const w = viewerAsks.get(m.req);
   if (!w) return;
   viewerAsks.delete(m.req);
-  w.f.el.contentWindow?.postMessage({ type: 'crew:reply', id: w.id, ok: !!m.ok, error: m.error ?? '', saved: !!m.saved, name: m.name ?? '', code: m.code ?? '' }, '*');
+  w.f.el.contentWindow?.postMessage({ type: 'crew:reply', id: w.id, ok: !!m.ok, error: m.error ?? '', saved: !!m.saved, name: m.name ?? '', code: m.code ?? '', data: m.data ?? null }, '*');
 }
 
 // Language packs from the Marketplace: grammars Monaco doesn't have (GDScript, TOML…) and more names for its own.
@@ -1016,7 +1053,35 @@ function languageConfig(c) {
   return out;
 }
 
+// A package's suggestions engine (the SQL package's complete.js): a script of its folder, loaded into this page, that
+// suggests, describes on hover and checks its language's files. It calls crewCompletion(its own URL, its API) when it
+// loads. Its API: suggest(text, offset, schema, engine) → {items, typed, from, opens}; hover(…) → {from, to, markdown};
+// check(text, schema, engine) → [{from, to, message}].
+const engines = new Map(); // language id -> { url, api }
+window.crewCompletion = (src, api) => {
+  if (!api || typeof api.suggest !== 'function') return;
+  for (const e of engines.values()) if (e.url === src) e.api = api;
+  for (const d of docs.values()) if (d.model) checkSoon(d.model, 50);
+};
+
+function setEngines(list) {
+  const wanted = new Map((list ?? []).filter((p) => typeof p.completion === 'string' && p.completion.startsWith('https://handlers.crew/')).map((p) => [p.id, p.completion]));
+  for (const id of [...engines.keys()]) if (engines.get(id).url !== wanted.get(id)) engines.delete(id);
+  for (const [id, url] of wanted) {
+    if (engines.has(id)) continue;
+    engines.set(id, { url, api: null });
+    const script = document.createElement('script');
+    script.src = url;
+    script.onerror = () => console.warn('completion engine', url);
+    document.head.append(script);
+  }
+}
+
+/** The engine for a model's language, once loaded (null: none, or still loading). */
+const engineOf = (lang) => engines.get(lang)?.api ?? null;
+
 function setLanguages(list) {
+  setEngines(list);
   const next = { names: new Map(), prefixes: [], exts: new Map() };
   for (const p of list ?? []) {
     try {
@@ -1542,7 +1607,94 @@ function sqlSchemaOf(path) {
   answer.then((s) => { if (!s) schemas.delete(path); }); // no answer: ask again next time
   return answer;
 }
-const isSql = (lang, path) => /sql/i.test(lang) || /\.sql$/i.test(path);
+/** Offsets in a model as a range. */
+function rangeOf(model, from, to) {
+  const a = model.getPositionAt(from), b = model.getPositionAt(to);
+  return new monaco.Range(a.lineNumber, a.column, b.lineNumber, b.column);
+}
+
+// An engine's kinds as Monaco's icons: a table as a structure, a column as a field, a join as a reference …
+const ENGINE_KINDS = {
+  table: SuggestKind.Struct, view: SuggestKind.Interface, cte: SuggestKind.Module, schema: SuggestKind.Folder, column: SuggestKind.Field,
+  alias: SuggestKind.Variable, join: SuggestKind.Reference, function: SuggestKind.Function, keyword: SuggestKind.Keyword,
+  type: SuggestKind.TypeParameter, snippet: SuggestKind.Snippet,
+};
+
+/** A package engine's suggestions at the caret, as Monaco takes them (null: the engine failed, the page's own go). */
+async function engineSuggestions(engine, model, position, context, path, token) {
+  const schema = await within(sqlSchemaOf(path), 2500, null);
+  if (token.isCancellationRequested || model.isDisposed()) return NONE;
+  let r;
+  try { r = engine.suggest(model.getValue(), model.getOffsetAt(position), schema, schema?.engine); }
+  catch (err) { console.warn('completion engine', err); return null; }
+  if (context.triggerCharacter === ' ' && !r.opens) return NONE;
+  if (!r.items.length) return NONE;
+  const start = model.getPositionAt(Math.min(r.from, model.getOffsetAt(position)));
+  const range = start.lineNumber === position.lineNumber
+    ? new monaco.Range(start.lineNumber, start.column, position.lineNumber, position.column)
+    : new monaco.Range(position.lineNumber, model.getWordUntilPosition(position).startColumn, position.lineNumber, position.column);
+  // A quoted name being typed ("us): Monaco matches what's in the range, its quote too.
+  const quote = /^["`\[]/.test(model.getValueInRange(range)) ? model.getValueInRange(range)[0] : '';
+  const ranked = Suggest.rank(r.items.map((i) => ({ ...i, weight: 3 })), r.typed, 200);
+  const snippet = monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
+  return {
+    incomplete: true,
+    suggestions: ranked.map((c) => suggestionOf({
+      ...c,
+      where: c.description || undefined,
+      kind: ENGINE_KINDS[c.kind] ?? SuggestKind.Text,
+      filterText: quote + (c.filterText ?? c.label),
+      insertTextRules: c.snippet ? snippet : undefined,
+      documentation: c.documentation ? { value: c.documentation } : undefined,
+      additionalTextEdits: c.edits?.map((e) => ({ range: rangeOf(model, e.from, e.to), text: e.text })),
+      command: c.retrigger ? { id: 'editor.action.triggerSuggest', title: '' } : undefined,
+    }, range)),
+  };
+}
+
+// A package engine's description of a name under the pointer (a table's columns and links, a column's type).
+monaco.languages.registerHoverProvider('*', {
+  async provideHover(model, position, token) {
+    const d = docOf(model);
+    const engine = d && engineOf(model.getLanguageId());
+    if (!engine?.hover) return null;
+    const schema = await within(sqlSchemaOf(d.path), 1500, null);
+    if (token.isCancellationRequested || model.isDisposed()) return null;
+    try {
+      const h = engine.hover(model.getValue(), model.getOffsetAt(position), schema, schema?.engine);
+      return h ? { range: rangeOf(model, h.from, h.to), contents: [{ value: h.markdown }] } : null;
+    } catch (err) { console.warn('completion engine', err); return null; }
+  },
+});
+
+// A package engine's checks, as warnings under the words (a table the database hasn't, a column its table hasn't):
+// half a second after typing stops.
+const checkTimers = new WeakMap();
+function checkSoon(model, ms = 500) {
+  clearTimeout(checkTimers.get(model));
+  checkTimers.set(model, setTimeout(() => checkNow(model), ms));
+}
+async function checkNow(model) {
+  if (model.isDisposed()) return;
+  const d = docOf(model);
+  const engine = d && engineOf(model.getLanguageId());
+  if (!engine?.check || model.getValueLength() > 400000) { monaco.editor.setModelMarkers(model, 'crew-engine', []); return; }
+  const version = model.getVersionId();
+  const schema = await within(sqlSchemaOf(d.path), 5000, null);
+  if (model.isDisposed() || model.getVersionId() !== version) return;
+  let found = [];
+  try { found = engine.check(model.getValue(), schema, schema?.engine) ?? []; }
+  catch (err) { console.warn('completion engine', err); }
+  monaco.editor.setModelMarkers(model, 'crew-engine', found.slice(0, 300).map((x) => {
+    const r = rangeOf(model, x.from, x.to);
+    return { startLineNumber: r.startLineNumber, startColumn: r.startColumn, endLineNumber: r.endLineNumber, endColumn: r.endColumn, message: x.message, severity: monaco.MarkerSeverity.Warning, source: 'database' };
+  }));
+}
+monaco.editor.onDidCreateModel((model) => {
+  checkSoon(model, 800);
+  model.onDidChangeContent(() => checkSoon(model));
+  model.onDidChangeLanguage(() => checkSoon(model, 50));
+});
 
 /** The repo's classes and functions whose names match what's typed (Crew ranks them as its search does). */
 function askNames(prefix) {
@@ -1604,27 +1756,20 @@ monaco.languages.registerCompletionItemProvider('*', {
     const d = docOf(model);
     if (!d || inlineOpen()) return NONE;
     const lang = model.getLanguageId();
-    // A space opens the list in a .sql file only, after FROM, JOIN or ON (below).
-    if (context.triggerCharacter === ' ' && !isSql(lang, d.file?.path ?? d.path ?? '')) return NONE;
+    // A space opens the list only where a package's engine says it should (after FROM, JOIN, ON …: below).
+    const engine = engineOf(lang);
+    if (context.triggerCharacter === ' ' && !engine) return NONE;
     const words = await wordsOfLanguage(lang);
     if (token.isCancellationRequested) return NONE;
     const line = model.getLineContent(position.lineNumber);
     const before = line.slice(0, position.column - 1);
     const byChar = context.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter;
     if (byChar && placeOf(model, position, words.syntax) !== 'code') return NONE;
-    const path0 = (d.file?.path ?? d.path ?? '').replace(/\\/g, '/');
-    if (isSql(lang, path0)) {
-      // The database's own names first: tables after FROM / JOIN, a table's columns after its alias's dot, joins.
-      const schema = await within(sqlSchemaOf(path0), 2500, null);
-      if (token.isCancellationRequested || model.isDisposed()) return NONE;
-      const sql = suggestSql(model.getValue(), model.getOffsetAt(position), schema);
-      if (context.triggerCharacter === ' ' && !['table', 'join', 'joined', 'on'].includes(sql.kind)) return NONE;
-      if (sql.items.length) {
-        const w0 = model.getWordUntilPosition(position);
-        const range0 = new monaco.Range(position.lineNumber, w0.startColumn, position.lineNumber, position.column);
-        const ranked = Suggest.rank(sql.items.map((i) => ({ ...i, weight: 3 })), sql.typed, 200);
-        return { suggestions: ranked.map((c) => suggestionOf({ ...c, kind: c.kind === 'snippet' ? SuggestKind.Snippet : c.kind }, range0)), incomplete: true };
-      }
+    if (engine) {
+      // The package's own suggestions only (a .sql file's tables, joins, columns, keywords): the file's words would
+      // be noise beside them. Crew finds the file's tab by the page's key for it (its full path), not its repo path.
+      const own = await engineSuggestions(engine, model, position, context, d.path, token);
+      if (own) return own;
     }
     const at = Suggest.contextBefore(before, lang);
     if (!at) return NONE;
@@ -2967,6 +3112,7 @@ host?.addEventListener('message', (e) => {
     case 'docFormatted': formatted(m.path, m.text, m.version, m.lines, !!m.save); break;
     case 'docFormatNow': formatDoc(m.path); break;
     case 'viewerReply': viewerReply(m); break;
+    case 'viewerCommand': viewerCommand(m.path, m.id); break;
     case 'docTools': setTools(m.path, m.run, m.format, m.formatOnSave); break;
     case 'docSel': sendSelection(m); break;
     case 'docRules': setRules(m.path, m.rules); break;

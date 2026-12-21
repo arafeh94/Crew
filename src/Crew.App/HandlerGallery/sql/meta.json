@@ -1,0 +1,31 @@
+{
+  "name": "SQL",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "\uee94",
+  "color": "info",
+  "description": "SQL files with suggestions from their database, its tables to browse and edit, and its diagram.",
+  "extensions": [
+    ".sql"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "code",
+  "database": true,
+  "completion": "complete.js",
+  "language": "sql",
+  "commands": [
+    {
+      "id": "uml",
+      "label": "Show UML",
+      "icon": "\ue80a"
+    },
+    {
+      "id": "tables",
+      "label": "Browse tables",
+      "icon": "\uee94"
+    }
+  ]
+}

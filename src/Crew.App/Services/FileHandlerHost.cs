@@ -68,7 +68,8 @@ internal static class FileHandlerHost
     private static void Reload()
     {
         var installed = Store.Installed();
-        var packs = installed.Where(h => !h.IsViewer).Select(Pack).OfType<object>().ToList();
+        var packs = installed.Where(h => !h.IsViewer).Select(Pack)
+            .Concat(installed.Where(h => h.IsViewer && h.Completion is not null).Select(Completion)).OfType<object>().ToList();
         App.RunOnUi(() =>
         {
             _installed = installed;
@@ -76,6 +77,18 @@ internal static class FileHandlerHost
             Changed?.Invoke();
         });
     }
+
+    /// <summary>
+    /// A viewer's suggestions engine (meta.json "completion", the SQL package's complete.js) as the code page takes it:
+    /// a pack for its language (one of Monaco's own, "existing") whose script the page loads from the viewer's folder.
+    /// </summary>
+    private static object Completion(FileHandler h) => new
+    {
+        id = h.Language ?? h.Slug,
+        existing = true,
+        extensions = h.Extensions,
+        completion = $"https://handlers.crew/{Uri.EscapeDataString(h.Slug)}/{h.Completion}?v={Uri.EscapeDataString(h.Version ?? "1")}",
+    };
 
     /// <summary>A language pack as the code page takes it: language.json with meta.json's file names.</summary>
     private static object? Pack(FileHandler h)
