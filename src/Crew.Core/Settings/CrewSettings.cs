@@ -518,7 +518,7 @@ public class CrewSettings
     public bool CalendarOn { get; set; } = true;
     /// <summary>The user connected the calendar (allowed Calendars.Read once): only then Crew reads it on its own.</summary>
     public bool CalendarConnected { get; set; }
-    /// <summary>Minutes before an online meeting its reminder (with Join) shows: 0 (Off), 1, 5 or 10.</summary>
+    /// <summary>Minutes before a meeting its reminder shows (with Join when it's online): 0 (Off), 1, 5 or 10.</summary>
     public int CalendarRemindMinutes { get; set; } = 5;
 
     /// <summary>First-run steps the user finished or skipped (Onboarding): not asked again.</summary>

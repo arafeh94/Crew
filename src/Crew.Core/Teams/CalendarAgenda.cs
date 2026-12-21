@@ -56,15 +56,17 @@ public static class CalendarAgenda
         e.JoinUrl is not null && !e.IsCancelled && now >= e.Start - JoinBefore && now < e.End;
 
     /// <summary>
-    /// The online meetings whose reminder is due at <paramref name="now"/> (<paramref name="before"/> their start, up to
+    /// The meetings whose reminder is due at <paramref name="now"/> (<paramref name="before"/> their start, up to
     /// <see cref="ReminderGrace"/> late and never once started), not yet in <paramref name="told"/>; each is added to it.
-    /// A moved meeting reminds again (its key has the start). Off (<paramref name="before"/> zero): none.
+    /// Every meeting that <see cref="Counts"/>, online or in a room: accepted, tentative, the user's own or not yet
+    /// answered; never a declined or cancelled one, an all-day event or a block of the user's own time. A moved meeting
+    /// reminds again (its key has the start). Off (<paramref name="before"/> zero): none.
     /// </summary>
     public static IReadOnlyList<CalendarEvent> RemindersDue(IEnumerable<CalendarEvent> events, DateTimeOffset now, TimeSpan before, ISet<string> told)
     {
         if (before <= TimeSpan.Zero) return [];
         var due = new List<CalendarEvent>();
-        foreach (var e in events.Where(Counts).Where(e => e.JoinUrl is not null).OrderBy(e => e.Start))
+        foreach (var e in events.Where(Counts).OrderBy(e => e.Start))
         {
             var at = e.Start - before;
             if (now < at || now >= e.Start || now - at > ReminderGrace) continue;
@@ -86,6 +88,20 @@ public static class CalendarAgenda
     /// </summary>
     public static ChatNoticeWay ReminderWay(bool crewInFront, TimeSpan idle) =>
         crewInFront && idle < ReminderIdle ? ChatNoticeWay.InWindow : ChatNoticeWay.Windows;
+
+    /// <summary>
+    /// A meeting's reminder as shown, <see cref="ReminderWay"/>'s one way: in Crew, "Standup in 5 min"; on Windows the
+    /// name, then when and where ("09:00–09:15 · Room 4"). <see cref="MeetingReminder.Join"/> is the meeting's link, or
+    /// null for one in a room: no Join then.
+    /// </summary>
+    public static MeetingReminder ReminderOf(CalendarEvent e, DateTimeOffset now, TimeZoneInfo zone, bool crewInFront, TimeSpan idle)
+    {
+        var way = ReminderWay(crewInFront, idle);
+        var join = e.JoinUrl is { Length: > 0 } link ? link : null;
+        return way == ChatNoticeWay.InWindow
+            ? new(way, Reminder(e, now), "", join)
+            : new(way, Short(e.Title), TimeRange(e, zone) + (e.Where.Length > 0 ? " · " + e.Where : ""), join);
+    }
 
     /// <summary>
     /// The issue keys a meeting's text names that become links: the user's projects' when Settings names some; with
@@ -160,3 +176,9 @@ public sealed record CalendarChanges(IReadOnlyList<CalendarEvent> Added, IReadOn
 {
     public bool Any => Added.Count + Changed.Count + Removed.Count > 0;
 }
+
+/// <summary>
+/// A meeting's reminder: where it shows (<see cref="CalendarAgenda.ReminderWay"/>), its words (Crew's toast has only
+/// <see cref="Title"/>), and the link Join opens; null: no Join (a meeting in a room).
+/// </summary>
+public sealed record MeetingReminder(ChatNoticeWay Way, string Title, string Body, string? Join);

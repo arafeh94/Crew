@@ -251,19 +251,20 @@ public static class Toasts
         Show(new AppNotificationBuilder().AddArgument(ChangeArg, changeId).AddText(title).AddText(body).BuildNotification());
 
     /// <summary>
-    /// A meeting's reminder on Windows (the calendar's, <see cref="Crew.Core.Teams.CalendarAgenda.ReminderWay"/>): its
-    /// name and when, with Join, which opens the meeting in Teams (the app when it's here); a click elsewhere opens
-    /// Crew. Not kept for the Inbox, but shown even while you're away (<see cref="ShowPassing"/>'s ignoreAway): it waits
-    /// in Action Center until the meeting <paramref name="ends"/>, then Windows takes it off.
+    /// A meeting's reminder on Windows (the calendar's, <see cref="Crew.Core.Teams.CalendarAgenda.ReminderOf"/>): its
+    /// name, when and where, with Join for an online meeting (<paramref name="joinUrl"/>; none for one in a room), which
+    /// opens it in Teams (the app when it's here); a click elsewhere opens Crew. Not kept for the Inbox, but shown even
+    /// while you're away (<see cref="ShowPassing"/>'s ignoreAway): it waits in Action Center until the meeting
+    /// <paramref name="ends"/>, then Windows takes it off.
     /// </summary>
-    public static void ShowMeeting(string title, string body, string joinUrl, DateTimeOffset ends)
+    public static void ShowMeeting(string title, string body, string? joinUrl, DateTimeOffset ends)
     {
-        var note = new AppNotificationBuilder()
+        var b = new AppNotificationBuilder()
             .AddArgument(ActionArg, MainAction)
             .AddText(title)
-            .AddText(body)
-            .AddButton(new AppNotificationButton("Join").AddArgument(JoinArg, joinUrl))
-            .BuildNotification();
+            .AddText(body);
+        if (joinUrl is { Length: > 0 }) b.AddButton(new AppNotificationButton("Join").AddArgument(JoinArg, joinUrl));
+        var note = b.BuildNotification();
         if (ends > DateTimeOffset.Now) note.Expiration = ends;
         ShowPassing(note, ignoreAway: true);
     }

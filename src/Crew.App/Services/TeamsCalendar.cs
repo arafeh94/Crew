@@ -82,7 +82,7 @@ public sealed class TeamsCalendar
     /// <summary>An answer changed an event (each view changes that one element).</summary>
     public event Action<CalendarEvent>? Patched;
 
-    /// <summary>An online meeting's reminder is due (Settings → Microsoft → Calendar → Remind before).</summary>
+    /// <summary>A meeting's reminder is due, online or in a room (Settings → Microsoft → Calendar → Remind before).</summary>
     public event Action<CalendarEvent>? ReminderDue;
 
     /// <summary>

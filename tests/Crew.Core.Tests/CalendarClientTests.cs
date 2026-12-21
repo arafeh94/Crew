@@ -549,7 +549,59 @@ public class CalendarAgendaTests
         Assert.Equal([m], CalendarAgenda.RemindersDue([m], Nine.AddMinutes(-4), TimeSpan.FromMinutes(5), late)); // 1 min late: still
         Assert.Empty(CalendarAgenda.RemindersDue([Meeting("n", Nine, 30)], Nine, TimeSpan.FromMinutes(1), new HashSet<string>())); // started
         Assert.Empty(CalendarAgenda.RemindersDue([m], Nine.AddMinutes(-5), TimeSpan.Zero, new HashSet<string>())); // Off
-        Assert.Empty(CalendarAgenda.RemindersDue([Meeting("room", Nine, 30, join: null)], Nine.AddMinutes(-5), TimeSpan.FromMinutes(5), new HashSet<string>())); // not online
+        Assert.Empty(CalendarAgenda.RemindersDue([Meeting("own", Nine, 30, join: null, attendees: 0)], Nine.AddMinutes(-5), TimeSpan.FromMinutes(5), new HashSet<string>())); // the user's own time
+    }
+
+    [Fact]
+    public void A_meeting_in_a_room_reminds_once_the_same_way_as_an_online_one_without_Join()
+    {
+        var room = Meeting("room", Nine, 30, "Design review", join: null) with { Location = "Room 4" };
+        var told = new HashSet<string>();
+        Assert.False(room.IsOnlineMeeting);
+
+        Assert.Equal([room], CalendarAgenda.RemindersDue([room], Nine.AddMinutes(-5), TimeSpan.FromMinutes(5), told));
+        Assert.Empty(CalendarAgenda.RemindersDue([room], Nine.AddMinutes(-4), TimeSpan.FromMinutes(5), told)); // once
+        Assert.Equal(["room|" + Nine.UtcTicks], told); // keyed by the occurrence and its start
+        var moved = room with { Start = Nine.AddHours(1), End = Nine.AddHours(1.5) };
+        Assert.Equal([moved], CalendarAgenda.RemindersDue([moved], Nine.AddMinutes(55), TimeSpan.FromMinutes(5), told)); // moved: again
+
+        var at = Nine.AddMinutes(-5);
+        Assert.Equal(new MeetingReminder(ChatNoticeWay.InWindow, "Design review in 5 min", "", null),
+            CalendarAgenda.ReminderOf(room, at, Zone, crewInFront: true, idle: TimeSpan.FromSeconds(5)));
+        Assert.Equal(new MeetingReminder(ChatNoticeWay.Windows, "Design review", "09:00–09:30 · Room 4", null),
+            CalendarAgenda.ReminderOf(room, at, Zone, crewInFront: false, idle: TimeSpan.Zero));
+        // In front, nobody at the PC: Windows' only, still no Join.
+        Assert.Equal(new MeetingReminder(ChatNoticeWay.Windows, "Design review", "09:00–09:30 · Room 4", null),
+            CalendarAgenda.ReminderOf(room, at, Zone, crewInFront: true, idle: TimeSpan.FromMinutes(3)));
+    }
+
+    [Fact]
+    public void An_online_meetings_reminder_has_Join_with_its_link_either_way()
+    {
+        var online = Meeting("m", Nine, 15);
+        var at = Nine.AddMinutes(-5);
+        var windows = CalendarAgenda.ReminderOf(online, at, Zone, crewInFront: false, idle: TimeSpan.Zero);
+        Assert.Equal(new MeetingReminder(ChatNoticeWay.Windows, "Standup", "09:00–09:15 · Teams meeting", Join), windows);
+        Assert.Equal(Join, CalendarAgenda.ReminderOf(online, at, Zone, crewInFront: true, idle: TimeSpan.Zero).Join);
+        Assert.Null(CalendarAgenda.ReminderOf(online with { JoinUrl = "" }, at, Zone, false, TimeSpan.Zero).Join); // an empty link: no Join
+    }
+
+    [Fact]
+    public void Declined_cancelled_and_all_day_meetings_dont_remind_online_or_not_and_every_other_answer_does()
+    {
+        var at = Nine.AddMinutes(-5);
+        var five = TimeSpan.FromMinutes(5);
+        foreach (var join in new[] { Join, null })
+        {
+            var told = new HashSet<string>();
+            Assert.Empty(CalendarAgenda.RemindersDue([Meeting("d", Nine, 30, join: join, response: MeetingResponse.Declined)], at, five, told));
+            Assert.Empty(CalendarAgenda.RemindersDue([Meeting("c", Nine, 30, join: join, cancelled: true)], at, five, told));
+            Assert.Empty(CalendarAgenda.RemindersDue([Meeting("a", Nine, 30, join: join, allDay: true)], at, five, told));
+            Assert.Empty(told); // nothing marked told either
+        }
+        MeetingResponse[] answers = [MeetingResponse.Accepted, MeetingResponse.Tentative, MeetingResponse.NotAnswered, MeetingResponse.Organizer];
+        var meetings = answers.SelectMany((a, i) => new[] { Meeting("online" + i, Nine, 30, response: a), Meeting("room" + i, Nine, 30, join: null, response: a) }).ToList();
+        Assert.Equal(meetings.Count, CalendarAgenda.RemindersDue(meetings, at, five, new HashSet<string>()).Count);
     }
 
     [Fact]

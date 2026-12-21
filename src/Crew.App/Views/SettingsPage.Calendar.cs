@@ -6,8 +6,8 @@ using static Crew.App.Views.SettingsKit;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Settings → Microsoft → Calendar: the title bar's calendar on or off, and how long before an online meeting its
-/// reminder comes (Off, 1, 5 or 10 minutes; a toast with Join).
+/// Settings → Microsoft → Calendar: the title bar's calendar on or off, and how long before a meeting its reminder
+/// comes (Off, 1, 5 or 10 minutes; a toast, with Join when the meeting is online).
 /// </summary>
 public sealed partial class SettingsPage
 {
@@ -21,7 +21,7 @@ public sealed partial class SettingsPage
             .Select(m => (m.ToString(CultureInfo.InvariantCulture), m == 0 ? "Off" : $"{m} min"))
             .ToList();
         var (remind, select) = Segmented(choices, _calendarRemind, key => _calendarRemind = key);
-        var remindRow = SRow("Remind before", "A toast with Join before an online meeting starts.", remind);
+        var remindRow = SRow("Remind before", "A toast before a meeting starts, with Join when it's online.", remind);
         void ShowRemind() => remindRow.Root.Visibility = _calendarOn.IsOn ? Visibility.Visible : Visibility.Collapsed;
         _calendarOn.Toggled += (_, _) => ShowRemind();
         _afterLoad.Add(() => { select(_calendarRemind); ShowRemind(); });

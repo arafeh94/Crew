@@ -95,22 +95,20 @@ internal sealed class CalendarButton
     }
 
     /// <summary>
-    /// A meeting's reminder, one way (<see cref="CalendarAgenda.ReminderWay"/>): in Crew, a toast with Join (the
-    /// meeting in Teams) while Crew's window is in front and in use; else a Windows notification with Join, even while
-    /// nobody is at the PC, which stays in Action Center until the meeting ends.
+    /// A meeting's reminder, online or in a room, one way (<see cref="CalendarAgenda.ReminderOf"/>): in Crew, a toast
+    /// while Crew's window is in front and in use; else a Windows notification, even while nobody is at the PC, which
+    /// stays in Action Center until the meeting ends. Join (the meeting in Teams) on both when it has a link.
     /// </summary>
     private void Remind(CalendarEvent e)
     {
-        var now = DateTimeOffset.Now;
-        var way = CalendarAgenda.ReminderWay(WindowShown() && WindowHelpers.CrewInFront, UserIdle.For);
-        Log.Write($"teams calendar: reminder ({(way == ChatNoticeWay.InWindow ? "in Crew" : "Windows")})"); // never the meeting's name
-        if (way == ChatNoticeWay.InWindow)
+        var r = CalendarAgenda.ReminderOf(e, DateTimeOffset.Now, TeamsCalendar.Zone, WindowShown() && WindowHelpers.CrewInFront, UserIdle.For);
+        Log.Write($"teams calendar: reminder ({(r.Way == ChatNoticeWay.InWindow ? "in Crew" : "Windows")}{(r.Join is null ? ", no link" : "")})"); // never the meeting's name
+        if (r.Way == ChatNoticeWay.InWindow)
         {
-            CrewToast.Show(_host.Button, CalendarAgenda.Reminder(e, now), false,
-                new CrewToast.Button("Join", () => _ = MeetingText.JoinAsync(_host.Button, e)));
+            if (r.Join is null) CrewToast.Show(_host.Button, r.Title);
+            else CrewToast.Show(_host.Button, r.Title, false, new CrewToast.Button("Join", () => _ = MeetingText.JoinAsync(_host.Button, e)));
             return;
         }
-        if (e.JoinUrl is { } url)
-            Toasts.ShowMeeting(CalendarAgenda.Short(e.Title), CalendarAgenda.TimeRange(e, TeamsCalendar.Zone) + (e.Where.Length > 0 ? " · " + e.Where : ""), url, e.End);
+        Toasts.ShowMeeting(r.Title, r.Body, r.Join, e.End);
     }
 }
