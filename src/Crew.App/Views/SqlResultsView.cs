@@ -534,8 +534,9 @@ internal sealed partial class SqlResultsView
 
         /// <summary>
         /// Load more runs the statement again, alone, on a new connection: only for a plain read (SELECT, WITH, SHOW …
-        /// that changes nothing), and only when what ran before it in the run were plain reads too (a USE, SET, temp
-        /// table, variable or a change it made isn't there when it runs alone).
+        /// that changes nothing), and only when what ran before it in the run were plain reads too, or SQL Server session
+        /// settings it sets again first (<see cref="SqlScript.Replay"/>): a USE, temp table, variable or a change it made
+        /// isn't there when it runs alone.
         /// </summary>
         private string? WhyNoMore()
         {
@@ -561,17 +562,21 @@ internal sealed partial class SqlResultsView
             _more.IsEnabled = false;
             var cts = _view.BeginLoad();
             var statement = _job.Statements[Set.Statement];
+            // The session settings made before it, set again first (SET DATEFORMAT …): the rows come out as they did.
+            var replay = SqlScript.Replay(_job.Statements.Take(Set.Statement), _job.Connection.Engine);
+            IReadOnlyList<SqlStatement> run = replay is null ? [statement] : [replay, statement];
+            var target = run.Count - 1;
             // Which of that statement's result sets this is (a batch can give several).
             var nth = _view._grids.Where(g => g.Set.Statement == Set.Statement).ToList().IndexOf(this);
             var options = _job.Options with { RowLimit = Math.Min(1_000_000, Math.Max(Set.Rows.Count * 4, Set.Rows.Count + _job.Options.RowLimit)) };
             try
             {
                 var watch = Stopwatch.StartNew();
-                var result = await Task.Run(() => SqlRunner.RunAsync(() => _job.Connect(), _job.Connection.Engine, [statement], options, cts.Token));
+                var result = await Task.Run(() => SqlRunner.RunAsync(() => _job.Connect(), _job.Connection.Engine, run, options, cts.Token));
                 Log.Write($"timing: sql load more {RepoFileOps.NameOf(_job.File)}: {result.Results.Sum(r => r.Rows.Count)} rows in {watch.ElapsedMilliseconds} ms" + (result.Cancelled ? " (stopped)" : ""));
                 if (result.Cancelled) { Toast(Root, "Load more stopped"); return; }
                 if (result.Error is { } e) { Toast(Root, "Couldn't load more: " + e.Message, error: true); return; }
-                if (result.Results.Where(r => r.Statement == 0).ElementAtOrDefault(nth) is not { } again) return;
+                if (result.Results.Where(r => r.Statement == target).ElementAtOrDefault(nth) is not { } again) return;
                 Set.Rows.Clear();
                 Set.Rows.AddRange(again.Rows);
                 Set.More = again.More;

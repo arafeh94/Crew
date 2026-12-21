@@ -177,12 +177,19 @@ public class SqlRunnerTests
             var info = new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = db };
             DbConnection Connect() => SqlEngines.Create(info, null, folder, false);
 
-            var writes = await Task.Run(() => SqlRunner.RunAsync(Connect, SqlEngine.MySql, [new("INSERT INTO t VALUES (2)", 0, 1)], new SqlRunOptions(Rollback: true), default));
+            // A statement the guard lets through that isn't INSERT, UPDATE, DELETE, REPLACE or a query.
+            var writes = await Task.Run(() => SqlRunner.RunAsync(Connect, SqlEngine.MySql, [new("CREATE TEMPORARY TABLE tmp (a INTEGER)", 0, 1)], new SqlRunOptions(Rollback: true), default));
             Assert.Null(writes.Error);
             Assert.False(writes.RolledBack);
             Assert.Equal("MySQL can't confirm the rollback", writes.Unconfirmed);
             Assert.Contains(writes.Messages, m => m.Kind == SqlMessageKind.Notice && m.Text.StartsWith("MySQL can't confirm the rollback"));
-            Assert.Equal("1", (await Run("SELECT count(*) FROM t", db: db)).Results.Single().Rows[0][0]); // it was rolled back
+
+            // INSERT, UPDATE, DELETE can't commit by themselves on MySQL (nor can the triggers and functions they run).
+            var dml = await Task.Run(() => SqlRunner.RunAsync(Connect, SqlEngine.MySql, [new("INSERT INTO t VALUES (2)", 0, 1), new("UPDATE t SET a = 3", 30, 2)], new SqlRunOptions(Rollback: true), default));
+            Assert.Null(dml.Error);
+            Assert.True(dml.RolledBack);
+            Assert.Null(dml.Unconfirmed);
+            Assert.Equal("1", (await Run("SELECT count(*) FROM t", db: db)).Results.Single().Rows[0][0]); // both were rolled back
 
             // Reads only: nothing to confirm.
             var reads = await Task.Run(() => SqlRunner.RunAsync(Connect, SqlEngine.MySql, [new("SELECT * FROM t", 0, 1)], new SqlRunOptions(Rollback: true), default));

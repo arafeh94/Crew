@@ -11,9 +11,11 @@ public sealed record SqlRefusal(int Statement, int Line, string Reason);
 /// transaction, or make a read-only one write, is refused before anything runs: SQL Server's COMMIT with no BEGIN TRAN
 /// before it (it commits the run's transaction), MySQL's statements that commit by themselves (CREATE, ALTER, DROP,
 /// TRUNCATE, RENAME, LOCK TABLES, SET autocommit …) and the ones that run SQL it can't see (CALL, PREPARE, EXECUTE),
-/// and a SET TRANSACTION that would undo read only. SQL Server's ROLLBACK runs (TRY/CATCH's standard template has
-/// one): like what a procedure or dynamic SQL does, it's found by the check after each statement
-/// (<see cref="SqlEngines.InTransactionAsync"/>), which stops the run and says the script ended its transaction.
+/// MariaDB's blocks (BEGIN NOT ATOMIC, IF …), and a SET TRANSACTION that would undo read only. SQL Server's ROLLBACK
+/// runs when nothing that writes comes after it in its batch (TRY/CATCH's template: ROLLBACK, then THROW): like what a
+/// procedure or dynamic SQL does, it's found by the check after each batch (<see cref="SqlEngines.InTransactionAsync"/>),
+/// which stops the run and says the script ended its transaction. One followed by writes in its batch is refused: they'd
+/// run outside the transaction before the check.
 /// </summary>
 public static class SqlGuard
 {
@@ -67,9 +69,9 @@ public static class SqlGuard
             switch (engine)
             {
                 case SqlEngine.SqlServer:
-                    foreach (var piece in SqlScript.Pieces(st.Text, engine))
+                    foreach (var piece in SqlScript.PiecesOf(st.Text, engine))
                     {
-                        var words = SqlScript.Words(piece, engine).ToList();
+                        var words = SqlScript.Words(piece.Text, engine).ToList();
                         // A procedure's (function's, trigger's) body isn't run by making it.
                         if (words.Count == 0 || words[0] is "CREATE" or "ALTER" && words.Skip(1).Take(3).Any(w => w is "PROC" or "PROCEDURE" or "FUNCTION" or "TRIGGER")) continue;
                         for (var i = 0; i < words.Count; i++)
@@ -82,6 +84,13 @@ public static class SqlGuard
                                 else depth--;
                             }
                         }
+                        // What runs after a ROLLBACK in its batch runs before the check, outside the transaction.
+                        foreach (var end in Rollbacks(piece.Text))
+                        {
+                            var rest = st.Text[(piece.Start + end)..];
+                            if (SqlScript.Words(rest, engine).FirstOrDefault() != "RETURN" && SqlScript.WritesAnywhere(rest, engine))
+                                Refuse("ROLLBACK has more of its batch after it that writes, which would run outside the run's transaction and be kept: put GO after it (the run stops there), or run with Commit");
+                        }
                     }
                     break;
                 case SqlEngine.MySql:
@@ -92,6 +101,9 @@ public static class SqlGuard
                         Refuse($"{Head(my)} commits by itself on MySQL (an implicit commit), so {mode} couldn't undo what runs before it: run it with Commit");
                     else if (my[0] is "CALL" or "PREPARE" or "EXECUTE")
                         Refuse($"{Head(my)} runs SQL that can commit by itself on MySQL (a procedure's, a prepared statement's), and MySQL can't say whether it did, so {mode} couldn't promise to undo it: run it with Commit");
+                    // MariaDB's compound statements outside a procedure: BEGIN NOT ATOMIC … END, [label:] BEGIN …, IF, loops.
+                    else if (my[0] is "BEGIN" or "IF" or "WHILE" or "LOOP" or "REPEAT" or "FOR" or "CASE" || my.Count > 1 && my[1] == "BEGIN")
+                        Refuse($"{Head(my)} runs a block of statements that aren't checked one by one (one can commit by itself), so {mode} couldn't promise to undo it: run it with Commit");
                     else if (readOnly && my[0] == "SET" && my.Any(w => w is "TRANSACTION" or "TRANSACTION_READ_ONLY" or "@@TRANSACTION_READ_ONLY" or "TX_READ_ONLY" or "@@TX_READ_ONLY"))
                         Refuse($"{Head(my)} would change the read-only transaction: not in a Read only run");
                     break;
@@ -128,6 +140,54 @@ public static class SqlGuard
             "SET" => second == "PASSWORD" || words.Any(w => w is "AUTOCOMMIT" or "@@AUTOCOMMIT"),
             _ => false,
         };
+    }
+
+    /// <summary>T-SQL words that start a statement (reserved): after ROLLBACK TRAN, one of these isn't a savepoint's name.</summary>
+    private static readonly HashSet<string> StatementWords = ["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "IF", "ELSE", "BEGIN", "END", "RETURN", "SET",
+        "DECLARE", "EXEC", "EXECUTE", "COMMIT", "ROLLBACK", "SAVE", "PRINT", "RAISERROR", "WHILE", "GOTO", "BREAK", "CONTINUE", "TRUNCATE", "CREATE",
+        "ALTER", "DROP", "WITH", "USE", "GRANT", "REVOKE", "DENY", "WAITFOR", "BULK", "DBCC", "KILL", "OPEN", "CLOSE", "FETCH", "DEALLOCATE"];
+
+    /// <summary>
+    /// A T-SQL text's ROLLBACKs that end the transaction (ROLLBACK, ROLLBACK WORK, ROLLBACK TRAN): where each ends in
+    /// the text. Not one to a savepoint (ROLLBACK TRAN name, @name: it stays inside), nor ALTER DATABASE's WITH ROLLBACK.
+    /// </summary>
+    internal static IEnumerable<int> Rollbacks(string text)
+    {
+        var w = SqlScript.Spans(text, SqlEngine.SqlServer, variables: true).ToList();
+        // The next word belongs to this statement: no ";" between them.
+        bool Joined(int end, int k) => k < w.Count && text.IndexOf(';', end, w[k].Start - end) < 0;
+        for (var i = 0; i < w.Count; i++)
+        {
+            if (w[i].Word != "ROLLBACK" || i > 0 && w[i - 1].Word == "WITH") continue;
+            var end = w[i].End;
+            var k = i + 1;
+            if (Joined(end, k) && w[k].Word == "WORK") end = w[k].End;
+            else if (Joined(end, k) && w[k].Word is "TRAN" or "TRANSACTION")
+            {
+                end = w[k].End;
+                if (Joined(end, k + 1) && !StatementWords.Contains(w[k + 1].Word)) continue; // to a savepoint
+            }
+            yield return end;
+        }
+    }
+
+    /// <summary>
+    /// Whether a SQL Server batch can end the run's transaction itself, so an error's ending can't be called the
+    /// server's: a ROLLBACK of its own (<see cref="Rollbacks"/>), or a procedure or dynamic SQL it runs (EXEC), which can.
+    /// </summary>
+    public static bool EndsItself(string batch) =>
+        Rollbacks(batch).Any() || SqlScript.Words(batch, SqlEngine.SqlServer).Any(w => w is "EXEC" or "EXECUTE");
+
+    /// <summary>
+    /// Whether a SQL Server batch's CATCH block (and what follows it) writes: after a deadlock the server has rolled the
+    /// transaction back, so what it writes there is kept.
+    /// </summary>
+    public static bool CatchWrites(string batch)
+    {
+        var w = SqlScript.Spans(batch, SqlEngine.SqlServer).ToList();
+        for (var i = 1; i < w.Count; i++)
+            if (w[i].Word == "CATCH" && w[i - 1].Word == "BEGIN" && SqlScript.WritesAnywhere(batch[w[i].End..], SqlEngine.SqlServer)) return true;
+        return false;
     }
 
     /// <summary>A statement's first two words, as people write them: "CREATE TABLE", "SET autocommit".</summary>

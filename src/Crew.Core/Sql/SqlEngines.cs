@@ -177,31 +177,50 @@ public static class SqlEngines
     }
 
     /// <summary>
-    /// SQL Server, after a statement's error: null while the run's transaction is still open (the run rolls it back
-    /// itself); true when the server ended it and rolled it back (<see cref="RolledBackByServer"/>); false when it ended
-    /// otherwise (the script's own ROLLBACK or COMMIT, as a CATCH block has).
+    /// SQL Server, after an error in <paramref name="batch"/>: how the run's transaction ended, or null while it's still
+    /// open (the run rolls it back itself) or SQL Server can't be asked for another reason. The connection broke
+    /// (<see cref="Broke"/>): it can't be asked; else @@TRANCOUNT and XACT_ABORT say (<see cref="HowItEnded"/>).
     /// </summary>
-    public static async Task<bool?> EndedWithErrorAsync(DbConnection connection, DbTransaction tx, SqlEngine engine, Exception error)
+    public static async Task<SqlServerEnd?> EndedWithErrorAsync(DbConnection connection, DbTransaction tx, SqlEngine engine, Exception error, string batch)
     {
-        if (engine != SqlEngine.SqlServer || tx.Connection is not null) return null; // SqlClient lets go of a transaction the server ended
+        if (engine != SqlEngine.SqlServer) return null;
+        if (Broke(connection.State, (error as SqlException)?.Class)) return SqlServerEnd.Broken;
+        if (tx.Connection is not null) return null; // SqlClient lets go of a transaction the server ended
         try
         {
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = "SELECT @@TRANCOUNT, CASE WHEN @@OPTIONS & 16384 <> 0 THEN 1 ELSE 0 END"; // 16384: XACT_ABORT
             await using var reader = await cmd.ExecuteReaderAsync(CancellationToken.None);
-            if (!await reader.ReadAsync(CancellationToken.None)) return false;
-            var number = error is SqlException s ? s.Number : (int?)null;
-            return RolledBackByServer(number, reader.GetInt32(1) == 1, reader.GetInt32(0));
+            if (!await reader.ReadAsync(CancellationToken.None)) return null;
+            return HowItEnded((error as SqlException)?.Number, reader.GetInt32(1) == 1, reader.GetInt32(0), batch);
         }
-        catch (Exception e) when (e is DbException or InvalidOperationException) { return false; } // the connection broke: can't say
+        catch (Exception e) when (e is DbException or InvalidOperationException)
+        {
+            return Broke(connection.State, (e as SqlException)?.Class) ? SqlServerEnd.Broken : null; // can't say
+        }
     }
 
     /// <summary>
-    /// Whether SQL Server itself rolled the run's transaction back with an error: none is open any more (@@TRANCOUNT 0),
-    /// and the error was the deadlock's victim (1205) or came with XACT_ABORT ON. Any other ending is the script's own.
+    /// How SQL Server's run transaction ended with an error in <paramref name="batch"/>, null when it's still open
+    /// (@@TRANCOUNT above 0). The deadlock's victim (1205): the server rolled it back, and a CATCH block that writes ran
+    /// outside it after (<see cref="SqlGuard.CatchWrites"/>). An error under XACT_ABORT ON: the server rolled it back,
+    /// unless the batch can end it itself (<see cref="SqlGuard.EndsItself"/>: its own ROLLBACK, as the CATCH template has,
+    /// or an EXEC). Anything else: the script ended it.
     /// </summary>
-    public static bool RolledBackByServer(int? error, bool xactAbort, long tranCount) =>
-        tranCount == 0 && error is not null && (error == 1205 || xactAbort);
+    public static SqlServerEnd? HowItEnded(int? error, bool xactAbort, long tranCount, string batch)
+    {
+        if (tranCount > 0) return null;
+        if (error == 1205) return SqlGuard.CatchWrites(batch) ? SqlServerEnd.ServerThenCatch : SqlServerEnd.Server;
+        if (error is not null && xactAbort && !SqlGuard.EndsItself(batch)) return SqlServerEnd.Server;
+        return SqlServerEnd.Script;
+    }
+
+    /// <summary>Whether a SQL Server connection broke with <paramref name="error"/> (<see cref="Broke(System.Data.ConnectionState, byte?)"/>).</summary>
+    public static bool Broke(DbConnection connection, Exception error) => Broke(connection.State, (error as SqlException)?.Class);
+
+    /// <summary>Whether a SQL Server connection broke with an error: closed or broken, or an error of class 20 or more (which closes it).</summary>
+    public static bool Broke(System.Data.ConnectionState state, byte? errorClass) =>
+        state is System.Data.ConnectionState.Broken or System.Data.ConnectionState.Closed || errorClass >= 20;
 
     /// <summary>
     /// After a rollback that failed because the script ended the transaction: SQLite's driver still holds it and

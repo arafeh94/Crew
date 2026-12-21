@@ -35,13 +35,49 @@ public class SqlGuardTests
     [Fact]
     public void SQL_Server_leaves_ROLLBACK_to_the_check_after_each_statement()
     {
-        // TRY/CATCH's standard ROLLBACK, a bare one, one after an IF: all run (one rule for all of them). A ROLLBACK
-        // ends the run's own transaction too, which the check after the statement finds and says.
-        Assert.Empty(Refused("UPDATE t SET a = 1;\nROLLBACK;\nUPDATE t SET a = 2;", SqlEngine.SqlServer));
+        // TRY/CATCH's standard ROLLBACK, a bare one at the end, one after an IF: they run. A ROLLBACK ends the run's own
+        // transaction too, which the check after the batch finds and says.
+        Assert.Empty(Refused("UPDATE t SET a = 1;\nROLLBACK;\nGO\nUPDATE t SET a = 2;", SqlEngine.SqlServer)); // the check stops it at GO
         Assert.Empty(Refused("BEGIN TRAN; DELETE FROM t; ROLLBACK TRANSACTION;", SqlEngine.SqlServer));
         Assert.Empty(Refused("BEGIN TRY\n  DELETE FROM t;\nEND TRY\nBEGIN CATCH\n  ROLLBACK TRAN;\n  THROW;\nEND CATCH", SqlEngine.SqlServer));
+        Assert.Empty(Refused("BEGIN TRY\n  DELETE FROM t;\nEND TRY\nBEGIN CATCH\n  IF @@TRANCOUNT > 0 ROLLBACK;\n  SELECT ERROR_NUMBER(), ERROR_MESSAGE();\n  RAISERROR('failed', 16, 1) WITH NOWAIT;\nEND CATCH", SqlEngine.SqlServer));
         Assert.Empty(Refused("IF @@TRANCOUNT > 0 ROLLBACK;", SqlEngine.SqlServer));
-        Assert.Empty(Refused("SAVE TRAN before_delete; DELETE FROM t; ROLLBACK TRAN before_delete;", SqlEngine.SqlServer));
+        Assert.Empty(Refused("IF @@ERROR <> 0 BEGIN ROLLBACK; RETURN; END; UPDATE t SET a = 2;", SqlEngine.SqlServer)); // RETURN: nothing after it runs
+        Assert.Empty(Refused("SAVE TRAN before_delete; DELETE FROM t; ROLLBACK TRAN before_delete; UPDATE t SET a = 1;", SqlEngine.SqlServer));
+        Assert.Empty(Refused("ALTER DATABASE shop SET SINGLE_USER WITH ROLLBACK IMMEDIATE; UPDATE t SET a = 1;", SqlEngine.SqlServer));
+    }
+
+    [Fact]
+    public void SQL_Server_refuses_a_ROLLBACK_with_writes_after_it_in_its_batch()
+    {
+        // They'd run outside the run's transaction (autocommitted) before the check after the batch.
+        var refused = Refused("BEGIN TRAN; UPDATE t SET x=1; IF @@ERROR<>0 ROLLBACK; DELETE FROM t;", SqlEngine.SqlServer).Single();
+        Assert.StartsWith("ROLLBACK has more of its batch after it that writes", refused.Reason);
+        Assert.Single(Refused("UPDATE t SET a = 1;\nROLLBACK;\nUPDATE t SET a = 2;", SqlEngine.SqlServer));
+        Assert.Single(Refused("ROLLBACK TRAN\nEXEC dbo.archive;", SqlEngine.SqlServer));
+        // The CATCH template that logs after its ROLLBACK.
+        Assert.Single(Refused("SET XACT_ABORT ON;\nBEGIN TRY\n  BEGIN TRAN;\n  UPDATE t SET a = 1;\n  COMMIT;\nEND TRY\nBEGIN CATCH\n  IF @@TRANCOUNT > 0 ROLLBACK;\n  INSERT INTO dbo.ErrorLog (msg) VALUES (ERROR_MESSAGE());\n  THROW;\nEND CATCH", SqlEngine.SqlServer));
+    }
+
+    [Theory]
+    [InlineData("UPDATE t SET x=1; /*!50000 DROP TABLE users */;")] // its own statement
+    [InlineData("UPDATE t SET x=1 /*!50000 ; DROP TABLE users */;")] // inside one
+    [InlineData("/*!40000 ALTER TABLE t DISABLE KEYS */;")] // as mysqldump writes them
+    [InlineData("/*M!100100 CREATE TABLE x (i int) */;")] // MariaDB's
+    [InlineData("/*!CREATE TABLE x (i int) */;")] // no version
+    public void MySQL_runs_executable_comments_and_the_guard_reads_them(string script) =>
+        Assert.NotEmpty(Refused(script, SqlEngine.MySql));
+
+    [Fact]
+    public void MySQL_executable_comments_are_SQL_other_comments_aren_t()
+    {
+        Assert.True(SqlScript.Writes("/*!50000 DROP TABLE users */", SqlEngine.MySql));
+        Assert.Equal(["DROP", "TABLE", "USERS"], SqlScript.Words("/*!50000DROP TABLE users */", SqlEngine.MySql));
+        Assert.Equal(2, SqlScript.Split("UPDATE t SET x=1; /*!50000 DROP TABLE users */;", SqlEngine.MySql).Count);
+        // An optimizer hint and a plain comment stay comments; so does it everywhere but MySQL.
+        Assert.Equal(["SELECT", "FROM", "T"], SqlScript.Words("SELECT /*+ NO_INDEX(t) */ /* DROP */ 1 FROM t", SqlEngine.MySql));
+        Assert.False(SqlScript.Writes("SELECT 1 /*! DROP TABLE x */", SqlEngine.PostgreSql));
+        Assert.Empty(SqlScript.Split("/*!50000 DROP TABLE users */", SqlEngine.SqlServer));
     }
 
     [Fact]
@@ -56,6 +92,12 @@ public class SqlGuardTests
         Assert.Single(Refused("EXECUTE IMMEDIATE 'DROP TABLE t'", SqlEngine.MySql)); // MariaDB
         Assert.Contains("Read only", Refused("CALL p()", SqlEngine.MySql, readOnly: true).Single().Reason);
         Assert.Empty(Refused("DEALLOCATE PREPARE s; SELECT 1", SqlEngine.MySql));
+        // MariaDB's blocks outside a procedure: their statements aren't checked one by one.
+        Assert.StartsWith("BEGIN NOT runs a block", Refused("BEGIN NOT ATOMIC CREATE TABLE x (i int); END", SqlEngine.MySql)[0].Reason);
+        Assert.NotEmpty(Refused("DELIMITER $$\nBEGIN NOT ATOMIC\n  UPDATE t SET a = 1;\nEND$$\nDELIMITER ;", SqlEngine.MySql));
+        Assert.NotEmpty(Refused("lbl: BEGIN NOT ATOMIC SELECT 1; END", SqlEngine.MySql, readOnly: true));
+        Assert.NotEmpty(Refused("IF (SELECT 1) THEN DROP TABLE t; END IF", SqlEngine.MySql));
+        Assert.Empty(Refused("BEGIN; UPDATE t SET a = 1; COMMIT;", SqlEngine.MySql)); // a transaction's BEGIN: skipped
         // PostgreSQL's procedures and prepared statements can't commit inside the run's transaction block.
         Assert.Empty(Refused("CALL p(); PREPARE q AS SELECT 1; EXECUTE q;", SqlEngine.PostgreSql));
     }
@@ -166,12 +208,29 @@ public class SqlGuardTests
     public void A_cut_result_s_rest_is_stopped_on_the_server(SqlEngine engine, bool inTransaction, bool stops) =>
         Assert.Equal(stops, SqlEngines.StopsTheRest(engine, inTransaction));
 
+    private const string Plain = "UPDATE t SET a = 1";
+    private const string CatchTemplate = "BEGIN TRY\n  BEGIN TRAN;\n  UPDATE t SET a = 1;\n  COMMIT;\nEND TRY\nBEGIN CATCH\n  IF @@TRANCOUNT > 0 ROLLBACK;\n  THROW;\nEND CATCH";
+    private const string CatchLogs = "BEGIN TRY\n  UPDATE t SET a = 1;\nEND TRY\nBEGIN CATCH\n  INSERT INTO dbo.ErrorLog (msg) VALUES (ERROR_MESSAGE());\n  THROW;\nEND CATCH";
+
     [Theory]
-    [InlineData(1205, false, 0, true)] // the deadlock's victim: SQL Server rolled it all back
-    [InlineData(547, true, 0, true)] // any error with XACT_ABORT ON
-    [InlineData(547, false, 0, false)] // ended otherwise: the script's own ROLLBACK or COMMIT (a CATCH block)
-    [InlineData(1205, false, 1, false)] // still open: the run rolls it back itself
-    [InlineData(null, true, 0, false)] // no error of the server's
-    public void SQL_Server_says_when_the_server_rolled_the_run_back(int? error, bool xactAbort, long tranCount, bool byServer) =>
-        Assert.Equal(byServer, SqlEngines.RolledBackByServer(error, xactAbort, tranCount));
+    [InlineData(1205, false, 0, Plain, SqlServerEnd.Server)] // the deadlock's victim: SQL Server rolled it all back
+    [InlineData(1205, false, 0, CatchTemplate, SqlServerEnd.Server)] // its CATCH only throws
+    [InlineData(1205, false, 0, CatchLogs, SqlServerEnd.ServerThenCatch)] // its CATCH wrote after the rollback: kept
+    [InlineData(547, true, 0, Plain, SqlServerEnd.Server)] // any error with XACT_ABORT ON
+    [InlineData(547, true, 0, CatchTemplate, SqlServerEnd.Script)] // XACT_ABORT ON, but its own ROLLBACK may have ended it
+    [InlineData(547, true, 0, "EXEC dbo.archive", SqlServerEnd.Script)] // a procedure can roll back
+    [InlineData(547, false, 0, Plain, SqlServerEnd.Script)] // ended otherwise: the script's own ROLLBACK or COMMIT
+    [InlineData(1205, false, 1, Plain, null)] // still open: the run rolls it back itself
+    [InlineData(null, true, 0, Plain, SqlServerEnd.Script)] // no error of the server's
+    public void SQL_Server_says_how_the_run_s_transaction_ended_with_an_error(int? error, bool xactAbort, long tranCount, string batch, SqlServerEnd? ended) =>
+        Assert.Equal(ended, SqlEngines.HowItEnded(error, xactAbort, tranCount, batch));
+
+    [Theory]
+    [InlineData(System.Data.ConnectionState.Open, null, false)]
+    [InlineData(System.Data.ConnectionState.Open, (byte)16, false)] // an error in the script
+    [InlineData(System.Data.ConnectionState.Open, (byte)20, true)] // class 20 and up close the connection
+    [InlineData(System.Data.ConnectionState.Closed, null, true)]
+    [InlineData(System.Data.ConnectionState.Broken, (byte)16, true)]
+    public void A_broken_SQL_Server_connection_isn_t_blamed_on_the_script(System.Data.ConnectionState state, byte? errorClass, bool broke) =>
+        Assert.Equal(broke, SqlEngines.Broke(state, errorClass));
 }

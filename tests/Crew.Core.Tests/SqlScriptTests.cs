@@ -292,4 +292,19 @@ public class SqlScriptTests
     [InlineData("SELECT 1", SqlEngine.MySql, true)]
     public void What_can_run_before_a_Load_more(string sql, SqlEngine engine, bool harmless) =>
         Assert.Equal(harmless, SqlScript.LeavesNothing(sql, engine));
+
+    [Fact]
+    public void Load_more_sets_the_session_settings_made_before_it_again()
+    {
+        // SET DATEFORMAT and LANGUAGE change how '01/02/2024' is read, ANSI_NULLS OFF which rows "= NULL" matches.
+        var statements = SqlScript.Split("SET NOCOUNT ON;\nSET DATEFORMAT dmy;\nGO\nSET LANGUAGE us_english; SET ANSI_NULLS OFF; DECLARE @n int = 1; PRINT @n;\nGO\nSELECT * FROM t WHERE d > '01/02/2024';", SqlEngine.SqlServer);
+        Assert.Equal(3, statements.Count);
+        Assert.True(statements.Take(2).All(s => SqlScript.LeavesNothing(s.Text, SqlEngine.SqlServer)));
+
+        var replay = SqlScript.Replay(statements.Take(2), SqlEngine.SqlServer)!;
+        Assert.Equal("SET NOCOUNT ON;\nSET DATEFORMAT dmy;\nSET LANGUAGE us_english;\nSET ANSI_NULLS OFF", replay.Text); // the batch's variables aren't the session's
+        Assert.Null(SqlScript.Replay(statements.Take(0), SqlEngine.SqlServer));
+        Assert.Null(SqlScript.Replay([new SqlStatement("SELECT 1", 0, 1)], SqlEngine.SqlServer));
+        Assert.Null(SqlScript.Replay([new SqlStatement("SET search_path = shop", 0, 1)], SqlEngine.PostgreSql)); // no Load more after it there
+    }
 }

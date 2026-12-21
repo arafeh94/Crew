@@ -109,6 +109,7 @@ public static partial class SqlScript
         var words = new List<string>(); // the statement's first words (what it is: CREATE TRIGGER …)
         var module = false; // T-SQL CREATE PROCEDURE …: the rest of its batch
         string? last = null; // the word before (BEGIN TRAN isn't a block)
+        var resumed = 0; // where the text goes on after a comment or a mark ("/*!50000DROP" starts a word)
 
         void Emit(int end)
         {
@@ -147,9 +148,9 @@ public static partial class SqlScript
                 }
             }
             var skip = SkipAt(s, i, engine);
-            if (skip >= 0) { i = skip; continue; }
+            if (skip >= 0) { i = resumed = skip; continue; }
             var c = s[i];
-            if (IsWordStart(c) && (i == 0 || !IsWord(s[i - 1])))
+            if (IsWordStart(c) && (i == resumed || !IsWord(s[i - 1])))
             {
                 var w = i;
                 // MySQL: a DELIMITER glued to a word ends it ("END$$").
@@ -270,7 +271,10 @@ public static partial class SqlScript
     private static bool HasCode(string text, SqlEngine engine) => Words(text, engine).Any() || text.Any(c => !char.IsWhiteSpace(c)) && Strip(text, engine).Trim().Length > 0;
 
     /// <summary>A SQL Server batch's statements (others: the statement itself), as the statement at the cursor tells them apart.</summary>
-    internal static IEnumerable<string> Pieces(string statement, SqlEngine engine) => Scan(statement, engine, fine: true).Select(x => x.Text);
+    internal static IEnumerable<string> Pieces(string statement, SqlEngine engine) => PiecesOf(statement, engine).Select(x => x.Text);
+
+    /// <summary>The <see cref="Pieces"/> with where each starts in the statement.</summary>
+    internal static IReadOnlyList<SqlStatement> PiecesOf(string statement, SqlEngine engine) => Scan(statement, engine, fine: true);
 
     /// <summary>The text without comments (strings kept).</summary>
     internal static string Strip(string s, SqlEngine engine)
@@ -291,12 +295,14 @@ public static partial class SqlScript
     /// <summary>
     /// Where a comment, string, quoted name or PostgreSQL $tag$ body that starts at <paramref name="i"/> ends (the index
     /// after it), or -1 when none starts there. One rule for the splitter and the word scan: MySQL's "--" is a comment
-    /// only before a space; T-SQL and PostgreSQL nest /* */; MySQL strings and PostgreSQL's E'…' take \ escapes.
+    /// only before a space; T-SQL and PostgreSQL nest /* */; MySQL strings and PostgreSQL's E'…' take \ escapes. MySQL's
+    /// executable comment (<see cref="ExecutableMark"/>) skips only its marks: the SQL inside runs, so it's read.
     /// </summary>
     private static int SkipAt(string s, int i, SqlEngine engine)
     {
         var c = s[i];
         var next = i + 1 < s.Length ? s[i + 1] : '\0';
+        if (engine == SqlEngine.MySql && ExecutableMark(s, i) is var mark and >= 0) return mark;
         if (IsComment(s, i, engine)) return c == '/' ? BlockEnd(s, i, nested: engine is SqlEngine.PostgreSql or SqlEngine.SqlServer) : LineEnd(s, i);
         if (c == '\'')
         {
@@ -314,10 +320,30 @@ public static partial class SqlScript
         return -1;
     }
 
+    /// <summary>
+    /// MySQL's executable comment, which the server runs: "/*!" (MariaDB's "/*M!") with an optional 5–6 digit version
+    /// ("/*!50000 DROP TABLE t */"), or the "*/" that closes one. Where the mark ends (the SQL inside starts or goes on),
+    /// or -1. An optimizer hint ("/*+ … */") and any other comment stay comments.
+    /// </summary>
+    private static int ExecutableMark(string s, int i)
+    {
+        if (i + 1 >= s.Length) return -1;
+        if (s[i] == '*' && s[i + 1] == '/') return i + 2; // outside a comment, a "*/" can only close an executable one
+        if (s[i] != '/' || s[i + 1] != '*' || i + 2 >= s.Length) return -1;
+        var j = i + 2;
+        if (s[j] == 'M' && j + 1 < s.Length && s[j + 1] == '!') j++;
+        if (s[j] != '!') return -1;
+        j++;
+        var digits = j;
+        while (digits < s.Length && digits - j < 6 && char.IsDigit(s[digits])) digits++;
+        return digits - j >= 5 ? digits : j;
+    }
+
     private static bool IsComment(string s, int i, SqlEngine engine)
     {
         var c = s[i];
         var next = i + 1 < s.Length ? s[i + 1] : '\0';
+        if (engine == SqlEngine.MySql && ExecutableMark(s, i) >= 0) return true; // its marks: the SQL inside isn't one
         if (c == '-' && next == '-')
             // MySQL: "--" starts a comment only before a space or a control character ("1--1" is 1 - -1).
             return engine != SqlEngine.MySql || i + 2 >= s.Length || char.IsWhiteSpace(s[i + 2]) || char.IsControl(s[i + 2]);
@@ -328,20 +354,24 @@ public static partial class SqlScript
     /// The statement's words in order, upper-cased, outside strings, quoted names and comments. With
     /// <paramref name="variables"/>, its variables too, as written (@X, @@AUTOCOMMIT); else they're left out.
     /// </summary>
-    public static IEnumerable<string> Words(string s, SqlEngine engine, bool variables = false)
+    public static IEnumerable<string> Words(string s, SqlEngine engine, bool variables = false) => Spans(s, engine, variables).Select(w => w.Word);
+
+    /// <summary>The <see cref="Words"/> with where each is in the text (its start, and the index after it).</summary>
+    internal static IEnumerable<(string Word, int Start, int End)> Spans(string s, SqlEngine engine, bool variables = false)
     {
         var i = 0;
         var n = s.Length;
+        var resumed = 0; // where the text goes on after a comment or a mark ("/*!50000DROP" starts a word)
         while (i < n)
         {
             var skip = SkipAt(s, i, engine);
-            if (skip >= 0) { i = skip; continue; }
+            if (skip >= 0) { i = resumed = skip; continue; }
             var c = s[i];
-            if ((IsWordStart(c) || variables && c == '@') && (i == 0 || !IsWord(s[i - 1])))
+            if ((IsWordStart(c) || variables && c == '@') && (i == resumed || !IsWord(s[i - 1])))
             {
                 var w = i;
                 while (w < n && IsWord(s[w])) w++;
-                yield return s[i..w].ToUpperInvariant();
+                yield return (s[i..w].ToUpperInvariant(), i, w);
                 i = w;
                 continue;
             }
@@ -396,6 +426,21 @@ public static partial class SqlScript
         return false;
     }
 
+    /// <summary>T-SQL words that steer what runs (a block, a branch, an error): a statement that starts with one is looked through.</summary>
+    private static readonly HashSet<string> Control = ["THROW", "RAISERROR", "RETURN", "PRINT", "END", "ELSE", "BEGIN", "IF", "WHILE", "BREAK", "CONTINUE", "GOTO"];
+
+    /// <summary>
+    /// Whether anything in a piece of T-SQL can change something, in a block or a branch too ("END CATCH", "IF x
+    /// UPDATE …", "BEGIN CATCH INSERT …"): <see cref="Writes"/> for each statement, with THROW, RAISERROR, PRINT and the
+    /// block and branch words looked through for a change (INSERT, EXEC, SELECT … INTO …).
+    /// </summary>
+    internal static bool WritesAnywhere(string text, SqlEngine engine) => Scan(text, engine, fine: true).Any(piece =>
+    {
+        var words = Words(piece.Text, engine).ToList();
+        if (words.Count == 0) return false;
+        return Control.Contains(words[0]) ? words.Any(w => Changes.Contains(w) || w == "INTO") : WritesOne(piece.Text, engine);
+    });
+
     [System.Text.RegularExpressions.GeneratedRegex(@"@@(GLOBAL|PERSIST|PERSIST_ONLY)\.", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex GlobalVariable();
 
@@ -412,9 +457,23 @@ public static partial class SqlScript
 
     /// <summary>
     /// Whether a statement before a Load more leaves nothing it would need (Load more runs alone, on a new connection):
-    /// a plain read, or a SQL Server batch of its own variables, PRINTs and harmless session settings (SET NOCOUNT ON …).
+    /// a plain read, or a SQL Server batch of its own variables, PRINTs and session settings Load more sets again first
+    /// (<see cref="Replay"/>: SET NOCOUNT, DATEFORMAT, LANGUAGE, ANSI_NULLS …).
     /// </summary>
     public static bool LeavesNothing(string statement, SqlEngine engine) => Plain(statement, engine, needsQuery: false);
+
+    /// <summary>
+    /// What Load more runs before its statement on its new connection: the session settings the statements before it
+    /// made (SQL Server's SET NOCOUNT, DATEFORMAT, LANGUAGE, ANSI_NULLS OFF …), in order, as one batch, so the rows come
+    /// out as they did (DATEFORMAT and LANGUAGE change how dates are read, ANSI_NULLS which rows match). Null: none.
+    /// </summary>
+    public static SqlStatement? Replay(IEnumerable<SqlStatement> before, SqlEngine engine)
+    {
+        if (engine != SqlEngine.SqlServer) return null;
+        var sets = before.SelectMany(s => Scan(s.Text, engine, fine: true))
+            .Where(p => Words(p.Text, engine).FirstOrDefault() == "SET" && HarmlessSet(p.Text)).Select(p => p.Text).ToList();
+        return sets.Count == 0 ? null : new SqlStatement(string.Join(";\n", sets), 0, 1);
+    }
 
     private static bool Plain(string statement, SqlEngine engine, bool needsQuery)
     {
@@ -442,7 +501,10 @@ public static partial class SqlScript
         return rest.StartsWith('@') && !rest.StartsWith("@@", StringComparison.Ordinal);
     }
 
-    /// <summary>T-SQL session settings a script starts with that change no data and not which rows come back.</summary>
+    /// <summary>
+    /// T-SQL session settings a script starts with that change no data: with the query in its batch they run again with
+    /// it, and from a batch before it Load more sets them again (<see cref="Replay"/>), so the rows come out the same.
+    /// </summary>
     private static readonly HashSet<string> HarmlessSettings = ["NOCOUNT", "ANSI_NULLS", "ANSI_PADDING", "ANSI_WARNINGS", "ANSI_NULL_DFLT_ON",
         "ANSI_NULL_DFLT_OFF", "ANSI_DEFAULTS", "ARITHABORT", "ARITHIGNORE", "CONCAT_NULL_YIELDS_NULL", "NUMERIC_ROUNDABORT", "QUOTED_IDENTIFIER",
         "DATEFORMAT", "DATEFIRST", "LANGUAGE", "LOCK_TIMEOUT", "DEADLOCK_PRIORITY", "XACT_ABORT"];
