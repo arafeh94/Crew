@@ -405,13 +405,29 @@ public sealed class TeamsChat
 
     /// <summary>
     /// The link to open for a meeting or a chat: msteams:// (straight into the Teams app, no browser page first) when an
-    /// app on this PC takes msteams: links (<see cref="Requirements.TeamsAppAsync"/>, its last answer) and the link is a
-    /// teams.microsoft.com/l/ one, else the same meeting or chat on the web (<see cref="TeamsApp.Link"/>). Only those
-    /// two (<see cref="ChatText.SafeJoinLink"/>): any other link (file:, ms-settings:, another app's protocol) is "",
-    /// so nothing opens.
+    /// app on this PC takes msteams: links (<see cref="Requirements.TeamsAppAsync"/>: asked again unless the last answer
+    /// was yes, <see cref="TeamsApp.AskAgain"/>) and the link is a teams.microsoft.com/l/ one, else the same meeting or
+    /// chat on the web (<see cref="TeamsApp.Link"/>). Only those two (<see cref="ChatText.SafeJoinLink"/>): any other
+    /// link (file:, ms-settings:, another app's protocol) is "", so nothing opens.
     /// </summary>
     public static async Task<string> JoinLinkAsync(string joinUrl) =>
-        TeamsApp.Link(joinUrl, await Requirements.TeamsAppAsync());
+        TeamsApp.Link(joinUrl, await Requirements.TeamsAppAsync(recheck: TeamsApp.AskAgain(Requirements.TeamsAppKnown)));
+
+    /// <summary>
+    /// Opens a link <see cref="JoinLinkAsync"/> gave, for every Join and Open in Teams (the chats, the calendar, a
+    /// meeting's reminder). When Windows couldn't open an msteams: link (the Teams app gone since Windows was asked),
+    /// the same meeting or chat opens on the web (<see cref="TeamsApp.AfterFailedLaunch"/>) and Windows is asked again
+    /// for the next Join. Whether something opened.
+    /// </summary>
+    public static async Task<bool> OpenJoinLinkAsync(string link)
+    {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri)) return false;
+        if (await Windows.System.Launcher.LaunchUriAsync(uri)) return true;
+        if (!Uri.TryCreate(TeamsApp.AfterFailedLaunch(link), UriKind.Absolute, out var web)) return false;
+        Log.Write("teams: the Teams app didn't open the link: opening it on the web");
+        _ = Requirements.TeamsAppAsync(recheck: true);
+        return await Windows.System.Launcher.LaunchUriAsync(web);
+    }
 
     /// <summary>The issue keys a message names, of the Jira projects in Settings (for issue cards under it).</summary>
     public static IReadOnlyList<string> IssueKeys(string text) => ChatText.IssueKeys(text, S.ProjectKeys);

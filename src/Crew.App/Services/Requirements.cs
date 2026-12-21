@@ -39,16 +39,24 @@ public static class Requirements
     public static List<Tool> Missing() => All.Where(t => !t.Installed).ToList();
 
     /// <summary>
-    /// At start: Windows asked about the Teams app (Join uses the answer), then, when a tool is missing, the notification
-    /// with the Install button (and Get Teams when the Teams app is missing too).
+    /// At start, side by side: Windows asked about the Teams app (Join uses the answer), and, when a tool is missing, the
+    /// notification with the Install button. It never waits for Windows' answer: Get Teams comes with it only when that
+    /// answer is in and says Teams is missing (setup's Teams step says it anyway).
     /// </summary>
-    public static void CheckAtStart() => _ = Task.Run(async () =>
+    public static void CheckAtStart()
     {
-        var teams = await TeamsAppAsync(recheck: true);
-        if (TeamsApp.Missing(teams)) Log.Write("requirements: no Teams app (nothing takes msteams: links): Join and Open in Teams open on the web");
-        var tools = Missing().Select(t => new MissingTools.Tool(t.Name, t.Command, t.Why)).ToList();
-        if (MissingTools.AtStart(tools, teams) is { } notice) Toasts.ShowMissingTools(notice);
-    });
+        var teams = Task.Run(async () =>
+        {
+            var found = await TeamsAppAsync(recheck: true);
+            if (TeamsApp.Missing(found)) Log.Write("requirements: no Teams app (nothing takes msteams: links): Join and Open in Teams open on the web");
+            return found;
+        });
+        _ = Task.Run(() =>
+        {
+            var tools = Missing().Select(t => new MissingTools.Tool(t.Name, t.Command, t.Why)).ToList();
+            if (MissingTools.AtStart(tools, teams.IsCompletedSuccessfully ? teams.Result : null) is { } notice) Toasts.ShowMissingTools(notice);
+        });
+    }
 
     private static bool? _teamsApp;
     private static bool _teamsAsked;
@@ -56,7 +64,8 @@ public static class Requirements
     /// <summary>
     /// Whether an app on this PC takes msteams: links (new Teams or classic), as Windows says: true, false, or null when
     /// it couldn't say. Asked without starting anything. Kept, and asked again only with <paramref name="recheck"/>
-    /// (the check at start, setup's Teams step each time it shows, its Retry), as Teams can be installed while Crew runs.
+    /// (the check at start, setup's Teams step each time it shows, its Retry, and Join while the last answer isn't yes:
+    /// <see cref="TeamsApp.AskAgain"/>), as Teams can be installed while Crew runs.
     /// </summary>
     public static async Task<bool?> TeamsAppAsync(bool recheck = false)
     {

@@ -210,12 +210,17 @@ internal static class MeetingText
     public static Task JoinAsync(FrameworkElement anchor, CalendarEvent e) =>
         ChatSession.OpenInTeamsAsync(anchor, e.JoinUrl, "Teams gave no link for this meeting.");
 
-    /// <summary>Shows or hides a meeting's Join and paints it: green while it's on, the accent in the 10 minutes before.</summary>
+    /// <summary>
+    /// Shows or hides a meeting's Join and paints it: green while it's on, the accent in the 10 minutes before. A meeting
+    /// that isn't on Teams says where Join goes on a long hover ("Join on zoom.us").
+    /// </summary>
     public static void ShowJoin(Button join, CalendarEvent e, DateTimeOffset now)
     {
         var can = CalendarAgenda.CanJoin(e, now);
         join.Visibility = can ? Visibility.Visible : Visibility.Collapsed;
-        if (can) ChatSession.PaintJoin(join, live: e.InProgress(now), soon: true);
+        if (!can) return;
+        ChatSession.PaintJoin(join, live: e.InProgress(now), soon: true);
+        ChatSession.HintJoin(join, e.JoinUrl);
     }
 
     /// <summary>"Layla Hammoud · Teams meeting": who and where, the parts there are.</summary>

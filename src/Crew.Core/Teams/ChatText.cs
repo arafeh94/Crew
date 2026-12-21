@@ -244,26 +244,33 @@ public static partial class ChatText
 
     /// <summary>
     /// <see cref="AppLink"/> undone: an msteams://teams.microsoft.com/l/… link back in its https:// form, the same
-    /// meeting or chat on the web, for a PC without the Teams app. Any other link is given back as it is.
+    /// meeting or chat on the web, for a PC without the Teams app, as the parsed link writes it (canonical, escaped).
+    /// Any other link is given back as it is.
     /// </summary>
-    public static string WebLink(string link) =>
-        link.StartsWith("msteams://teams.microsoft.com/l/", StringComparison.OrdinalIgnoreCase)
-            ? "https://" + link["msteams://".Length..]
-            : link;
+    public static string WebLink(string link)
+    {
+        if (!Uri.TryCreate(link.Trim(), UriKind.Absolute, out var app) || !app.AbsoluteUri.StartsWith(TeamsAppPrefix, StringComparison.Ordinal))
+            return link;
+        return Uri.TryCreate("https://" + app.AbsoluteUri[(app.Scheme.Length + 3)..], UriKind.Absolute, out var web) ? web.AbsoluteUri : "";
+    }
+
+    private const string TeamsAppPrefix = "msteams://teams.microsoft.com/l/";
 
     /// <summary>
     /// A join link Crew may hand to Windows to open: an absolute https: link with no user name before its host (Zoom,
     /// Webex and the rest go too), or the msteams:// form <see cref="AppLink"/> makes (teams.microsoft.com/l/…).
     /// Anything else is "": a file:, ms-settings:, javascript: or any other protocol handler's link from a meeting's text
     /// or a notification's argument never gets launched, and plain http: neither; nor a link that only looks like
-    /// Teams' ("https://teams.microsoft.com@other.example/…" goes to other.example).
+    /// Teams' ("https://teams.microsoft.com@other.example/…" goes to other.example). The link comes back as the parsed
+    /// link writes it (<see cref="Uri.AbsoluteUri"/>: scheme and host in lower case, a newline or a bidi mark escaped),
+    /// so what was checked is what gets launched.
     /// </summary>
     public static string SafeJoinLink(string? url)
     {
-        var link = url?.Trim() ?? "";
-        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Host.Length == 0) return "";
+        if (!Uri.TryCreate(url?.Trim() ?? "", UriKind.Absolute, out var uri) || uri.Host.Length == 0) return "";
+        var link = uri.AbsoluteUri;
         if (uri.Scheme == Uri.UriSchemeHttps) return uri.UserInfo.Length == 0 ? link : "";
-        return uri.Scheme == "msteams" && link.StartsWith("msteams://teams.microsoft.com/l/", StringComparison.OrdinalIgnoreCase) ? link : "";
+        return uri.Scheme == "msteams" && link.StartsWith(TeamsAppPrefix, StringComparison.Ordinal) ? link : "";
     }
 
     [GeneratedRegex(@"https://teams\.microsoft\.com/(?:l/meetup-join/[^\s""'<>\\]+|meet/\d+(?:\?p=[A-Za-z0-9]+)?)", RegexOptions.IgnoreCase)]

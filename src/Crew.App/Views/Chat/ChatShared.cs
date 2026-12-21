@@ -80,16 +80,26 @@ internal static class ChatSession
     /// <summary>A person's clock today, by Microsoft user id.</summary>
     public static TeamClock? Clock(string? userId) => ChatView.ClockOf(userId, TeamsClock.Instance.Team);
 
-    /// <summary>Opens a Teams link (a chat's, a meeting's) in the Teams app when it's here, else the browser.</summary>
+    /// <summary>
+    /// Opens a Teams link (a chat's, a meeting's) in the Teams app when it's here, else the browser; an app link Windows
+    /// couldn't open goes to the browser too (<see cref="TeamsChat.OpenJoinLinkAsync"/>).
+    /// </summary>
     public static async Task OpenInTeamsAsync(FrameworkElement anchor, string? url, string missing = "Teams gave no link for this chat.")
     {
-        if (url is not { Length: > 0 } || !Uri.TryCreate(await TeamsChat.JoinLinkAsync(url), UriKind.Absolute, out var uri))
+        var link = url is { Length: > 0 } ? await TeamsChat.JoinLinkAsync(url) : "";
+        if (link.Length == 0)
         {
             Toast(anchor, missing, error: true);
             return;
         }
-        if (!await Windows.System.Launcher.LaunchUriAsync(uri)) Toast(anchor, "Windows couldn't open Teams.", error: true);
+        if (!await TeamsChat.OpenJoinLinkAsync(link)) Toast(anchor, "Windows couldn't open Teams.", error: true);
     }
+
+    /// <summary>
+    /// Join's hint for where its link goes: "Join on zoom.us" for a meeting that isn't on Teams, none for Teams'
+    /// (<see cref="TeamsApp.JoinHint"/>). For a Join whose link can be any host's (the calendar's).
+    /// </summary>
+    public static void HintJoin(Button join, string? url) => Hint(join, TeamsApp.JoinHint(url));
 
     /// <summary>Join for a meeting: green while the call goes on (<see cref="PaintJoin"/>), compact in a row or a card.</summary>
     public static Button JoinButton(bool small = false)

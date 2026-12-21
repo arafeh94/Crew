@@ -45,4 +45,31 @@ public static class TeamsApp
         if (web.Length == 0) return "";
         return found == true && ChatText.AppLink(web) is { } app ? ChatText.SafeJoinLink(app) : web;
     }
+
+    /// <summary>
+    /// Whether Join asks Windows again before it picks the link: whenever the last answer wasn't yes, so Teams installed
+    /// since then opens in the app. The question is cheap and starts nothing. A yes is kept: if Teams went since, its
+    /// msteams: link fails to open and <see cref="AfterFailedLaunch"/> opens the web instead.
+    /// </summary>
+    public static bool AskAgain(bool? last) => last != true;
+
+    /// <summary>
+    /// What to open when Windows couldn't open <paramref name="link"/>: for an msteams: link (the Teams app gone since
+    /// Windows was asked), the same meeting or chat on the web; for any other, nothing ("").
+    /// </summary>
+    public static string AfterFailedLaunch(string? link) =>
+        link is not null && link.TrimStart().StartsWith("msteams:", StringComparison.OrdinalIgnoreCase)
+            ? ChatText.SafeJoinLink(ChatText.WebLink(link))
+            : "";
+
+    /// <summary>
+    /// The few words a Join button shows on a long hover for a meeting that isn't on Teams ("Join on zoom.us"): Join
+    /// opens any https link an invitation carries, so the host it goes to is said, in its ASCII form, so a lookalike
+    /// name shows for what it is. Teams links, and links Join won't open, get none ("").
+    /// </summary>
+    public static string JoinHint(string? url)
+    {
+        if (!Uri.TryCreate(ChatText.SafeJoinLink(url), UriKind.Absolute, out var uri)) return "";
+        return uri.Scheme == "msteams" || uri.IdnHost.Equals("teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ? "" : "Join on " + uri.IdnHost;
+    }
 }

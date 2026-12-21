@@ -130,4 +130,69 @@ public class TeamsAppTests
         Assert.EndsWith("Install Claude Code and GitHub CLI now? Crew restarts when it's done.", all.Body);
         Assert.True(all.GetTeams);
     }
+
+    [Fact]
+    public void Join_asks_windows_again_unless_the_last_answer_was_yes()
+    {
+        Assert.True(TeamsApp.AskAgain(null));  // never asked, or Windows couldn't say
+        Assert.True(TeamsApp.AskAgain(false)); // Teams may have been installed since
+        Assert.False(TeamsApp.AskAgain(true)); // kept: a failed app link falls back to the web instead
+    }
+
+    [Fact]
+    public void An_app_link_windows_couldnt_open_opens_on_the_web()
+    {
+        Assert.Equal(Meeting, TeamsApp.AfterFailedLaunch(TeamsApp.Link(Meeting, true)));
+        Assert.Equal(Chat, TeamsApp.AfterFailedLaunch(TeamsApp.Link(Chat, true)));
+    }
+
+    [Theory]
+    [InlineData(Meeting)] // the web link itself failed: nothing more to try
+    [InlineData("https://zoom.us/j/123")]
+    [InlineData("msteams://evil.example.com/l/x")]
+    [InlineData("msteams://teams.microsoft.com@evil.example/l/x")]
+    [InlineData("ms-settings:privacy")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Nothing_else_is_tried_after_another_failed_link(string? link) =>
+        Assert.Equal("", TeamsApp.AfterFailedLaunch(link));
+
+    [Theory]
+    [InlineData("https://zoom.us/j/123", "Join on zoom.us")]
+    [InlineData("https://acme.webex.com/acme/j.php?MTID=m0123", "Join on acme.webex.com")]
+    [InlineData("HTTPS://Meet.Google.com/abc-defg-hij", "Join on meet.google.com")]
+    [InlineData(Meeting, "")]
+    [InlineData("https://teams.microsoft.com/meet/2915684371920?p=Zr8", "")]
+    [InlineData("msteams://teams.microsoft.com/l/meetup-join/x", "")]
+    [InlineData("https://teams.microsoft.com@evil.example/l/x", "")] // never opened, so no hint either
+    [InlineData("ms-settings:privacy", "")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void Join_says_the_host_of_a_meeting_that_isnt_on_teams(string? url, string hint) =>
+        Assert.Equal(hint, TeamsApp.JoinHint(url));
+
+    [Fact]
+    public void A_lookalike_host_is_named_in_its_ascii_form()
+    {
+        var hint = TeamsApp.JoinHint("https://z\u043E\u043Em.us/j/123"); // Cyrillic o's
+        Assert.StartsWith("Join on xn--", hint);
+        Assert.DoesNotContain("\u043E", hint);
+    }
+
+    [Fact]
+    public void What_is_checked_is_what_is_launched()
+    {
+        Assert.Equal("https://zoom.us/j/123", ChatText.SafeJoinLink("HTTPS://Zoom.US/j/123"));
+        Assert.Equal("msteams://teams.microsoft.com/l/chat/19:abc/0", ChatText.SafeJoinLink("MSTEAMS://Teams.Microsoft.com/l/chat/19:abc/0"));
+        var bidi = ChatText.SafeJoinLink("https://zoom.us/j/123\u202Egpj.exe");
+        Assert.Equal("https://zoom.us/j/123%E2%80%AEgpj.exe", bidi);
+        foreach (var raw in new[] { "https://zoom.us/j/1\n23", "https://zoom.us/j/1\r\n23", "https://zoom.us/j/1\t23", "https://zoom.us/j/1 23?x=a b" })
+        {
+            var link = ChatText.SafeJoinLink(raw);
+            Assert.DoesNotContain(link, c => char.IsControl(c) || char.IsWhiteSpace(c));
+            Assert.Equal(link, ChatText.SafeJoinLink(link)); // canonical: checked again, the same
+        }
+        Assert.Equal("https://teams.microsoft.com/l/chat/19:abc/0", ChatText.WebLink("MSTEAMS://Teams.Microsoft.com/l/chat/19:abc/0"));
+        Assert.DoesNotContain('\u202E', TeamsApp.Link("https://teams.microsoft.com/l/chat/19:abc\u202E/0", true));
+    }
 }
