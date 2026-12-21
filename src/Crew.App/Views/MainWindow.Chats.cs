@@ -7,15 +7,21 @@ namespace Crew.App.Views;
 /// <summary>
 /// The Chats tab: the chat list, a conversation and its details, beside the title bar's dropdown. It opens from the
 /// dropdown's Open in a tab and from a double-click on the title bar's chat button. One page for the window's life,
-/// in a kept holder (as the Git and Pull Requests tabs); not reopened at the next start (that would read Teams on
-/// its own).
+/// in a kept holder (as the Git and Pull Requests tabs). Open when Crew closed, it comes back at the next start in its
+/// place ("chats" in the open tabs), empty: its page is built, and Teams read, the first time it's shown (selected),
+/// never at start. When it was the tab in front, Crew starts on Home (selecting it would read Teams at once).
 /// </summary>
 public sealed partial class MainWindow
 {
+    /// <summary>The Chats tab in the open tabs Crew keeps (<see cref="TabId"/>).</summary>
+    private const string ChatsTabId = "chats";
+
     private ChatButton _chatButton = null!;
     private TabViewItem? _chatsTab;
     private ChatsPage? _chatsPage;
     private UIElement? _chatsHolder;
+    /// <summary>The holder's slot for the page, empty until the tab is first shown.</summary>
+    private readonly Grid _chatsSlot = new();
 
     /// <summary>
     /// The chats' title-bar button (for <see cref="AddTitlePanel"/>), the dropdown's ways into the tab, and the tab
@@ -35,7 +41,11 @@ public sealed partial class MainWindow
         members.Click += (_, _) => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id);
         _chatButton.Panel.AddThreadAction(members, chat => chat.Kind == Crew.Core.Teams.ChatKind.Group);
         _chatButton.DropdownClosed += () => _chatsPage?.TakeBack();
-        _tabs.SelectionChanged += (_, _) => _chatsPage?.Shown(ChatsInFront());
+        _tabs.SelectionChanged += (_, _) =>
+        {
+            if (_chatsPage is null) BuildChatsSoon(); // a reopened tab, empty until now
+            else _chatsPage.Shown(ChatsInFront());
+        };
         AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) _chatsPage?.Shown(ChatsInFront()); };
         Action issues = () => App.RunOnUi(() => _chatsPage?.IssuesChanged());
         Hook(() => _host.OpenIssues.Changed += issues, () => _host.OpenIssues.Changed -= issues);
@@ -50,26 +60,63 @@ public sealed partial class MainWindow
     public void OpenChatsTab(string? chatId)
     {
         _chatButton.Close();
-        if (_chatsPage is null)
-        {
-            _chatsPage = new ChatsPage(ShowIssuesOf);
-            _chatButton.Add(_chatsPage);
-        }
-        if (_chatsTab is null || !_tabs.TabItems.Contains(_chatsTab))
-        {
-            _chatsHolder ??= Page(_chatsPage.Root);
-            _chatsTab = new TabViewItem
-            {
-                Header = _chatsPage.Header,
-                IconSource = new FontIconSource { Glyph = ChatGlyphs.Message },
-                Content = Opening(_chatsHolder),
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_chatsTab, "Chats");
-            _tabs.TabItems.Add(_chatsTab);
-        }
+        AddChatsTab();
+        var page = BuildChatsPage();
         _tabs.SelectedItem = _chatsTab;
-        _chatsPage.Shown(ChatsInFront());
-        if (chatId is not null) _chatsPage.Open(chatId);
+        page.Shown(ChatsInFront());
+        if (chatId is not null) page.Open(chatId);
+    }
+
+    /// <summary>
+    /// The Chats tab in the strip, not selected (a restart reopening it, <see cref="ReopenAsync"/>): its holder only,
+    /// the page built when the tab is first shown.
+    /// </summary>
+    private void AddChatsTab()
+    {
+        if (_chatsTab is not null && _tabs.TabItems.Contains(_chatsTab)) return;
+        if (_chatsHolder is null)
+        {
+            _chatsHolder = Page(_chatsSlot);
+            // Shown in the bottom panel (up top, the selection says so too): the page is built then.
+            _chatsHolder.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => BuildChatsSoon());
+        }
+        _chatsTab = new TabViewItem
+        {
+            Header = _chatsPage?.Header ?? TabTitle("Chats"),
+            IconSource = new FontIconSource { Glyph = ChatGlyphs.Message },
+            Content = Opening(_chatsHolder),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_chatsTab, "Chats");
+        _tabs.TabItems.Add(_chatsTab);
+    }
+
+    /// <summary>
+    /// A reopened Chats tab came on screen (selected, or shown in the bottom panel): its page is built. Checked a moment
+    /// later, since a selection sliding onto the tab while the start reopens tabs is put back at once.
+    /// </summary>
+    private void BuildChatsSoon()
+    {
+        if (_chatsPage is not null || _chatsHolder is not { Visibility: Visibility.Visible } && !ReferenceEquals(_tabs.SelectedItem, _chatsTab)) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_chatsPage is not null || _chatsTab is null || !_tabs.TabItems.Contains(_chatsTab)) return;
+            var docked = _docked.ContainsKey(_chatsTab) && _chatsHolder is { Visibility: Visibility.Visible };
+            if (ReferenceEquals(_tabs.SelectedItem, _chatsTab) || docked) BuildChatsPage();
+        });
+    }
+
+    /// <summary>The Chats tab's page, built the first time (it starts reading Teams only once it's in front).</summary>
+    private ChatsPage BuildChatsPage()
+    {
+        if (_chatsPage is { } built) return built;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var page = _chatsPage = new ChatsPage(ShowIssuesOf);
+        _chatButton.Add(page);
+        _chatsSlot.Children.Add(page.Root);
+        if (_chatsTab is not null) _chatsTab.Header = page.Header; // with the unread count
+        Log.Write($"timing: chats tab built in {watch.ElapsedMilliseconds} ms");
+        page.Shown(ChatsInFront());
+        return page;
     }
 
     /// <summary>A chat to show: in the Chats tab when it's in front, else in the title bar's dropdown.</summary>

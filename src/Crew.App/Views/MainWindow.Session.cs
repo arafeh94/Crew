@@ -6,7 +6,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// Open tabs stay open: Crew keeps the tab area's tabs and the bottom panel's (in order, and the selected one) in
 /// Settings, and opens them again at start (a reload, an update, a theme change), after the pinned ones. Terminals
-/// don't come back (their programs end with Crew); Inbox and Settings open from their buttons.
+/// don't come back (their programs end with Crew); Inbox and Settings open from their buttons. The Chats tab comes back
+/// empty and reads nothing until it's shown (<see cref="AddChatsTab"/>).
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -18,6 +19,7 @@ public sealed partial class MainWindow
     private string? TabId(TabViewItem t)
     {
         if (ReferenceEquals(t, _prTab)) return "pull_requests";
+        if (ReferenceEquals(t, _chatsTab)) return ChatsTabId;
         if (_widgetPages.TryGetValue(t, out var widget)) return IsPinned(widget) || !widget.Saved ? null : WidgetTag + widget.Id;
         if (t.Tag is string tag && (tag.StartsWith("compare:", StringComparison.Ordinal) || tag.StartsWith("prdiff:", StringComparison.Ordinal))) return tag;
         return PinId(t);
@@ -76,7 +78,8 @@ public sealed partial class MainWindow
                 await ReopenAsync(id, "tabs");
             foreach (var id in docked)
                 if (await ReopenAsync(id, "tabs") is { } t) DockTab(t, show: false);
-            if (selected is not null && ReferenceEquals(_tabs.SelectedItem, _home)
+            // Not the Chats tab: in front, it would read Teams at start. It waits, empty, for a click.
+            if (selected is not null && selected != ChatsTabId && ReferenceEquals(_tabs.SelectedItem, _home)
                 && _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => !_docked.ContainsKey(t) && TabId(t) == selected) is { } pick)
                 _tabs.SelectedItem = pick;
             if (open.Count + docked.Count > 0) Log.Write($"tabs: reopened {open.Count} tab(s), {docked.Count} in the bottom panel");
