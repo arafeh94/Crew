@@ -146,7 +146,7 @@ internal sealed partial class GitPage
             actions.Children.Add(b);
             return b;
         }
-        _viewSwitch = new Segments([("\uE890", "Preview"), ("\uE943", "Code"), ("\uE70F", "Editor")], new Thickness(0, 0, 6, 0));
+        _viewSwitch = new Segments([("\uE890", "Preview"), ("\uE943", "Code"), ("\uE70F", "Editor")], new Thickness(0, 0, 6, 0), iconsOnly: true);
         _viewSwitch.FitHeight(ToolSize); // as tall as the tool buttons beside it: showing it doesn't grow the strip
         _viewSwitch.SetShown(2, false);
         _viewSwitch.Picked += i =>
@@ -653,7 +653,11 @@ internal sealed partial class GitPage
             _viewSwitch.Select(Math.Max(0, Array.IndexOf(Views, t.View)));
         }
         var code = t is { Diff: false, Text: not null } && (t.Viewer is null || t.View == "code");
-        _wrapButton.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
+        // Switching Preview · Code · Editor keeps the button's room (unseen, not clickable): the strip keeps its width
+        // and the tabs beside it don't slide.
+        _wrapButton.Visibility = code || both ? Visibility.Visible : Visibility.Collapsed;
+        _wrapButton.Opacity = code ? 1 : 0;
+        _wrapButton.IsHitTestVisible = _wrapButton.IsTabStop = code;
         var format = code && t!.Formatter is not null;
         if (!format)
         {

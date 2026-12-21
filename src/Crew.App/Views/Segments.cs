@@ -31,7 +31,9 @@ public sealed class Segments
     private readonly Border _fadeRight;
 
     /// <param name="margin">Lines the row up with the cards under it.</param>
-    public Segments(IReadOnlyList<(string Glyph, string Label)> items, Thickness margin)
+    /// <param name="iconsOnly">Icons without their labels (the file view's Preview · Code · Editor): each label is the
+    /// segment's name, shown on a long hover.</param>
+    public Segments(IReadOnlyList<(string Glyph, string Label)> items, Thickness margin, bool iconsOnly = false)
     {
         var p = Crew.App.Services.Theme.Current;
         _row = new Grid { ColumnSpacing = 2 };
@@ -64,8 +66,10 @@ public sealed class Segments
             };
             if (items[i].Glyph.Length == 0) icon.Visibility = Visibility.Collapsed; // a label-only segment
             // No label = an icon-only segment (the "back to top" arrow): as narrow as its icon.
-            if (items[i].Label.Length == 0) { label.Visibility = Visibility.Collapsed; box.Padding = new Thickness(12, 5, 12, 6); }
-            _row.ColumnDefinitions.Add(new ColumnDefinition { Width = items[i].Label.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+            var bare = iconsOnly || items[i].Label.Length == 0;
+            if (bare) { label.Visibility = Visibility.Collapsed; box.Padding = new Thickness(12, 5, 12, 6); }
+            if (iconsOnly && items[i].Label.Length > 0) Hint(box, items[i].Label);
+            _row.ColumnDefinitions.Add(new ColumnDefinition { Width = bare ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(box, i);
             _row.Children.Add(box);
             _items.Add(item);
