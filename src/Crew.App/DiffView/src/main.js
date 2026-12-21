@@ -879,6 +879,10 @@ function showViewer(d, view) {
     readOnly: !d.model || !!d.readOnly,
     theme: viewerTheme(),
     fontSize,
+    // Crew's user (a comment's author), whether the viewer may write its file or one beside it, and Ask Claude here.
+    user: d.file?.user ?? '',
+    write: !!d.file?.write && !d.readOnly,
+    ask: !!d.file?.ask,
   };
   if (f.ready) f.el.contentWindow.postMessage(message, '*');
   else f.pending = message;
@@ -938,8 +942,37 @@ window.addEventListener('message', (e) => {
     else if (m.type === 'crew:edit' && typeof m.doc === 'string') viewerEdit(m.doc, m.text);
     else if (m.type === 'crew:toast' && typeof m.text === 'string' && m.text) send({ type: 'toast', text: m.text.slice(0, 300), error: !!m.error });
     else if (m.type === 'crew:key' && typeof m.key === 'string') viewerKey(f, m);
+    else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerAsk(f, m, { type: 'viewerSaveBytes', path: m.doc, data: base64(m.bytes) });
+    else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text });
+    else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerAsk(f, m, { type: 'viewerSaveAs', name: m.name, data: base64(m.bytes) });
+    else if (m.type === 'crew:ask' && typeof m.text === 'string' && m.text) send({ type: 'viewerAsk', text: m.text.slice(0, 20000) });
+    else if (m.type === 'crew:timing' && typeof m.text === 'string' && m.text) send({ type: 'viewerTiming', text: m.text.slice(0, 300) });
   }
 });
+
+// A viewer's request Crew answers (write its file, a file beside it, an export): Crew's answer goes back to that frame.
+const viewerAsks = new Map();
+let viewerAskId = 0;
+
+function viewerAsk(f, m, out) {
+  const req = ++viewerAskId;
+  viewerAsks.set(req, { f, id: m.id });
+  send({ ...out, req });
+}
+
+function viewerReply(m) {
+  const w = viewerAsks.get(m.req);
+  if (!w) return;
+  viewerAsks.delete(m.req);
+  w.f.el.contentWindow?.postMessage({ type: 'crew:reply', id: w.id, ok: !!m.ok, error: m.error ?? '', saved: !!m.saved, name: m.name ?? '' }, '*');
+}
+
+/** Bytes as base64, for Crew (messages to it are JSON). */
+function base64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 
 // Language packs from the Marketplace: grammars Monaco doesn't have (GDScript, TOML…) and more names for its own.
 let packs = { names: new Map(), prefixes: [], exts: new Map() };
@@ -2870,6 +2903,7 @@ host?.addEventListener('message', (e) => {
     case 'docSaveFailed': saveFailed(m.path); break;
     case 'docFormatted': formatted(m.path, m.text, m.version, !!m.save); break;
     case 'docFormatNow': formatDoc(m.path); break;
+    case 'viewerReply': viewerReply(m); break;
     case 'docTools': setTools(m.path, m.run, m.format, m.formatOnSave); break;
     case 'docSel': sendSelection(m); break;
     case 'docRules': setRules(m.path, m.rules); break;

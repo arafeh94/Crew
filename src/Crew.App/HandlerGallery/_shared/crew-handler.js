@@ -2,11 +2,17 @@
 // It speaks Crew's protocol with the code view around the page:
 //   in:  crew:file {file, doc, view, readOnly, theme, fontSize} · crew:text {text} · crew:theme {theme} · crew:font {px}
 //   out: crew:ready · crew:open {path, line} · crew:link {href} · crew:edit {doc, text} · crew:toast {text, error}
-//        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey}
+//        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey} · crew:ask {text} · crew:timing {text}
+//   asked, answered with crew:reply {id, ok, error, saved, name}:
+//        crew:saveBytes {id, doc, bytes} · crew:sidecar {id, doc, suffix, text} · crew:saveAs {id, name, bytes}
 // view is "preview" (the handler's index.html) or "editor" (the page meta.json's "editor" names, which may be index.html
 // itself). An editor sends the file's whole new text (edit); Crew puts it in the same document the Code view edits, so it
 // is unsaved until Ctrl+S or auto-save, and Code's Undo takes it back. readOnly: the file can't be edited (edit does
 // nothing). crew:text is the document's text when it changed under the page (an undo).
+// A binary viewer that keeps something in its file (FigCraft's comments) sends the file's whole new bytes (saveBytes);
+// one that keeps it beside the file (a .fig's comments) writes "<file><suffix>" (writeSidecar). Both only when crew:file
+// says write: true. saveAs saves bytes where the user picks (an export); ask puts text in Ask Claude's box (not sent)
+// when crew:file says ask: true; timing puts a "timing:" line in crew.log. crew:file's user is the Crew user's name.
 // It applies the theme (--crew-* from theme.css, --syntax-* from theme.syntax), follows links (#id in the page, http(s)
 // and mailto in the browser, anything else as a repo file in a Crew tab), shows a message when a file can't be shown,
 // passes Crew's keys on (Ctrl+S, Ctrl+W, Ctrl+Tab … pressed in the page) and shows [data-hint] after a long hover.
@@ -103,6 +109,9 @@
   let theme = null;
   let fontSize = 13;
   let failEl = null;
+  let user = "";
+  let canWrite = false;
+  let canAsk = false;
 
   // Crew's page is the only parent, and nothing posted here is secret: "*" keeps the helper working whatever origin
   // Crew serves the code view from.
@@ -188,6 +197,9 @@
     };
     const was = view;
     view = m.view === "editor" ? "editor" : "preview";
+    user = str(m.user);
+    canWrite = m.write === true;
+    canAsk = m.ask === true;
     if (m.theme) applyTheme(m.theme);
     if (m.fontSize != null) applyFont(m.fontSize);
     applyBase(file.base);
@@ -215,8 +227,39 @@
       for (const fn of fns.theme) call(fn, theme);
     } else if (m.type === "crew:font") {
       if (applyFont(m.px)) for (const fn of fns.font) call(fn, fontSize);
-    }
+    } else if (m.type === "crew:reply") receiveReply(m);
   });
+
+  // ---------------------------------------------------------------- what Crew is asked and answers (crew:reply)
+
+  const waiting = new Map(); // id → { resolve, reject, timer }
+  let nextId = 1;
+  const ASK_MS = 120000;
+
+  function request(m) {
+    if (!embedded) return Promise.reject(new Error("Crew isn't around this page."));
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        reject(new Error("Crew didn't answer."));
+      }, ASK_MS);
+      waiting.set(id, { resolve, reject, timer });
+      parent.postMessage({ ...m, id }, "*");
+    });
+  }
+
+  function receiveReply(m) {
+    const w = waiting.get(m.id);
+    if (!w) return;
+    waiting.delete(m.id);
+    clearTimeout(w.timer);
+    if (m.ok === true) w.resolve(m);
+    else w.reject(new Error(str(m.error) || "That didn't work."));
+  }
+
+  const asBytes = (data) => (data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data)
+    : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null);
 
   // ---------------------------------------------------------------- links
 
@@ -381,10 +424,10 @@
     if (message) post({ type: "crew:toast", text: String(message), error: !!error });
   }
 
-  /** The file's bytes (fetched from file.url). */
-  async function bytes() {
+  /** The file's bytes (fetched from file.url); { fresh: true } reads the folder's copy now, never a cached one. */
+  async function bytes(opts) {
     if (!file || !file.url) throw new Error("No file to read.");
-    const r = await fetch(file.url);
+    const r = await fetch(file.url, opts && opts.fresh ? { cache: "no-store" } : undefined);
     if (!r.ok) throw new Error(`The file couldn't be read (${r.status}).`);
     return r.arrayBuffer();
   }
@@ -427,12 +470,57 @@
     for (let i = a; i < next.length - b; i++) container.insertBefore(next[i], anchor);
   }
 
+  /**
+   * A binary viewer's change to its file (FigCraft's comments, kept in the .figcraft): the file's whole new bytes. Crew
+   * writes them (all or nothing) and the promise resolves; it rejects with why not. `of` is the file they're for
+   * (default: the one shown). Only when Crew says the file can be written (canWrite).
+   */
+  function saveBytes(data, of) {
+    const f = of || file;
+    const b = asBytes(data);
+    if (!f || !canWrite) return Promise.reject(new Error("This file can't be changed here."));
+    if (!b) return Promise.reject(new Error("Nothing to save."));
+    return request({ type: "crew:saveBytes", doc: f.doc, bytes: b }).then(() => true);
+  }
+
+  /**
+   * Writes a file beside the shown one, named after it: the file's name and `suffix` (".comments.json" writes
+   * "plan.fig.comments.json"). For what a viewer keeps that the format has no room for (a .fig's comments).
+   */
+  function writeSidecar(suffix, text, of) {
+    const f = of || file;
+    if (!f || !canWrite) return Promise.reject(new Error("This file can't be changed here."));
+    if (!/^(?:\.[a-z0-9][a-z0-9_-]*)+$/.test(String(suffix || "")) || String(suffix).length > 40) return Promise.reject(new Error("Not a file name."));
+    if (typeof text !== "string") return Promise.reject(new Error("Nothing to save."));
+    return request({ type: "crew:sidecar", doc: f.doc, suffix: String(suffix), text }).then(() => true);
+  }
+
+  /** Saves bytes where the user picks (an export), `name` suggested: { saved, name } (saved false: they cancelled). */
+  function saveAs(name, data) {
+    const b = asBytes(data);
+    if (!b) return Promise.reject(new Error("Nothing to save."));
+    return request({ type: "crew:saveAs", name: String(name || "export"), bytes: b }).then((r) => ({ saved: r.saved === true, name: str(r.name) }));
+  }
+
+  /** Puts text in Ask Claude's box (not sent: the user reads it and sends). False when Crew has no Ask Claude here. */
+  function ask(text) {
+    if (!canAsk || !text) return false;
+    post({ type: "crew:ask", text: String(text) });
+    return true;
+  }
+
+  /** A "timing:" line in crew.log (how long the viewer took to open or draw something heavy). */
+  function timing(text) {
+    if (text) post({ type: "crew:timing", text: String(text).slice(0, 300) });
+  }
+
   function ready() { post({ type: "crew:ready" }); }
   // After the page's own scripts (they register onFile) have run.
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, { once: true });
   else setTimeout(ready, 0);
 
-  Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, edit, toast, fail, clearFail, keepScroll, morph, hideHint });
+  Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, edit, toast, fail, clearFail, keepScroll, morph, hideHint,
+    saveBytes, writeSidecar, saveAs, ask, timing });
   // Live getters: Object.assign would copy today's values (null) instead.
   return Object.defineProperties(api, {
     file: { get: () => file, enumerable: true },
@@ -440,5 +528,8 @@
     readOnly: { get: () => !file || file.readOnly, enumerable: true },
     theme: { get: () => theme, enumerable: true },
     fontSize: { get: () => fontSize, enumerable: true },
+    user: { get: () => user, enumerable: true },
+    canWrite: { get: () => !!file && canWrite, enumerable: true },
+    canAsk: { get: () => !!file && canAsk, enumerable: true },
   });
 });

@@ -1,0 +1,13 @@
+{
+  "name": "Figma",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "accent",
+  "description": "Figma files (.fig) to look at and inspect: pages, layers, components, styles, variables, CSS, exports and comments.",
+  "extensions": [".fig"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

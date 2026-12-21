@@ -1,0 +1,15 @@
+{
+  "name": "FigCraft",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "review",
+  "description": "FigCraft designs to look at and inspect: pages, layers, components, styles, variables, CSS, exports and comments.",
+  "extensions": [
+    ".figcraft"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

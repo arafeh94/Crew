@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Figma</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<link rel="stylesheet" href="../_shared/design/design-viewer.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script src="../_shared/vendor/fzstd.min.js"></script>
+<script src="../_shared/design/design-zip.js"></script>
+<script src="../_shared/design/design-core.js"></script>
+<script src="../_shared/design/design-render.js"></script>
+<script src="fig-kiwi.js"></script>
+<script src="fig-loader.js"></script>
+<script src="../_shared/design/design-viewer.js"></script>
+<script>
+"use strict";
+// A Figma file (.fig, as Figma's "Save local copy" writes it): pages, layers, components, styles and variables to look
+// at and inspect, as Figma's view-only and Dev Mode show them. The .fig itself is never changed: comments live beside
+// it, in "<name>.fig.comments.json", made with the first comment.
+const SUFFIX = ".comments.json";
+
+/** The comments file's text, or null when there's none yet. */
+async function sidecar(of) {
+  const f = of || CrewHandler.file;
+  if (!f || !f.url) return null;
+  const r = await fetch(f.url + SUFFIX, { cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`The comments couldn't be read (${r.status}).`);
+  return r.text();
+}
+
+const viewer = CrewDesignViewer.mount({
+  format: "Figma",
+  load: async (bytes, file) => {
+    let text = null;
+    try { text = await sidecar(file); } catch { text = null; }
+    return CrewFigLoader.load(bytes, { sidecar: text });
+  },
+  comments: {
+    canWrite: () => CrewHandler.canWrite,
+    async read() {
+      return CrewFigLoader.readSidecar(await sidecar()).threads;
+    },
+    async write(op) {
+      const of = CrewHandler.file;
+      // The comments file as it is now (someone may have added to it since): the change goes into that.
+      const r = CrewFigLoader.changeSidecar(await sidecar(of), op, of && of.name);
+      await CrewHandler.writeSidecar(SUFFIX, r.text, of);
+      return { threads: r.threads, id: r.id };
+    },
+  },
+});
+</script>
+</body>
+</html>

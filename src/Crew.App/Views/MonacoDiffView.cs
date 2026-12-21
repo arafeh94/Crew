@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Handlers;
 using Crew.Core.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -140,6 +141,20 @@ internal sealed class MonacoDiffView
     public event Action<int, int, string, string>? DocCursor;
     /// <summary>A viewer's link to another file of the repo (path from the top, line or 0).</summary>
     public event Action<string, int>? ViewerOpen;
+    /// <summary>
+    /// A viewer's change to its own file (a comment kept in a .figcraft): the request, the file's key, its whole new
+    /// bytes. Answered with <see cref="ViewerReply"/>.
+    /// </summary>
+    public event Action<int, string, byte[]>? ViewerSaveBytes;
+    /// <summary>
+    /// A viewer's file beside its own (a .fig's comments): the request, the file's key, the suffix (".comments.json"),
+    /// the text. Answered with <see cref="ViewerReply"/>.
+    /// </summary>
+    public event Action<int, string, string, string>? ViewerSidecar;
+    /// <summary>A viewer's export to save where the user picks: the request, a name for it, the bytes. Answered with <see cref="ViewerReply"/>.</summary>
+    public event Action<int, string, byte[]>? ViewerSaveAs;
+    /// <summary>A viewer's Ask Claude: the text goes in the Ask box, not sent.</summary>
+    public event Action<string>? ViewerAsk;
     /// <summary>Ctrl+Shift+F in an open file: search, starting from the selected text ("" when none).</summary>
     public event Action<string>? Find;
     /// <summary>F11 marked or cleared a line, or a save moved the marks: an open file's bookmarked lines now.</summary>
@@ -190,6 +205,13 @@ internal sealed class MonacoDiffView
         if (_docOn is { } on && on.Path == from) _docOn = (to, on.View);
         Post(Json(new { type = "docRename", from, to }));
     }
+
+    /// <summary>
+    /// Answers a viewer's request (<see cref="ViewerSaveBytes"/>, <see cref="ViewerSidecar"/>, <see cref="ViewerSaveAs"/>):
+    /// done or why not; for a Save as, whether it was saved (false: cancelled) and the file's name.
+    /// </summary>
+    public void ViewerReply(int req, bool ok, string? error = null, bool saved = false, string? name = null)
+        => Post(Json(new { type = "viewerReply", req, ok, error, saved, name }));
 
     /// <summary>
     /// Asks the page for the file's text to save (it answers with <see cref="DocSave"/>). <paramref name="asKey"/>: the
@@ -441,6 +463,12 @@ internal sealed class MonacoDiffView
 
     private static string Json(object o) => JsonSerializer.Serialize(o);
 
+    private static byte[]? Base64(string data)
+    {
+        try { return Convert.FromBase64String(data); }
+        catch (FormatException) { return null; }
+    }
+
     private void Post(string json)
     {
         if (!_ready || _web?.CoreWebView2 is not { } core) return; // sent with the rest once the page is ready
@@ -554,6 +582,20 @@ internal sealed class MonacoDiffView
                 case "blameCommit": BlameCommit?.Invoke(S("path"), S("hash"), S("action")); break;
                 case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
+                case "viewerSaveBytes":
+                    if (ViewerSaveBytes is null || Base64(S("data")) is not { } saved) ViewerReply(I("req"), false, "This file can't be changed here.");
+                    else ViewerSaveBytes(I("req"), S("path"), saved);
+                    break;
+                case "viewerSidecar":
+                    if (ViewerSidecar is null) ViewerReply(I("req"), false, "This file can't be changed here.");
+                    else ViewerSidecar(I("req"), S("path"), S("suffix"), S("text"));
+                    break;
+                case "viewerSaveAs":
+                    if (ViewerSaveAs is null || Base64(S("data")) is not { } export) ViewerReply(I("req"), false, "It can't be saved from here.");
+                    else ViewerSaveAs(I("req"), S("name"), export);
+                    break;
+                case "viewerAsk": ViewerAsk?.Invoke(S("text")); break;
+                case "viewerTiming": Log.Write("timing: " + ViewerWrites.Line(S("text"))); break;
                 case "find": Find?.Invoke(S("text")); break;
                 case "bookmarks":
                 {

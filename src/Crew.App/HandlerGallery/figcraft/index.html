@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FigCraft</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<link rel="stylesheet" href="../_shared/design/design-viewer.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script src="../_shared/design/design-zip.js"></script>
+<script src="../_shared/design/design-core.js"></script>
+<script src="../_shared/design/design-render.js"></script>
+<script src="figcraft-loader.js"></script>
+<script src="../_shared/design/design-viewer.js"></script>
+<script>
+"use strict";
+// A FigCraft design (.figcraft): pages, layers, components, styles and variables to look at and inspect, as Figma's
+// view-only and Dev Mode show them. Comments are FigCraft's own, written into the file (FigCraft shows them too); only
+// the comments change, every other byte of the file stays as it was.
+const viewer = CrewDesignViewer.mount({
+  format: "FigCraft",
+  load: async (bytes) => (await CrewFigcraft.load(bytes)).model,
+  comments: {
+    canWrite: () => CrewHandler.canWrite,
+    async write(op) {
+      const of = CrewHandler.file;
+      // The file as it is now (FigCraft may have saved since it was opened): the comment goes into that.
+      const base = new Uint8Array(await CrewHandler.bytes({ fresh: true }));
+      const r = await CrewFigcraft.writeComment(base, op);
+      await CrewHandler.saveBytes(r.bytes, of);
+      return { threads: r.threads, id: r.id, bytes: r.bytes, base };
+    },
+  },
+});
+</script>
+</body>
+</html>

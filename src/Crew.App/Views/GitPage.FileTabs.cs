@@ -229,6 +229,7 @@ internal sealed partial class GitPage
             if (!File.Exists(FullOf(rel))) { Toast(_root, $"{RepoFileOps.NameOf(rel)} isn't in the folder.", error: true); return; }
             _ = OpenTabAsync(rel, focus: true, line > 0 ? (line, 1, 0) : null);
         };
+        ViewerRequestsIn();
         _fileCode.Key += key =>
         {
             switch (key)
@@ -582,12 +583,16 @@ internal sealed partial class GitPage
 
     private static object? ViewerOf(FileTab t) => t.Viewer is { } v ? new { slug = v.Slug, binary = v.Binary, editor = v.Editor } : null;
 
-    /// <summary>Where a viewer reads the file and what's beside it (https://repo.crew/…).</summary>
-    private static object FileOf(FileTab t)
+    /// <summary>
+    /// Where a viewer reads the file and what's beside it (https://repo.crew/…); the Crew user's name (a comment's
+    /// author); that the viewer may write the file or one beside it (<see cref="ViewerRequestsIn"/>), and that Ask
+    /// Claude takes its requests.
+    /// </summary>
+    private object FileOf(FileTab t)
     {
         static string Url(string rel) => "https://repo.crew/" + string.Join("/", rel.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
         var folder = RepoFileOps.Parent(t.Path);
-        return new { path = t.Path, url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size };
+        return new { path = t.Path, url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size, user = ViewerUser(), write = true, ask = true };
     }
 
     /// <summary>A file nothing here shows (binary, too big, gone): why, and what can be done.</summary>
