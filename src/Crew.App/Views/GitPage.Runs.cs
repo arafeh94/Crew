@@ -44,17 +44,20 @@ internal sealed partial class GitPage
     /// </summary>
     private void AddRunItems(IList<MenuFlyoutItemBase> items, string rel, Action? leaving = null)
     {
-        // The file's viewer's own commands first (the SQL package's Show UML): they open the file in Preview.
-        if (FileHandlerHost.ViewerFor(rel)?.Commands is { Count: > 0 } commands)
+        // The file's viewer's own commands (the SQL package's Browse tables, Show UML) and Run: one group, set apart.
+        var commands = FileHandlerHost.ViewerFor(rel)?.Commands ?? [];
+        var label = RunLabel(rel);
+        if (commands.Count == 0 && label is null) return;
+        if (commands.Count > 0 && items.Count > 0 && items[^1] is not MenuFlyoutSeparator) items.Add(new MenuFlyoutSeparator());
+        foreach (var c in commands) items.Add(MenuItem(c.Label, c.Icon, () => { leaving?.Invoke(); RunViewerCommand(rel, c.Id); }));
+        if (label is not null)
         {
-            foreach (var c in commands) items.Add(MenuItem(c.Label, c.Icon, () => { leaving?.Invoke(); RunViewerCommand(rel, c.Id); }));
-            items.Add(new MenuFlyoutSeparator());
+            items.Add(MenuItem(label, "\uE768", () => { leaving?.Invoke(); RunFile(rel); }, "Ctrl+Shift+F10"));
+            var with = new MenuFlyoutSubItem { Text = "Run with…", Icon = new FontIcon { Glyph = RunConfigView.Glyph } };
+            foreach (var item in RunWithItems(rel, leaving)) with.Items.Add(item);
+            items.Add(with);
         }
-        if (RunLabel(rel) is not { } label) return;
-        items.Add(MenuItem(label, "\uE768", () => { leaving?.Invoke(); RunFile(rel); }, "Ctrl+Shift+F10"));
-        var with = new MenuFlyoutSubItem { Text = "Run with…", Icon = new FontIcon { Glyph = RunConfigView.Glyph } };
-        foreach (var item in RunWithItems(rel, leaving)) with.Items.Add(item);
-        items.Add(with);
+        if (commands.Count > 0) items.Add(new MenuFlyoutSeparator());
     }
 
     /// <summary>
@@ -246,6 +249,7 @@ internal sealed partial class GitPage
             Writes = writes,
             What = what,
             Jump = line => JumpTo(repo, rel, line),
+            Schema = () => SqlSchemaAsync(repo, rel),
         });
         return true;
     }

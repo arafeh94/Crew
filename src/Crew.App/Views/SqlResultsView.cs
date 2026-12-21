@@ -30,6 +30,8 @@ internal sealed class SqlJob
     public required string What { get; init; }
     /// <summary>Shows a line of the file in the editor (an error's).</summary>
     public Action<int>? Jump { get; init; }
+    /// <summary>The database's tables (kept a few minutes): which results can be edited where they're shown.</summary>
+    public Func<Task<SqlSchemaInfo?>>? Schema { get; init; }
 
     public string Title => $"SQL · {RepoFileOps.NameOf(File)} · {Connection.Name}";
 
@@ -438,7 +440,18 @@ internal sealed partial class SqlResultsView
         private readonly Button _more = CrewButton("\uE70D", "Load more");
         private readonly TextBlock _note = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         private readonly StackPanel _foot = new() { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(12, 6, 12, 6) };
-        private readonly SolidColorBrush _stripe, _clear, _text, _dim;
+        private readonly SolidColorBrush _stripe, _clear, _text, _dim, _edited;
+        private readonly Button _save = CrewButton("\uE74E", "Save", primary: true);
+        private readonly Button _discard = CrewButton("\uE7A7", "Discard");
+        private readonly TextBlock _changes = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        private readonly StackPanel _editBar = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
+
+        // Editing in place: the table the rows come from (null: why not, in _whyNotEdit), the changed cells, the deleted rows.
+        private SqlResultSource? _source;
+        private string? _whyNotEdit = "Reading the database's tables…";
+        private readonly Dictionary<int, Dictionary<int, string?>> _changed = [];
+        private readonly HashSet<int> _deleted = [];
+        private bool _saving;
 
         public SqlResultSet Set { get; }
         public Grid Root { get; } = new();
@@ -447,7 +460,7 @@ internal sealed partial class SqlResultsView
         {
             (_view, _job, Set, _index) = (view, job, set, index);
             var p = Theme.Current;
-            (_stripe, _clear, _text, _dim) = (Theme.B(p.Card2, 0x80), Theme.B(p.Card, 0), Theme.B(p.Text1), Theme.B(p.Text3));
+            (_stripe, _clear, _text, _dim, _edited) = (Theme.B(p.Card2, 0x80), Theme.B(p.Card, 0), Theme.B(p.Text1), Theme.B(p.Text3), Theme.B(p.AccentText));
             _numberWidth = Math.Max(40, (Math.Max(1, set.Rows.Count).ToString(System.Globalization.CultureInfo.InvariantCulture).Length + 1) * CharWidth + Pad);
             _widths = new double[set.Columns.Count];
             var sample = set.Rows.Take(200).ToList();
@@ -508,7 +521,15 @@ internal sealed partial class SqlResultsView
             if (_whyNot is not null) Hint(_note, _whyNot);
             _foot.Children.Add(_note);
             _foot.Children.Add(_more);
+            _changes.Foreground = Theme.B(p.Text2);
+            _editBar.Children.Add(_changes);
+            _editBar.Children.Add(_discard);
+            _editBar.Children.Add(_save);
+            _foot.Children.Add(_editBar);
+            _discard.Click += (_, _) => Discard();
+            _save.Click += async (_, _) => await SaveAsync();
             ShowFoot();
+            _ = FindSourceAsync();
 
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -553,8 +574,152 @@ internal sealed partial class SqlResultsView
         {
             _more.Visibility = CanLoadMore ? Visibility.Visible : Visibility.Collapsed;
             _note.Text = Set.More ? $"The first {Set.Rows.Count} rows" : "";
-            _foot.Visibility = Set.More ? Visibility.Visible : Visibility.Collapsed;
+            var n = _changed.Count + _deleted.Count(i => !_changed.ContainsKey(i));
+            _editBar.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _changes.Text = n == 1 ? "1 row changed" : $"{n} rows changed";
+            _foot.Visibility = Set.More || n > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        /// <summary>Whether these rows can be edited where they're shown: one table, its whole key shown, a writable connection.</summary>
+        private async Task FindSourceAsync()
+        {
+            if (_job.Connection.ReadOnly) { _whyNotEdit = "This connection is read only."; return; }
+            SqlSchemaInfo? schema = null;
+            try { if (_job.Schema is { } read) schema = await read(); }
+            catch (Exception e) when (e is InvalidOperationException or System.Data.Common.DbException or TimeoutException) { Log.Write("sql edit: " + e.Message); }
+            (_source, _whyNotEdit) = SqlResultEdit.SourceOf(_job.Statements[Set.Statement].Text, _job.Connection.Engine, Set.Columns, schema);
+        }
+
+        /// <summary>Why a cell can't be edited (null: it can).</summary>
+        private string? WhyNotCell(int column) =>
+            _whyNotEdit ?? (_source is { } s && (column < 0 || s.Columns[column] is null) ? "That column isn't one of the table's." : null);
+
+        private string? ValueAt(int row, int column) =>
+            _changed.TryGetValue(row, out var c) && c.TryGetValue(column, out var v) ? v : column < Set.Rows[row].Length ? Set.Rows[row][column] : null;
+
+        /// <summary>A cell's value changes (back to the database's own: no longer changed); its row redraws.</summary>
+        private void SetValue(int row, int column, string? value)
+        {
+            var own = column < Set.Rows[row].Length ? Set.Rows[row][column] : null;
+            if (!_changed.TryGetValue(row, out var cells)) _changed[row] = cells = [];
+            if (own == value) cells.Remove(column);
+            else cells[column] = value;
+            if (cells.Count == 0) _changed.Remove(row);
+            Redraw(row);
+        }
+
+        private void ToggleDelete(int row)
+        {
+            if (!_deleted.Remove(row)) _deleted.Add(row);
+            Redraw(row);
+        }
+
+        /// <summary>The row's element on screen, filled again (nothing when it's scrolled away: it fills when it shows).</summary>
+        private void Redraw(int row)
+        {
+            if (_rows.TryGetElement(row) is StackPanel element) Fill(element, row);
+            ShowFoot();
+        }
+
+        private void Discard()
+        {
+            var rows = _changed.Keys.Concat(_deleted).Distinct().ToList();
+            _changed.Clear();
+            _deleted.Clear();
+            foreach (var r in rows) Redraw(r);
+            ShowFoot();
+        }
+
+        /// <summary>Edits a cell in a box over it: Enter keeps the value, Esc leaves it, Ctrl+0 (or the NULL button) sets NULL.</summary>
+        private void Edit(StackPanel element, int row, int column)
+        {
+            if (WhyNotCell(column) is { } why) { Toast(Root, why, error: true); return; }
+            if (_deleted.Contains(row)) { Toast(Root, "That row is to be deleted: Keep it first", error: true); return; }
+            var cell = (TextBlock)element.Children[column + 1];
+            var p = Theme.Current;
+            var value = ValueAt(row, column);
+            var box = new TextBox
+            {
+                Text = value ?? "",
+                PlaceholderText = value is null ? "NULL" : "",
+                FontFamily = SettingsKit.Mono,
+                FontSize = 12.5,
+                MinHeight = RowHeight,
+                Padding = new Thickness(Pad - 2, 3, Pad - 2, 3),
+                Width = Math.Max(cell.Width, 160),
+                AcceptsReturn = false,
+            };
+            var nul = ToolButton("\uE894", "Set NULL");
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Background = Theme.B(p.Card2), Children = { box, nul } };
+            var popup = new Microsoft.UI.Xaml.Controls.Primitives.Popup { XamlRoot = Root.XamlRoot, Child = panel, IsLightDismissEnabled = true };
+            var at = cell.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+            (popup.HorizontalOffset, popup.VerticalOffset) = (at.X, at.Y);
+            var done = false;
+            void Close(bool keep, string? v)
+            {
+                if (done) return;
+                done = true;
+                popup.IsOpen = false;
+                if (keep) SetValue(row, column, v);
+            }
+            // A box left empty on a NULL stays NULL; anything typed is the value.
+            string? Typed() => value is null && box.Text.Length == 0 ? null : box.Text;
+            box.KeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Close(true, Typed()); }
+                else if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; Close(false, null); }
+            };
+            nul.Click += (_, _) => Close(true, null);
+            popup.Closed += (_, _) => Close(true, Typed());
+            popup.IsOpen = true;
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();
+        }
+
+        /// <summary>Saves the changes in one transaction by each row's key (asked first on a Prod database), then shows them as kept.</summary>
+        private async Task SaveAsync()
+        {
+            if (_source is not { } s || _saving) return;
+            var edits = new List<SqlEdit>();
+            var order = _deleted.OrderBy(i => i).ToList();
+            foreach (var i in order) edits.Add(SqlResultEdit.Delete(s, Set.Rows[i]));
+            foreach (var (i, cells) in _changed.OrderBy(c => c.Key)) if (!_deleted.Contains(i)) edits.Add(SqlResultEdit.Update(s, Set.Rows[i], cells));
+            if (edits.Count == 0) { Discard(); return; }
+            var where = BrowseTable(s);
+            if (_job.Connection.IsProd
+                && !await InlineConfirm.AtAsync(_save, $"Save to {_job.Connection.Name}?", "Save", $"{_changes.Text} in {where}, a Prod database.", glyph: "\uE74E"))
+                return;
+            _saving = true;
+            _save.IsEnabled = _discard.IsEnabled = false;
+            var cts = _view.BeginLoad();
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                var applied = await Task.Run(() => SqlBrowse.ApplyAsync(_job.Connection, _job.Password, _job.Repo, s.Schema, s.Table, edits, cts.Token));
+                Log.Write($"timing: sql result edit {where}: {edits.Count} edits in {watch.ElapsedMilliseconds} ms" + (applied.Ok ? "" : $": {applied.Error}"));
+                if (!applied.Ok) { Toast(Root, "Nothing saved: " + applied.Error, error: true); return; }
+                // Kept: the rows show their new values, the deleted ones go.
+                foreach (var (i, cells) in _changed)
+                    foreach (var (c, v) in cells)
+                        if (c < Set.Rows[i].Length) Set.Rows[i][c] = v;
+                foreach (var i in order.AsEnumerable().Reverse()) Set.Rows.RemoveAt(i);
+                _changed.Clear();
+                _deleted.Clear();
+                _rows.ItemsSource = Enumerable.Range(0, Set.Rows.Count).ToList();
+                _view.Recount(_index, Set);
+                ShowFoot();
+                Toast(Root, applied.Rows == 1 ? "Saved 1 row" : $"Saved {applied.Rows} rows");
+            }
+            catch (OperationCanceledException) { Toast(Root, "Save stopped: nothing saved"); }
+            finally
+            {
+                _saving = false;
+                _save.IsEnabled = _discard.IsEnabled = true;
+                _view.EndLoad(cts);
+            }
+        }
+
+        private string BrowseTable(SqlResultSource s) => s.Schema.Length > 0 ? $"{s.Schema}.{s.Table}" : s.Table;
 
         private async Task LoadMoreAsync()
         {
@@ -606,7 +771,15 @@ internal sealed partial class SqlResultsView
                 if (row.Tag is not int i || i >= Set.Rows.Count) return;
                 e.Handled = true;
                 var cell = e.OriginalSource is TextBlock tb ? row.Children.IndexOf(tb) - 1 : -1;
-                Menu(i, cell).ShowAt(row, e.GetPosition(row));
+                Menu(row, i, cell).ShowAt(row, e.GetPosition(row));
+            };
+            row.DoubleTapped += (_, e) =>
+            {
+                if (row.Tag is not int i || i >= Set.Rows.Count || e.OriginalSource is not TextBlock tb) return;
+                var cell = row.Children.IndexOf(tb) - 1;
+                if (cell < 0) return;
+                e.Handled = true;
+                Edit(row, i, cell);
             };
             return row;
         }
@@ -631,19 +804,25 @@ internal sealed partial class SqlResultsView
             row.Background = i % 2 == 1 ? _stripe : _clear;
             ((TextBlock)row.Children[0]).Text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             var values = Set.Rows[i];
+            var deleted = _deleted.Contains(i);
+            _changed.TryGetValue(i, out var changed);
+            row.Opacity = deleted ? 0.5 : 1;
             for (var c = 0; c < _widths.Length; c++)
             {
                 var cell = (TextBlock)row.Children[c + 1];
-                var v = c < values.Length ? values[c] : null;
+                var edited = changed is not null && changed.ContainsKey(c);
+                var v = edited ? changed![c] : c < values.Length ? values[c] : null;
+                cell.TextDecorations = deleted ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
+                cell.FontWeight = edited ? FontWeights.SemiBold : FontWeights.Normal;
                 if (v is null)
                 {
                     cell.Text = "NULL";
-                    cell.Foreground = _dim;
+                    cell.Foreground = edited ? _edited : _dim;
                     cell.FontStyle = Windows.UI.Text.FontStyle.Italic;
                     Hint(cell, "");
                     continue;
                 }
-                cell.Foreground = _text;
+                cell.Foreground = edited ? _edited : _text;
                 cell.FontStyle = Windows.UI.Text.FontStyle.Normal;
                 var shown = v.Length > 400 ? v[..400] : v;
                 if (shown.AsSpan().IndexOfAny('\r', '\n', '\t') >= 0) shown = shown.Replace("\r\n", " ⏎ ").Replace('\n', '⏎').Replace('\r', ' ').Replace('\t', ' ');
@@ -654,11 +833,23 @@ internal sealed partial class SqlResultsView
             }
         }
 
-        private MenuFlyout Menu(int i, int cell)
+        private MenuFlyout Menu(StackPanel row, int i, int cell)
         {
             var menu = new MenuFlyout();
             void Item(string text, string glyph, Action run) => menu.Items.Add(MenuItem(text, glyph, run));
             var values = Set.Rows[i];
+            if (_whyNotEdit is null)
+            {
+                var deleted = _deleted.Contains(i);
+                if (cell >= 0 && WhyNotCell(cell) is null && !deleted)
+                {
+                    Item("Edit value", "\uE70F", () => Edit(row, i, cell));
+                    if (ValueAt(i, cell) is not null) Item("Set NULL", "\uE894", () => SetValue(i, cell, null));
+                    if (_changed.TryGetValue(i, out var c) && c.ContainsKey(cell)) Item("Undo change", "\uE7A7", () => SetValue(i, cell, values[cell]));
+                }
+                menu.Items.Add(deleted ? MenuItem("Keep row", "\uE7A7", () => ToggleDelete(i)) : Danger(MenuItem("Delete row", "\uE74D", () => ToggleDelete(i))));
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
             if (cell >= 0 && cell < values.Length) Item("Copy value", "\uE8C8", () => Copy(values[cell] ?? ""));
             Item("Copy row", "\uE8C8", () => Copy(SqlExport.Tsv(values)));
             Item("Copy row as JSON", "\uE943", () => Copy(SqlExport.Json(Set.Columns, [values])));

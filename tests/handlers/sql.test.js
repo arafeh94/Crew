@@ -267,3 +267,23 @@ test("diagram: fit never zooms past 100%, zoom keeps the point under the pointer
   const v = U.zoomAt({ scale: 1, x: 0, y: 0 }, 2, 100, 50);
   assert.deepEqual(v, { scale: 2, x: -100, y: -50 });
 });
+
+test("in Crew's code page the engine hands itself over by its own URL", () => {
+  const vm = require("node:vm");
+  const src = require("node:fs").readFileSync(path.join(dir, "complete.js"), "utf8");
+  const got = [];
+  const url = "https://handlers.crew/sql/complete.js?v=1.1";
+  const page = { document: { currentScript: { src: url } }, crewCompletion: (u, api) => got.push([u, api]) };
+  page.window = page;
+  vm.runInNewContext(src, page);
+  assert.equal(got.length, 1);
+  assert.equal(got[0][0], url);
+  assert.equal(typeof got[0][1].suggest, "function");
+});
+
+test("keywords, tables and joins take the space after them; columns in a select list don't", () => {
+  const at = (t) => { const i = t.indexOf("|"); return S.suggest(t.replace("|", ""), i, schema, "postgresql").items; };
+  assert.ok(at("select * fr|").find((x) => /^from$/i.test(x.label)).space);
+  assert.ok(at("select * from |").every((x) => x.kind !== "table" || x.space));
+  assert.ok(!at("select | from users").some((x) => x.kind === "column" && x.space));
+});

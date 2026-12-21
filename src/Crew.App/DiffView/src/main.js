@@ -341,10 +341,10 @@ function addFileActions(ed) {
   ed.addAction({ ...run, id: 'crew.run', label: 'Run', precondition: "crewRun == 'run'", contextMenuOrder: 1 });
   ed.addAction({ ...run, id: 'crew.runTests', label: 'Run Tests', precondition: "crewRun == 'test'", contextMenuOrder: 1 });
   ed.addAction({
-    id: 'crew.format', label: 'Format Document', precondition: 'crewFormat', contextMenuGroupId: '0_crew', contextMenuOrder: 2,
+    id: 'crew.format', label: 'Format Document', precondition: 'crewFormat', contextMenuGroupId: '1_crew', contextMenuOrder: 2,
     keybindings: [KeyMod.Shift | KeyMod.Alt | KeyCode.KeyF, KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn), // the last is shown
   });
-  ed.addAction({ id: 'crew.blame', label: 'Git Blame', contextMenuGroupId: '0_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
+  ed.addAction({ id: 'crew.blame', label: 'Git Blame', contextMenuGroupId: '1_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
   addRunWith(ed);
 }
 
@@ -1073,6 +1073,7 @@ function setEngines(list) {
     const script = document.createElement('script');
     script.src = url;
     script.onerror = () => console.warn('completion engine', url);
+    script.onload = () => { if (!engines.get(id)?.api) console.warn('completion engine: it never called crewCompletion', url); };
     document.head.append(script);
   }
 }
@@ -1637,10 +1638,11 @@ async function engineSuggestions(engine, model, position, context, path, token) 
   const quote = /^["`\[]/.test(model.getValueInRange(range)) ? model.getValueInRange(range)[0] : '';
   const ranked = Suggest.rank(r.items.map((i) => ({ ...i, weight: 3 })), r.typed, 200);
   const snippet = monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
+  const rest = model.getLineContent(position.lineNumber).slice(position.column - 1);
   return {
     incomplete: true,
     suggestions: ranked.map((c) => suggestionOf({
-      ...c,
+      ...withSpace({ ...c, kind: c.kind === 'keyword' ? 'keyword' : undefined }, rest),
       where: c.description || undefined,
       kind: ENGINE_KINDS[c.kind] ?? SuggestKind.Text,
       filterText: quote + (c.filterText ?? c.label),
@@ -1730,6 +1732,19 @@ function moduleNames(files) {
     send({ type: 'moduleNames', req, files });
     setTimeout(() => { if (modulesWaiting.delete(req)) resolve([]); }, 4000);
   }), 30000);
+}
+
+// A keyword picked at the end of a line takes the space that follows it (`return `, `import `, `SELECT `), as typing it
+// would; not one that's mostly followed by something else (`else:`, `this.`, `true)`), nor mid-line.
+const NO_SPACE = new Set(['else', 'try', 'finally', 'pass', 'break', 'continue', 'this', 'self', 'super', 'true', 'false', 'null', 'none',
+  'undefined', 'nil', 'nan', 'default', 'end', 'begin', 'then']);
+function withSpace(c, rest) {
+  const keyword = c.kind === 'keyword' || c.kind === SuggestKind.Keyword;
+  const text = c.insertText ?? c.label;
+  if (!(keyword || c.space) || c.insertTextRules || c.snippet || rest.trim() !== '' || typeof text !== 'string' || / $/.test(text)) return c;
+  // A package's own (c.space: a SQL keyword, table or join) knows; the rest are told by their words.
+  if (keyword && !c.space && (!/^[A-Za-z_][\w ]*$/.test(text) || NO_SPACE.has(text.toLowerCase()))) return c;
+  return { ...c, insertText: text + ' ' };
 }
 
 /** A ranked candidate as Monaco takes it: its file or class beside the name, in the list's order. */
@@ -1834,7 +1849,8 @@ monaco.languages.registerCompletionItemProvider('*', {
       }
       for (const n of project ?? []) candidates.push({ label: n.name, kind: n.kind, group: Suggest.GROUP.project, where: n.path, weight: 2 });
     }
-    const suggestions = Suggest.rank(candidates, typed).map((c) => suggestionOf(c, range));
+    const rest = line.slice(position.column - 1);
+    const suggestions = Suggest.rank(candidates, typed).map((c) => suggestionOf(withSpace(c, rest), range));
     // Typing on asks again: the list narrows by our matching, and Crew's names depend on what's typed.
     return { suggestions, incomplete: true };
   },

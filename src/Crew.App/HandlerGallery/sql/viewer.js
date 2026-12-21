@@ -46,7 +46,8 @@
     buildList();
     show("main");
     const wanted = current && find(current.schema, current.name);
-    pick(wanted || guessTable() || null, { keepPage: !!wanted });
+    // The table the file is about, else the first one: Data is never empty while the database has tables.
+    pick(wanted || guessTable() || tables[0] || null, { keepPage: !!wanted });
     if (tab === "uml") drawUml();
   }
 

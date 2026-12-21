@@ -12,7 +12,12 @@
 (function (root, make) {
   const api = make();
   if (typeof module === "object" && module.exports) module.exports = api;
-  else root.CrewSqlComplete = api;
+  else {
+    root.CrewSqlComplete = api;
+    // Crew's code page loads this file for the sql language and waits for it here (by this script's own URL).
+    const me = typeof document !== "undefined" ? document.currentScript : null;
+    if (me && typeof root.crewCompletion === "function") root.crewCompletion(me.src, api);
+  }
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
@@ -835,7 +840,8 @@
     return out;
   }
 
-  const kw = (word, up, group = 6, detail = "") => ({ label: up(word), kind: "keyword", insertText: up(word) + " ", group, detail });
+  // A keyword, a table, a join takes a space after it when picked at the end of a line (Crew's page adds it: `space`).
+  const kw = (word, up, group = 6, detail = "") => ({ label: up(word), kind: "keyword", insertText: up(word), group, detail, space: true });
 
   /**
    * The suggestions at `offset` in `text`, from `schema` (above) on `engine`: {items, typed, from, place}. Each item:
@@ -868,17 +874,17 @@
     const docOf = (t) => tableDoc(t, index);
 
     const tables = (group = 2, withAlias = false) => {
-      for (const c of ctes) items.push({ label: c.name, kind: "cte", detail: "WITH", insertText: ident(c.name, eng), group: group - 1 });
+      for (const c of ctes) items.push({ label: c.name, kind: "cte", detail: "WITH", insertText: ident(c.name, eng), group: group - 1, space: true });
       for (const t of index.tables) {
         const alias = withAlias ? " " + aliasFor(t.name, usedNames) : "";
         items.push({
           label: t.name, kind: t.view ? "view" : "table", description: t.schema || "", detail: `${t.view ? "view" : "table"} · ${t.columns.length} columns`,
-          insertText: writeName(t) + alias, filterText: t.name, group: t.mine ? group : group, documentation: docOf(t),
+          insertText: writeName(t) + alias, filterText: t.name, group, documentation: docOf(t), space: true,
         });
       }
       for (const s of index.schemas) items.push({ label: s, kind: "schema", detail: "schema", insertText: ident(s, eng) + ".", group: group + 2, retrigger: true });
     };
-    const columnsFor = (refs, group, { qualify, setForm, exclude } = {}) => {
+    const columnsFor = (refs, group, { qualify, setForm, exclude, space } = {}) => {
       const counts = new Map();
       const lists = refs.map((v) => ({ v, cols: columnsOfRef(index, blocks, v.ref, v.block) }));
       for (const { cols } of lists) for (const c of cols) counts.set(c.name.toLowerCase(), (counts.get(c.name.toLowerCase()) || 0) + 1);
@@ -891,7 +897,7 @@
           items.push({
             label: q ? `${ref}.${c.name}` : c.name, kind: "column", filterText: c.name, description: (v.ref.alias ? `${v.ref.alias} · ` : "") + v.ref.table,
             detail: [c.type, c.key ? "PK" : "", c.nullable === false && !c.key ? "NOT NULL" : ""].filter(Boolean).join(" · "),
-            insertText: setForm ? `${written} = ` : written, group: c.key ? group : group, keyCol: !!c.key,
+            insertText: setForm ? `${written} = ` : written, group, keyCol: !!c.key, space: !!space,
           });
         }
       }
@@ -967,7 +973,7 @@
               if (seen.has(insert)) continue;
               seen.add(insert);
               items.push({
-                label: `${other.name}${as} ON ${cond}`, kind: "join", filterText: other.name, insertText: insert, group: l.guessed ? 1 : 0,
+                label: `${other.name}${as} ON ${cond}`, kind: "join", filterText: other.name, insertText: insert, group: l.guessed ? 1 : 0, space: true,
                 detail: l.guessed ? "by name" : "foreign key", description: `${l.from}.${l.column} → ${l.to}`, documentation: docOf(other),
               });
             }
@@ -985,7 +991,7 @@
             const cond = same(l.from, joined.table)
               ? `${ident(jref, eng)}.${ident(l.column, eng)} = ${ident(ref, eng)}.${ident(l.refColumn, eng)}`
               : `${ident(jref, eng)}.${ident(l.refColumn, eng)} = ${ident(ref, eng)}.${ident(l.column, eng)}`;
-            items.push({ label: `ON ${cond}`, kind: "join", filterText: "on", insertText: `${up("on")} ${cond}`, group: l.guessed ? 1 : 0, detail: l.guessed ? "by name" : "foreign key" });
+            items.push({ label: `ON ${cond}`, kind: "join", filterText: "on", insertText: `${up("on")} ${cond}`, group: l.guessed ? 1 : 0, detail: l.guessed ? "by name" : "foreign key", space: true });
           }
           // USING (col) when both have a column of that name.
           const a = columnsOfRef(index, blocks, v, block).map((c) => c.name.toLowerCase());
@@ -1009,11 +1015,11 @@
               const cond = same(l.from, joined.table)
                 ? `${ident(jref, eng)}.${ident(l.column, eng)} = ${ident(ref, eng)}.${ident(l.refColumn, eng)}`
                 : `${ident(jref, eng)}.${ident(l.refColumn, eng)} = ${ident(ref, eng)}.${ident(l.column, eng)}`;
-              items.push({ label: cond, kind: "join", insertText: cond, group: 0, detail: l.guessed ? "by name" : "foreign key" });
+              items.push({ label: cond, kind: "join", insertText: cond, group: 0, detail: l.guessed ? "by name" : "foreign key", space: true });
             }
           }
         }
-        columnsFor(visible, 2, { qualify: "always" });
+        columnsFor(visible, 2, { qualify: "always", space: true });
         aliases();
         keywords(expressionKeywords, 7);
         break;
@@ -1164,7 +1170,7 @@
       }
       default: {
         // An expression (WHERE, HAVING, ON, RETURNING …): columns, aliases, functions, keywords.
-        columnsFor(visible, 1);
+        columnsFor(visible, 1, { space: place.clause === "where" || place.clause === "having" });
         aliases(3);
         functions(4);
         keywords(expressionKeywords, 6);
