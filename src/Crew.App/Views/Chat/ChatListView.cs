@@ -193,7 +193,10 @@ internal sealed class ChatListView
         return row;
     }
 
-    /// <summary>One chat: its face(s), name and time, the last message (bold while unread) and the unread dot.</summary>
+    /// <summary>
+    /// One chat: its face(s), name and time, the last message (bold while unread) and the unread dot; while a call goes
+    /// on in it, "Meeting in progress" and Join in the last message's place.
+    /// </summary>
     private sealed class Row
     {
         private readonly string _background;
@@ -204,6 +207,8 @@ internal sealed class ChatListView
         private readonly TextBlock _time;
         private readonly TextBlock _preview;
         private readonly Ellipse _unread;
+        private readonly StackPanel _live = ChatSession.LiveLabel(ChatView.LiveWords);
+        private readonly Button _join = ChatSession.JoinButton(small: true);
         private bool _selected;
         private bool _hovered;
 
@@ -240,9 +245,17 @@ internal sealed class ChatListView
             var bottom = new Grid { ColumnSpacing = 8 };
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(_unread, 1);
+            Grid.SetColumn(_join, 2);
+            _join.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(_join,
+                ChatView.JoinTarget(Chat.Last is { } last ? [last] : [], Chat, Chat.LiveMeeting), "Teams gave no join link.");
+            Hint(_join, "Join in Teams");
+            _live.Visibility = _join.Visibility = Visibility.Collapsed;
             bottom.Children.Add(_preview);
+            bottom.Children.Add(_live);
             bottom.Children.Add(_unread);
+            bottom.Children.Add(_join);
             Bottom = bottom;
             var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { top, bottom } };
             var grid = new Grid { ColumnSpacing = 12 };
@@ -258,7 +271,7 @@ internal sealed class ChatListView
                 Padding = new Thickness(12, 10, 12, 10),
                 Child = grid,
             };
-            Pressable(press, () => list.Opened?.Invoke(Chat));
+            Pressable(press, () => list.Opened?.Invoke(Chat), _join);
             Hover(press, () => { _hovered = true; Ring(); }, () => { _hovered = false; Ring(); });
             _fill = new Border { CornerRadius = new CornerRadius(8), Child = press };
             Root = _fill;
@@ -282,9 +295,12 @@ internal sealed class ChatListView
             _preview.Foreground = Theme.B(chat.Unread ? t.Text1 : t.Text2);
             _time.Foreground = Theme.B(chat.Unread ? t.AccentText : t.Text3);
             _unread.Visibility = chat.Unread ? Visibility.Visible : Visibility.Collapsed;
+            var live = chat.LiveMeeting is not null;
+            _live.Visibility = _join.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+            _preview.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
             _face?.Rename(chat.With?.Name);
             _group?.Show(chat.Members);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, $"{title}{(chat.Unread ? ", unread" : "")}: {preview}, {time}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, $"{title}{(chat.Unread ? ", unread" : "")}: {(live ? ChatView.LiveWords : preview)}, {time}");
         }
 
         public void ShowPresence() => _face?.Show(ChatSession.Clock(Chat.With?.UserId));

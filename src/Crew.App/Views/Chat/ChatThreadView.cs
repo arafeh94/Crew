@@ -51,6 +51,10 @@ internal sealed class ChatThreadView
     private int _openRun;
     private double _bubbleMax = 260;
     private double _lastOffset;
+    private readonly Button _meet;
+    private bool _starting;
+    private readonly ChatLiveBar _liveBar = new();
+    private readonly Dictionary<string, ChatMeetingCard> _meetings = [];
 
     /// <param name="background">The colour it sits on (the dropdown's card, the tab's page).</param>
     public ChatThreadView(string background)
@@ -69,7 +73,11 @@ internal sealed class ChatThreadView
         var names = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _title, state } };
         var teams = ChatSession.HeaderButton(ChatSession.TeamsMark(), "Open in Teams");
         teams.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(teams, Chat?.WebUrl);
+        _meet = ChatSession.HeaderButton(ChatGlyphs.Video, "Start meeting");
+        _meet.Click += async (_, _) => await StartMeetingAsync();
+        _actions.Children.Add(_meet);
         _actions.Children.Add(teams);
+        Special = MeetingCard;
         var header = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 0, 0, 10) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -292,6 +300,7 @@ internal sealed class ChatThreadView
         if (!same || _posts.Count == 0) _earlier = page.Value!.Earlier;
         Take(page.Value!.Messages, toEnd: !same);
         Log.Write($"timing: chat opened ({_posts.Count} messages) in {watch.ElapsedMilliseconds} ms");
+        ShowLive();
         ChatIssues.Ensure();
         if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chat.Id) is { Unread: true }) MarkRead();
     }
@@ -309,9 +318,10 @@ internal sealed class ChatThreadView
         if (Chat?.Id != chat.Id) return;
         Chat = chat;
         ShowHeader();
+        ShowLive();
     }
 
-    /// <summary>The engine's news for this chat: messages added, edited or removed.</summary>
+    /// <summary>The engine's news for this chat: messages added, edited or removed, the call going on.</summary>
     public void Apply(ConversationChange change)
     {
         if (change.Added.Count + change.Edited.Count > 0) Take(change.Added.Concat(change.Edited), toEnd: false);
@@ -323,6 +333,65 @@ internal sealed class ChatThreadView
             if (_views.TryGetValue(id, out var view)) view.Show(_posts[i]);
         }
         if (Showing && change.Added.Any(p => !p.Mine)) MarkRead(force: true);
+        if (change.LiveChanged) ShowLive();
+    }
+
+    /// <summary>
+    /// The call going on in the chat (Teams' events, as the engine follows the open chat; else the list's): the green
+    /// bar, and "In progress" on the meeting card posted for it.
+    /// </summary>
+    private void ShowLive()
+    {
+        if (Chat is not { } chat) return;
+        var live = TeamsChat.Instance.OpenChatId == chat.Id ? TeamsChat.Instance.OpenLive : chat.LiveMeeting;
+        var post = ChatView.LiveMeetingPost(_posts, live);
+        foreach (var (id, card) in _meetings) card.SetLive(id == post?.Id);
+        if (live is null)
+        {
+            SetBar(null);
+            return;
+        }
+        var myId = _posts.FirstOrDefault(p => p.Mine)?.FromId ?? (live.ByName == TeamsClock.Instance.MyName ? live.ById : null);
+        _liveBar.Show(live, ChatView.JoinTarget(_posts, chat, live), myId);
+        SetBar(_liveBar.Root);
+    }
+
+    /// <summary>A meeting post's card (kept by id), in place of its bubble.</summary>
+    private FrameworkElement? MeetingCard(ChatPost post)
+    {
+        if (post.Meeting is null) return null;
+        if (_meetings.TryGetValue(post.Id, out var card)) card.Show(post);
+        else _meetings[post.Id] = card = new ChatMeetingCard(post, _background);
+        return card.Root;
+    }
+
+    /// <summary>
+    /// Start meeting: Teams makes a meeting and Crew posts it in the chat, then it opens in Teams. The first time,
+    /// Microsoft asks the user to allow meetings.
+    /// </summary>
+    private async Task StartMeetingAsync()
+    {
+        if (_starting || Chat is not { } chat) return;
+        _starting = true;
+        _meet.IsEnabled = false;
+        try
+        {
+            var started = await TeamsChat.Instance.StartMeetingAsync(chat.Id);
+            if (!started.Ok)
+            {
+                Toast(_meet, started.Error ?? "Couldn't start the meeting.", error: true);
+                return;
+            }
+            var meeting = started.Value!;
+            if (meeting.Posted is { } post && Chat?.Id == chat.Id) Take([post], toEnd: true);
+            if (meeting.Posted is null) Toast(_meet, "Meeting started, but it couldn't be posted here.", error: true);
+            await ChatSession.OpenInTeamsAsync(_meet, meeting.JoinUrl, "Teams gave no join link.");
+        }
+        finally
+        {
+            _starting = false;
+            _meet.IsEnabled = true;
+        }
     }
 
     /// <summary>The clock changed: the header's state line and the faces' dots.</summary>
@@ -374,6 +443,8 @@ internal sealed class ChatThreadView
         _views.Clear();
         _days.Clear();
         _posts.Clear();
+        _meetings.Clear();
+        SetBar(null);
         _list.Children.Clear();
         _earlier = null;
         _hashAt = null;
@@ -401,6 +472,7 @@ internal sealed class ChatThreadView
         if (added) _posts.Sort((a, b) => a.At.CompareTo(b.At));
         Layout();
         if (toEnd || (added && atEnd)) ScrollToEnd();
+        if (_posts.Any(p => p.Meeting is not null)) ShowLive();
         MessagesChanged?.Invoke();
     }
 

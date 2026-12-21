@@ -150,6 +150,33 @@ public static partial class ChatView
     public static string LiveLine(ChatCall call, string? myId, TimeZoneInfo? zone = null) =>
         $"{(call.ById == myId ? "You" : FirstName(call.ByName) is { Length: > 0 } n ? n : "Someone")} started it · {Clock(call.At, zone)}";
 
+    /// <summary>A meeting going on: the list's and the bar's words for it.</summary>
+    public const string LiveWords = "Meeting in progress";
+
+    /// <summary>
+    /// The meeting post a call going on belongs to: the newest one posted from <see cref="MeetingLead"/> before the
+    /// call started to <see cref="MeetingSlack"/> after it (the post can come a moment after Teams' "call started").
+    /// Null when no call goes on or none was posted near it (a call started in Teams): then no card says
+    /// "In progress". A guess: Teams' events don't say which meeting a call is.
+    /// </summary>
+    public static ChatPost? LiveMeetingPost(IEnumerable<ChatPost> posts, ChatCall? live) =>
+        live is null ? null
+        : posts.Where(p => p.Meeting is not null && !p.Deleted && p.At >= live.At - MeetingLead && p.At <= live.At + MeetingSlack)
+            .MaxBy(p => p.At);
+
+    /// <summary>How long before a call's start its meeting may have been posted (Crew's start at once, an hour on paper).</summary>
+    public static readonly TimeSpan MeetingLead = TimeSpan.FromHours(1);
+
+    /// <summary>How long after a call's start its meeting post may still come.</summary>
+    public static readonly TimeSpan MeetingSlack = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Where Join goes for the call going on in a chat: its meeting's join link when one was posted for it, else the
+    /// chat in Teams (where the call shows its own Join).
+    /// </summary>
+    public static string? JoinTarget(IEnumerable<ChatPost> posts, ChatThread chat, ChatCall? live) =>
+        LiveMeetingPost(posts, live)?.Meeting?.JoinUrl ?? chat.WebUrl;
+
     // ---- Presence: the Teams time clock (Shifts) as each person's state ----
 
     /// <summary>A person's clock today, by their Microsoft user id (the chat member's id is the clock's); null when the clock doesn't have them.</summary>

@@ -1,0 +1,172 @@
+using Crew.App.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// A title-bar button with a dropdown and a tab: a caption-sized icon with a count badge; a click drops down its
+/// content (a click again, or a click away, closes it); a double-click, or a pop-out button inside the dropdown
+/// (<see cref="PopOut"/>), opens the feature's tab. The content is the feature's own: this holds only the button,
+/// the badge, the dropdown and the double-click. The Teams chats use it.
+/// <para>
+/// Plugging a feature in: build the content, <c>new TitleBarPanelButton(glyph, name, content)</c>, react to
+/// <see cref="Opened"/> / <see cref="Closed"/> (read what's new, hold what's open), set <see cref="OpenTab"/>, call
+/// <see cref="SetBadge"/> when the count changes, and give the button to <c>MainWindow.AddTitlePanel</c> (it sits in
+/// the title bar's row, caption-height, with its room kept clear of the drag area).
+/// </para>
+/// </summary>
+internal sealed class TitleBarPanelButton
+{
+    /// <summary>Two clicks closer than this are a double-click.</summary>
+    private static readonly TimeSpan DoubleClick = TimeSpan.FromMilliseconds(500);
+
+    private readonly Button _button;
+    private readonly string _name;
+    private readonly InfoBadge _badge = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 4, 6, 0),
+        IsHitTestVisible = false,
+        Background = Theme.B(Theme.Current.Accent),
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly Flyout _flyout;
+    private DateTimeOffset _lastClick;
+    private DateTimeOffset _closedAt;
+
+    /// <param name="glyph">The button's Segoe Fluent glyph.</param>
+    /// <param name="name">Its name (the hint and screen readers): "Chats".</param>
+    /// <param name="content">What drops down: the feature's own panel, sized by itself (up to 420 × 720).</param>
+    public TitleBarPanelButton(string glyph, string name, FrameworkElement content)
+    {
+        _name = name;
+        _button = CaptionButton(new FontIcon { Glyph = glyph, FontSize = 15 }, name);
+        Root = new Grid { Children = { _button, _badge } };
+        _flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            Content = content,
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                BasedOn = FlyoutBase(),
+                Setters =
+                {
+                    new Setter(Control.PaddingProperty, new Thickness(0)),
+                    new Setter(FrameworkElement.MaxWidthProperty, 420.0),
+                    new Setter(FrameworkElement.MaxHeightProperty, 720.0),
+                    new Setter(Control.BackgroundProperty, Theme.B(Theme.Current.Card)),
+                },
+            },
+            // A second click on the button reaches it through the dropdown's overlay: a double-click opens the tab.
+            OverlayInputPassThroughElement = _button,
+        };
+        _flyout.Opened += (_, _) => Opened?.Invoke();
+        _flyout.Closed += (_, _) =>
+        {
+            _closedAt = DateTimeOffset.UtcNow;
+            Closed?.Invoke();
+        };
+        _button.Click += (_, _) => Clicked();
+    }
+
+    /// <summary>The button with its badge, for the title bar's row.</summary>
+    public Grid Root { get; }
+
+    /// <summary>The button (its height follows the caption buttons').</summary>
+    public Button Button => _button;
+
+    /// <summary>The dropdown is open.</summary>
+    public bool IsOpen => _flyout.IsOpen;
+
+    /// <summary>A double-click or a pop-out: the feature's tab (null: no tab, a double-click is two clicks).</summary>
+    public Action? OpenTab { get; set; }
+
+    /// <summary>The dropdown opened (read what's new; the feature's checks may run).</summary>
+    public event Action? Opened;
+
+    /// <summary>The dropdown closed.</summary>
+    public event Action? Closed;
+
+    /// <summary>Opens the dropdown (nothing when it is open).</summary>
+    public void Open()
+    {
+        if (!_flyout.IsOpen) _flyout.ShowAt(_button);
+    }
+
+    /// <summary>Closes the dropdown.</summary>
+    public void Close()
+    {
+        if (_flyout.IsOpen) _flyout.Hide();
+    }
+
+    /// <summary>The count on the badge (none at 0), and the button's name with it ("Chats, 3 unread").</summary>
+    public void SetBadge(int count, string what = "unread")
+    {
+        _badge.Value = count;
+        _badge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, count > 0 ? $"{_name}, {count} {what}" : _name);
+    }
+
+    /// <summary>A key that drops it down from anywhere in the window (Ctrl+Shift+M for the chats).</summary>
+    public void Shortcut(Windows.System.VirtualKey key, Windows.System.VirtualKeyModifiers modifiers)
+    {
+        var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+        accelerator.Invoked += (_, e) =>
+        {
+            e.Handled = true;
+            Open();
+        };
+        _button.KeyboardAccelerators.Add(accelerator);
+        _button.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // no tooltip: the name shows on a long hover
+    }
+
+    /// <summary>
+    /// "Open in a tab" for the dropdown's own header: the dropdown closes and <paramref name="open"/> runs (the tab at
+    /// what's on show), else <see cref="OpenTab"/>.
+    /// </summary>
+    public Button PopOut(Action? open = null)
+    {
+        var b = HeaderButton(new FontIcon { Glyph = "\uE8A7", FontSize = 15 }, "Open in a tab");
+        b.Click += (_, _) =>
+        {
+            Close();
+            (open ?? OpenTab)?.Invoke();
+        };
+        return b;
+    }
+
+    /// <summary>A dropdown header's icon button: 32 square, rounded, its name on a long hover.</summary>
+    public static Button HeaderButton(UIElement icon, string name)
+    {
+        var b = IconButton(icon, name);
+        b.Width = b.Height = 32;
+        b.CornerRadius = new CornerRadius(6);
+        return b;
+    }
+
+    private void Clicked()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var twice = now - _lastClick < DoubleClick;
+        _lastClick = now;
+        if (twice && OpenTab is { } tab)
+        {
+            _lastClick = default;
+            Close();
+            tab();
+            return;
+        }
+        if (_flyout.IsOpen)
+        {
+            Close();
+            return;
+        }
+        if (now - _closedAt < TimeSpan.FromMilliseconds(300)) return; // this click's press closed it (light dismiss)
+        Open();
+    }
+}

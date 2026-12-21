@@ -12,20 +12,23 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class MainWindow
 {
+    private ChatButton _chatButton = null!;
     private TabViewItem? _chatsTab;
     private ChatsPage? _chatsPage;
     private UIElement? _chatsHolder;
 
-    /// <summary>The dropdown's ways into the tab, and the tab following what's in front.</summary>
-    private void SetupChats()
+    /// <summary>
+    /// The chats' title-bar button (for <see cref="AddTitlePanel"/>), the dropdown's ways into the tab, and the tab
+    /// following what's in front.
+    /// </summary>
+    private TitleBarPanelButton SetupChats()
     {
-        _chatButton.OpenTab = () => OpenChatsTab(null);
-        var listTab = ChatSession.HeaderButton(ChatGlyphs.OpenInTab, "Open in a tab");
-        listTab.Click += (_, _) => OpenChatsTab(null);
-        _chatButton.Panel.AddListAction(listTab);
-        var chatTab = ChatSession.HeaderButton(ChatGlyphs.OpenInTab, "Open in a tab");
-        chatTab.Click += (_, _) => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id);
-        _chatButton.Panel.AddThreadAction(chatTab);
+        _chatButton = new ChatButton(() => AppWindow.IsVisible);
+        Closed += (_, _) => _chatButton.Unhook();
+        var host = _chatButton.Host;
+        host.OpenTab = () => OpenChatsTab(null);
+        _chatButton.Panel.AddListAction(host.PopOut());
+        _chatButton.Panel.AddThreadAction(host.PopOut(() => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id)));
         // A group's members: its details, in the tab.
         var members = ChatSession.HeaderButton(ChatGlyphs.People, "Members");
         members.Click += (_, _) => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id);
@@ -35,6 +38,7 @@ public sealed partial class MainWindow
         AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) _chatsPage?.Shown(ChatsInFront()); };
         Action issues = () => App.RunOnUi(() => _chatsPage?.IssuesChanged());
         Hook(() => _host.OpenIssues.Changed += issues, () => _host.OpenIssues.Changed -= issues);
+        return host;
     }
 
     /// <summary>The Chats tab is the one in front, in a window on screen.</summary>

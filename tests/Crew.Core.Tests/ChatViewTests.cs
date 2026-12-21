@@ -102,6 +102,28 @@ public class ChatViewTests
     }
 
     [Fact]
+    public void A_call_going_on_lights_the_meeting_posted_for_it()
+    {
+        ChatMeeting Meet(string url) => new(url, "id-omar", "Omar Khalil", Now);
+        var yesterday = Post("id-omar", "Standup", Now.AddHours(-20), meeting: Meet("https://teams.microsoft.com/l/meetup-join/y"));
+        var older = Post("id-omar", "Sync", Now.AddMinutes(-40), meeting: Meet("https://teams.microsoft.com/l/meetup-join/a"));
+        var text = Post("id-layla", "joining", Now.AddMinutes(-1));
+        var newer = Post("id-omar", "Release crew", Now.AddMinutes(1), meeting: Meet("https://teams.microsoft.com/l/meetup-join/b"));
+        var later = Post("id-omar", "Tomorrow", Now.AddHours(3), meeting: Meet("https://teams.microsoft.com/l/meetup-join/c"));
+        var live = new ChatCall("call-1", "meeting", "id-omar", "Omar Khalil", Now);
+        Assert.Equal(newer, ChatView.LiveMeetingPost([older, text, newer, later], live)); // posted a minute after the call started
+        Assert.Equal(older, ChatView.LiveMeetingPost([yesterday, older, text], live));
+        Assert.Null(ChatView.LiveMeetingPost([yesterday, text], live)); // yesterday's meeting isn't this call
+        Assert.Null(ChatView.LiveMeetingPost([older, newer], null));
+
+        var chat = new ChatThread("chat-1", ChatKind.Group, "Release crew", [Omar], text, false, null, Now, WebUrl: "https://teams.microsoft.com/l/chat/1");
+        Assert.Equal("https://teams.microsoft.com/l/meetup-join/b", ChatView.JoinTarget([older, newer], chat, live));
+        Assert.Equal("https://teams.microsoft.com/l/chat/1", ChatView.JoinTarget([yesterday, text], chat, live)); // none posted for it: the chat in Teams
+        Assert.Equal("Omar started it · 15:00", ChatView.LiveLine(live, "id-me", Utc));
+        Assert.Equal("You started it · 15:00", ChatView.LiveLine(live with { ById = "id-me" }, "id-me", Utc));
+    }
+
+    [Fact]
     public void Presence_comes_from_the_clock_by_user_id()
     {
         var team = new List<TeamClock>

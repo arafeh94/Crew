@@ -102,14 +102,60 @@ internal static class ChatSession
     };
 
     /// <summary>Opens a Teams link (a chat's, a meeting's) in the Teams app when it's here, else the browser.</summary>
-    public static async Task OpenInTeamsAsync(FrameworkElement anchor, string? url)
+    public static async Task OpenInTeamsAsync(FrameworkElement anchor, string? url, string missing = "Teams gave no link for this chat.")
     {
         if (url is not { Length: > 0 } || !Uri.TryCreate(await TeamsChat.JoinLinkAsync(url), UriKind.Absolute, out var uri))
         {
-            Toast(anchor, "Teams gave no link for this chat.", error: true);
+            Toast(anchor, missing, error: true);
             return;
         }
-        await Windows.System.Launcher.LaunchUriAsync(uri);
+        if (!await Windows.System.Launcher.LaunchUriAsync(uri)) Toast(anchor, "Windows couldn't open Teams.", error: true);
+    }
+
+    /// <summary>Join for a meeting: green while the call goes on (<see cref="PaintJoin"/>), compact in a row or a card.</summary>
+    public static Button JoinButton(bool small = false)
+    {
+        var b = CrewButton(ChatGlyphs.Video, "Join");
+        if (small)
+        {
+            b.MinHeight = 0;
+            b.Height = 28;
+            b.Padding = new Thickness(10, 0, 10, 0);
+            b.FontSize = 12;
+        }
+        PaintJoin(b, live: true);
+        return b;
+    }
+
+    /// <summary>Join's look: Teams' green while the call goes on (text in the page colour on a dark theme), else plain.</summary>
+    public static void PaintJoin(Button b, bool live)
+    {
+        var p = Theme.Current;
+        if (!live)
+        {
+            Style(b, ButtonKind.Outlined);
+            return;
+        }
+        var on = p.Dark ? p.Page : p.OnAccent;
+        Paint(b, Hex(p.Success), Hex(p.Success, 0xE0), Hex(p.Success, 0xC0), Hex(on), Hex(on), Hex(p.Success), Hex(p.Success, 0xE0));
+        b.CornerRadius = new CornerRadius(4);
+    }
+
+    /// <summary>"● In progress" in green: a meeting card's call going on.</summary>
+    public static StackPanel LiveLabel(string words = "In progress")
+    {
+        var t = Theme.Current;
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, Fill = Theme.B(t.Success), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = words, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.SuccessText), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
+            },
+        };
     }
 
     /// <summary>A small section heading: "ONLINE NOW", "MEMBERS".</summary>
@@ -126,13 +172,7 @@ internal static class ChatSession
     /// <summary>An icon button sized for a chat header (32, the icon 16).</summary>
     public static Button HeaderButton(string glyph, string name) => HeaderButton(new FontIcon { Glyph = glyph, FontSize = 15 }, name);
 
-    public static Button HeaderButton(UIElement icon, string name)
-    {
-        var b = IconButton(icon, name);
-        b.Width = b.Height = 32;
-        b.CornerRadius = new CornerRadius(6);
-        return b;
-    }
+    public static Button HeaderButton(UIElement icon, string name) => TitleBarPanelButton.HeaderButton(icon, name);
 }
 
 /// <summary>
