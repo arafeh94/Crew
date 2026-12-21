@@ -3008,6 +3008,7 @@ window.addEventListener('keydown', (e) => {
   else if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && e.key === 'F10') key = 'runFile';
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W') && !codeKeys()) key = 'closeTab';
   else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
+  else if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) key = 'switcher'; // every code view: Crew's palette, never the browser's print
   else if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'n' || e.key === 'N')) key = 'newFile'; // Files: a new file (Crew knows if Files shows), never a browser window
   else if (e.key === 'Escape' && blameCard) { closeBlameCard(); key = 'handled'; }
   else if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';

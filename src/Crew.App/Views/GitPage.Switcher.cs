@@ -29,9 +29,15 @@ internal sealed partial class GitPage
     private int _switchLoad;
 
     /// <summary>Opens the palette (Ctrl+P), the open repository highlighted and the search box focused.</summary>
-    private void OpenSwitcher()
+    public void OpenSwitcher()
     {
-        if (_root.XamlRoot is null) return;
+        if (_root.XamlRoot is null || !_root.IsLoaded)
+        {
+            // The Git tab was just brought in front (Ctrl+P from another tab): open once it's on screen.
+            void Shown(object sender, RoutedEventArgs e) { _root.Loaded -= Shown; OpenSwitcher(); }
+            _root.Loaded += Shown;
+            return;
+        }
         _switcher ??= BuildSwitcher();
         if (_switcher.IsOpen) { _switchSearch.Focus(FocusState.Programmatic); return; }
         _switchBranchLists.Clear(); // read again: branches may have changed since
@@ -251,11 +257,4 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>Ctrl+P anywhere on the Git tab (the editor says so itself: "switcher").</summary>
-    private void SwitcherKey(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key != VirtualKey.P || !Down(VirtualKey.Control) || Down(VirtualKey.Shift) || Down(VirtualKey.Menu)) return;
-        e.Handled = true;
-        OpenSwitcher();
-    }
 }

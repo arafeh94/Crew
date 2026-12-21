@@ -109,7 +109,6 @@ internal sealed partial class GitPage
         FindLayerIn(body); // the Files search popup (Ctrl+Shift+F), over the three columns
         DoubleShift(_root); // …and a double Shift anywhere on the tab
         _root.PreviewKeyDown += NewFileKey; // Ctrl+N anywhere on the tab while Files shows: a new file
-        _root.PreviewKeyDown += SwitcherKey; // Ctrl+P anywhere on the tab: go to a repository and its branch
         // Every panel resizes: drag the line between two (the sizes are kept).
         _leftGrip = ResizeGrip.LeftColumn(body, () => _leftColumn, LeftWidth, 220, 600, 420, "Resize branches");
         _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 440, "Resize Ask Claude");

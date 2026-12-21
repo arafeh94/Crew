@@ -245,7 +245,6 @@ internal sealed partial class GitPage
                 case "searchEverywhere": SearchEverywhere(); break;
                 case "newFile": NewFileByKey(); break;
                 case "goToFile": OpenFind(kind: FindKind.Files); break; // Ctrl+Shift+N, Ctrl+E
-                case "switcher": OpenSwitcher(); break; // Ctrl+P: a repository and its branch
                 case "goToClass": OpenFind(kind: FindKind.Classes); break; // Ctrl+T (Ctrl+N is New file)
                 case "goToSymbol": OpenFind(kind: FindKind.All); break; // Ctrl+Shift+Alt+N
             }

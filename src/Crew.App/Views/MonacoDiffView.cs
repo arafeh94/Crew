@@ -167,6 +167,9 @@ internal sealed class MonacoDiffView
     /// <summary>After <c>module.</c> in an open file: an imported project module's top-level names ({ name, kind, path }), from the first of these files the repo has.</summary>
     public Func<IReadOnlyList<string>, Task<IReadOnlyList<object>>>? ModuleNames { get; set; }
 
+    /// <summary>Ctrl+P in any code view: the window opens its palette (a repository and its branch).</summary>
+    public static event Action? SwitcherKey;
+
     /// <summary>A .sql file's database for its suggestions (tables, columns, foreign keys), by the file's key; null when none.</summary>
     public Func<string, Task<object?>>? SqlSchema { get; set; }
 
@@ -670,6 +673,7 @@ internal sealed class MonacoDiffView
                 case "toast" when _web is { } on: WindowHelpers.Toast(on, S("text"), B("error")); break;
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
+                case "key" when S("key") == "switcher": SwitcherKey?.Invoke(); break; // Ctrl+P: the window's palette
                 case "key": Key?.Invoke(S("key")); break;
                 case "runWith": RunWith?.Invoke(I("x"), I("y")); break;
                 case "docSel" when _selAsks.Remove(I("req"), out var ask):

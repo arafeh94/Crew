@@ -180,6 +180,11 @@ public sealed partial class MainWindow : Window
         _tabs.SelectedItem = _home;
         // No shortcut hints ("Ctrl+F4") on tabs: they can get stuck on screen. The shortcuts still work.
         _tabs.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        // Ctrl+P anywhere in the window (an editor's page says so itself): go to a repository and its branch.
+        var switcher = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.P, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        switcher.Invoked += (_, e) => { e.Handled = true; OpenSwitcher(); };
+        _tabs.KeyboardAccelerators.Add(switcher);
+        MonacoDiffView.SwitcherKey += OpenSwitcher;
         _tabs.TabItemsChanged += (_, _) =>
         {
             foreach (var t in _tabs.TabItems.OfType<TabViewItem>())
@@ -778,6 +783,14 @@ public sealed partial class MainWindow : Window
     private UIElement? _gitHolder;
 
     /// <summary>Opens the Git tab (a git client for the project repos, with AI help) or switches to it.</summary>
+    /// <summary>Ctrl+P: the Git tab in front, its palette open (a repository and its branch).</summary>
+    public void OpenSwitcher()
+    {
+        if (!_host.Settings.GitUi) return;
+        OpenGitTab();
+        _gitPage?.OpenSwitcher();
+    }
+
     public void ViewInFiles(string repo, string rel, string? branch)
     {
         OpenGitTab();
