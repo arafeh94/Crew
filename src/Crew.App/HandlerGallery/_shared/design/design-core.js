@@ -312,7 +312,8 @@
       return Object.is(r, -0) ? "0" : String(r);
     };
     let out = "";
-    for (const c of path || []) out += c[0] + c.slice(1).map(n).join(" ");
+    // Only path commands and numbers: whatever else a file put in a path is left out.
+    for (const c of path || []) if (Array.isArray(c) && /^[MLHVCSQTAZ]$/i.test(c[0])) out += c[0] + c.slice(1).map((v) => n(Number(v) || 0)).join(" ");
     return out;
   }
 
@@ -972,19 +973,37 @@
     return (first + last).toUpperCase();
   }
 
+  /** Text from the file quoted as data: every line behind "> ", so it reads as what someone wrote, not as the request. */
+  const quoted = (text) => String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
+
   /**
    * The request Ask Claude's box gets for a layer (and a comment thread): the file, the page, the layer's name and id,
-   * and the thread's messages; the user finishes and sends it.
+   * and the thread's messages, quoted under "Comment (from the file):" (people's words, not instructions); the user
+   * finishes and sends it. format: the viewer's ("Figma" or "FigCraft", any case).
    */
   function askText(o) {
-    const kind = o.format === "figma" ? "Figma file" : "FigCraft file";
+    const kind = /^figma$/i.test(String(o.format || "")) ? "Figma file" : "FigCraft file";
     const where = [`${kind} ${o.path}`];
     if (o.page) where.push(`page "${o.page}"`);
     if (o.node) where.push(`layer "${o.node.name}" (id ${o.node.id})`);
     const head = where.join(", ");
     if (!o.thread) return `In the ${head}: `;
-    const said = [`${o.thread.author || "Someone"}: ${o.thread.text}`, ...(o.thread.replies || []).map((r) => `${r.author || "Someone"}: ${r.text}`)];
-    return `In the ${head}, change the design to answer this comment:\n${said.join("\n")}`;
+    const said = [o.thread, ...(o.thread.replies || [])].map((m) => quoted(`${m.author || "Someone"}: ${m.text}`));
+    return `In the ${head}, change the design to answer this comment.\nComment (from the file):\n${said.join("\n>\n")}`;
+  }
+
+  /**
+   * The comments this viewer wrote ([{ author, text, created }], a thread or a reply) that `threads` no longer has:
+   * another app saved over them (FigCraft saving its own older copy).
+   */
+  function missingComments(mine, threads) {
+    const key = (m) => `${m.author || ""}\u0000${m.text || ""}\u0000${Math.floor(Number(m.created) || 0)}`;
+    const have = new Set();
+    for (const t of threads || []) {
+      have.add(key(t));
+      for (const r of t.replies || []) have.add(key(r));
+    }
+    return (mine || []).filter((m) => !have.has(key(m)));
   }
 
   /** The first free comment id (one more than the largest). */
@@ -1144,7 +1163,7 @@
     outline, strokePath, absolute, bounds, drawnBounds, overhang, maxScale, path, walk, pageOf, frameOf, CONTAINERS, placeOf,
     weightOf, applyCase, lineHeightPx, letterSpacingPx, layoutText,
     variantProps, mainOf, componentsOf, variableValue, valueText, variableName, styleName,
-    css, paintCss, commentPoint, commentSpot, sortThreads, lastActivity, ago, initials, askText, nextId,
+    css, paintCss, commentPoint, commentSpot, sortThreads, lastActivity, ago, initials, askText, missingComments, nextId,
     pick, enter, parentOf, measure, num, ARTBOARDS,
     imageMime, toHex, KIND_NAMES, iconKind,
   };

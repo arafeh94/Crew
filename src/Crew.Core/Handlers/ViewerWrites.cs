@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -44,8 +45,72 @@ public static partial class ViewerWrites
         return $"viewer: {who} may not {what} {Line(path)}, refused: {why}";
     }
 
-    /// <summary>The most a viewer writes in one go (a design file with its pictures).</summary>
-    public const long MaxBytes = 512L * 1024 * 1024;
+    /// <summary>
+    /// The most a viewer writes in one go (a design file with its pictures): what the page can still send as base64 in
+    /// one message (its strings stop near 512 M characters); viewerbridge.js's MAX_BYTES is the same.
+    /// </summary>
+    public const long MaxBytes = 256L * 1024 * 1024;
+
+    /// <summary>A reply's code: the file changed since the page read it (another app saved it); the page writes again on the new one.</summary>
+    public const string Changed = "changed";
+
+    /// <summary>A reply's code: more than <see cref="MaxBytes"/>.</summary>
+    public const string TooBig = "tooBig";
+
+    /// <summary>What the page hears when the file changed since it read it.</summary>
+    public const string ChangedText = "Saved elsewhere meanwhile.";
+
+    /// <summary>
+    /// The fingerprint of a file's bytes a viewer sends with its new bytes (crew-handler.js's saveBytes): SHA-256, lower
+    /// case hex. Crew writes only when the file still has it, so a save made meanwhile (FigCraft's) isn't lost.
+    /// </summary>
+    public static string Fingerprint(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    /// <summary>
+    /// Replaces a viewer's own file with <paramref name="bytes"/> when it's still the file the page changed (its
+    /// <paramref name="fingerprint"/>, <see cref="Fingerprint"/>): otherwise <see cref="Changed"/>, and nothing written.
+    /// Never throws: a failure is the result's error (and a log line without the content).
+    /// </summary>
+    public static ViewerWriteResult ReplaceOwn(string full, byte[] bytes, string? fingerprint)
+    {
+        try
+        {
+            if (Refuse(bytes.LongLength) is { } why) return new(false, why, TooBig);
+            if (!File.Exists(full)) return new(false, $"{Path.GetFileName(full)} isn't in the folder any more.");
+            if (fingerprint is not { Length: 64 } || fingerprint.Any(c => !char.IsAsciiHexDigitLower(c)))
+                return new(false, "Crew can't tell which copy of the file this changes.");
+            if (Fingerprint(File.ReadAllBytes(full)) != fingerprint) return new(false, ChangedText, Changed);
+            WriteAtomic(full, bytes);
+            return new(true);
+        }
+        catch (Exception ex) { return Failed(ex); }
+    }
+
+    /// <summary>Writes the file beside <paramref name="full"/> named with <paramref name="suffix"/>. Never throws (<see cref="Failed"/>).</summary>
+    public static ViewerWriteResult WriteBeside(string full, string? suffix, string text)
+    {
+        try
+        {
+            if (text.Length > MaxSidecarChars) return new(false, "That's too big to save here.", TooBig);
+            if (SidecarOf(full, suffix) is not { } side) return new(false, "Not a file name.");
+            WriteAtomic(side, text);
+            return new(true);
+        }
+        catch (Exception ex) { return Failed(ex); }
+    }
+
+    /// <summary>
+    /// A write that failed: what the page hears (the system's reason for a file that can't be written, else only that it
+    /// failed) and a crew.log line naming the exception's type, never its message or the content.
+    /// </summary>
+    public static ViewerWriteResult Failed(Exception ex)
+    {
+        var why = ex is IOException or UnauthorizedAccessException ? "Couldn't save: " + First(ex.Message) : "Couldn't save.";
+        return new(false, why, Log: $"viewer: a write failed ({ex.GetType().Name})");
+    }
+
+    /// <summary>The first line of a system message (the reason, without its details).</summary>
+    private static string First(string message) => Line(message.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? message);
 
     /// <summary>The most text a file beside the viewer's own takes (a .fig's comments).</summary>
     public const int MaxSidecarChars = 16 * 1024 * 1024;
@@ -117,3 +182,9 @@ public static partial class ViewerWrites
     [GeneratedRegex(@"[<>:""|?*\x00-\x1f/]+")]
     private static partial Regex BadRegex();
 }
+
+/// <summary>
+/// A viewer's write, done or not: the page's error, a code it acts on (<see cref="ViewerWrites.Changed"/>: write again on
+/// the new file; <see cref="ViewerWrites.TooBig"/>) and a line for crew.log (an unexpected failure's type).
+/// </summary>
+public sealed record ViewerWriteResult(bool Ok, string? Error = null, string? Code = null, string? Log = null);

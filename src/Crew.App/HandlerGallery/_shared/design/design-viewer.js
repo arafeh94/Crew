@@ -138,6 +138,7 @@
     let model = null;
     let file = null;
     let loadedKey = "";
+    let written = []; // the comments and replies written here ({ author, text, created }), to tell when a save drops them
     let pageId = null;
     const views = new Map(); // page id → { z, x, y }
     let view = { z: 1, x: 0, y: 0 };
@@ -1565,6 +1566,8 @@
       for (const el of [composer && composer.el, card].filter(Boolean)) syncPost(el);
       try {
         const r = (await opts.comments.write(op)) || {};
+        if (op.type === "add" && op.thread) written.push({ author: op.thread.author, text: op.thread.text, created: op.thread.created });
+        else if (op.type === "reply") written.push({ author: op.author, text: op.text, created: op.created });
         if (r.bytes && r.base && fingerprint(r.base) !== loadedKey) {
           // The file changed on disk before the comment went in: show it as it is now.
           await apply(await opts.load(r.bytes, file), fingerprint(r.bytes), true);
@@ -1920,6 +1923,8 @@
     async function apply(next, key, keep) {
       const t0 = performance.now();
       const was = pageId;
+      if (keep) savedOver(next.comments);
+      else written = [];
       model = next;
       loadedKey = key;
       cache.clear();
@@ -1946,6 +1951,18 @@
     }
 
     let token = 0;
+    /**
+     * The same file, read again: comments written here that it no longer has were saved over (FigCraft saving the copy
+     * it had before them). Said once, then forgotten.
+     */
+    function savedOver(threads) {
+      const gone = D.missingComments(written, threads);
+      if (!gone.length) return;
+      written = written.filter((w) => !gone.includes(w));
+      const n = gone.length === 1 ? "1 comment" : `${gone.length} comments`;
+      toast(opts.savedOverBy ? `${opts.savedOverBy} saved over ${n}` : `${n} written here aren't in the file any more`, true);
+    }
+
     async function show(f, info) {
       file = f;
       const mine = ++token;
@@ -1959,7 +1976,7 @@
           // The same design: only a .fig's comments file may have moved on.
           if (opts.comments && opts.comments.read) {
             const t = await opts.comments.read();
-            if (t && mine === token) { model.comments = t; renderComments(); }
+            if (t && mine === token) { savedOver(t); model.comments = t; renderComments(); }
           }
           return;
         }

@@ -11,6 +11,13 @@
 
   const LOC = 0x04034b50, CEN = 0x02014b50, EOCD = 0x06054b50, LOC64 = 0x07064b50;
 
+  /**
+   * The most one entry unpacks to (a design's document, its canvas, a picture): checked against what the archive says
+   * and again while it unpacks, so a small file that unpacks to gigabytes stops at the limit instead of filling memory.
+   */
+  const MAX_ENTRY = 256 * 1024 * 1024;
+  const tooBig = () => Object.assign(new Error("This file unpacks to more than 256 MB: too big to show here."), { code: "tooBig" });
+
   const u8of = (data) => (data instanceof Uint8Array ? data : new Uint8Array(data.buffer ? data.buffer : data, data.byteOffset || 0, data.byteLength));
 
   let CRC_TABLE = null;
@@ -106,15 +113,32 @@
     return { entries, cd, cdSize, eocd: end };
   }
 
-  async function pipe(bytes, stream) {
-    const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
-    return new Uint8Array(await out.arrayBuffer());
+  /** Bytes through a (de)compression stream, read in chunks and counted: past `limit`, it stops and throws. */
+  async function pipe(bytes, stream, limit) {
+    const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+    const parts = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > limit) {
+        reader.cancel().catch(() => {});
+        throw tooBig();
+      }
+      parts.push(value);
+    }
+    if (parts.length === 1 && parts[0].byteOffset === 0 && parts[0].byteLength === parts[0].buffer.byteLength) return parts[0];
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
   }
 
   /** Raw deflate (async). */
-  const deflate = (bytes) => pipe(bytes, new CompressionStream("deflate-raw"));
-  /** Raw inflate (async). */
-  const inflate = (bytes) => pipe(bytes, new DecompressionStream("deflate-raw"));
+  const deflate = (bytes) => pipe(bytes, new CompressionStream("deflate-raw"), Infinity);
+  /** Raw inflate (async), at most `limit` bytes out (MAX_ENTRY). */
+  const inflate = (bytes, limit) => pipe(bytes, new DecompressionStream("deflate-raw"), limit == null ? MAX_ENTRY : limit);
 
   /** An entry's bytes, unpacked (null when the archive has no such entry). */
   async function read(data, name, dir) {
@@ -123,6 +147,7 @@
     const e = typeof name === "string" ? d.entries.find((x) => x.name === name) : name;
     if (!e) return null;
     if (e.flags & 1) throw new Error(`${e.name} is encrypted.`);
+    if (e.size > MAX_ENTRY || e.csize > MAX_ENTRY) throw tooBig();
     const raw = b.subarray(e.data, e.data + e.csize);
     if (e.method === 0) return raw.slice();
     if (e.method === 8) return inflate(raw);
@@ -211,5 +236,5 @@
     return out;
   }
 
-  return { crc32, isZip, directory, read, names, replace, deflate, inflate };
+  return { crc32, isZip, directory, read, names, replace, deflate, inflate, MAX_ENTRY };
 });

@@ -144,9 +144,10 @@ internal sealed class MonacoDiffView
     public event Action<string, int>? ViewerOpen;
     /// <summary>
     /// A viewer's change to its own file (a comment kept in a .figcraft): the request, the file's key, its whole new
-    /// bytes. Answered with <see cref="ViewerReply"/>.
+    /// bytes, and the fingerprint of the bytes it changed (<see cref="ViewerWrites.Fingerprint"/>). Answered with
+    /// <see cref="ViewerReply"/>.
     /// </summary>
-    public event Action<int, string, byte[]>? ViewerSaveBytes;
+    public event Action<int, string, byte[], string>? ViewerSaveBytes;
     /// <summary>
     /// A viewer's file beside its own (a .fig's comments): the request, the file's key, the suffix (".comments.json"),
     /// the text. Answered with <see cref="ViewerReply"/>.
@@ -209,10 +210,11 @@ internal sealed class MonacoDiffView
 
     /// <summary>
     /// Answers a viewer's request (<see cref="ViewerSaveBytes"/>, <see cref="ViewerSidecar"/>, <see cref="ViewerSaveAs"/>):
-    /// done or why not; for a Save as, whether it was saved (false: cancelled) and the file's name.
+    /// done or why not, with a code the page acts on (<see cref="ViewerWrites.Changed"/>); for a Save as, whether it was
+    /// saved (false: cancelled) and the file's name.
     /// </summary>
-    public void ViewerReply(int req, bool ok, string? error = null, bool saved = false, string? name = null)
-        => Post(Json(new { type = "viewerReply", req, ok, error, saved, name }));
+    public void ViewerReply(int req, bool ok, string? error = null, bool saved = false, string? name = null, string? code = null)
+        => Post(Json(new { type = "viewerReply", req, ok, error, saved, name, code }));
 
     /// <summary>
     /// Asks the page for the file's text to save (it answers with <see cref="DocSave"/>). <paramref name="asKey"/>: the
@@ -595,7 +597,7 @@ internal sealed class MonacoDiffView
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
                 case "viewerSaveBytes":
                     if (ViewerSaveBytes is null || Base64(S("data")) is not { } saved) ViewerReply(I("req"), false, "This file can't be changed here.");
-                    else ViewerSaveBytes(I("req"), S("path"), saved);
+                    else ViewerSaveBytes(I("req"), S("path"), saved, S("base"));
                     break;
                 case "viewerSidecar":
                     if (ViewerSidecar is null) ViewerReply(I("req"), false, "This file can't be changed here.");

@@ -821,10 +821,14 @@
   // ---------------------------------------------------------------- SVG export
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  // Everything written into the SVG's attributes is a real number, a word from a fixed list, or escaped: the file's own
+  // values (a stroke's join, a picture's address) never end an attribute, so an exported .svg carries no markup of theirs.
   const num = (v) => {
-    const r = Math.round(v * 1000) / 1000;
-    return Object.is(r, -0) ? "0" : String(r);
+    const r = Math.round(Number(v) * 1000) / 1000;
+    return !Number.isFinite(r) || Object.is(r, -0) ? "0" : String(r);
   };
+  const JOINS = new Set(["miter", "round", "bevel"]);
+  const blendOf = (b) => (typeof b === "string" && Object.prototype.hasOwnProperty.call(SVG_BLEND, b) ? SVG_BLEND[b] : null);
   const mat = (m) => `matrix(${m.map(num).join(" ")})`;
 
   const SVG_BLEND = { multiply: "multiply", screen: "screen", overlay: "overlay", darken: "darken", lighten: "lighten", colorDodge: "color-dodge", colorBurn: "color-burn", hardLight: "hard-light", softLight: "soft-light", difference: "difference", exclusion: "exclusion", hue: "hue", saturation: "saturation", color: "color", luminosity: "luminosity" };
@@ -851,18 +855,18 @@
       const gid = nid("g");
       if (p.type === "linear") {
         const hd = p.handles || { from: [0.5, 0], to: [0.5, 1] };
-        defs.push(`<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${num(hd.from[0] * w)}" y1="${num(hd.from[1] * h)}" x2="${num(hd.to[0] * w)}" y2="${num(hd.to[1] * h)}">${stops}</linearGradient>`);
+        defs.push(`<linearGradient id="${esc(gid)}" gradientUnits="userSpaceOnUse" x1="${num(hd.from[0] * w)}" y1="${num(hd.from[1] * h)}" x2="${num(hd.to[0] * w)}" y2="${num(hd.to[1] * h)}">${stops}</linearGradient>`);
         return { fill: `url(#${gid})`, opacity: 1 };
       }
       if (p.type === "radial" || p.type === "diamond" || p.type === "angular") {
         const f = gradientFrame(p, w, h);
-        defs.push(`<radialGradient id="${gid}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="${mat(f)}">${stops}</radialGradient>`);
+        defs.push(`<radialGradient id="${esc(gid)}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="${mat(f)}">${stops}</radialGradient>`);
         return { fill: `url(#${gid})`, opacity: 1 };
       }
       if (p.type === "image" && p.image && o.images && o.images.get(p.image.key)) {
         const pid = nid("p");
         const ar = p.image.mode === "fit" ? "xMidYMid meet" : p.image.mode === "stretch" ? "none" : "xMidYMid slice";
-        defs.push(`<pattern id="${pid}" patternUnits="userSpaceOnUse" width="${num(w)}" height="${num(h)}"><image href="${o.images.get(p.image.key)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="${ar}"/></pattern>`);
+        defs.push(`<pattern id="${esc(pid)}" patternUnits="userSpaceOnUse" width="${num(w)}" height="${num(h)}"><image href="${esc(o.images.get(p.image.key))}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="${esc(ar)}"/></pattern>`);
         return { fill: `url(#${pid})`, opacity: a };
       }
       return { fill: "#808080", opacity: 0.25 * a };
@@ -901,7 +905,7 @@
       else if (n.type !== "group" && n.type !== "boolean") {
         for (const p of fills) {
           const r = paintRef(p, w, h);
-          for (const g of outline) out.push(`<path d="${D.svgPath(g.path)}" fill="${r.fill}"${r.opacity < 1 ? ` fill-opacity="${num(r.opacity)}"` : ""}${g.winding === "evenodd" ? ' fill-rule="evenodd"' : ""}/>`);
+          for (const g of outline) out.push(`<path d="${esc(D.svgPath(g.path))}" fill="${esc(r.fill)}"${r.opacity < 1 ? ` fill-opacity="${num(r.opacity)}"` : ""}${g.winding === "evenodd" ? ' fill-rule="evenodd"' : ""}/>`);
         }
       } else if (n.type === "boolean" && fills.length) {
         // Booleans: the operands' union (exact for union; the others are cut from the first with an even-odd fill).
@@ -920,7 +924,7 @@
         const rule = n.shape && n.shape.op !== "union" ? ' fill-rule="evenodd"' : "";
         for (const p of fills) {
           const r = paintRef(p, w, h);
-          out.push(`<path d="${all.join("")}" fill="${r.fill}"${r.opacity < 1 ? ` fill-opacity="${num(r.opacity)}"` : ""}${rule}/>`);
+          out.push(`<path d="${esc(all.join(""))}" fill="${esc(r.fill)}"${r.opacity < 1 ? ` fill-opacity="${num(r.opacity)}"` : ""}${rule}/>`);
         }
       }
       return out.join("");
@@ -934,7 +938,7 @@
       for (const p of strokes) {
         const r = paintRef(p, n.width, n.height);
         for (const sp of D.strokePath(n)) {
-          const d = D.svgPath(sp.path);
+          const d = esc(D.svgPath(sp.path));
           const align = sp.closed ? st.align : "center";
           const w = align === "center" ? st.weight : st.weight * 2;
           let clip = "";
@@ -945,9 +949,10 @@
             clip = align === "inside" ? ` clip-path="url(#${cid})"` : ` mask="url(#${cid})"`;
           }
           const cap = st.capStart && st.capStart !== "none" ? st.capStart : st.capEnd;
-          out.push(`<path d="${d}" fill="none" stroke="${r.fill}"${r.opacity < 1 ? ` stroke-opacity="${num(r.opacity)}"` : ""} stroke-width="${num(w)}"`
-            + `${st.join && st.join !== "miter" ? ` stroke-linejoin="${st.join}"` : ""}${cap === "round" || cap === "square" ? ` stroke-linecap="${cap}"` : ""}`
-            + `${st.dashes && st.dashes.length ? ` stroke-dasharray="${st.dashes.map(num).join(" ")}"` : ""}${clip}/>`);
+          const join = JOINS.has(st.join) ? st.join : "miter";
+          out.push(`<path d="${d}" fill="none" stroke="${esc(r.fill)}"${r.opacity < 1 ? ` stroke-opacity="${num(r.opacity)}"` : ""} stroke-width="${num(w)}"`
+            + `${join !== "miter" ? ` stroke-linejoin="${join}"` : ""}${cap === "round" || cap === "square" ? ` stroke-linecap="${cap}"` : ""}`
+            + `${Array.isArray(st.dashes) && st.dashes.length ? ` stroke-dasharray="${st.dashes.map(num).join(" ")}"` : ""}${clip}/>`);
         }
       }
       return out.join("");
@@ -971,8 +976,8 @@
           const op = pf ? (pf.color.a == null ? 1 : pf.color.a) * (pf.opacity == null ? 1 : pf.opacity) : 1;
           const ls = D.letterSpacingPx(st);
           const fam = o.font ? o.font(st) : `'${st.family}'`;
-          out.push(`<text x="${num(dx + pc.x)}" y="${num(dy + line.baseline)}" font-family="${esc(fam)}" font-size="${num(st.size)}" font-weight="${weight}"`
-            + `${italic ? ' font-style="italic"' : ""}${ls ? ` letter-spacing="${num(ls)}"` : ""} fill="${color}"${op < 1 ? ` fill-opacity="${num(op)}"` : ""}`
+          out.push(`<text x="${num(dx + pc.x)}" y="${num(dy + line.baseline)}" font-family="${esc(fam)}" font-size="${num(st.size)}" font-weight="${num(weight) === "0" ? 400 : num(weight)}"`
+            + `${italic ? ' font-style="italic"' : ""}${ls ? ` letter-spacing="${num(ls)}"` : ""} fill="${esc(color)}"${op < 1 ? ` fill-opacity="${num(op)}"` : ""}`
             + `${st.decoration === "underline" ? ' text-decoration="underline"' : st.decoration === "strikethrough" ? ' text-decoration="line-through"' : ""} xml:space="preserve">${esc(pc.text)}</text>`);
         }
       }
@@ -984,14 +989,14 @@
       if (!n || !n.visible || n.mask) return "";
       const attrs = [`transform="${mat(top ? multiply(view, n.transform || IDENTITY) : n.transform || IDENTITY)}"`];
       if (n.opacity < 1) attrs.push(`opacity="${num(n.opacity)}"`);
-      if (SVG_BLEND[n.blend]) attrs.push(`style="mix-blend-mode:${SVG_BLEND[n.blend]}"`);
+      if (blendOf(n.blend)) attrs.push(`style="mix-blend-mode:${blendOf(n.blend)}"`);
       const filter = effectsFilter(n);
       let kids = "";
       if (n.children && n.children.length && n.type !== "boolean") {
         kids = n.children.map((c) => nodeSvg(c, false)).join("");
         if (n.clip) {
           const cid = nid("c");
-          defs.push(`<clipPath id="${cid}">${D.outline(n).map((g) => `<path d="${D.svgPath(g.path)}"/>`).join("")}</clipPath>`);
+          defs.push(`<clipPath id="${cid}">${D.outline(n).map((g) => `<path d="${esc(D.svgPath(g.path))}"/>`).join("")}</clipPath>`);
           kids = `<g clip-path="url(#${cid})">${kids}</g>`;
         }
       }

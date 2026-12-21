@@ -28,7 +28,7 @@ import * as Suggest from './suggest.js'; // the code editor's suggestions: match
 import { hasService, serviceSuggestions, warmService } from './services.js'; // Monaco's TS, CSS, HTML, JSON services
 // The standard editing keys and behaviours (PyCharm's keymap, VS Code's where free): see editing.js and keymap.js.
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
-import { mayWrite } from './viewerbridge.js'; // which file a viewer frame may write
+import { mayWrite, base64 } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
 
 self.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
@@ -944,9 +944,9 @@ window.addEventListener('message', (e) => {
     else if (m.type === 'crew:toast' && typeof m.text === 'string' && m.text) send({ type: 'toast', text: m.text.slice(0, 300), error: !!m.error });
     else if (m.type === 'crew:key' && typeof m.key === 'string') viewerKey(f, m);
     else if ((m.type === 'crew:saveBytes' || m.type === 'crew:sidecar') && !mayWrite(f.slug, docs.get(m.doc))) viewerRefuse(f, m, "This viewer can't change that file.");
-    else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerAsk(f, m, { type: 'viewerSaveBytes', path: m.doc, data: base64(m.bytes) });
+    else if (m.type === 'crew:saveBytes' && typeof m.doc === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveBytes', path: m.doc, base: typeof m.base === 'string' ? m.base : '' });
     else if (m.type === 'crew:sidecar' && typeof m.doc === 'string' && typeof m.suffix === 'string' && typeof m.text === 'string') viewerAsk(f, m, { type: 'viewerSidecar', path: m.doc, suffix: m.suffix, text: m.text });
-    else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerAsk(f, m, { type: 'viewerSaveAs', name: m.name, data: base64(m.bytes) });
+    else if (m.type === 'crew:saveAs' && typeof m.name === 'string' && m.bytes instanceof Uint8Array) viewerBytes(f, m, { type: 'viewerSaveAs', name: m.name });
     else if (m.type === 'crew:ask' && typeof m.text === 'string' && m.text) send({ type: 'viewerAsk', text: m.text.slice(0, 20000) });
     else if (m.type === 'crew:timing' && typeof m.text === 'string' && m.text) send({ type: 'viewerTiming', text: m.text.slice(0, 300) });
   }
@@ -962,23 +962,23 @@ function viewerAsk(f, m, out) {
   send({ ...out, req });
 }
 
-/** A request refused here (not the frame's own file, or a read-only one): the frame hears why, Crew nothing. */
-function viewerRefuse(f, m, error) {
-  f.el.contentWindow?.postMessage({ type: 'crew:reply', id: m.id, ok: false, error, saved: false, name: '' }, '*');
+/** A request refused here (not the frame's own file, a read-only one, too big): the frame hears why, Crew nothing. */
+function viewerRefuse(f, m, error, code = '') {
+  f.el.contentWindow?.postMessage({ type: 'crew:reply', id: m.id, ok: false, error, saved: false, name: '', code }, '*');
+}
+
+/** A request with bytes: sent as base64, or refused here when there are too many to send. */
+function viewerBytes(f, m, out) {
+  const data = base64(m.bytes);
+  if (data === null) viewerRefuse(f, m, "That's too big to save here.", 'tooBig');
+  else viewerAsk(f, m, { ...out, data });
 }
 
 function viewerReply(m) {
   const w = viewerAsks.get(m.req);
   if (!w) return;
   viewerAsks.delete(m.req);
-  w.f.el.contentWindow?.postMessage({ type: 'crew:reply', id: w.id, ok: !!m.ok, error: m.error ?? '', saved: !!m.saved, name: m.name ?? '' }, '*');
-}
-
-/** Bytes as base64, for Crew (messages to it are JSON). */
-function base64(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(s);
+  w.f.el.contentWindow?.postMessage({ type: 'crew:reply', id: w.id, ok: !!m.ok, error: m.error ?? '', saved: !!m.saved, name: m.name ?? '', code: m.code ?? '' }, '*');
 }
 
 // Language packs from the Marketplace: grammars Monaco doesn't have (GDScript, TOML…) and more names for its own.

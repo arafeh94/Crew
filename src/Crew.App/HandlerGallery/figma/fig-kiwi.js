@@ -14,6 +14,16 @@
   const TYPES = ["bool", "byte", "int", "uint", "float", "string", "int64", "uint64"];
   const KINDS = ["ENUM", "STRUCT", "MESSAGE"];
 
+  // Limits on what a file may make the viewer build: a small file must not turn into millions of objects or gigabytes.
+  /** The most a chunk unpacks to (zstd or deflate), as for a ZIP entry. */
+  const MAX_UNPACKED = 256 * 1024 * 1024;
+  /** Decoded values allowed: about 5 million, or 3 per byte of data for a bigger document (an honest file has fewer). */
+  const BUDGET_MIN = 5e6, BUDGET_PER_BYTE = 3;
+  /** How deep messages and structs may nest. */
+  const MAX_DEPTH = 64;
+  const TOO_BIG = "This Figma file is too big to show.";
+  const tooBig = () => Object.assign(new Error(TOO_BIG), { code: "tooBig" });
+
   // ---------------------------------------------------------------- reading bytes
 
   class Reader {
@@ -123,14 +133,54 @@
       def.byValue = new Map(def.fields.map((f) => [f.value, f]));
     }
     const byName = new Map(definitions.map((d) => [d.name, d]));
+    checkSchema(byName);
     return { definitions, byName };
+  }
+
+  /**
+   * Refuses a schema whose data could grow without the bytes to show for it: a struct that holds itself (it never ends)
+   * and a list of something that takes no bytes (a struct with no fields: a list of them costs nothing per item, so a
+   * few KB become millions of objects).
+   */
+  function checkSchema(byName) {
+    const size = new Map(); // struct name → the fewest bytes one takes
+    const visiting = new Set();
+    const least = (f) => (f.isArray || TYPES.includes(f.type) ? 1 : minOf(byName.get(f.type)));
+    function minOf(def) {
+      if (!def || def.kind !== "STRUCT") return 1; // an enum or a message: at least one byte
+      if (size.has(def.name)) return size.get(def.name);
+      if (visiting.has(def.name)) throw new Error(`Not a Figma file: its schema's ${def.name} holds itself.`);
+      visiting.add(def.name);
+      let n = 0;
+      for (const f of def.fields) n += least(f);
+      visiting.delete(def.name);
+      size.set(def.name, n);
+      return n;
+    }
+    for (const def of byName.values()) {
+      minOf(def);
+      for (const f of def.fields) {
+        if (f.isArray && !TYPES.includes(f.type) && minOf(byName.get(f.type)) === 0) {
+          throw new Error(`Not a Figma file: its schema has a list of ${f.type}, which holds nothing.`);
+        }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- the data
 
-  /** Decodes `bytes` as the schema's `root` message (Figma's is "Message"). Enums come out as their names. */
-  function decode(schema, bytes, root) {
+  /**
+   * Decodes `bytes` as the schema's `root` message (Figma's is "Message"). Enums come out as their names. Stops with
+   * "too big to show" past its budget of values (opts.budget; about 5 M, 3 per byte for more) or 64 levels deep.
+   */
+  function decode(schema, bytes, root, opts) {
     const r = new Reader(bytes);
+    let left = opts && opts.budget != null ? opts.budget : Math.max(BUDGET_MIN, BUDGET_PER_BYTE * bytes.length);
+    let depth = 0;
+    const count = (n) => {
+      left -= n;
+      if (left < 0) throw tooBig();
+    };
     const read = (type) => {
       switch (type) {
         case "bool": return r.bool();
@@ -147,8 +197,10 @@
     const readField = (f) => {
       if (!f.isArray) return read(f.type);
       const n = r.uint();
+      count(1);
       if (f.type === "byte") return r.bytes(n).slice();
-      if (n > r.b.length - r.i + 1 && f.type !== "bool") throw new Error("A Kiwi list is longer than the file.");
+      if (n > r.b.length - r.i + 1) throw new Error("A Kiwi list is longer than the file.");
+      count(n);
       const out = new Array(n);
       for (let k = 0; k < n; k++) out[k] = read(f.type);
       return out;
@@ -160,16 +212,20 @@
         const f = def.byValue.get(v);
         return f ? f.name : v;
       }
+      if (++depth > MAX_DEPTH) throw tooBig();
       const out = {};
       if (def.kind === "STRUCT") {
+        count(def.fields.length);
         for (const f of def.fields) out[f.name] = readField(f);
+        depth--;
         return out;
       }
       for (;;) {
         const id = r.uint();
-        if (id === 0) return out;
+        if (id === 0) { depth--; return out; }
         const f = def.byValue.get(id);
         if (!f) throw new Error(`A field Figma's schema doesn't have (${id} in ${def.name}).`);
+        count(1);
         out[f.name] = readField(f);
       }
     };
@@ -206,15 +262,81 @@
 
   const isZstd = (b) => b.length >= 4 && b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd;
 
-  /** A chunk's bytes: Zstandard (Figma's newer files) or deflate-raw (older ones), or as they are. */
+  /**
+   * The most Zstandard data can unpack to, read from its frames' headers and blocks without unpacking it: a frame's
+   * declared size, or its blocks' (a raw or RLE block's own size, a compressed one at most its block maximum). Throws
+   * "too big to show" as soon as it passes `limit`, before anything is allocated for it.
+   */
+  function zstdBound(b, limit) {
+    const max = limit == null ? MAX_UNPACKED : limit;
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    let i = 0, total = 0;
+    const need = (n) => { if (i + n > b.length) throw new Error("The Figma file's compressed data is cut short."); };
+    const add = (n) => { total += n; if (total > max) throw tooBig(); };
+    while (i < b.length) {
+      need(4);
+      const magic = dv.getUint32(i, true);
+      if ((magic & 0xfffffff0) === 0x184d2a50) { // a skippable frame
+        need(8);
+        i += 8 + dv.getUint32(i + 4, true);
+        continue;
+      }
+      if (magic !== 0xfd2fb528) throw new Error("The Figma file's compressed data is damaged.");
+      i += 4;
+      need(1);
+      const fhd = b[i++];
+      const fcsFlag = fhd >> 6, single = (fhd >> 5) & 1, checksum = (fhd >> 2) & 1, dictFlag = fhd & 3;
+      let window = 0;
+      if (!single) {
+        need(1);
+        const wd = b[i++];
+        const base = 2 ** (10 + (wd >> 3));
+        window = base + (base / 8) * (wd & 7);
+      }
+      i += [0, 1, 2, 4][dictFlag];
+      const fcsBytes = [single ? 1 : 0, 2, 4, 8][fcsFlag];
+      need(fcsBytes);
+      let declared = null;
+      if (fcsBytes === 1) declared = b[i];
+      else if (fcsBytes === 2) declared = dv.getUint16(i, true) + 256;
+      else if (fcsBytes === 4) declared = dv.getUint32(i, true);
+      else if (fcsBytes === 8) declared = dv.getUint32(i, true) + dv.getUint32(i + 4, true) * 2 ** 32;
+      i += fcsBytes;
+      if (declared != null && declared > max) throw tooBig();
+      if (window > max) throw tooBig();
+      const blockMax = Math.min(single ? (declared == null ? 128 * 1024 : declared) : window, 128 * 1024);
+      let frame = 0;
+      for (let last = 0; !last;) {
+        need(3);
+        const h = b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+        i += 3;
+        last = h & 1;
+        const type = (h >> 1) & 3, size = h >>> 3;
+        if (type === 3) throw new Error("The Figma file's compressed data is damaged.");
+        const out = type === 2 ? blockMax : size; // raw and RLE give their size; compressed at most the block maximum
+        frame += out;
+        add(out);
+        i += type === 1 ? 1 : size;
+      }
+      if (declared != null && declared > frame) add(declared - frame); // what's set aside for the frame
+      if (checksum) i += 4;
+    }
+    return total;
+  }
+
+  /** A chunk's bytes: Zstandard (Figma's newer files) or deflate-raw (older ones), or as they are; at most 256 MB. */
   async function unpack(b) {
     if (isZstd(b)) {
       if (!fzstd) throw new Error("This Figma file is compressed with Zstandard, which isn't available here.");
-      return fzstd.decompress(b);
+      zstdBound(b);
+      const out = fzstd.decompress(b);
+      if (out.length > MAX_UNPACKED) throw tooBig();
+      return out;
     }
     try {
-      return await Zip.inflate(b);
-    } catch {
+      return await Zip.inflate(b, MAX_UNPACKED);
+    } catch (err) {
+      if (err && err.code === "tooBig") throw err;
       return b; // stored as is
     }
   }
@@ -245,5 +367,5 @@
     return { version, schema, message, files, read, meta };
   }
 
-  return { Reader, decodeSchema, decode, isKiwi, chunks, unpack, open, isZstd };
+  return { Reader, decodeSchema, decode, isKiwi, chunks, unpack, open, isZstd, zstdBound, MAX_UNPACKED, TOO_BIG };
 });

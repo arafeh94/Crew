@@ -18,7 +18,7 @@ internal sealed partial class GitPage
 {
     private void ViewerRequestsIn()
     {
-        _fileCode.ViewerSaveBytes += (req, key, bytes) => _ = ViewerSaveBytesAsync(req, key, bytes);
+        _fileCode.ViewerSaveBytes += (req, key, bytes, fingerprint) => _ = ViewerSaveBytesAsync(req, key, bytes, fingerprint);
         _fileCode.ViewerSidecar += (req, key, suffix, text) => _ = ViewerSidecarAsync(req, key, suffix, text);
         _fileCode.ViewerSaveAs += (req, name, bytes) => _ = ViewerSaveAsAsync(req, name, bytes);
         _fileCode.ViewerAsk += ViewerAsk;
@@ -41,77 +41,69 @@ internal sealed partial class GitPage
         return ViewerWrites.Refused(kind);
     }
 
-    private async Task ViewerSaveBytesAsync(int req, string key, byte[] bytes)
+    /// <summary>
+    /// A viewer's own file, replaced (FigCraft's comments): only when it's still the copy the page changed, so a save
+    /// FigCraft made meanwhile isn't lost (the page hears "changed" and writes again on the new copy).
+    /// </summary>
+    private async Task ViewerSaveBytesAsync(int req, string key, byte[] bytes, string fingerprint)
     {
-        string? error = null;
+        var r = new ViewerWriteResult(false, "Couldn't save.");
         try
         {
-            if (ViewerTab(key) is not { } t) { error = "That file isn't open any more."; return; }
-            if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Self)) { error = ViewerRefused(t, ViewerWrites.Self); return; }
-            if (ViewerWrites.Refuse(bytes.LongLength) is { } why) { error = why; return; }
+            if (ViewerTab(key) is not { } t) { r = new(false, "That file isn't open any more."); return; }
+            if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Self)) { r = new(false, ViewerRefused(t, ViewerWrites.Self)); return; }
             var full = RepoFileOps.Full(t.Repo, t.Path);
-            if (!File.Exists(full)) { error = $"{RepoFileOps.NameOf(t.Path)} isn't in the folder any more."; return; }
-            await Task.Run(() => ViewerWrites.WriteAtomic(full, bytes));
+            r = await Task.Run(() => ViewerWrites.ReplaceOwn(full, bytes, fingerprint));
+            if (!r.Ok) return;
             // The page has the file as written: the watcher's read finds the same stamp and leaves it.
             (t.Stamp, t.Size) = (File.GetLastWriteTimeUtc(full), bytes.LongLength);
             if (t.Repo == _repo) _ = LoadDirAsync(); // its status letter
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            error = "Couldn't save: " + First(ex.Message);
-        }
-        finally
-        {
-            _fileCode.ViewerReply(req, error is null, error);
-        }
+        catch (Exception ex) { r = ViewerWrites.Failed(ex); }
+        finally { Reply(req, r); }
     }
 
     private async Task ViewerSidecarAsync(int req, string key, string suffix, string text)
     {
-        string? error = null;
+        var r = new ViewerWriteResult(false, "Couldn't save.");
         try
         {
-            if (ViewerTab(key) is not { } t) { error = "That file isn't open any more."; return; }
-            if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Sidecar)) { error = ViewerRefused(t, ViewerWrites.Sidecar); return; }
-            if (text.Length > ViewerWrites.MaxSidecarChars) { error = "That's too big to save here."; return; }
+            if (ViewerTab(key) is not { } t) { r = new(false, "That file isn't open any more."); return; }
+            if (!ViewerWrites.Allows(t.Viewer, ViewerWrites.Sidecar)) { r = new(false, ViewerRefused(t, ViewerWrites.Sidecar)); return; }
             var full = RepoFileOps.Full(t.Repo, t.Path);
-            if (ViewerWrites.SidecarOf(full, suffix) is not { } side) { error = "Not a file name."; return; }
-            await Task.Run(() => ViewerWrites.WriteAtomic(side, text));
-            if (t.Repo == _repo) _ = LoadDirAsync(); // the new file shows in the tree
+            r = await Task.Run(() => ViewerWrites.WriteBeside(full, suffix, text));
+            if (r.Ok && t.Repo == _repo) _ = LoadDirAsync(); // the new file shows in the tree
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            error = "Couldn't save: " + First(ex.Message);
-        }
-        finally
-        {
-            _fileCode.ViewerReply(req, error is null, error);
-        }
+        catch (Exception ex) { r = ViewerWrites.Failed(ex); }
+        finally { Reply(req, r); }
     }
 
     private async Task ViewerSaveAsAsync(int req, string name, byte[] bytes)
     {
-        string? error = null, saved = null;
+        var r = new ViewerWriteResult(false, "Couldn't save.");
+        string? saved = null;
         try
         {
-            if (ViewerWrites.Refuse(bytes.LongLength) is { } why) { error = why; return; }
+            if (ViewerWrites.Refuse(bytes.LongLength) is { } why) { r = new(false, why, ViewerWrites.TooBig); return; }
             var file = ViewerWrites.SafeName(name);
             var ext = System.IO.Path.GetExtension(file);
             var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = System.IO.Path.GetFileNameWithoutExtension(file) };
             picker.FileTypeChoices.Add(ext.Length > 1 ? ext[1..].ToUpperInvariant() : "File", [ext.Length > 1 ? ext : ".bin"]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
-            if (await picker.PickSaveFileAsync() is not { } target) return; // cancelled: ok, not saved
+            if (await picker.PickSaveFileAsync() is not { } target) { r = new(true); return; } // cancelled: ok, not saved
             await Windows.Storage.FileIO.WriteBytesAsync(target, bytes);
             saved = target.Name;
+            r = new(true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
-        {
-            error = "Couldn't save: " + First(ex.Message);
-        }
-        finally
-        {
-            _fileCode.ViewerReply(req, error is null, error, saved is not null, saved);
-        }
+        catch (Exception ex) { r = ViewerWrites.Failed(ex); }
+        finally { Reply(req, r, saved); }
+    }
+
+    /// <summary>Answers the page; an unexpected failure's type goes in crew.log (never the file's content).</summary>
+    private void Reply(int req, ViewerWriteResult r, string? saved = null)
+    {
+        if (r.Log is { } line) Log.Write(line);
+        _fileCode.ViewerReply(req, r.Ok, r.Ok ? null : r.Error, saved is not null, saved, r.Code);
     }
 
     /// <summary>A viewer's Ask Claude: the request goes in the box (after what's typed there), for the user to read and send.</summary>

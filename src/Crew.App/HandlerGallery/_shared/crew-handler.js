@@ -3,8 +3,8 @@
 //   in:  crew:file {file, doc, view, readOnly, theme, fontSize} · crew:text {text} · crew:theme {theme} · crew:font {px}
 //   out: crew:ready · crew:open {path, line} · crew:link {href} · crew:edit {doc, text} · crew:toast {text, error}
 //        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey} · crew:ask {text} · crew:timing {text}
-//   asked, answered with crew:reply {id, ok, error, saved, name}:
-//        crew:saveBytes {id, doc, bytes} · crew:sidecar {id, doc, suffix, text} · crew:saveAs {id, name, bytes}
+//   asked, answered with crew:reply {id, ok, error, code, saved, name}:
+//        crew:saveBytes {id, doc, bytes, base} · crew:sidecar {id, doc, suffix, text} · crew:saveAs {id, name, bytes}
 // view is "preview" (the handler's index.html) or "editor" (the page meta.json's "editor" names, which may be index.html
 // itself). An editor sends the file's whole new text (edit); Crew puts it in the same document the Code view edits, so it
 // is unsaved until Ctrl+S or auto-save, and Code's Undo takes it back. readOnly: the file can't be edited (edit does
@@ -257,7 +257,17 @@
     waiting.delete(m.id);
     clearTimeout(w.timer);
     if (m.ok === true) w.resolve(m);
-    else w.reject(new Error(str(m.error) || "That didn't work."));
+    else w.reject(Object.assign(new Error(str(m.error) || "That didn't work."), { code: str(m.code) }));
+  }
+
+  /** The most bytes one message to Crew carries (ViewerWrites.MaxBytes): more is refused before it's sent. */
+  const MAX_BYTES = 256 * 1024 * 1024;
+  const tooBig = () => Promise.reject(Object.assign(new Error("That's too big to save here."), { code: "tooBig" }));
+
+  /** The fingerprint Crew checks before replacing a file (ViewerWrites.Fingerprint): SHA-256 as lower-case hex. */
+  async function fingerprint(data) {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", asBytes(data)));
+    return Array.from(digest, (x) => x.toString(16).padStart(2, "0")).join("");
   }
 
   const asBytes = (data) => (data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data)
@@ -473,16 +483,21 @@
   }
 
   /**
-   * A binary viewer's change to its file (FigCraft's comments, kept in the .figcraft): the file's whole new bytes. Crew
-   * writes them (all or nothing) and the promise resolves; it rejects with why not. `of` is the file they're for
-   * (default: the one shown). Only when Crew says the file can be written (canWrite).
+   * A binary viewer's change to its file (FigCraft's comments, kept in the .figcraft): the file's whole new bytes, and
+   * opts.base the bytes they were made from. Crew writes them (all or nothing) only while the file is still that copy;
+   * when another app saved it meanwhile the promise rejects with code "changed" (read the file again and redo the
+   * change), else with why not. `of` is the file they're for (default: the one shown). Only when canWrite.
    */
-  function saveBytes(data, of) {
+  async function saveBytes(data, of, opts) {
     const f = of || file;
     const b = asBytes(data);
-    if (!f || !canWrite) return Promise.reject(new Error("This file can't be changed here."));
-    if (!b) return Promise.reject(new Error("Nothing to save."));
-    return request({ type: "crew:saveBytes", doc: f.doc, bytes: b }).then(() => true);
+    const base = opts && asBytes(opts.base);
+    if (!f || !canWrite) throw new Error("This file can't be changed here.");
+    if (!b) throw new Error("Nothing to save.");
+    if (!base) throw new Error("Crew can't tell which copy of the file this changes.");
+    if (b.length > MAX_BYTES) return tooBig();
+    await request({ type: "crew:saveBytes", doc: f.doc, bytes: b, base: await fingerprint(base) });
+    return true;
   }
 
   /**
@@ -501,6 +516,7 @@
   function saveAs(name, data) {
     const b = asBytes(data);
     if (!b) return Promise.reject(new Error("Nothing to save."));
+    if (b.length > MAX_BYTES) return tooBig();
     return request({ type: "crew:saveAs", name: String(name || "export"), bytes: b }).then((r) => ({ saved: r.saved === true, name: str(r.name) }));
   }
 

@@ -97,6 +97,7 @@
     };
   }
 
+  const JOINS = new Set(["miter", "round", "bevel"]);
   const CAPS = { NONE: "none", ROUND: "round", SQUARE: "square", ARROW_LINES: "arrowLines", ARROW_EQUILATERAL: "arrowEquilateral" };
   function stroke(n) {
     const sides = n.borderStrokeWeightsIndependent
@@ -104,8 +105,8 @@
       : null;
     return {
       weight: num(n.strokeWeight, 1),
-      align: camel(n.strokeAlign || "CENTER"),
-      join: camel(n.strokeJoin || "MITER"),
+      align: ({ INSIDE: "inside", OUTSIDE: "outside" })[n.strokeAlign] || "center",
+      join: JOINS.has(camel(n.strokeJoin || "MITER")) ? camel(n.strokeJoin || "MITER") : "miter",
       capStart: CAPS[n.strokeCap] || "none",
       capEnd: CAPS[n.strokeCap] || "none",
       miterLimit: num(n.miterLimit, 4),

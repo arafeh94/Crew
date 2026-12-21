@@ -22,16 +22,26 @@
 // the comments change, every other byte of the file stays as it was.
 const viewer = CrewDesignViewer.mount({
   format: "FigCraft",
+  savedOverBy: "FigCraft",
   load: async (bytes) => (await CrewFigcraft.load(bytes)).model,
   comments: {
     canWrite: () => CrewHandler.canWrite,
     async write(op) {
       const of = CrewHandler.file;
-      // The file as it is now (FigCraft may have saved since it was opened): the comment goes into that.
-      const base = new Uint8Array(await CrewHandler.bytes({ fresh: true }));
-      const r = await CrewFigcraft.writeComment(base, op);
-      await CrewHandler.saveBytes(r.bytes, of);
-      return { threads: r.threads, id: r.id, bytes: r.bytes, base };
+      for (let tries = 0; ; tries++) {
+        // The file as it is now (FigCraft may have saved since it was opened): the comment goes into that, and Crew
+        // writes it only while the file is still that copy.
+        const base = new Uint8Array(await CrewHandler.bytes({ fresh: true }));
+        const r = await CrewFigcraft.writeComment(base, op);
+        try {
+          await CrewHandler.saveBytes(r.bytes, of, { base });
+          return { threads: r.threads, id: r.id, bytes: r.bytes, base };
+        } catch (err) {
+          // FigCraft saved it between the read and the write: once more, on its new copy.
+          if (err && err.code === "changed" && tries === 0) continue;
+          throw err;
+        }
+      }
     },
   },
 });

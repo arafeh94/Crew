@@ -64,14 +64,20 @@
     };
   }
 
+  // A stroke's words from a fixed list (they reach the canvas and an exported SVG), anything else as the default.
+  const JOINS = new Set(["miter", "round", "bevel"]);
+  const CAPS = new Set(["none", "round", "square", "arrowLines", "arrowEquilateral", "triangleFilled", "circleFilled", "diamondFilled"]);
+  const ALIGNS = new Set(["center", "inside", "outside"]);
+  const oneOf = (v, set, d) => (set.has(v) ? v : d);
+
   function stroke(s) {
     if (!s || typeof s !== "object") return null;
     return {
-      weight: s.weight == null ? 1 : +s.weight,
-      align: camel(s.align || "center"),
-      join: camel(s.join || "miter"),
-      capStart: camel(s.cap_start || "none"),
-      capEnd: camel(s.cap_end || "none"),
+      weight: s.weight == null ? 1 : Number(s.weight) || 0,
+      align: oneOf(camel(s.align || "center"), ALIGNS, "center"),
+      join: oneOf(camel(s.join || "miter"), JOINS, "miter"),
+      capStart: oneOf(camel(s.cap_start || "none"), CAPS, "none"),
+      capEnd: oneOf(camel(s.cap_end || "none"), CAPS, "none"),
       miterLimit: +s.miter_limit || 4,
       dashes: Array.isArray(s.dashes) ? s.dashes.map(Number) : [],
       sides: Array.isArray(s.sides) && s.sides.length === 4 ? s.sides.map(Number) : null,

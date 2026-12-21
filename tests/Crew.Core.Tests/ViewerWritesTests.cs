@@ -147,4 +147,91 @@ public sealed class ViewerWritesTests : IDisposable
         Assert.Contains("write beside", line);
         Assert.Contains("viewer: ? may not", ViewerWrites.RefusedLine(null, "other", "x"));
     }
+
+    [Fact]
+    public void The_fingerprint_is_sha256_in_lower_case_hex()
+    {
+        Assert.Equal("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", ViewerWrites.Fingerprint("abc"u8));
+        Assert.Equal(256L * 1024 * 1024, ViewerWrites.MaxBytes); // what base64 in one message carries (viewerbridge.js's MAX_BYTES)
+    }
+
+    [Fact]
+    public void A_viewer_replaces_its_file_only_while_it_is_the_copy_it_changed()
+    {
+        var full = Path.Combine(_dir, "plan.figcraft");
+        File.WriteAllBytes(full, [1, 2, 3]);
+        var read = ViewerWrites.Fingerprint(File.ReadAllBytes(full));
+        Assert.Equal(new ViewerWriteResult(true), ViewerWrites.ReplaceOwn(full, [1, 2, 3, 4], read));
+        Assert.Equal([1, 2, 3, 4], File.ReadAllBytes(full));
+
+        // FigCraft saved meanwhile: its save stays, the page hears "changed" and writes again on the new copy.
+        File.WriteAllBytes(full, [9, 9]);
+        var r = ViewerWrites.ReplaceOwn(full, [1, 2, 3, 4, 5], ViewerWrites.Fingerprint(new byte[] { 1, 2, 3, 4 }));
+        Assert.False(r.Ok);
+        Assert.Equal(ViewerWrites.Changed, r.Code);
+        Assert.Equal(ViewerWrites.ChangedText, r.Error);
+        Assert.Equal([9, 9], File.ReadAllBytes(full));
+        Assert.True(ViewerWrites.ReplaceOwn(full, [7], ViewerWrites.Fingerprint(new byte[] { 9, 9 })).Ok);
+        Assert.Single(Directory.GetFiles(_dir));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")] // the page sends lower case
+    [InlineData("ba7816bf")]
+    public void Without_a_fingerprint_nothing_is_replaced(string? fingerprint)
+    {
+        var full = Path.Combine(_dir, "plan.figcraft");
+        File.WriteAllBytes(full, "abc"u8.ToArray());
+        var r = ViewerWrites.ReplaceOwn(full, [1], fingerprint);
+        Assert.False(r.Ok);
+        Assert.Equal("abc"u8.ToArray(), File.ReadAllBytes(full));
+    }
+
+    [Fact]
+    public void A_file_that_went_is_not_made_again()
+    {
+        var r = ViewerWrites.ReplaceOwn(Path.Combine(_dir, "gone.figcraft"), [1], ViewerWrites.Fingerprint([]));
+        Assert.False(r.Ok);
+        Assert.Contains("isn't in the folder", r.Error);
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public void A_failed_write_is_an_error_for_the_page_never_ok_or_an_exception()
+    {
+        var full = Path.Combine(_dir, "locked.figcraft");
+        File.WriteAllBytes(full, [1]);
+        File.SetAttributes(full, FileAttributes.ReadOnly);
+        try
+        {
+            var r = ViewerWrites.ReplaceOwn(full, [2], ViewerWrites.Fingerprint(new byte[] { 1 }));
+            Assert.False(r.Ok);
+            Assert.StartsWith("Couldn't save", r.Error);
+            Assert.Equal([1], File.ReadAllBytes(full));
+        }
+        finally { File.SetAttributes(full, FileAttributes.Normal); }
+
+        // Anything unexpected: only that it failed for the page, only its type in crew.log; never its message.
+        var odd = ViewerWrites.Failed(new ArgumentException("secret design text"));
+        Assert.Equal(new ViewerWriteResult(false, "Couldn't save.", null, "viewer: a write failed (ArgumentException)"), odd);
+        var io = ViewerWrites.Failed(new IOException("The disk is full.\r\nMore detail"));
+        Assert.Equal("Couldn't save: The disk is full.", io.Error);
+        Assert.DoesNotContain("disk", io.Log);
+    }
+
+    [Fact]
+    public void The_file_beside_is_written_whole_or_refused()
+    {
+        var full = Path.Combine(_dir, "plan.fig");
+        Assert.True(ViewerWrites.WriteBeside(full, ".comments.json", "{}\n").Ok);
+        Assert.Equal("{}\n", File.ReadAllText(full + ".comments.json"));
+        var bad = ViewerWrites.WriteBeside(full, "/../x", "{}");
+        Assert.False(bad.Ok);
+        Assert.Equal("Not a file name.", bad.Error);
+        var gone = ViewerWrites.WriteBeside(Path.Combine(_dir, "no", "plan.fig"), ".comments.json", "{}");
+        Assert.False(gone.Ok);
+        Assert.Null(gone.Code);
+    }
 }
