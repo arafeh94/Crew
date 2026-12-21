@@ -174,6 +174,7 @@ internal sealed partial class GitPage
     private void NewFileKey(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.N || !Down(VirtualKey.Control) || Down(VirtualKey.Shift) || Down(VirtualKey.Menu) || !FilesShown || FindOpen) return;
+        if (InlineRename.IsBox(e.OriginalSource)) return; // a name being typed in a row: Ctrl+N doesn't open New file
         e.Handled = true;
         NewFileByKey();
     }

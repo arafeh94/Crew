@@ -83,6 +83,7 @@ internal sealed class InlineRename
             SelectionFlyout = null,
         };
         AutomationProperties.SetName(_box, "Name");
+        _box.Tag = Mark;
         // The theme's colours in every state (WinUI's own focused look would draw over them), the border in the accent.
         var back = Theme.B(p.Card);
         var ink = Theme.B(p.Text1);
@@ -127,6 +128,20 @@ internal sealed class InlineRename
 
     /// <summary>Closes the box and leaves the name as it was (its row's file is gone, another rename started).</summary>
     public void Cancel() => Close();
+
+    /// <summary>Marks a rename box (its <see cref="FrameworkElement.Tag"/>), for <see cref="IsBox"/>.</summary>
+    private static readonly object Mark = new();
+
+    /// <summary>
+    /// A key or pointer event comes from a rename box, or from inside one: a page's own keys (Ctrl+N's New file) leave a
+    /// name being typed alone.
+    /// </summary>
+    public static bool IsBox(object? source)
+    {
+        for (var d = source as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
+            if (d is TextBox { Tag: var tag } && ReferenceEquals(tag, Mark)) return true;
+        return false;
+    }
 
     private void Key(object sender, KeyRoutedEventArgs e)
     {
