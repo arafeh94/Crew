@@ -31,7 +31,25 @@ public partial class App : Application
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("unhandled: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("unobserved task", e.Exception); e.SetObserved(); };
+        // A null thrown where WinUI called Crew (a layout pass, a native callback) ends the app with no trace: WinUI turns
+        // it into a "stowed exception" (E_POINTER) that none of the handlers above sees. Its stack is written as it's
+        // thrown, so the log says where (at most 20 a run; Crew doesn't throw these on purpose).
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            if (e.Exception is not NullReferenceException || _nullsLogged >= 20 || _inFirstChance) return;
+            _inFirstChance = true;
+            try
+            {
+                _nullsLogged++;
+                Log.Write($"null thrown: {e.Exception.Message}{Environment.NewLine}{Environment.StackTrace}");
+            }
+            catch { /* the log itself failed: nothing more to do */ }
+            finally { _inFirstChance = false; }
+        };
     }
+
+    private static int _nullsLogged;
+    [ThreadStatic] private static bool _inFirstChance;
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
