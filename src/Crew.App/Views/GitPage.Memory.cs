@@ -36,6 +36,7 @@ internal sealed partial class GitPage
     {
         if (_repo.Length == 0) return;
         foreach (var r in _branchRows.Values) Unplace(r.Root);
+        if (_pinBoxPanel is { } pins) pins.Visibility = Visibility.Collapsed; // no empty dashed box while the next repo's branches load
         _stashList.Children.Clear();
         _memory[_repo] = new RepoMemory
         {
