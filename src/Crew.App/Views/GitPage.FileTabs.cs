@@ -171,14 +171,19 @@ internal sealed partial class GitPage
         strip.Children.Add(_tabScroll);
         strip.Children.Add(actions);
 
-        // What's open: the code or viewer, or a note for a file nothing here shows.
+        // What's open: the code or viewer, or a note for a file nothing here shows; above it, a Marketplace viewer that
+        // could show the file, offered once.
         var body = new Grid
         {
             Margin = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(0, 8, 8, 8),
             Background = Theme.B(p.Card),
-            Children = { _fileCode.Root, _fileNote, _runsHost },
+            Children = { _offerBar, _fileCode.Root, _fileNote, _runsHost },
         };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        foreach (var e in new UIElement[] { _fileCode.Root, _fileNote, _runsHost }) Grid.SetRow((FrameworkElement)e, 1);
+        BuildOfferBar();
 
         var foot = new Grid { Padding = new Thickness(18, 4, 18, 6), ColumnSpacing = 16 };
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -513,6 +518,7 @@ internal sealed partial class GitPage
         if (was != t) ShowAskContext();
         if (_follow && !t.Diff) Locate(t.Path, focus: false);
         _runsHost.Visibility = t.Page is not null ? Visibility.Visible : Visibility.Collapsed;
+        _offerBar.Visibility = Visibility.Collapsed; // shown again once the file is read, when it applies
         if (t.Page is { } page)
         {
             _fileNote.Visibility = Visibility.Collapsed;
@@ -574,8 +580,78 @@ internal sealed partial class GitPage
         _fileCode.Root.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;
         _fileNote.Visibility = shows ? Visibility.Collapsed : Visibility.Visible;
         if (!shows) ShowNote(t);
+        ShowOffer(t);
         ShowActions();
         ShowFoot();
+    }
+
+    // ---- A viewer offered ---------------------------------------------------------------------------------------------
+
+    private static readonly ViewerOffers Offers = new(System.IO.Path.Combine(Crew.App.Services.Paths.LocalState, "viewer-offers.txt"));
+    private readonly Border _offerBar = new() { Visibility = Visibility.Collapsed };
+    private readonly TextBlock _offerTitle = new(), _offerText = new();
+    private FileHandler? _offered;
+
+    /// <summary>
+    /// The bar above the code for a file a Marketplace viewer could show but none installed does (a .tsx before React
+    /// preview): Install, or Not now. Either answer hides it for that viewer for good (<see cref="ViewerOffers"/>).
+    /// </summary>
+    private void BuildOfferBar()
+    {
+        var p = P;
+        _offerTitle.FontSize = 13;
+        _offerTitle.FontWeight = FontWeights.SemiBold;
+        _offerTitle.Foreground = Theme.B(p.Text1);
+        _offerTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+        _offerText.FontSize = 12;
+        _offerText.Foreground = Theme.B(p.Text2);
+        _offerText.TextTrimming = TextTrimming.CharacterEllipsis;
+        var install = CrewButton("\uE896", "Install", primary: true);
+        install.Click += (_, _) =>
+        {
+            if (_offered is not { } offer) return;
+            Offers.Answer(offer.Slug);
+            _offerBar.Visibility = Visibility.Collapsed;
+            try { FileHandlerHost.Install(offer); } // the open files take it (HandlersChanged)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Toast(_root, "Couldn't install it: " + First(ex.Message), error: true); }
+        };
+        var later = CrewButton("", "Not now");
+        later.Click += (_, _) =>
+        {
+            if (_offered is { } offer) Offers.Answer(offer.Slug);
+            _offerBar.Visibility = Visibility.Collapsed;
+        };
+        var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _offerTitle, _offerText } };
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = "\uE890", FontSize = 16, Foreground = Theme.B(p.InfoText), VerticalAlignment = VerticalAlignment.Center };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { install, later } };
+        Grid.SetColumn(words, 1);
+        Grid.SetColumn(buttons, 2);
+        row.Children.Add(icon);
+        row.Children.Add(words);
+        row.Children.Add(buttons);
+        _offerBar.Margin = new Thickness(8, 8, 8, 0);
+        _offerBar.Padding = new Thickness(14, 8, 8, 8);
+        _offerBar.CornerRadius = new CornerRadius(8);
+        _offerBar.BorderThickness = new Thickness(1);
+        _offerBar.BorderBrush = Theme.B(p.Border);
+        _offerBar.Background = Theme.B(p.Card2);
+        _offerBar.Child = row;
+    }
+
+    /// <summary>Shows the bar for a file read as text that a gallery viewer, not installed and not yet answered, could show.</summary>
+    private void ShowOffer(FileTab t)
+    {
+        _offered = t is { Diff: false, Text: not null, Viewer: null } ? Offers.For(t.Path, FileHandlerHost.Gallery(), FileHandlerHost.Installed) : null;
+        if (_offered is { } offer)
+        {
+            _offerTitle.Text = $"{offer.Name} can show this file as it looks";
+            _offerText.Text = offer.Description;
+        }
+        _offerBar.Visibility = _offered is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static object? Reveal((int Line, int Col, int Len)? at) => at is { } a ? new { line = a.Line, col = a.Col, len = a.Len } : null;
