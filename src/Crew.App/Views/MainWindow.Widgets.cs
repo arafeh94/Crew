@@ -183,7 +183,7 @@ public sealed partial class MainWindow
             Content = page.Root,
             ContextFlyout = page.Menu, // right-click: the same menu as ⋯, the only way to it on a pinned (icon-only) tab
         };
-        page.Menu.Opening += (_, _) => // after the widget's own items: Pin to / Unpin from sidebar, Move to bottom panel
+        page.Menu.Opening += (_, _) => // after the widget's own items: Pin tab / Unpin tab, Move to bottom panel
         {
             var pin = AddWidgetPinItem(page.Menu, page);
             AddDockItem(page.Menu, item, separate: !pin);

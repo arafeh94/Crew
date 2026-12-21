@@ -430,7 +430,7 @@ public sealed partial class MainWindow
     private static string? TerminalId(TabViewItem t) => t.Tag is string tag && tag.StartsWith("term:", StringComparison.Ordinal) ? tag[5..] : null;
 
     /// <summary>Right-click a tab: Move to bottom panel (a widget's tab gets it at the end of its own menu).</summary>
-    /// <param name="separate">A line before it (false: it joins the item just before, a widget's Pin to sidebar).</param>
+    /// <param name="separate">A line before it (false: it joins the item just before, a widget's Pin tab).</param>
     private void AddDockItem(MenuFlyout menu, TabViewItem t, bool separate = true)
     {
         if (!CanDock(t)) return;

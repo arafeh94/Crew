@@ -9,9 +9,10 @@ namespace Crew.App.Views;
 /// <summary>
 /// The widget launcher, under the sidebar's toggle: every installed widget as a tile (its icon and name, by name) in a
 /// grid that opens beside the button, with a search over it once there are many, and the Marketplace last. A tile opens
-/// its widget as its sidebar button does and closes the launcher; Esc or a click outside closes it. Each tile pins or
-/// unpins its widget (the pin on hover, or its right-click menu): the pinned ones are the sidebar's buttons below the
-/// launcher (<see cref="WidgetPins"/>, kept in Settings), the others are only here. The grid is the shared
+/// its widget in a tab (an ordinary one at the end of the strip, or, pinned, its sidebar button's) and closes the
+/// launcher; Esc or a click outside closes it. Widgets pin as any tab does (Pin tab / Unpin tab): from the tile (the pin
+/// on hover, or its right-click menu) or the tab's menu. The pinned ones are the sidebar's buttons below the launcher
+/// (<see cref="WidgetPins"/>, kept in Settings), the others are a tab while open and otherwise only here. The grid is the shared
 /// <see cref="GridPicker"/>: its tiles are built once per widget and kept, so a search or a pin only re-arranges them.
 /// </summary>
 public sealed partial class MainWindow
@@ -42,8 +43,8 @@ public sealed partial class MainWindow
             Header = "Widgets",
             Command = true,
             PinnedOf = id => _widgetPins.IsPinned(id),
-            PinLabel = "Pin to sidebar",
-            UnpinLabel = "Unpin from sidebar",
+            PinLabel = PinTabText, // the same pin as a tab's
+            UnpinLabel = UnpinTabText,
             SearchFrom = 9,
             MaxRows = 5,
             TileIconSize = 20,
@@ -84,21 +85,15 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// A widget menu's Pin to sidebar / Unpin from sidebar (its sidebar button's right-click, its tab's ⋯ and
+    /// A widget menu's Pin tab / Unpin tab, as every tab's (its sidebar button's right-click, its tab's ⋯ and
     /// right-click), for an installed widget. True when it was added.
     /// </summary>
     private bool AddWidgetPinItem(MenuFlyout menu, WidgetPage page)
     {
         if (!_widgetPins.IsInstalled(page.Id)) return false;
         var pinned = _widgetPins.IsPinned(page.Id);
-        var item = new MenuFlyoutItem
-        {
-            Text = pinned ? "Unpin from sidebar" : "Pin to sidebar",
-            Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" },
-        };
-        item.Click += (_, _) => SetWidgetPinned(page.Id, !pinned);
         if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(item);
+        menu.Items.Add(PinTabItem(pinned, () => SetWidgetPinned(page.Id, !pinned)));
         return true;
     }
 

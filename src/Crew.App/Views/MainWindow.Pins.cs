@@ -7,7 +7,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// Pinned tabs, as in browsers: right-click a tab → Pin tab. A pinned tab is only its icon, has no ✕, and sits first in
 /// the strip, before Crew (with the pinned widgets). Crew reopens them at start, in the same order. Crew and Settings
-/// can't be pinned; widgets pin through the launcher or their own menu, which this follows.
+/// can't be pinned. A widget is a tab too and pins the same way (<see cref="PinTabItem"/>), from its tab's menu or the
+/// launcher's tile; its pin is kept with the widgets (<see cref="Crew.Core.Widgets.WidgetPins"/>), in the sidebar's order.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -45,14 +46,22 @@ public sealed partial class MainWindow
             if (PinId(t) is not null)
             {
                 var pinned = _pinnedTabs.Contains(t);
-                var pin = new MenuFlyoutItem { Text = pinned ? "Unpin tab" : "Pin tab", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
-                pin.Click += (_, _) => PinTab(t, !pinned);
-                menu.Items.Add(pin);
+                menu.Items.Add(PinTabItem(pinned, () => PinTab(t, !pinned)));
             }
             AddDockItem(menu, t);
         };
         t.ContextFlyout = menu;
     }
+
+    /// <summary>The menu's Pin tab / Unpin tab, the same for every tab, widgets included.</summary>
+    private static MenuFlyoutItem PinTabItem(bool pinned, Action toggle)
+    {
+        var item = new MenuFlyoutItem { Text = pinned ? UnpinTabText : PinTabText, Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
+        item.Click += (_, _) => toggle();
+        return item;
+    }
+
+    private const string PinTabText = "Pin tab", UnpinTabText = "Unpin tab";
 
     /// <summary>Pins (icon only, no ✕, before Crew) or unpins (its title back, just after Crew) a tab, and saves the pins.</summary>
     private void PinTab(TabViewItem t, bool pin, bool save = true)

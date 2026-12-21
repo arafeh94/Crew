@@ -155,10 +155,10 @@ public sealed class GridPicker : IPicker
     /// <summary>A tile's pin was clicked (or its menu's Pin / Unpin): the tag and whether it should now be pinned.</summary>
     public event Action<string, bool>? PinChanged;
 
-    /// <summary>The pin's name and menu item for an unpinned tile ("Pin to sidebar").</summary>
+    /// <summary>The pin's name and menu item for an unpinned tile (the launcher's "Pin tab").</summary>
     public string PinLabel { get; init; } = "Pin";
 
-    /// <summary>The pin's name and menu item for a pinned tile ("Unpin from sidebar").</summary>
+    /// <summary>The pin's name and menu item for a pinned tile (the launcher's "Unpin tab").</summary>
     public string UnpinLabel { get; init; } = "Unpin";
 
     /// <summary>
