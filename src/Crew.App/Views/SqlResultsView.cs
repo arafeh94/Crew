@@ -502,6 +502,7 @@ internal sealed partial class SqlResultsView
             headerHost.SizeChanged += (_, e) => headerHost.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
 
             _rows.Width = total;
+            _rows.HorizontalAlignment = HorizontalAlignment.Left; // under its header, not centred when the columns are narrower than the panel
             _rows.ItemTemplate = new CellRows(this);
             _rows.ItemsSource = Enumerable.Range(0, set.Rows.Count).ToList();
             var scroll = new ScrollViewer
