@@ -102,6 +102,9 @@ internal sealed class RunConfigView : ITabPage
     /// MaxWidth, and WinUI then laid the view out at that width and cut its right side off (the SQL form in a narrow
     /// tab): bounded here, the form fits and its rows fit in it.
     /// </summary>
+    /// <summary>A form's column at most: wider, its rows' labels and controls drift too far apart.</summary>
+    private const double ColumnWidth = 820;
+
     private sealed class FitWidth : Panel
     {
         protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size available)
@@ -583,13 +586,20 @@ internal sealed class RunConfigView : ITabPage
         head.Children.Add(new StackPanel { Spacing = 2, Children = { title, sub } });
         head.Children.Add(buttons);
 
-        var column = new StackPanel { MaxWidth = 820, Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var column = new StackPanel { Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Center };
         var headHost = new Border { Child = head };
         column.Children.Add(headHost);
         var fills = new List<Action>();
         if (c.Kind == RunKinds.Sql) SqlForm(c, column, fills);
         else ProgramForm(c, column, fills);
         var scroll = new ScrollViewer { Content = column, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        // The column's width set outright: at most 820, never wider than what shows. Stretched to a MaxWidth, WinUI
+        // centred it in a slot wider than the tab, and the form ran off the right edge.
+        scroll.SizeChanged += (_, e) =>
+        {
+            var width = Math.Min(ColumnWidth, Math.Max(0, e.NewSize.Width));
+            if (Math.Abs(column.Width - width) > 0.5 || double.IsNaN(column.Width)) column.Width = width;
+        };
         return new Form { Root = new FitWidth { Children = { scroll } }, Title = title, Sub = sub, Head = headHost, Fill = () => { foreach (var f in fills) f(); } };
     }
 
