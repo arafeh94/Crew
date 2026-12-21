@@ -40,8 +40,20 @@ public sealed partial class MainWindow
                 if (launcher.IsOpen && !ReferenceEquals(_tabs.SelectedItem, _launcherOver)) launcher.Close();
             });
         };
+        // Its tiles built ahead, once the window has drawn and Crew is idle (the widgets' pages are listed by then).
+        var warm = DispatcherQueue.CreateTimer();
+        warm.Interval = TimeSpan.FromSeconds(4);
+        warm.IsRepeating = false;
+        warm.Tick += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => launcher.Prepare(LauncherWidgets()));
+        warm.Start();
         return launcher.Root;
     }
+
+    /// <summary>The installed widgets, by their pages (kept up to date with each widget): no widget file is read.</summary>
+    private List<(string Id, string Name, string Glyph)> LauncherWidgets() => _widgetPages.Values
+        .Where(p => _widgetPins.IsInstalled(p.Id))
+        .Select(p => (p.Id, p.Name, p.Icon))
+        .ToList();
 
     /// <summary>The sidebar's launcher button: opens the launcher, or closes it when it is open.</summary>
     private void ToggleLauncher()
@@ -52,11 +64,7 @@ public sealed partial class MainWindow
             _launcher.Close();
             return;
         }
-        // Names and icons from the pages (kept up to date with each widget): no widget file is read to open it.
-        var tiles = _widgetPages.Values
-            .Where(p => _widgetPins.IsInstalled(p.Id))
-            .Select(p => (p.Id, p.Name, p.Icon))
-            .ToList();
+        var tiles = LauncherWidgets();
         // The widget on screen is the picked tile.
         var shown = _tabs.SelectedItem is TabViewItem t && _widgetPages.TryGetValue(t, out var page) ? page.Id : "";
         _launcherOver = _tabs.SelectedItem;

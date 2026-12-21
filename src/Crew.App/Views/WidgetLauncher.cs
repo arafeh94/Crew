@@ -147,7 +147,7 @@ public sealed class WidgetLauncher
 
         _root = new Grid
         {
-            Background = Theme.B(p.Page, 0xEE), // the page, a hint of what's behind
+            Background = Theme.B(p.Page, 0xFA), // the page, almost solid: what's behind barely shows
             Visibility = Visibility.Collapsed,
             Opacity = 0,
             Children = { body },
@@ -194,11 +194,40 @@ public sealed class WidgetLauncher
         if (IsOpen) return;
         IsOpen = true;
         _focusBefore = _root.XamlRoot is { } xamlRoot ? FocusManager.GetFocusedElement(xamlRoot) as FrameworkElement : null;
+        _root.IsHitTestVisible = true; // opened while being prepared
         _root.Visibility = Visibility.Visible;
         Animate(open: true);
         // Typing searches at once. The first time, the box has no template until it is laid out: once it is.
         if (!_search.Focus(FocusState.Programmatic))
             _root.DispatcherQueue.TryEnqueue(() => { if (IsOpen) _search.Focus(FocusState.Programmatic); });
+    }
+
+    /// <summary>
+    /// Builds the tiles ahead, while Crew is idle after it starts, and lays them out once unseen (WinUI applies their
+    /// templates on the first layout), so the first opening only shows them: built on that click it took ~0.9 s.
+    /// Nothing happens while it is open; a later opening builds only widgets installed since.
+    /// </summary>
+    public void Prepare(IReadOnlyList<(string Id, string Name, string Glyph)> widgets)
+    {
+        if (IsOpen) return;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        _widgets = widgets;
+        var built = Sync();
+        if (built == 0) return;
+        var buildMs = watch.ElapsedMilliseconds;
+        // Laid out at no opacity and not hit: unseen, and clicks go through to the page.
+        _root.Opacity = 0;
+        _root.IsHitTestVisible = false;
+        _root.Visibility = Visibility.Visible;
+        Arrange();
+        void Laid(object? sender, object e)
+        {
+            _grid.LayoutUpdated -= Laid;
+            _root.IsHitTestVisible = true;
+            if (!IsOpen) _root.Visibility = Visibility.Collapsed;
+            Log.Write($"timing: widget launcher prepared {built} tiles in {buildMs} ms, laid out in {watch.ElapsedMilliseconds} ms");
+        }
+        _grid.LayoutUpdated += Laid;
     }
 
     /// <summary>Closes (fading out), giving the focus back to what had it before.</summary>
