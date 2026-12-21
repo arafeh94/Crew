@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Crew.App.Views;
@@ -16,6 +17,8 @@ public sealed partial class MainWindow
         _titlePanels.Add(panel);
         panel.Button.Height = _settingsButton.Height;
         _titleButtons.Children.Add(panel.Root);
-        drag.MinWidth += 46; // its room, as SizeTitleDrag counts it
+        if (panel.Root.Visibility == Visibility.Visible) drag.MinWidth += 46; // its room, as SizeTitleDrag counts it
+        // Shown or hidden later (the calendar or the chats turned on or off in Settings): the drag area follows at once.
+        panel.Root.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SizeTitleDrag());
     }
 }

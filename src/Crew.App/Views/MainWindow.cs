@@ -475,7 +475,7 @@ public sealed partial class MainWindow : Window
     {
         if (_tabs.TabStripFooter is not FrameworkElement drag) return;
         drag.MinWidth = TitleDragMin + 46 * (_titleWidgets?.Root.Children.Count ?? 0) + (_gitButton.Visibility == Visibility.Visible ? 46 : 0)
-            + 46 * _titlePanels.Count;
+            + 46 * _titlePanels.Count(p => p.Root.Visibility == Visibility.Visible); // a hidden one keeps no room
         SizeTabs();
     }
     private readonly Button _bellButton = CaptionButton(new FontIcon { Glyph = "\uEA8F", FontSize = 15 }, "Inbox");

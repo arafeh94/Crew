@@ -395,10 +395,16 @@ public sealed class TeamsChat
 
     /// <summary>
     /// The link to open for a meeting: msteams:// (straight into the Teams app, no browser page first) when an app on
-    /// this PC takes msteams: links and the link is a teams.microsoft.com/l/ one, else the https join link.
+    /// this PC takes msteams: links and the link is a teams.microsoft.com/l/ one, else the https join link. Only those
+    /// two (<see cref="ChatText.SafeJoinLink"/>): any other link (file:, ms-settings:, another app's protocol) is "",
+    /// so nothing opens.
     /// </summary>
-    public static async Task<string> JoinLinkAsync(string joinUrl) =>
-        ChatText.AppLink(joinUrl) is { } app && await TeamsAppAsync() ? app : joinUrl;
+    public static async Task<string> JoinLinkAsync(string joinUrl)
+    {
+        var link = ChatText.SafeJoinLink(joinUrl);
+        if (link.Length == 0) return "";
+        return ChatText.AppLink(link) is { } app && await TeamsAppAsync() ? ChatText.SafeJoinLink(app) : link;
+    }
 
     private static bool? _teamsApp;
     /// <summary>An app on this PC opens msteams: links (the Teams app), as Windows says. Asked once.</summary>

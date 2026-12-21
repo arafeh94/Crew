@@ -328,6 +328,7 @@ public static class Toasts
         try
         {
             if (Uri.TryCreate(await TeamsChat.JoinLinkAsync(joinUrl), UriKind.Absolute, out var uri)) await Windows.System.Launcher.LaunchUriAsync(uri);
+            else Log.Write("toast: join: not a Teams or web link, not opened");
         }
         catch (Exception ex) { Log.Write("toast: join: " + ex.Message); }
     }

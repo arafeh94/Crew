@@ -78,4 +78,33 @@ public class ChatTextTests
             ChatText.AppLink("https://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0?context=x"));
         Assert.Null(ChatText.AppLink("https://teams.microsoft.com/meet/2915684371920?p=Zr8"));
     }
+
+    [Theory]
+    [InlineData("https://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0?context=x")]
+    [InlineData("https://teams.microsoft.com/meet/2915684371920?p=Zr8")]
+    [InlineData("https://zoom.us/j/123")]
+    [InlineData("msteams://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0?context=x")]
+    public void A_web_or_teams_app_join_link_is_opened(string link) =>
+        Assert.Equal(link, ChatText.SafeJoinLink(link));
+
+    [Fact]
+    public void The_app_link_of_a_join_link_is_safe_to_open()
+    {
+        var app = ChatText.AppLink("https://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0")!;
+        Assert.Equal(app, ChatText.SafeJoinLink(app));
+    }
+
+    [Theory]
+    [InlineData("file:///C:/Windows/System32/calc.exe")]
+    [InlineData("ms-settings:privacy")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("http://teams.microsoft.com/l/meetup-join/19%3ameeting_ab%40thread.v2/0")]
+    [InlineData("msteams://evil.example.com/l/x")]
+    [InlineData("search-ms:query=x")]
+    [InlineData("\\\\server\\share\\x.exe")]
+    [InlineData("/l/meetup-join/relative")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Any_other_link_is_never_opened(string? link) =>
+        Assert.Equal("", ChatText.SafeJoinLink(link));
 }

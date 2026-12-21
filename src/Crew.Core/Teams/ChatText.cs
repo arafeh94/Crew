@@ -241,6 +241,19 @@ public static partial class ChatText
             ? "msteams://" + joinUrl["https://".Length..]
             : null;
 
+    /// <summary>
+    /// A join link Crew may hand to Windows to open: an absolute https: link, or the msteams:// form <see cref="AppLink"/>
+    /// makes (teams.microsoft.com/l/…). Anything else is "": a file:, ms-settings:, javascript: or any other protocol
+    /// handler's link from a meeting's text or a notification's argument never gets launched, and plain http: neither.
+    /// </summary>
+    public static string SafeJoinLink(string? url)
+    {
+        var link = url?.Trim() ?? "";
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Host.Length == 0) return "";
+        if (uri.Scheme == Uri.UriSchemeHttps) return link;
+        return uri.Scheme == "msteams" && link.StartsWith("msteams://teams.microsoft.com/l/", StringComparison.OrdinalIgnoreCase) ? link : "";
+    }
+
     [GeneratedRegex(@"https://teams\.microsoft\.com/(?:l/meetup-join/[^\s""'<>\\]+|meet/\d+(?:\?p=[A-Za-z0-9]+)?)", RegexOptions.IgnoreCase)]
     private static partial Regex MeetingLink();
 
