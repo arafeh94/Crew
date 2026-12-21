@@ -324,8 +324,11 @@ public static partial class SqlScript
         return c == '#' && engine == SqlEngine.MySql || c == '/' && next == '*';
     }
 
-    /// <summary>The statement's words in order, upper-cased, outside strings, quoted names and comments.</summary>
-    public static IEnumerable<string> Words(string s, SqlEngine engine)
+    /// <summary>
+    /// The statement's words in order, upper-cased, outside strings, quoted names and comments. With
+    /// <paramref name="variables"/>, its variables too, as written (@X, @@AUTOCOMMIT); else they're left out.
+    /// </summary>
+    public static IEnumerable<string> Words(string s, SqlEngine engine, bool variables = false)
     {
         var i = 0;
         var n = s.Length;
@@ -334,7 +337,7 @@ public static partial class SqlScript
             var skip = SkipAt(s, i, engine);
             if (skip >= 0) { i = skip; continue; }
             var c = s[i];
-            if (IsWordStart(c) && (i == 0 || !IsWord(s[i - 1])))
+            if ((IsWordStart(c) || variables && c == '@') && (i == 0 || !IsWord(s[i - 1])))
             {
                 var w = i;
                 while (w < n && IsWord(s[w])) w++;
@@ -405,7 +408,15 @@ public static partial class SqlScript
     /// each of its statements is one, or only declares and sets the batch's own variables. A function of the
     /// database's own that writes can't be told from here.
     /// </summary>
-    public static bool PlainRead(string statement, SqlEngine engine)
+    public static bool PlainRead(string statement, SqlEngine engine) => Plain(statement, engine, needsQuery: true);
+
+    /// <summary>
+    /// Whether a statement before a Load more leaves nothing it would need (Load more runs alone, on a new connection):
+    /// a plain read, or a SQL Server batch of its own variables, PRINTs and harmless session settings (SET NOCOUNT ON …).
+    /// </summary>
+    public static bool LeavesNothing(string statement, SqlEngine engine) => Plain(statement, engine, needsQuery: false);
+
+    private static bool Plain(string statement, SqlEngine engine, bool needsQuery)
     {
         var pieces = engine == SqlEngine.SqlServer ? Scan(statement, engine, fine: true).Select(x => x.Text).ToList() : [statement];
         if (pieces.Count == 0) return false;
@@ -415,10 +426,11 @@ public static partial class SqlScript
             var first = Words(piece, engine).FirstOrDefault();
             if (first is null || WritesOne(piece, engine)) return false;
             if (Queries.Contains(first)) queries++;
-            // T-SQL: DECLARE @x …, SET @x = …, PRINT: the batch's own, run again with it.
-            else if (!(engine == SqlEngine.SqlServer && (first is "DECLARE" or "PRINT" || first == "SET" && SetsVariable(piece)))) return false;
+            // T-SQL: DECLARE @x …, SET @x = …, PRINT: the batch's own, run again with it; session settings that change
+            // no data and not what comes back (SET NOCOUNT ON, ANSI_NULLS, TRANSACTION ISOLATION LEVEL …).
+            else if (!(engine == SqlEngine.SqlServer && (first is "DECLARE" or "PRINT" || first == "SET" && (SetsVariable(piece) || HarmlessSet(piece))))) return false;
         }
-        return queries > 0;
+        return queries > 0 || !needsQuery;
     }
 
     /// <summary>T-SQL's SET @x = …: a variable of the batch, not a session option (SET NOCOUNT ON, SET ANSI_NULLS OFF).</summary>
@@ -428,6 +440,20 @@ public static partial class SqlScript
         if (text.Length < 4) return false;
         var rest = text[3..].TrimStart();
         return rest.StartsWith('@') && !rest.StartsWith("@@", StringComparison.Ordinal);
+    }
+
+    /// <summary>T-SQL session settings a script starts with that change no data and not which rows come back.</summary>
+    private static readonly HashSet<string> HarmlessSettings = ["NOCOUNT", "ANSI_NULLS", "ANSI_PADDING", "ANSI_WARNINGS", "ANSI_NULL_DFLT_ON",
+        "ANSI_NULL_DFLT_OFF", "ANSI_DEFAULTS", "ARITHABORT", "ARITHIGNORE", "CONCAT_NULL_YIELDS_NULL", "NUMERIC_ROUNDABORT", "QUOTED_IDENTIFIER",
+        "DATEFORMAT", "DATEFIRST", "LANGUAGE", "LOCK_TIMEOUT", "DEADLOCK_PRIORITY", "XACT_ABORT"];
+
+    /// <summary>SET NOCOUNT ON, SET ANSI_NULLS, QUOTED_IDENTIFIER ON (one or several), SET TRANSACTION ISOLATION LEVEL ….</summary>
+    private static bool HarmlessSet(string piece)
+    {
+        var words = Words(piece, SqlEngine.SqlServer).ToList();
+        if (words.Count < 2) return false;
+        if (words[1] == "TRANSACTION") return words.Count > 2 && words[2] == "ISOLATION";
+        return HarmlessSettings.Contains(words[1]);
     }
 
     /// <summary>

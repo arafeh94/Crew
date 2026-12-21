@@ -316,10 +316,12 @@ internal sealed partial class SqlResultsView
         var parts = new List<string> { job.What, $"{result.Ran} of {Count(result.Total, "statement")}", Ms(result.Elapsed) };
         if (result.RolledBack) parts.Add("rolled back");
         else if (result.NotRolledBack is not null) parts.Add("not rolled back");
+        else if (result.Unconfirmed is { } unconfirmed) parts.Add(unconfirmed);
         _status.Text = result.Cancelled ? "Stopped · " + string.Join(" · ", parts)
             : result.Error is { } e ? (e.Line > 0 ? $"Failed at line {e.Line} · " : "Failed · ") + string.Join(" · ", parts)
             : string.Join(" · ", parts);
-        _status.Foreground = Theme.B(result.Error is not null || result.NotRolledBack is not null ? p.CriticalText : result.Cancelled ? p.WarningText : p.Text2);
+        _status.Foreground = Theme.B(result.Error is not null || result.NotRolledBack is not null ? p.CriticalText
+            : result.Cancelled || result.Unconfirmed is not null ? p.WarningText : p.Text2);
     }
 
     private void ShowPage(int index)
@@ -541,7 +543,7 @@ internal sealed partial class SqlResultsView
             var engine = _job.Connection.Engine;
             if (!SqlScript.PlainRead(_job.Statements[Set.Statement].Text, engine))
                 return "No Load more: running it again could change data";
-            if (_job.Statements.Take(Set.Statement).Any(s => !SqlScript.PlainRead(s.Text, engine)))
+            if (_job.Statements.Take(Set.Statement).Any(s => !SqlScript.LeavesNothing(s.Text, engine)))
                 return "No Load more: it needs the statements before it (USE, SET …)";
             return null;
         }

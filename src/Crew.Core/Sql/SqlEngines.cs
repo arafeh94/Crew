@@ -158,7 +158,7 @@ public static class SqlEngines
     public static async Task<bool?> InTransactionAsync(DbConnection connection, DbTransaction tx, SqlEngine engine, CancellationToken ct)
     {
         if (tx.Connection is null) return false; // the driver saw it end (SqlClient)
-        if (connection is SqliteConnection lite) return lite.Handle is { } handle ? SQLitePCL.raw.sqlite3_get_autocommit(handle) == 0 : null;
+        if (engine == SqlEngine.Sqlite) return connection is SqliteConnection { Handle: { } handle } ? SQLitePCL.raw.sqlite3_get_autocommit(handle) == 0 : null;
         var sql = engine switch
         {
             SqlEngine.SqlServer => "SELECT @@TRANCOUNT",
@@ -171,10 +171,37 @@ public static class SqlEngines
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = sql;
-            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) > 0;
+            return await cmd.ExecuteScalarAsync(ct) is { } value and not DBNull ? Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture) > 0 : null;
         }
         catch (DbException) when (engine == SqlEngine.MySql) { return null; } // MySQL itself has no @@in_transaction (MariaDB has)
     }
+
+    /// <summary>
+    /// SQL Server, after a statement's error: null while the run's transaction is still open (the run rolls it back
+    /// itself); true when the server ended it and rolled it back (<see cref="RolledBackByServer"/>); false when it ended
+    /// otherwise (the script's own ROLLBACK or COMMIT, as a CATCH block has).
+    /// </summary>
+    public static async Task<bool?> EndedWithErrorAsync(DbConnection connection, DbTransaction tx, SqlEngine engine, Exception error)
+    {
+        if (engine != SqlEngine.SqlServer || tx.Connection is not null) return null; // SqlClient lets go of a transaction the server ended
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT @@TRANCOUNT, CASE WHEN @@OPTIONS & 16384 <> 0 THEN 1 ELSE 0 END"; // 16384: XACT_ABORT
+            await using var reader = await cmd.ExecuteReaderAsync(CancellationToken.None);
+            if (!await reader.ReadAsync(CancellationToken.None)) return false;
+            var number = error is SqlException s ? s.Number : (int?)null;
+            return RolledBackByServer(number, reader.GetInt32(1) == 1, reader.GetInt32(0));
+        }
+        catch (Exception e) when (e is DbException or InvalidOperationException) { return false; } // the connection broke: can't say
+    }
+
+    /// <summary>
+    /// Whether SQL Server itself rolled the run's transaction back with an error: none is open any more (@@TRANCOUNT 0),
+    /// and the error was the deadlock's victim (1205) or came with XACT_ABORT ON. Any other ending is the script's own.
+    /// </summary>
+    public static bool RolledBackByServer(int? error, bool xactAbort, long tranCount) =>
+        tranCount == 0 && error is not null && (error == 1205 || xactAbort);
 
     /// <summary>
     /// After a rollback that failed because the script ended the transaction: SQLite's driver still holds it and
@@ -211,14 +238,15 @@ public static class SqlEngines
 
     /// <summary>
     /// Whether the rest of a result the row limit cut is stopped on the server rather than read to the end to close
-    /// it: SQL Server (an attention on its own connection) and MySQL (KILL QUERY, which MySqlConnector guards); on
-    /// PostgreSQL only outside a transaction (a cancel there aborts the transaction). Only for a plain read whose only
-    /// query is its last statement (<see cref="SqlScript.EndsWithItsOnlyQuery"/>).
+    /// it: MySQL (KILL QUERY, which MySqlConnector guards); SQL Server (an attention) and PostgreSQL only outside a
+    /// transaction (there a cancel aborts PostgreSQL's, and an attention under XACT_ABORT ON rolls SQL Server's back).
+    /// Only for a plain read whose only query is its last statement (<see cref="SqlScript.EndsWithItsOnlyQuery"/>).
     /// </summary>
     public static bool StopsTheRest(SqlEngine engine, bool inTransaction) => engine switch
     {
-        SqlEngine.SqlServer or SqlEngine.MySql => true,
-        SqlEngine.PostgreSql => !inTransaction,
+        SqlEngine.MySql => true,
+        // In a transaction, a cancel aborts it on PostgreSQL; on SQL Server an attention under XACT_ABORT ON rolls it back.
+        SqlEngine.SqlServer or SqlEngine.PostgreSql => !inTransaction,
         _ => false, // SQLite reads rows only as they're asked for
     };
 

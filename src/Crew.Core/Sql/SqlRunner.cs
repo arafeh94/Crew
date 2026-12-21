@@ -49,6 +49,11 @@ public sealed class SqlRunResult
     public bool RolledBack { get; set; }
     /// <summary>A Roll back or Read only run whose rollback didn't happen (the script ended the transaction, the rollback failed): why. Changes may have been kept.</summary>
     public string? NotRolledBack { get; set; }
+    /// <summary>
+    /// A rollback that ran but can't be confirmed (instead of <see cref="RolledBack"/>): MySQL can't say whether a
+    /// statement that wrote committed by itself (MariaDB can). Null when it's confirmed or there was nothing to undo.
+    /// </summary>
+    public string? Unconfirmed { get; set; }
     public int Ran { get; set; }
     public int Total { get; set; }
     public TimeSpan Elapsed { get; set; }
@@ -61,7 +66,9 @@ public sealed class SqlRunResult
 /// Read only and Roll back run in one transaction that's always rolled back: a statement of its own that would end it
 /// (COMMIT, BEGIN …) is skipped, one that would still escape it is refused before anything runs
 /// (<see cref="SqlGuard"/>), and after each statement the transaction is checked to be still open; a run whose
-/// rollback didn't happen says so (<see cref="SqlRunResult.NotRolledBack"/>).
+/// rollback didn't happen says so (<see cref="SqlRunResult.NotRolledBack"/>), and one MySQL can't confirm says that
+/// (<see cref="SqlRunResult.Unconfirmed"/>). SQL Server's own rollback with an error (a deadlock, XACT_ABORT ON) is
+/// said as rolled back.
 /// </summary>
 public static class SqlRunner
 {
@@ -82,6 +89,8 @@ public static class SqlRunner
         DbTransaction? tx = null;
         var current = -1;
         var lost = false; // the script ended the run's transaction
+        var unsure = false; // a statement that writes ran, and the engine couldn't say the transaction was still open after it
+        Exception? failure = null;
         try
         {
             conn = connect();
@@ -120,12 +129,14 @@ public static class SqlRunner
                     if (open == false)
                     {
                         lost = true;
-                        var text = "The run's transaction ended in this statement (a COMMIT or ROLLBACK in it, or in what it calls): stopped. What ran may have been kept";
+                        var text = Ended;
                         result.Error = new SqlFailure(text, st.Line, k);
                         Add(result, new SqlMessage(SqlMessageKind.Error, text, st.Line));
                         break;
                     }
                 }
+                // MySQL can't say (MariaDB can): what wrote after the check stopped is unconfirmed.
+                if (tx is not null && !check && engine == SqlEngine.MySql && SqlScript.Writes(st.Text, engine)) unsure = true;
             }
         }
         catch (Exception e) when (ct.IsCancellationRequested && Stopped(e))
@@ -136,6 +147,7 @@ public static class SqlRunner
         }
         catch (Exception e) when (Failure(e))
         {
+            failure = e;
             var st = current >= 0 && current < statements.Count ? statements[current] : null;
             var line = st is null ? 0 : SqlEngines.ErrorLine(e, st) ?? st.Line;
             var text = SqlEngines.Describe(e);
@@ -146,19 +158,35 @@ public static class SqlRunner
         {
             if (tx is not null)
             {
-                try
+                // SQL Server ends the transaction itself with some errors: rolled back by the server, or by the script's CATCH.
+                var byServer = !lost && failure is not null && conn is not null ? await SqlEngines.EndedWithErrorAsync(conn, tx, engine, failure) : null;
+                if (byServer == true)
                 {
-                    await tx.RollbackAsync(CancellationToken.None);
-                    if (lost) result.NotRolledBack = "the script ended the transaction";
-                    else result.RolledBack = true;
+                    result.RolledBack = true;
+                    Add(result, new SqlMessage(SqlMessageKind.Notice, "The server rolled the run's transaction back with the error (a deadlock, or XACT_ABORT ON)", 0));
                 }
-                catch (Exception e) when (Failure(e))
+                else
                 {
-                    result.NotRolledBack = lost ? "the script ended the transaction" : SqlEngines.Describe(e);
-                    if (conn is not null) SqlEngines.Release(conn, tx);
+                    lost |= byServer == false;
+                    try
+                    {
+                        await tx.RollbackAsync(CancellationToken.None);
+                        if (lost) result.NotRolledBack = ByScript;
+                        else if (unsure) result.Unconfirmed = "MySQL can't confirm the rollback";
+                        else result.RolledBack = true;
+                    }
+                    catch (Exception e) when (Failure(e))
+                    {
+                        result.NotRolledBack = lost ? ByScript : SqlEngines.Describe(e);
+                        if (conn is not null) SqlEngines.Release(conn, tx);
+                    }
                 }
                 if (result.NotRolledBack is { } why)
-                    Add(result, new SqlMessage(SqlMessageKind.Error, $"Not rolled back ({why}): changes may have been kept", 0));
+                    Add(result, new SqlMessage(SqlMessageKind.Error, lost
+                        ? $"Not rolled back by this run ({why}): its ROLLBACK undid what ran before it, its COMMIT kept it"
+                        : $"Not rolled back ({why}): changes may have been kept", 0));
+                if (result.Unconfirmed is { } unconfirmed)
+                    Add(result, new SqlMessage(SqlMessageKind.Notice, $"{unconfirmed}: it doesn't say whether a statement committed by itself (MariaDB does)", 0));
                 try { await tx.DisposeAsync(); }
                 catch (Exception e) when (Failure(e)) { /* it ended already */ }
             }
@@ -171,6 +199,11 @@ public static class SqlRunner
         }
         return result;
     }
+
+    /// <summary>The run stopped because the script ended its transaction (a COMMIT or ROLLBACK in a batch, a CATCH block, a procedure).</summary>
+    private const string Ended = "The script ended this run's transaction itself (its own COMMIT or ROLLBACK, as a CATCH block has): stopped here";
+
+    private const string ByScript = "the script ended the transaction itself";
 
     private static void Add(SqlRunResult r, SqlMessage m)
     {

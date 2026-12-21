@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Crew.Core.Sql;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -149,10 +150,44 @@ public class SqlRunnerTests
             Assert.False(r.RolledBack);
             Assert.NotNull(r.NotRolledBack);
             Assert.Equal((1, 0), (r.Error!.Line, r.Error.Statement));
-            Assert.StartsWith("The run's transaction ended in this statement", r.Error.Message);
+            Assert.StartsWith("The script ended this run's transaction itself", r.Error.Message);
             Assert.Equal(1, r.Ran); // the second never ran
-            Assert.Contains(r.Messages, m => m.Kind == SqlMessageKind.Error && m.Text.StartsWith("Not rolled back") && m.Text.EndsWith("changes may have been kept"));
+            Assert.Contains(r.Messages, m => m.Kind == SqlMessageKind.Error && m.Text.StartsWith("Not rolled back by this run") && m.Text.Contains("its COMMIT kept it"));
             Assert.Equal("2", (await Run("SELECT count(*) FROM t", db: db)).Results.Single().Rows[0][0]); // 2 was kept, 3 never ran
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_rollback_the_server_can_t_confirm_doesn_t_say_rolled_back()
+    {
+        // MySQL itself has no @@in_transaction (MariaDB has): its check can't tell. A SQLite file stands in for it here,
+        // as a connection that can't answer that question.
+        var folder = Path.Combine(Path.GetTempPath(), "crew-sqlite-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        var db = Path.Combine(folder, "app.db");
+        try
+        {
+            using (var make = new SqliteConnection($"Data Source={db};Pooling=False")) make.Open();
+            Assert.Null((await Run("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);", db: db)).Error);
+            var info = new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = db };
+            DbConnection Connect() => SqlEngines.Create(info, null, folder, false);
+
+            var writes = await Task.Run(() => SqlRunner.RunAsync(Connect, SqlEngine.MySql, [new("INSERT INTO t VALUES (2)", 0, 1)], new SqlRunOptions(Rollback: true), default));
+            Assert.Null(writes.Error);
+            Assert.False(writes.RolledBack);
+            Assert.Equal("MySQL can't confirm the rollback", writes.Unconfirmed);
+            Assert.Contains(writes.Messages, m => m.Kind == SqlMessageKind.Notice && m.Text.StartsWith("MySQL can't confirm the rollback"));
+            Assert.Equal("1", (await Run("SELECT count(*) FROM t", db: db)).Results.Single().Rows[0][0]); // it was rolled back
+
+            // Reads only: nothing to confirm.
+            var reads = await Task.Run(() => SqlRunner.RunAsync(Connect, SqlEngine.MySql, [new("SELECT * FROM t", 0, 1)], new SqlRunOptions(Rollback: true), default));
+            Assert.True(reads.RolledBack);
+            Assert.Null(reads.Unconfirmed);
         }
         finally
         {

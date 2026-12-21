@@ -266,7 +266,12 @@ public class SqlScriptTests
     [InlineData("CALL refresh()", SqlEngine.MySql, false, false)]
     [InlineData("SHOW TABLES", SqlEngine.MySql, true, true)]
     [InlineData("DECLARE @id int = 5; SELECT * FROM t WHERE id = @id", SqlEngine.SqlServer, true, true)]
-    [InlineData("SET NOCOUNT ON; SELECT * FROM t", SqlEngine.SqlServer, false, false)]
+    [InlineData("SET NOCOUNT ON; SELECT * FROM t", SqlEngine.SqlServer, true, true)] // session settings SSMS scripts start with
+    [InlineData("SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SELECT * FROM t", SqlEngine.SqlServer, true, true)]
+    [InlineData("SET DATEFORMAT dmy; SET LANGUAGE us_english; SET ARITHABORT ON; SELECT * FROM t", SqlEngine.SqlServer, true, true)]
+    [InlineData("SET IDENTITY_INSERT t ON; SELECT * FROM t", SqlEngine.SqlServer, false, false)]
+    [InlineData("SET SHOWPLAN_XML ON; SELECT * FROM t", SqlEngine.SqlServer, false, false)] // changes what comes back
+    [InlineData("SET ROWCOUNT 10; SELECT * FROM t", SqlEngine.SqlServer, false, false)]
     [InlineData("SELECT * FROM a; SELECT * FROM b", SqlEngine.SqlServer, true, false)]
     [InlineData("SELECT * FROM a; PRINT 'done'", SqlEngine.SqlServer, true, false)]
     [InlineData("SET NOCOUNT ON; UPDATE t SET x = 1; SELECT * FROM t", SqlEngine.SqlServer, false, false)]
@@ -275,4 +280,16 @@ public class SqlScriptTests
         Assert.Equal(plain, SqlScript.PlainRead(sql, engine));
         Assert.Equal(cut, SqlScript.EndsWithItsOnlyQuery(sql, engine));
     }
+
+    [Theory]
+    [InlineData("SET NOCOUNT ON", SqlEngine.SqlServer, true)]
+    [InlineData("SET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON", SqlEngine.SqlServer, true)]
+    [InlineData("DECLARE @n int = 1; PRINT @n", SqlEngine.SqlServer, true)] // its own batch's
+    [InlineData("SELECT 1", SqlEngine.SqlServer, true)]
+    [InlineData("USE shop", SqlEngine.SqlServer, false)]
+    [InlineData("CREATE TABLE #t (a int)", SqlEngine.SqlServer, false)]
+    [InlineData("SET @x = 5", SqlEngine.MySql, false)] // a session's variable: a later statement may use it
+    [InlineData("SELECT 1", SqlEngine.MySql, true)]
+    public void What_can_run_before_a_Load_more(string sql, SqlEngine engine, bool harmless) =>
+        Assert.Equal(harmless, SqlScript.LeavesNothing(sql, engine));
 }

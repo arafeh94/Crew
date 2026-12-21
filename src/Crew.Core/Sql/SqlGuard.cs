@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace Crew.Core.Sql;
 
 /// <summary>A statement a Roll back or Read only run won't run, and why (before anything runs).</summary>
@@ -11,12 +9,13 @@ public sealed record SqlRefusal(int Statement, int Line, string Reason);
 /// What keeps a Roll back or Read only run inside its own transaction, which is always rolled back at the end. The
 /// script's own COMMIT, BEGIN … are skipped where each is a statement of its own; what would still end that
 /// transaction, or make a read-only one write, is refused before anything runs: SQL Server's COMMIT with no BEGIN TRAN
-/// before it and its ROLLBACK (both end the run's transaction), MySQL's statements that commit by themselves (CREATE,
-/// ALTER, DROP, TRUNCATE, RENAME, LOCK TABLES, SET autocommit …), and a SET TRANSACTION that would undo read only. What
-/// a procedure or dynamic SQL does can't be seen here: the runner checks the transaction is still open after each
-/// statement (<see cref="SqlEngines.InTransactionAsync"/>).
+/// before it (it commits the run's transaction), MySQL's statements that commit by themselves (CREATE, ALTER, DROP,
+/// TRUNCATE, RENAME, LOCK TABLES, SET autocommit …) and the ones that run SQL it can't see (CALL, PREPARE, EXECUTE),
+/// and a SET TRANSACTION that would undo read only. SQL Server's ROLLBACK runs (TRY/CATCH's standard template has
+/// one): like what a procedure or dynamic SQL does, it's found by the check after each statement
+/// (<see cref="SqlEngines.InTransactionAsync"/>), which stops the run and says the script ended its transaction.
 /// </summary>
-public static partial class SqlGuard
+public static class SqlGuard
 {
     /// <summary>Whether the engine has a read-only session the script can't leave (SQL Server has none: its Read only is only rolled back).</summary>
     public static bool HasReadOnlySession(SqlEngine engine) => engine != SqlEngine.SqlServer;
@@ -40,7 +39,9 @@ public static partial class SqlGuard
         if (words.Count == 0) return false;
         return words[0] switch
         {
-            "COMMIT" or "BEGIN" => true,
+            "COMMIT" => true,
+            // MySQL's BEGIN [WORK]; MariaDB's BEGIN NOT ATOMIC … END is a block of statements that runs.
+            "BEGIN" => engine != SqlEngine.MySql || words.Count == 1 || words[1] is "WORK" or "TRANSACTION",
             "ROLLBACK" => !words.Skip(1).Contains("TO"), // ROLLBACK [TRANSACTION] TO a savepoint stays inside
             "END" => engine != SqlEngine.MySql, // PostgreSQL's and SQLite's COMMIT
             "ABORT" => engine == SqlEngine.PostgreSql,
@@ -71,8 +72,6 @@ public static partial class SqlGuard
                         var words = SqlScript.Words(piece, engine).ToList();
                         // A procedure's (function's, trigger's) body isn't run by making it.
                         if (words.Count == 0 || words[0] is "CREATE" or "ALTER" && words.Skip(1).Take(3).Any(w => w is "PROC" or "PROCEDURE" or "FUNCTION" or "TRIGGER")) continue;
-                        if (words[0] == "ROLLBACK" && words.Skip(1).All(w => w is "TRAN" or "TRANSACTION" or "WORK"))
-                            Refuse($"ROLLBACK ends this run's own transaction too, and what runs after it would be kept: take it out ({mode} rolls back at the end)");
                         for (var i = 0; i < words.Count; i++)
                         {
                             var next = i + 1 < words.Count ? words[i + 1] : "";
@@ -87,17 +86,21 @@ public static partial class SqlGuard
                     break;
                 case SqlEngine.MySql:
                     if (Skipped(st, engine)) break;
-                    var my = SqlScript.Words(st.Text, engine).ToList();
+                    var my = SqlScript.Words(st.Text, engine, variables: true).ToList();
                     if (my.Count == 0) break;
-                    if (CommitsByItself(my, st.Text))
+                    if (CommitsByItself(st.Text))
                         Refuse($"{Head(my)} commits by itself on MySQL (an implicit commit), so {mode} couldn't undo what runs before it: run it with Commit");
-                    else if (readOnly && my[0] == "SET" && (my.Contains("TRANSACTION") || ReadOnlyVariable().IsMatch(SqlScript.Strip(st.Text, engine))))
+                    else if (my[0] is "CALL" or "PREPARE" or "EXECUTE")
+                        Refuse($"{Head(my)} runs SQL that can commit by itself on MySQL (a procedure's, a prepared statement's), and MySQL can't say whether it did, so {mode} couldn't promise to undo it: run it with Commit");
+                    else if (readOnly && my[0] == "SET" && my.Any(w => w is "TRANSACTION" or "TRANSACTION_READ_ONLY" or "@@TRANSACTION_READ_ONLY" or "TX_READ_ONLY" or "@@TX_READ_ONLY"))
                         Refuse($"{Head(my)} would change the read-only transaction: not in a Read only run");
                     break;
                 case SqlEngine.PostgreSql:
                     if (!readOnly) break;
                     var pg = SqlScript.Words(st.Text, engine).ToList();
-                    if (pg.Count > 1 && pg[0] is "SET" or "RESET" && pg.Skip(1).Any(w => w is "TRANSACTION" or "CHARACTERISTICS" or "TRANSACTION_READ_ONLY" or "DEFAULT_TRANSACTION_READ_ONLY"))
+                    if (pg.Count > 2 && pg[0] == "SET" && pg[1] == "TRANSACTION" && pg[2] == "ISOLATION")
+                        Refuse("SET TRANSACTION ISOLATION LEVEL comes too late here: a Read only run's transaction has started, and PostgreSQL takes the isolation level only before its first query");
+                    else if (pg.Count > 1 && pg[0] is "SET" or "RESET" && pg.Skip(1).Any(w => w is "TRANSACTION" or "CHARACTERISTICS" or "TRANSACTION_READ_ONLY" or "DEFAULT_TRANSACTION_READ_ONLY"))
                         Refuse($"{Head(pg)} could make the read-only transaction write: not in a Read only run");
                     break;
             }
@@ -106,8 +109,9 @@ public static partial class SqlGuard
     }
 
     /// <summary>MySQL's statements that commit the open transaction by themselves (its manual's "implicit commit" list).</summary>
-    public static bool CommitsByItself(IReadOnlyList<string> words, string text)
+    public static bool CommitsByItself(string statement)
     {
+        var words = SqlScript.Words(statement, SqlEngine.MySql, variables: true).ToList();
         if (words.Count == 0) return false;
         var second = words.Count > 1 ? words[1] : "";
         return words[0] switch
@@ -120,17 +124,12 @@ public static partial class SqlGuard
             "RESET" => second != "PERSIST",
             "START" => second != "TRANSACTION", // START REPLICA, START SLAVE, START GROUP_REPLICATION
             "LOAD" => second == "INDEX",
-            "SET" => second == "PASSWORD" || Autocommit().IsMatch(SqlScript.Strip(text, SqlEngine.MySql)),
+            // The setting by its name (SET autocommit, @@autocommit, @@session.autocommit), not the word in a string.
+            "SET" => second == "PASSWORD" || words.Any(w => w is "AUTOCOMMIT" or "@@AUTOCOMMIT"),
             _ => false,
         };
     }
 
     /// <summary>A statement's first two words, as people write them: "CREATE TABLE", "SET autocommit".</summary>
     private static string Head(IReadOnlyList<string> words) => string.Join(' ', words.Take(2));
-
-    [GeneratedRegex(@"\bautocommit\b", RegexOptions.IgnoreCase)]
-    private static partial Regex Autocommit();
-
-    [GeneratedRegex(@"\b(transaction_read_only|tx_read_only)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex ReadOnlyVariable();
 }
