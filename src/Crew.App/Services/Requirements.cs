@@ -40,8 +40,9 @@ public static class Requirements
 
     /// <summary>
     /// At start, side by side: Windows asked about the Teams app (Join uses the answer), and, when a tool is missing, the
-    /// notification with the Install button. It never waits for Windows' answer: Get Teams comes with it only when that
-    /// answer is in and says Teams is missing (setup's Teams step says it anyway).
+    /// notification with the Install button. Only then does it wait for Windows' answer, at most
+    /// <see cref="TeamsWait"/>: Get Teams comes with it when the answer is in by then and says Teams is missing (setup's
+    /// Teams step says it anyway).
     /// </summary>
     public static void CheckAtStart()
     {
@@ -51,12 +52,17 @@ public static class Requirements
             if (TeamsApp.Missing(found)) Log.Write("requirements: no Teams app (nothing takes msteams: links): Join and Open in Teams open on the web");
             return found;
         });
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
             var tools = Missing().Select(t => new MissingTools.Tool(t.Name, t.Command, t.Why)).ToList();
+            if (tools.Count == 0) return;
+            await Task.WhenAny(teams, Task.Delay(TeamsWait));
             if (MissingTools.AtStart(tools, teams.IsCompletedSuccessfully ? teams.Result : null) is { } notice) Toasts.ShowMissingTools(notice);
         });
     }
+
+    /// <summary>How long the missing-tools notification waits for Windows' answer about Teams.</summary>
+    private static readonly TimeSpan TeamsWait = TimeSpan.FromMilliseconds(1500);
 
     private static bool? _teamsApp;
     private static bool _teamsAsked;

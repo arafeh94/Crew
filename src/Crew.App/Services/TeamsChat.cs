@@ -417,10 +417,12 @@ public sealed class TeamsChat
     /// Opens a link <see cref="JoinLinkAsync"/> gave, for every Join and Open in Teams (the chats, the calendar, a
     /// meeting's reminder). When Windows couldn't open an msteams: link (the Teams app gone since Windows was asked),
     /// the same meeting or chat opens on the web (<see cref="TeamsApp.AfterFailedLaunch"/>) and Windows is asked again
-    /// for the next Join. Whether something opened.
+    /// for the next Join. Whether something opened. Checked first (<see cref="ChatText.SafeJoinLink"/>), whoever calls it:
+    /// a link it refuses never opens.
     /// </summary>
     public static async Task<bool> OpenJoinLinkAsync(string link)
     {
+        link = ChatText.SafeJoinLink(link);
         if (!Uri.TryCreate(link, UriKind.Absolute, out var uri)) return false;
         if (await Windows.System.Launcher.LaunchUriAsync(uri)) return true;
         if (!Uri.TryCreate(TeamsApp.AfterFailedLaunch(link), UriKind.Absolute, out var web)) return false;

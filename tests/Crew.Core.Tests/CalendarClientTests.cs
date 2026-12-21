@@ -587,6 +587,23 @@ public class CalendarAgendaTests
     }
 
     [Fact]
+    public void A_reminder_for_a_meeting_not_on_Teams_says_its_host_on_its_line()
+    {
+        var zoom = Meeting("z", Nine, 15, join: "https://zoom.us/j/123?pwd=x");
+        var at = Nine.AddMinutes(-5);
+        // No hover on a notification: the host goes in the words, Join stays Join; and it isn't a "Teams meeting".
+        Assert.Equal(new MeetingReminder(ChatNoticeWay.Windows, "Standup", "09:00–09:15 · zoom.us", "https://zoom.us/j/123?pwd=x"),
+            CalendarAgenda.ReminderOf(zoom, at, Zone, crewInFront: false, idle: TimeSpan.Zero));
+        Assert.Equal(new MeetingReminder(ChatNoticeWay.InWindow, "Standup in 5 min · zoom.us", "", "https://zoom.us/j/123?pwd=x"),
+            CalendarAgenda.ReminderOf(zoom, at, Zone, crewInFront: true, idle: TimeSpan.Zero));
+        Assert.Equal("09:00–09:15 · Room 4 · acme.webex.com",
+            CalendarAgenda.ReminderOf(zoom with { JoinUrl = "https://acme.webex.com/j.php?MTID=m1", Location = "Room 4" }, at, Zone, false, TimeSpan.Zero).Body);
+        // A link Join won't open names no host either.
+        Assert.Equal("09:00–09:15 · Teams meeting",
+            CalendarAgenda.ReminderOf(zoom with { JoinUrl = "ms-settings:privacy" }, at, Zone, false, TimeSpan.Zero).Body);
+    }
+
+    [Fact]
     public void Declined_cancelled_and_all_day_meetings_dont_remind_online_or_not_and_every_other_answer_does()
     {
         var at = Nine.AddMinutes(-5);

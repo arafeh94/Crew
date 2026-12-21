@@ -171,6 +171,26 @@ public class TeamsAppTests
     public void Join_says_the_host_of_a_meeting_that_isnt_on_teams(string? url, string hint) =>
         Assert.Equal(hint, TeamsApp.JoinHint(url));
 
+    [Theory]
+    [InlineData("https://zoom.us/j/123", "zoom.us")]
+    [InlineData("https://Acme.Webex.com/j.php?MTID=m1", "acme.webex.com")]
+    [InlineData(Meeting, "")]
+    [InlineData("ms-settings:privacy", "")]
+    [InlineData(null, "")]
+    public void The_host_is_said_only_off_Teams(string? url, string host) =>
+        Assert.Equal(host, TeamsApp.JoinHost(url));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void A_capital_L_teams_link_opens_on_the_web_with_or_without_the_app(bool? found)
+    {
+        const string upper = "https://teams.microsoft.com/L/meetup-join/19%3ameeting_ab%40thread.v2/0?context=x";
+        Assert.Null(ChatText.AppLink(upper)); // its app form would be refused: no app form at all
+        Assert.Equal(upper, TeamsApp.Link(upper, found));
+    }
+
     [Fact]
     public void A_lookalike_host_is_named_in_its_ascii_form()
     {

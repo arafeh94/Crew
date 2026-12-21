@@ -43,7 +43,8 @@ public static class TeamsApp
     {
         var web = ChatText.SafeJoinLink(ChatText.WebLink(ChatText.SafeJoinLink(url)));
         if (web.Length == 0) return "";
-        return found == true && ChatText.AppLink(web) is { } app ? ChatText.SafeJoinLink(app) : web;
+        // An app form SafeJoinLink refuses (it never should) leaves the web link, never "".
+        return found == true && ChatText.AppLink(web) is { } app && ChatText.SafeJoinLink(app) is { Length: > 0 } safe ? safe : web;
     }
 
     /// <summary>
@@ -67,9 +68,16 @@ public static class TeamsApp
     /// opens any https link an invitation carries, so the host it goes to is said, in its ASCII form, so a lookalike
     /// name shows for what it is. Teams links, and links Join won't open, get none ("").
     /// </summary>
-    public static string JoinHint(string? url)
+    public static string JoinHint(string? url) => JoinHost(url) is { Length: > 0 } host ? "Join on " + host : "";
+
+    /// <summary>
+    /// The host a meeting's link goes to when it isn't on Teams ("zoom.us"), in its ASCII form; "" for Teams links and
+    /// links Join won't open. A notification has no hover, so a meeting's reminder says it on its line instead of
+    /// <see cref="JoinHint"/>.
+    /// </summary>
+    public static string JoinHost(string? url)
     {
         if (!Uri.TryCreate(ChatText.SafeJoinLink(url), UriKind.Absolute, out var uri)) return "";
-        return uri.Scheme == "msteams" || uri.IdnHost.Equals("teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ? "" : "Join on " + uri.IdnHost;
+        return uri.Scheme == "msteams" || uri.IdnHost.Equals("teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ? "" : uri.IdnHost;
     }
 }
