@@ -251,12 +251,8 @@ public sealed class MergeButton
             foreach (var item in MergeDialog.ReviewItems(prs[0], Root)) _menu.Items.Add(item);
             _menu.Items.Add(new MenuFlyoutSeparator());
         }
-        var claude = new MenuFlyoutItem { Text = "Open with Claude" };
-        claude.Click += (_, _) => OpenWithClaude(prs);
-        _menu.Items.Add(claude);
-        var close = new MenuFlyoutItem { Text = prs.Count == 1 ? "Close pull request" : "Close pull requests" };
-        close.Click += (_, _) => MergeDialog.ShowClose(_main, prs, _closed);
-        _menu.Items.Add(close);
+        _menu.Items.Add(MenuItem("Open with Claude", () => OpenWithClaude(prs)));
+        _menu.Items.Add(MenuItem(prs.Count == 1 ? "Close pull request" : "Close pull requests", () => MergeDialog.ShowClose(_main, prs, _closed)));
     }
 
     /// <summary>Starts the agent set in Settings → Projects (its runner too) in each pull request's project, on it.</summary>

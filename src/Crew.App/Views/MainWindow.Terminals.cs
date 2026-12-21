@@ -72,10 +72,10 @@ public sealed partial class MainWindow
     /// <summary>A ⌄ listing every terminal (the tab bar's, and the bottom panel's, which opens them there).</summary>
     private Button TerminalMenuButton(bool dock)
     {
-        var button = IconButton(new FontIcon { Glyph = "\uE70D", FontSize = 12 }, "Terminals");
+        // A header's button (32, as the tab bar's +), as the bottom panel's Minimize beside it.
+        var button = TitleBarPanelButton.HeaderButton(new FontIcon { Glyph = "\uE70D", FontSize = 12 }, "Terminals");
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.VerticalAlignment = VerticalAlignment.Center;
-        button.Width = button.Height = 32;
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
         menu.Opening += (_, _) =>
         {

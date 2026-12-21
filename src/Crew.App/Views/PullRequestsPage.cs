@@ -453,9 +453,7 @@ public sealed partial class PullRequestsPage
         b.Click += (_, _) => PickView(v);
         if (!menu) return b;
 
-        var more = IconButton(new FontIcon { Glyph = "\uE712", FontSize = 14 }, $"Options for {v.Name}");
-        more.Width = more.Height = 30;
-        more.CornerRadius = new CornerRadius(4);
+        var more = ToolButton("\uE712", $"Options for {v.Name}", 14, size: 30);
         more.Flyout = new MenuFlyout
         {
             Items = { MenuItem("Rename", "\uE8AC", () => RenameInPlace(v, name, b)), MenuItem("Delete", "\uE74D", () => DeleteView(v)) },

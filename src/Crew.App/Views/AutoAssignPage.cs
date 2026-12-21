@@ -108,10 +108,19 @@ internal static class AutoAssignPage
 
     /// <summary>
     /// A scored row: the name (the pick's with the lightning), a bar for the score (the pick's in the accent), the score;
-    /// with <paramref name="issues"/>, a "Show N issues" toggle under it opens them as key and title. The pick's row is
-    /// tinted with the accent.
+    /// with <paramref name="issues"/>, a "Show N issues" toggle under it opens them as key and title. The pick's row has
+    /// the picked mark (<see cref="WindowHelpers.PickedMark"/>, as the lists that keep a picked row).
     /// </summary>
     private static UIElement Bar(string title, double probability, double top, bool picked, IReadOnlyList<(string Key, string Title)>? issues)
+    {
+        var row = ScoreRow(title, probability, top, picked, issues);
+        if (!picked) return row;
+        var mark = WindowHelpers.PickedMark(radius: 0); // full width in its card, as the row's tint was
+        mark.Visibility = Visibility.Visible;
+        return new Grid { Children = { mark, row } };
+    }
+
+    private static StackPanel ScoreRow(string title, double probability, double top, bool picked, IReadOnlyList<(string Key, string Title)>? issues)
     {
         var p = Theme.Current;
         var head = new Grid { ColumnSpacing = 16 };
@@ -135,7 +144,6 @@ internal static class AutoAssignPage
         head.Children.Add(score);
 
         var row = new StackPanel { Spacing = 4, Padding = new Thickness(18, 12, 18, 10), Children = { head } };
-        if (picked) row.Background = Theme.Soft(p.Accent);
         if (issues is null) return row;
         if (issues.Count == 0)
         {

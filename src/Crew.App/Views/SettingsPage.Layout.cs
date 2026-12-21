@@ -1075,8 +1075,7 @@ public sealed partial class SettingsPage
         _extensionResult.Foreground = Theme.B(p.Text2);
         _extensionPathText.FontFamily = SettingsKit.Mono;
         _extensionPathText.Foreground = Theme.B(p.AccentText);
-        var copyPath = IconButton(new FontIcon { Glyph = "\uE8C8", FontSize = 13 }, "Copy folder path");
-        copyPath.Width = copyPath.Height = 28;
+        var copyPath = ToolButton("\uE8C8", "Copy folder path");
         copyPath.VerticalAlignment = VerticalAlignment.Center;
         copyPath.Click += (_, _) =>
         {

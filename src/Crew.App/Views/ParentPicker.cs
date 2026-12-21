@@ -58,9 +58,7 @@ internal sealed class ParentPicker
     public ParentPicker()
     {
         // The suggestion: the shared dashed chip ("SUGGESTED KEY title +"); a click sets it and it goes away.
-        _clear = IconButton("\uE711", "Remove the epic");
-        _clear.Width = _clear.Height = 28;
-        ((FontIcon)_clear.Content).FontSize = 10;
+        _clear = ToolButton("\uE711", "Remove the epic", 10);
         _clear.VerticalAlignment = VerticalAlignment.Center;
         _clear.Visibility = Visibility.Collapsed;
         _clear.Click += (_, _) =>

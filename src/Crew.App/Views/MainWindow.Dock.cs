@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     private ResizeGrip? _dockGrip;
     private static readonly SavedWidth DockHeight = new("bottom-panel-height.txt");
     private readonly Border _dropZone = new() { Visibility = Visibility.Collapsed };
-    private readonly Button _dockFold = IconButton("\uE70D", "Minimize panel");
+    private readonly Button _dockFold = TitleBarPanelButton.HeaderButton(new FontIcon { Glyph = "\uE70D", FontSize = 12 }, "Minimize panel"); // as the ⌄ beside +
     private Button _dockTerminalMenu = null!;
 
     /// <summary>A docked tab (hidden in the main strip) → its tab in the bottom panel.</summary>
@@ -85,7 +85,6 @@ public sealed partial class MainWindow
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         strip.Children.Add(_dock);
-        _dockFold.Width = _dockFold.Height = 32; // as the ⌄ beside +
         _dockFold.VerticalAlignment = VerticalAlignment.Center;
         _dockFold.Margin = new Thickness(0, 0, 8, 0);
         _dockFold.Click += (_, _) => FoldDock(!_dockFolded);
@@ -368,7 +367,7 @@ public sealed partial class MainWindow
         _dockPanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         if (_dockGrip is not null) _dockGrip.Visibility = any && !_dockFolded ? Visibility.Visible : Visibility.Collapsed;
         _dockPages.Visibility = _dockFolded ? Visibility.Collapsed : Visibility.Visible;
-        _dockFold.Content = new FontIcon { Glyph = _dockFolded ? "\uE70E" : "\uE70D", FontSize = 14 };
+        _dockFold.Content = new FontIcon { Glyph = _dockFolded ? "\uE70E" : "\uE70D", FontSize = 12 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_dockFold, _dockFolded ? "Restore panel" : "Minimize panel");
         if (!any) _dockRow.Height = new GridLength(0);
         else if (_dockFolded) _dockRow.Height = GridLength.Auto;

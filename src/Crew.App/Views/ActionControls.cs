@@ -357,8 +357,7 @@ public static class ActionControls
                 // A suggestion: the issue's label, with a button at the end that opens it in a Crew tab.
                 UIElement Row((string Key, string Label) o)
                 {
-                    var open = IconButton("\uE8A7", $"Open {o.Key} in a tab");
-                    open.Width = open.Height = 30;
+                    var open = ToolButton("\uE8A7", $"Open {o.Key} in a tab", 16, size: 30);
                     // The list takes the click for picking the row (and closes, removing this button) before the
                     // button's Click fires: act on the press instead, and skip the row pick that follows.
                     open.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>

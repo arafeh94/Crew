@@ -45,8 +45,7 @@ public sealed class TimeOffForm
         _sent = sent;
         var t = Theme.Current;
 
-        var backButton = IconButton(new FontIcon { Glyph = GlyphBack, FontSize = 12 }, "Back");
-        backButton.Width = backButton.Height = 28;
+        var backButton = ToolButton(GlyphBack, "Back", 12);
         backButton.Click += (_, _) => back();
         var heading = new TextBlock
         {

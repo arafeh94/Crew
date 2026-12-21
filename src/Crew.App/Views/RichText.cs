@@ -600,12 +600,10 @@ public static class RichText
     private static Button CopyCode(string text)
     {
         var icon = new FontIcon { Glyph = "\uE8C8", FontSize = 13 };
-        var copy = IconButton(icon, "Copy");
-        copy.Width = copy.Height = 28;
+        var copy = ToolButton(icon, "Copy");
         copy.Margin = new Thickness(0, 4, 4, 0);
         copy.HorizontalAlignment = HorizontalAlignment.Right;
         copy.VerticalAlignment = VerticalAlignment.Top;
-        copy.CornerRadius = new CornerRadius(6);
         copy.Click += (_, _) =>
         {
             var data = new Windows.ApplicationModel.DataTransfer.DataPackage();

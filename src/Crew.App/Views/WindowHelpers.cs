@@ -347,7 +347,18 @@ internal static partial class WindowHelpers
     /// <summary>A menu's item with an icon of its own (a coloured one, Claude's, a widget button's): as the one above.</summary>
     public static MenuFlyoutItem MenuItem(string text, IconElement icon, Action run, string? keys = null, bool enabled = true)
     {
-        var item = new MenuFlyoutItem { Text = text, Icon = icon, IsEnabled = enabled };
+        var item = MenuItem(text, run, keys, enabled);
+        item.Icon = icon;
+        return item;
+    }
+
+    /// <summary>
+    /// A menu's item with no icon, where a list of names says it (the branches to compare with, the Inbox's tabs and
+    /// conditions, the merge button's actions): as the ones above.
+    /// </summary>
+    public static MenuFlyoutItem MenuItem(string text, Action run, string? keys = null, bool enabled = true)
+    {
+        var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
         if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
         item.Click += (_, _) => run();
         return item;
@@ -578,13 +589,15 @@ internal static partial class WindowHelpers
     /// <summary>
     /// A small square icon button in a strip or a form's row: the Git tab's Files strip, a file's actions and the
     /// changes panel, a stash's Drop, Run configurations' list tools, Browse, Project settings' row buttons, the status
-    /// menu's arrows. One size (<see cref="ToolSize"/>) and shape for all of them; <paramref name="glyphSize"/> for a
-    /// glyph that's drawn bigger than others (✕).
+    /// menu's arrows, a code block's Copy, an issue's link ✕ and epic buttons. One shape for all of them, one size
+    /// (<see cref="ToolSize"/>) unless its row is taller (<paramref name="size"/>: 30 in an issue's cards, a saved view's
+    /// ⋯, a dropdown header's 32 through <see cref="TitleBarPanelButton.HeaderButton"/>); <paramref name="glyphSize"/>
+    /// for a glyph that's drawn bigger or smaller than others (✕ smaller).
     /// </summary>
-    public static Button ToolButton(string glyph, string name, double glyphSize = 13) =>
-        ToolButton(new FontIcon { Glyph = glyph, FontSize = glyphSize }, name);
+    public static Button ToolButton(string glyph, string name, double glyphSize = 13, double size = ToolSize) =>
+        ToolButton(new FontIcon { Glyph = glyph, FontSize = glyphSize }, name, size);
 
-    /// <summary>A <see cref="ToolButton(string, string, double)"/> around an icon of its own (one that changes); <paramref name="size"/> only for a dropdown header's (<see cref="TitleBarPanelButton.HeaderButton"/>).</summary>
+    /// <summary>A <see cref="ToolButton(string, string, double, double)"/> around an icon of its own (one that changes, a face).</summary>
     public static Button ToolButton(UIElement icon, string name, double size = ToolSize)
     {
         var b = IconButton(icon, name);

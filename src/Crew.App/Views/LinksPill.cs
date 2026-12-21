@@ -89,8 +89,7 @@ internal sealed class LinksPill
             var how = new TextBlock { Text = p.Relation.Label, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
             var key = new TextBlock { Text = p.Other.Key, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
             var title = new TextBlock { Text = p.Other.Summary, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            var remove = IconButton("\uE711", $"Don't link {p.Other.Key}");
-            remove.Width = remove.Height = 28;
+            var remove = ToolButton("\uE711", $"Don't link {p.Other.Key}", 11); // as a linked issue's Unlink
             var item = p;
             remove.Click += (_, _) =>
             {

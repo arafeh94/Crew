@@ -573,8 +573,7 @@ public sealed class GridPicker : IPicker
         pin.Click += (_, _) => Toggle();
         Hover(item, () => { Show(); pin.Visibility = Visibility.Visible; }, () => pin.Visibility = Visibility.Collapsed);
 
-        var menuItem = new MenuFlyoutItem();
-        menuItem.Click += (_, _) => Toggle();
+        var menuItem = MenuItem(PinLabel, Toggle); // its words and icon follow the pin as the menu opens
         var menu = new MenuFlyout { Items = { menuItem } };
         menu.Opening += (_, _) =>
         {

@@ -688,10 +688,8 @@ public sealed class RulesEditor
             var more = new MenuFlyout();
             void Add(string label, string condition)
             {
-                var item = new MenuFlyoutItem { Text = label };
                 var typed = InboxRule.WordsOf(condition).Length == 0;
-                item.Click += (_, _) => { AddWord(condition, focus: typed); if (!typed) _ed.Changed(this, commit: true); };
-                more.Items.Add(item);
+                more.Items.Add(MenuItem(label, () => { AddWord(condition, focus: typed); if (!typed) _ed.Changed(this, commit: true); }));
             }
             Add("Words", "");
             Add("Without words", InboxRule.NotPrefix);
@@ -969,9 +967,7 @@ public sealed class RulesEditor
             foreach (var tab in _ed.KnownTabs())
             {
                 var a = InboxRule.Normal(InboxRule.TabPrefix + tab)!;
-                var item = new MenuFlyoutItem { Text = tab, IsEnabled = !used.Contains(a) };
-                item.Click += (_, _) => _ = SetAsync(chip, a);
-                move.Items.Add(item);
+                move.Items.Add(MenuItem(tab, () => _ = SetAsync(chip, a), enabled: !used.Contains(a)));
             }
             move.Items.Add(new MenuFlyoutSeparator());
             move.Items.Add(MenuItem("New tab…", "\uE710", () => AskTab(chip)));

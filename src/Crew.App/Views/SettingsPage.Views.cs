@@ -91,8 +91,7 @@ public sealed partial class SettingsPage
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { name } };
         if (!own) title.Children.Add(Pill("Built in", p.Text3, p.Text2));
         var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { title, line } };
-        var toggle = IconButton(new FontIcon { Glyph = "\uE70D", FontSize = 11 }, "Edit");
-        toggle.Width = toggle.Height = 30;
+        var toggle = ToolButton("\uE70D", "Edit", 11, size: 30);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         if (own) right.Children.Add(new FontIcon { Glyph = "\uE76F", FontSize = 14, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center }); // the grip
         right.Children.Add(toggle);

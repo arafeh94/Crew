@@ -491,8 +491,7 @@ public sealed partial class IssuePage
                 BorderBrush = Theme.B(P.Text3),
                 Child = new FontIcon { Glyph = "\uE710", FontSize = 10, Foreground = Theme.B(P.Text3) },
             };
-            pick = IconButton(face, s.Assignee is { } p ? $"{s.Key}: {PeopleNames.Of(p)}. Change" : $"Assign {s.Key}");
-            pick.Width = pick.Height = 30;
+            pick = ToolButton(face, s.Assignee is { } p ? $"{s.Key}: {PeopleNames.Of(p)}. Change" : $"Assign {s.Key}", 30);
         }
         pick.Click += (_, _) => AssignSubtask(s, pick);
         return IssueRow(s.Key, s.Summary, s.Type ?? "subtask", s.Status, IsDone(s), pick);
@@ -638,8 +637,7 @@ public sealed partial class IssuePage
     /// <summary>A linked issue: the shared issue row, with ✕ on hover to unlink it.</summary>
     private FrameworkElement LinkRow(WorkLink l)
     {
-        var unlink = IconButton("\uE711", $"Unlink {l.Key}");
-        unlink.Width = unlink.Height = 28;
+        var unlink = ToolButton("\uE711", $"Unlink {l.Key}", 11); // as a new link's ✕ (LinksPill)
         unlink.Click += async (_, _) =>
         {
             unlink.IsEnabled = false;
@@ -999,14 +997,12 @@ public sealed partial class IssuePage
             : Value(new FontIcon { Glyph = Glyphs.Type(parent.Type ?? "epic"), FontSize = 14, Foreground = Theme.B(Theme.TextOn(P.Success)) },
                 new TextBlock { Inlines = { new Run { Text = parent.Key + "  ", FontFamily = new FontFamily("Cascadia Mono, Consolas") }, new Run { Text = parent.Summary } } });
         // Icon only, like Remove beside it: a narrow tile (the side panel) left "No epic" cut to "No e" beside a SET label.
-        var change = IconButton(new FontIcon { Glyph = parent is null ? "\uE710" : "\uE70F", FontSize = 12 }, parent is null ? "Set the epic" : "Change the epic");
-        change.Width = change.Height = 30;
+        var change = ToolButton(parent is null ? "\uE710" : "\uE70F", parent is null ? "Set the epic" : "Change the epic", 12, size: 30);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { change } };
         Button? remove = null;
         if (parent is not null)
         {
-            remove = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 12 }, "Remove the epic");
-            remove.Width = remove.Height = 30;
+            remove = ToolButton("\uE711", "Remove the epic", 12, size: 30);
             remove.Click += async (_, _) =>
             {
                 try

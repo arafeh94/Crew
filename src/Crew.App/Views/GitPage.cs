@@ -573,12 +573,7 @@ internal sealed partial class GitPage
             if (against.Count > 0)
             {
                 var compare = new MenuFlyoutSubItem { Text = "Compare with", Icon = new FontIcon { Glyph = "\uE8A0" } };
-                foreach (var other in against)
-                {
-                    var with = new MenuFlyoutItem { Text = MenuName(other) };
-                    with.Click += (_, _) => App.OpenCompare(Name(_repo), name, other);
-                    compare.Items.Add(with);
-                }
+                foreach (var other in against) compare.Items.Add(MenuItem(MenuName(other), () => App.OpenCompare(Name(_repo), name, other)));
                 menu.Items.Add(compare);
             }
             menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
