@@ -1,21 +1,16 @@
 // Crew's chess bot, without the page: picks a move for a position at one of four levels. Alpha-beta search with
 // iterative deepening, captures searched to the end (quiescence), and a material plus piece-square evaluation.
-// The page runs it in a worker (new Worker("bot.js")) so the board keeps moving while it thinks; it falls back to
-// calling ChessBot.best on the page when workers aren't there. Loaded by index.html (window.ChessBot), as that
-// worker (which loads rules.js itself) and by the node tests.
+// The page runs it in a worker so the board keeps moving while it thinks. That worker is built from the rules' and the
+// bot's own code (workerSource, a blob), not loaded from a file, so it starts wherever the page runs, Crew's widget host
+// included; new Worker("bot.js") works too. Loaded by index.html (window.ChessBot), inside that worker, and by the node
+// tests.
 (function (root, make) {
   if (typeof module === "object" && module.exports) { module.exports = make(require("./rules.js")); return; }
   const worker = typeof window === "undefined" && typeof importScripts === "function";
   if (worker && !root.ChessRules) importScripts("rules.js");
   root.ChessBot = make(root.ChessRules);
-  if (worker) {
-    root.onmessage = e => {
-      const d = e.data || {};
-      let move = null;
-      try { move = root.ChessBot.best(d.fen, d.level, { history: d.history }); } catch { }
-      root.postMessage({ id: d.id, move });
-    };
-  }
+  (root.ChessCode = root.ChessCode || {}).bot = make;
+  if (worker) root.ChessBot.serve(root);
 })(typeof self !== "undefined" ? self : this, function (C) {
   // The levels: how deep it looks, how long it may think, and how much noise blurs its judgement (centipawns).
   const LEVELS = [
@@ -136,14 +131,16 @@
   /**
    * The bot's move for a position (FEN), as UCI ("e2e4", "e7e8q"), or null when there is none. level: 0..3.
    * o.history: repetition keys of the positions already played (C.key), so it steers away from (or into) draws.
-   * o.random: a random source for the noise (tests pass a fixed one).
+   * o.random: a random source for the noise (tests pass a fixed one). o.ms: a shorter time to think (the page's own
+   * thread, when no worker runs, keeps the board moving).
    */
   function best(fen, level, o) {
     const pos = typeof fen === "string" ? C.fromFen(fen) : fen;
     if (!pos) return null;
     const L = LEVELS[Math.max(0, Math.min(LEVELS.length - 1, level | 0))];
     const rand = (o && o.random) || Math.random;
-    const list = search(pos, L, o && o.history, Date.now() + L.ms);
+    const ms = o && o.ms > 0 ? Math.min(o.ms, L.ms) : L.ms;
+    const list = search(pos, L, o && o.history, Date.now() + ms);
     if (!list || !list.length) return null;
     // a little noise for the lower levels: they sometimes miss the best move, never a mate in one
     if (list[0].v > MATE - 1000) return C.uci(list[0].m);
@@ -151,5 +148,21 @@
     return C.uci(blurred[0].m);
   }
 
-  return { LEVELS, best, evaluate };
+  /** Answers the page in a worker: {id, fen, level, history} in, {id, move} out. */
+  function serve(scope) {
+    scope.onmessage = e => {
+      const d = e.data || {};
+      let move = null;
+      try { move = best(d.fen, d.level, { history: d.history }); } catch { }
+      scope.postMessage({ id: d.id, move });
+    };
+  }
+
+  /**
+   * The text of a worker that runs the bot: the rules' and the bot's own factories (code.rules, code.bot: what the
+   * scripts left in window.ChessCode), so the page starts it from a blob and nothing has to be fetched.
+   */
+  const workerSource = code => `self.ChessRules = (${code.rules})();\nself.ChessBot = (${code.bot})(self.ChessRules);\nself.ChessBot.serve(self);\n`;
+
+  return { LEVELS, best, evaluate, serve, workerSource };
 });

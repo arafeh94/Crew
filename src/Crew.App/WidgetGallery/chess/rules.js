@@ -3,8 +3,9 @@
 // (PNBRQK), lower case for black. Positions are never changed in place: apply() returns a new one.
 // Loaded by index.html (window.ChessRules), by bot.js (also inside its worker) and by the node tests.
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make();
-  else root.ChessRules = make();
+  if (typeof module === "object" && module.exports) { module.exports = make(); return; }
+  root.ChessRules = make();
+  (root.ChessCode = root.ChessCode || {}).rules = make; // bot.js builds its worker from this code
 })(typeof self !== "undefined" ? self : this, function () {
   const FILES = "abcdefgh";
   const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
