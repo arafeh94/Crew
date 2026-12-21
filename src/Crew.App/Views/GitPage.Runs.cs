@@ -67,8 +67,8 @@ internal sealed partial class GitPage
             list.Add(item);
         }
         if (list.Count > 0) list.Add(new MenuFlyoutSeparator());
-        list.Add(MenuItem("New configuration…", "\uE710", () => { leaving?.Invoke(); _ = OpenRunsTabAsync(rel, add: true); }));
-        list.Add(MenuItem("Edit configurations…", RunConfigView.Glyph, () => { leaving?.Invoke(); _ = OpenRunsTabAsync(rel); }));
+        list.Add(MenuItem("New configuration…", "\uE710", () => { leaving?.Invoke(); OpenRuns(rel, add: true); }));
+        list.Add(MenuItem("Edit configurations…", RunConfigView.Glyph, () => { leaving?.Invoke(); OpenRuns(rel); }));
         return list;
     }
 
@@ -87,6 +87,7 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task OpenRunsTabAsync(string rel, string? select = null, bool add = false)
     {
+        Crew.App.Services.Log.Write($"runs: open the configurations of {rel} in {(_repo.Length == 0 ? "no repo" : Name(_repo))}{(add ? " (new)" : select is not null ? " (" + select + ")" : "")}");
         if (_repo.Length == 0) return;
         if (!FilesShown)
         {
@@ -112,6 +113,17 @@ internal sealed partial class GitPage
         if (add) t.Configs!.AddNew();
         else if (select is not null) t.Configs!.Select(select);
         await ShowTabAsync(t, null);
+    }
+
+    /// <summary>The configurations tab from a menu: what goes wrong on the way is logged and told, not dropped.</summary>
+    private async void OpenRuns(string rel, bool add = false)
+    {
+        try { await OpenRunsTabAsync(rel, add: add); }
+        catch (Exception ex)
+        {
+            Crew.App.Services.Log.Error("runs: open the configurations of " + rel, ex);
+            Toast(_root, "Couldn't open the configurations: " + First(ex.Message), error: true);
+        }
     }
 
     /// <summary>A file or folder moved: its configurations follow it (as its tabs do).</summary>

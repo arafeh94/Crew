@@ -586,19 +586,23 @@ internal sealed class RunConfigView : ITabPage
         head.Children.Add(new StackPanel { Spacing = 2, Children = { title, sub } });
         head.Children.Add(buttons);
 
-        var column = new StackPanel { Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Center };
+        var column = new StackPanel { Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Left };
         var headHost = new Border { Child = head };
         column.Children.Add(headHost);
         var fills = new List<Action>();
         if (c.Kind == RunKinds.Sql) SqlForm(c, column, fills);
         else ProgramForm(c, column, fills);
         var scroll = new ScrollViewer { Content = column, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        // The column's width set outright: at most 820, never wider than what shows. Stretched to a MaxWidth, WinUI
-        // centred it in a slot wider than the tab, and the form ran off the right edge.
+        // The column placed outright: at most 820 wide, never wider than what shows, its left margin half the room left.
+        // Centred by WinUI (a MaxWidth and Stretch, or Center), it was centred in a slot wider than the tab (241 px in
+        // where 53 was the middle), and the form ran off the right edge.
         scroll.SizeChanged += (_, e) =>
         {
-            var width = Math.Min(ColumnWidth, Math.Max(0, e.NewSize.Width));
-            if (Math.Abs(column.Width - width) > 0.5 || double.IsNaN(column.Width)) column.Width = width;
+            var view = Math.Max(0, e.NewSize.Width);
+            var width = Math.Min(ColumnWidth, view);
+            var left = Math.Floor((view - width) / 2);
+            if (double.IsNaN(column.Width) || Math.Abs(column.Width - width) > 0.5) column.Width = width;
+            if (Math.Abs(column.Margin.Left - left) > 0.5) column.Margin = new Thickness(left, 0, 0, 0);
         };
         return new Form { Root = new FitWidth { Children = { scroll } }, Title = title, Sub = sub, Head = headHost, Fill = () => { foreach (var f in fills) f(); } };
     }
