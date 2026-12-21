@@ -140,10 +140,17 @@ internal sealed partial class GitPage
 
     private static string Name(string path) => Path.GetFileName(path.TrimEnd('\\', '/'));
 
+    /// <summary>A folder under the user's own as ~\… (the repository list's second line: no "C:\Users\name" on every row).</summary>
+    private static string Home(string folder)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\');
+        return home.Length > 0 && folder.StartsWith(home, StringComparison.OrdinalIgnoreCase) ? "~" + folder[home.Length..] : folder;
+    }
+
     private void Repos()
     {
         // Each repo as the branch list shows a branch: a folder icon, its name, where it is on disk under it.
-        _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r), Sub: System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')),
+        _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r), Sub: Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? ""),
             Icon: () => new FontIcon { Glyph = "\uE8B7", FontSize = 14 })).ToList(), _repo);
         _repoValue.Text = _repo.Length > 0 ? Name(_repo) : "No repository";
     }

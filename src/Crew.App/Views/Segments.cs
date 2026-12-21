@@ -113,6 +113,14 @@ public sealed class Segments
         var needs = _items.Select(it => FeedRow.MeasuredWidth(it.Box.Content as UIElement ?? it.Label) + it.Box.Padding.Left + it.Box.Padding.Right + 2).ToList();
         var shown = Enumerable.Range(0, _items.Count).Where(i => _items[i].Box.Visibility == Visibility.Visible).ToList();
         var labelled = shown.Where(i => _items[i].Label.Visibility == Visibility.Visible).ToList();
+        if (labelled.Count == 0)
+        {
+            // Icons only (the file view's Preview · Code · Editor): nothing stretches, so the row is as wide as its icons.
+            // A width kept from before would leave a hidden segment's room empty.
+            if (!double.IsNaN(_row.Width)) _row.Width = double.NaN;
+            _scroll.DispatcherQueue.TryEnqueue(ShowFades);
+            return;
+        }
         var spacing = _row.ColumnSpacing * Math.Max(0, shown.Count - 1);
         var fits = shown.Sum(i => needs[i]) + spacing <= view + 0.5;
         if (fits && labelled.Count > 0)

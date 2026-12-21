@@ -32,6 +32,9 @@ public sealed class SearchPicker : IPicker
     private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 420 };
     private IReadOnlyList<Choice> _choices = [];
     private readonly Button _more;
+    private readonly Border _moreRow = new() { Visibility = Visibility.Collapsed };
+    private readonly FontIcon _moreIcon = new() { Glyph = "\uE70D", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _moreText = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private (string Label, Action Run)? _moreAction;
 
     /// <summary>
@@ -50,9 +53,10 @@ public sealed class SearchPicker : IPicker
         _search.PlaceholderText = searchHint;
         _button = PickerButton(_icon, _label);
         _button.Flyout = _flyout;
-        _more = CrewButton("\uE70D", "Show more", text: true);
-        _more.HorizontalAlignment = HorizontalAlignment.Left;
+        _more = FooterButton();
         _more.Visibility = Visibility.Collapsed;
+        // Rows are there when the list opens: WinUI's entrance animation slid them in one after another (a stutter).
+        _list.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
         _more.Click += (_, _) =>
         {
             if (_moreAction is not { } more) return;
@@ -62,7 +66,7 @@ public sealed class SearchPicker : IPicker
 
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
         // own scroll area would otherwise let the list grow sideways).
-        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { SearchField(_search), _list, _more } };
+        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { SearchField(_search), _list, _moreRow } };
         _groupChips.Root.Margin = new Thickness(2, 2, 2, 4);
         _groupChips.Picked += tag =>
         {
@@ -233,7 +237,7 @@ public sealed class SearchPicker : IPicker
     public event Action? Closed;
 
     /// <summary>The More button's icon: a chevron for Show more, a plus for an Add (the Git tab's Add project).</summary>
-    public string MoreGlyph { init => ((FontIcon)((StackPanel)_more.Content).Children[0]).Glyph = value; }
+    public string MoreGlyph { init => _moreIcon.Glyph = value; }
 
     /// <summary>The More button closes the list before its action: it goes somewhere else instead of showing more here.</summary>
     public bool MoreCloses { get; init; }
@@ -249,8 +253,8 @@ public sealed class SearchPicker : IPicker
         set
         {
             _moreAction = value;
-            _more.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
-            if (value is { } m) ((TextBlock)((StackPanel)_more.Content).Children[1]).Text = m.Label.ToUpperInvariant();
+            _more.Visibility = _moreRow.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+            if (value is { } m) _moreText.Text = m.Label;
         }
     }
 
@@ -429,17 +433,24 @@ public sealed class SearchPicker : IPicker
                 right = action;
             }
             var rich = c.Sub is not null || c.Icon is not null;
-            var row = rich ? RichLine(c, right, c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick);
+            var row = rich ? RichRow(c, right, c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick);
             var item = new ListViewItem
             {
                 Tag = c.Tag,
                 Content = row,
                 MinHeight = 0,
-                Padding = new Thickness(c.Group is null || c.Icon is not null ? 12 : 24, rich ? 5 : 6, 12, rich ? 5 : 6),
+                Padding = rich ? new Thickness(0) : new Thickness(c.Group is null ? 12 : 24, 6, 12, 6),
+                Margin = rich ? new Thickness(0, 1, 0, 1) : new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
-            // A row with an icon shows it's chosen by its fill and the icon in the accent, without the list's side bar.
-            if (rich) item.Resources["ListViewItemSelectionIndicatorVisualEnabled"] = false;
+            // A row with an icon shows it's chosen by Crew's picked mark (in the row), not the list's own fill and bar.
+            if (rich)
+            {
+                item.Resources["ListViewItemSelectionIndicatorVisualEnabled"] = false;
+                var clear = Theme.B(Theme.Current.Card, 0);
+                foreach (var key in new[] { "ListViewItemBackgroundSelected", "ListViewItemBackgroundSelectedPointerOver", "ListViewItemBackgroundSelectedPressed" })
+                    item.Resources[key] = key == "ListViewItemBackgroundSelected" ? clear : Theme.B(Theme.Current.Card2);
+            }
             if (action is not null) Hover(item, () => action.Visibility = Visibility.Visible, () => action.Visibility = Visibility.Collapsed);
             _list.Items.Add(item);
             if (c.Tag == Selected) _list.SelectedItem = item;
@@ -479,7 +490,44 @@ public sealed class SearchPicker : IPicker
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("Nothing matches.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)) });
     }
 
-    /// <summary>A row with an icon and a second line: the icon, the label over its <see cref="Choice.Sub"/>, the note at the right.</summary>
+    /// <summary>
+    /// The footer under the list (Add project, Show more): a row of its own across the popup, under a divider, its icon
+    /// and words as a row's, the hover a row's.
+    /// </summary>
+    private Button FooterButton()
+    {
+        var p = Theme.Current;
+        var b = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(12, 8, 12, 8),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _moreIcon, _moreText } },
+        };
+        var clear = Theme.B(p.Card, 0);
+        Paint(b, clear, Theme.B(p.Card2), Theme.B(p.Card2), Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
+        _moreRow.BorderBrush = Theme.B(p.Border);
+        _moreRow.BorderThickness = new Thickness(0, 1, 0, 0);
+        _moreRow.Padding = new Thickness(0, 6, 0, 0);
+        _moreRow.Child = b;
+        return b;
+    }
+
+    /// <summary>
+    /// A row with an icon and a second line: the icon in a small rounded tile, the label over its
+    /// <see cref="Choice.Sub"/>, the note at the right; the chosen one with Crew's picked mark (a soft tint and a bar).
+    /// </summary>
+    private static Grid RichRow(Choice c, FrameworkElement? right, bool chosen)
+    {
+        var mark = PickedMark(radius: 6, inset: 10);
+        mark.Visibility = chosen ? Visibility.Visible : Visibility.Collapsed;
+        var line = RichLine(c, right, chosen);
+        line.Margin = new Thickness(10, 6, 12, 6);
+        return new Grid { Children = { mark, line } };
+    }
+
     private static Grid RichLine(Choice c, FrameworkElement? right, bool chosen)
     {
         var p = Theme.Current;
@@ -490,9 +538,18 @@ public sealed class SearchPicker : IPicker
         if (c.Icon?.Invoke() is { } icon)
         {
             icon.Width = icon.Height = 14;
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
             icon.VerticalAlignment = VerticalAlignment.Center;
             icon.Foreground = Theme.B(chosen ? p.AccentText : p.Text2);
-            grid.Children.Add(icon);
+            grid.Children.Add(new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(7),
+                Background = chosen ? Theme.Soft(p.Accent) : Theme.B(p.Card2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon,
+            });
         }
         var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(new TextBlock
