@@ -464,6 +464,13 @@ public partial class App : Application
     }
 
     /// <summary>Shows the main window with the Pull Requests tab.</summary>
+    /// <summary>A repo's file opened in the Git tab's Files (from a pull request's files): see <see cref="GitPage.ViewInFilesAsync"/>.</summary>
+    public static void ViewInFiles(string repo, string rel, string? branch)
+    {
+        ShowMain();
+        _main!.ViewInFiles(repo, rel, branch);
+    }
+
     public static void OpenPullRequests()
     {
         ShowMain();

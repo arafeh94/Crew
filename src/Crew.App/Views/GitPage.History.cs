@@ -129,7 +129,19 @@ internal sealed partial class GitPage
         metaRow.Children.Add(_commitMeta);
         metaRow.Children.Add(commitButtons);
         _diff.OpenFile += OpenInDiff;
-        _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); });
+        _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); })
+        {
+            // Right-click a file: View in Files (the branch on screen's, else the one checked out), Copy path.
+            Built = (row, path, folder) =>
+            {
+                if (folder) return;
+                row.RightTapped += (_, e) =>
+                {
+                    e.Handled = true;
+                    ShowChangedFileMenu(row, e.GetPosition(row), path, () => _ = ViewInFilesAsync(_repo, path, _selBranch ?? _current));
+                };
+            },
+        };
         var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _files.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };
         var diffHost = new Grid { Margin = new Thickness(0, 0, 12, 12), CornerRadius = new CornerRadius(8), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), Children = { _diff.Root, _diffNote } };
         var detailBody = new Grid();

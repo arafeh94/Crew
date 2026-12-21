@@ -778,6 +778,12 @@ public sealed partial class MainWindow : Window
     private UIElement? _gitHolder;
 
     /// <summary>Opens the Git tab (a git client for the project repos, with AI help) or switches to it.</summary>
+    public void ViewInFiles(string repo, string rel, string? branch)
+    {
+        OpenGitTab();
+        if (_gitPage is { } git) _ = git.ViewInFilesAsync(repo, rel, branch);
+    }
+
     public void OpenGitTab(bool select = true)
     {
         if (!_host.Settings.GitUi) return;

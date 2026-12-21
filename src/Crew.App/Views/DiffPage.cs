@@ -442,6 +442,12 @@ public sealed partial class DiffPage
         var row = _fileRows[f] = new ChangedFileRow(new FileLook(f.Path, f.Status.ToString(), f.Added, f.Removed), r.Name, r.Depth, f == _current, () => _ = OpenAsync(f));
         _badges[f] = row.Badge;
         UpdateBadge(f);
+        // Right-click: View in Files (the pull request's branch when it's checked out, else the one that is), Copy path.
+        row.Root.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            GitPage.ShowChangedFileMenu(row.Root, e.GetPosition(row.Root), f.Path, () => App.ViewInFiles(f.Range.RepoPath, f.Path, f.Range.Branch));
+        };
         return row.Root;
     }
 
