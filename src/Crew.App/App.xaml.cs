@@ -64,6 +64,8 @@ public partial class App : Application
         LocalApi.Apply();
         if (host.IsConfigured) host.ResumeReports(); // reports Crew was making when it last closed carry on
         TeamsClock.Instance.Start(); // reads the Teams time clock now and every few minutes (once set up)
+        TeamsChat.Instance.Follow(); // the Teams chat relay, only when Settings chose it (nothing runs otherwise)
+        host.SettingsReloaded += TeamsChat.Instance.Follow;
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         Updates.Start(); // says how the last update went; looks for new commits now and then
@@ -145,6 +147,10 @@ public partial class App : Application
     }
 
     private static readonly List<Action> _pending = [];
+
+    /// <summary>Crew's toast at the bottom of the main window, from anywhere (a service): nothing when the window isn't there.</summary>
+    public static void Toast(string text, bool error = false) =>
+        RunOnUi(() => { if (_main?.Content is FrameworkElement root && root.XamlRoot is not null) Views.WindowHelpers.Toast(root, text, error); });
 
     public static void RunOnUi(Action a)
     {

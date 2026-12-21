@@ -10,12 +10,19 @@ namespace Crew.App.Services;
 /// marking read. Chat has its own token (<see cref="TeamsClock.ChatScopes"/>), asked for only when the user allows
 /// chat (<see cref="ConnectAsync"/>); a meeting's token the first time one is started.
 /// <para>
-/// Nothing runs on its own. The checker (the chat list every <see cref="ListEvery"/>, the open chat every
-/// <see cref="OpenEvery"/>, asking only what changed since the last check) runs between <see cref="Start"/> and
-/// <see cref="Stop"/>, and only while Settings.TeamsChatChecks is on (off by default). A 429 waits Teams'
-/// Retry-After and checks less often for a while. Whatever hears about chats (the checker today, something else
-/// later) goes through <see cref="Take(IReadOnlyList{ChatThread})"/> and <see cref="Take(string, ChatChanges)"/>,
-/// which raise the events the UI listens to. Events come on a background thread.
+/// How Crew hears about new messages is Settings → Microsoft → Teams chat → Delivery:
+/// <list type="bullet">
+/// <item>Relay (Settings.TeamsChatRelayUrl set, checks off): the Crew chat relay (<see cref="ChatRelaySignal"/>), Graph's
+/// change notifications as they happen, started with Crew (<see cref="Follow"/>). Each "chat X changed" is one read of
+/// that chat (<see cref="ChatFeed"/>); connecting, and connecting again after a drop, is one read of the chat list
+/// and of the chats it shows changed. Down, it says so once (a toast) and <see cref="RelayState"/> shows it.</item>
+/// <item>Checking (Settings.TeamsChatChecks): the checker (the chat list every <see cref="ListEvery"/>, the open chat
+/// every <see cref="OpenEvery"/>, asking only what changed since the last check) runs between <see cref="Start"/> and
+/// <see cref="Stop"/>. A 429 waits Teams' Retry-After and checks less often for a while.</item>
+/// </list>
+/// Nothing else runs on its own; with the relay chosen the checker never runs. Whatever hears about chats goes through
+/// <see cref="Take(IReadOnlyList{ChatThread})"/> and <see cref="Take(string, ChatChanges)"/>, which raise the events the
+/// UI listens to. Events come on a background thread.
 /// </para>
 /// </summary>
 public sealed class TeamsChat
@@ -80,6 +87,13 @@ public sealed class TeamsChat
     /// <summary>True while the checker runs.</summary>
     public bool Checking => _cts is not null;
 
+    /// <summary>Delivery: Relay — a chat relay address is set and checking is off (Settings → Microsoft → Teams chat).</summary>
+    public static bool RelayChosen => !S.TeamsChatChecks && S.TeamsChatRelayUrl.Trim().Length > 0;
+    /// <summary>The chat relay: Off when not chosen (or no Microsoft account), Up while connected, Down when it can't be.</summary>
+    public ChatSignalState RelayState => _signal?.State ?? ChatSignalState.Off;
+    /// <summary>Why the chat relay is down, in words for the user; null when it isn't.</summary>
+    public string? RelayProblem => _signal?.Problem;
+
     /// <summary>The state or the chat list changed (a chat added, renamed, a new last message, read).</summary>
     public event Action? Changed;
     /// <summary>The number of unread chats changed.</summary>
@@ -98,9 +112,10 @@ public sealed class TeamsChat
     {
         _listEvery = listEvery;
         _openEvery = openEvery;
+        Follow(); // the chat relay, when it is the delivery chosen
         if (!S.TeamsChatChecks)
         {
-            Log.Write("teams chat: checker not started, it is off (Settings.TeamsChatChecks)");
+            Log.Write(RelayChosen ? "teams chat: checker not started, the chat relay delivers" : "teams chat: checker not started, it is off (Settings.TeamsChatChecks)");
             return false;
         }
         if (_cts is not null) return true;
@@ -125,6 +140,7 @@ public sealed class TeamsChat
     public void Reset()
     {
         Stop();
+        StopRelay();
         Close();
         _inbox.Reset();
         _client = null;
@@ -227,7 +243,9 @@ public sealed class TeamsChat
             if (!post.Mine && _inbox.Tell(post.Id)) MessageArrived?.Invoke(new ChatArrival(post, chat));
         if (added.Count > 0 && chat is not null && added.MaxBy(m => m.At) is { } newest && newest.At > chat.Updated)
         {
-            _inbox.Put(chat with { Last = newest, Updated = newest.At });
+            // Someone else's message after the user's last read: the chat is unread, as Teams' own list would say.
+            var unread = chat.Unread || newest is { Mine: false } && chat.ReadUntil is { } read && newest.At > read;
+            _inbox.Put(chat with { Last = newest, Updated = newest.At, Unread = unread });
             Raise();
         }
     }
@@ -427,6 +445,231 @@ public sealed class TeamsChat
         }
         var first = await RefreshAsync();
         return first.Ok;
+    }
+
+    // ---------------------------------------------------------------- the chat relay (Delivery: Relay)
+
+    private readonly object _relayGate = new();
+    private IChatSignal? _signal;
+    private string _signalFor = "";
+    private ChatFeed? _feed;
+    private CancellationTokenSource? _feedCts;
+    private bool _toldDown;
+
+    /// <summary>
+    /// Follows Settings' delivery: with Relay chosen and a Microsoft account connected, the chat relay runs (started
+    /// again when the address or the account changed); otherwise it stops, and the subscription it had at Graph is
+    /// deleted. Called when Crew starts and after Settings are saved; nothing starts unless Relay was chosen.
+    /// </summary>
+    public void Follow()
+    {
+        if (RelayChosen && TeamsClock.Connected)
+        {
+            StartRelay();
+            return;
+        }
+        var had = _signal is not null;
+        StopRelay();
+        if (had || TeamsClock.Connected && AppHost.Instance.Secrets.Get(Crew.Core.Settings.SecretNames.TeamsChatRelay) is not null)
+            _ = ForgetRelayAsync();
+    }
+
+    private void StartRelay()
+    {
+        var url = S.TeamsChatRelayUrl.Trim().TrimEnd('/');
+        var key = url + "|" + S.TeamsAccount;
+        lock (_relayGate)
+        {
+            if (_signal is not null && _signalFor == key) return;
+        }
+        StopRelay();
+        if (ChatRelaySignal.UrlError(url) is { } bad)
+        {
+            Log.Write("teams chat: chat relay not started: " + bad);
+            return;
+        }
+        var feed = new ChatFeed(
+            (chat, since, ct) => RunAsync("chat relay read", (c, t) => c.ChangesAsync(chat, since, t), ct),
+            ct => RefreshAsync(ct),
+            Take,
+            SinceOf,
+            () => OpenChatId,
+            log: Log.Write);
+        feed.Reset();
+        var signal = new ChatRelaySignal(url, RelayTokenAsync, Subscription(), log: Log.Write);
+        signal.ChatChanged += feed.Notice;
+        signal.StateChanged += RelayChanged;
+        var cts = new CancellationTokenSource();
+        lock (_relayGate)
+        {
+            _feed = feed;
+            _feedCts = cts;
+            _signal = signal;
+            _signalFor = key;
+            _toldDown = false;
+        }
+        _ = Task.Run(() => feed.RunAsync(cts.Token));
+        Log.Write("teams chat: chat relay on (" + new Uri(url).Host + ")");
+        signal.Start();
+    }
+
+    private void StopRelay()
+    {
+        IChatSignal? signal;
+        CancellationTokenSource? cts;
+        lock (_relayGate)
+        {
+            signal = _signal;
+            cts = _feedCts;
+            _signal = null;
+            _signalFor = "";
+            _feed = null;
+            _feedCts = null;
+        }
+        if (signal is null) return;
+        signal.StateChanged -= RelayChanged;
+        signal.Stop();
+        cts?.Cancel();
+        Log.Write("teams chat: chat relay off");
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Ends the chat subscription at Graph and forgets it (signing out, or Delivery switched away from Relay), within
+    /// a few seconds: without a token any more, Graph ends it on its own within three days.
+    /// </summary>
+    public async Task ForgetRelayAsync()
+    {
+        StopRelay(); // first, so it doesn't make the subscription again
+        if (AppHost.Instance.Secrets.Get(Crew.Core.Settings.SecretNames.TeamsChatRelay) is null) return;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try { await Subscription().ForgetAsync(limit.Token); }
+        catch (Exception ex) { Log.Write("teams chat: chat relay subscription not deleted: " + ex.GetType().Name); }
+    }
+
+    private ChatSubscription Subscription() => new(RelayClientAsync, AppHost.Instance.Secrets, log: Log.Write);
+
+    /// <summary>The client for the relay's Graph calls, with sign-in problems in words for the relay's state.</summary>
+    private async Task<ChatClient> RelayClientAsync(CancellationToken ct)
+    {
+        try
+        {
+            await TeamsClock.Instance.ChatTokenAsync(false, ct); // chat allowed? (the token comes from MSAL's cache)
+            return await ClientAsync(ct);
+        }
+        catch (MsalException ex)
+        {
+            Log.Write($"teams chat: chat relay: no chat token ({ex.GetType().Name} {ex.ErrorCode})");
+            throw new ChatRelayException("Allow Crew to use your Teams chats, or sign in to Microsoft again (Settings → Microsoft).");
+        }
+        catch (ShiftsException ex) when (ex.Status == 401)
+        {
+            throw new ChatRelayException("Sign in to Microsoft again (Settings → Microsoft).");
+        }
+    }
+
+    /// <summary>The user's sign-in for the relay (silent: at Crew's start nothing asks; Settings' Test may).</summary>
+    private static async Task<string> RelayTokenAsync(CancellationToken ct)
+    {
+        try { return await TeamsClock.Instance.ChatRelayTokenAsync(false, ct); }
+        catch (MsalException ex)
+        {
+            Log.Write($"teams chat: chat relay: no relay token ({ex.GetType().Name} {ex.ErrorCode})");
+            throw new ChatRelayException("Crew has no Microsoft sign-in for the chat relay yet: Settings → Microsoft → Teams chat → Test.");
+        }
+    }
+
+    /// <summary>Where the engine's own reads of a chat stand: the open chat's last check, else its newest message.</summary>
+    private DateTimeOffset? SinceOf(string chatId)
+    {
+        lock (_openGate)
+            if (_open is { } open && open.ChatId == chatId) return open.Since;
+        return _inbox.Chats.FirstOrDefault(c => c.Id == chatId)?.Updated;
+    }
+
+    /// <summary>A drop the relay comes back from within this long (a restart, a network blip) isn't worth a toast.</summary>
+    private static readonly TimeSpan TellDownAfter = TimeSpan.FromSeconds(30);
+    private bool _downCheck;
+
+    /// <summary>
+    /// The relay's state changed: the UI hears it through <see cref="Changed"/> (Settings' small mark). Down for
+    /// <see cref="TellDownAfter"/>, a toast says so, once per outage; back up after that, a toast says so.
+    /// </summary>
+    private void RelayChanged()
+    {
+        if (_signal is not { } signal) return;
+        if (signal.State == ChatSignalState.Up && _toldDown)
+        {
+            _toldDown = false;
+            Crew.App.App.Toast("Teams chat relay is back");
+        }
+        else if (signal.State == ChatSignalState.Down && !_toldDown && !_downCheck)
+        {
+            _downCheck = true;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TellDownAfter);
+                _downCheck = false;
+                if (!ReferenceEquals(_signal, signal) || signal.State is ChatSignalState.Up or ChatSignalState.Off || _toldDown) return;
+                _toldDown = true;
+                Crew.App.App.Toast("Teams chat relay is down. " + (signal.Problem ?? "It can't be reached."), error: true);
+            });
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Settings' Test: the relay at <paramref name="url"/> answers /health as a Crew chat relay, Crew may read the
+    /// user's chats (Microsoft's window when not allowed yet), and the relay's socket takes the user's sign-in (asked
+    /// in Microsoft's window when needed) and answers a ping. Nothing is subscribed. Returns whether all went through
+    /// and what to tell the user.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> TestRelayAsync(string url, CancellationToken ct = default)
+    {
+        url = url.Trim().TrimEnd('/');
+        if (ChatRelaySignal.UrlError(url) is { } bad) return (false, bad);
+        try
+        {
+            using var health = await _http.GetAsync(url + ChatRelayWire.HealthPath, ct);
+            var text = await health.Content.ReadAsStringAsync(ct);
+            if (!health.IsSuccessStatusCode) return (false, $"The chat relay answered {(int)health.StatusCode}.");
+            if (!text.Contains(ChatRelayWire.Service, StringComparison.Ordinal)) return (false, "That address answers, but it isn't a Crew chat relay.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            Log.Write("teams chat: relay test: " + ex.Message);
+            return (false, "Can't reach the chat relay at " + new Uri(url).Host + ".");
+        }
+        if (!TeamsClock.Connected) return (false, "The chat relay answers. Connect your Microsoft account to finish the test.");
+        string token;
+        try
+        {
+            await TeamsClock.Instance.ChatTokenAsync(true, ct);
+            token = await TeamsClock.Instance.ChatRelayTokenAsync(true, ct);
+        }
+        catch (MsalException ex)
+        {
+            Log.Write($"teams chat: relay test: sign-in ({ex.GetType().Name} {ex.ErrorCode})");
+            return (false, ex.ErrorCode == MsalError.AuthenticationCanceledError ? "Cancelled."
+                : "Microsoft didn't sign Crew in to the chat relay. Your organisation may need to set up Crew's app registration for it (see the README).");
+        }
+        try
+        {
+            using var ws = await ChatRelaySignal.ConnectAsync(ChatRelaySignal.ListenUri(url), token, ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(10));
+            await ChatRelayWire.SendAsync(ws, ChatRelayWire.Ping(), limit.Token);
+            var answer = await ChatRelayWire.ReceiveAsync(ws, limit.Token);
+            if (answer is null || ChatRelayWire.Read(answer)?.Type != "pong") return (false, "The chat relay took the sign-in but didn't answer.");
+            try { await ws.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, null, limit.Token); } catch (Exception) { }
+            return (true, "The chat relay works");
+        }
+        catch (ChatRelayException ex) { return (false, ex.Message); }
+        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or OperationCanceledException or IOException or InvalidDataException && !ct.IsCancellationRequested)
+        {
+            Log.Write("teams chat: relay test: " + ex.Message);
+            return (false, "The chat relay's connection failed: " + ex.Message);
+        }
     }
 
     private void Add(ChatThread chat)

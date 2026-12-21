@@ -63,6 +63,7 @@ public sealed partial class SettingsPage
 
     // Rows the checks and the deep links point at.
     private SettingRow _siteRow = null!, _projectsRow = null!, _filtersRow = null!, _startupRow = null!, _apiRow = null!;
+    private SettingRow? _chatRelayRow;
     private FrameworkElement _people = null!;
     private readonly PullRequestsPage.WrapRow _filterChips = new() { Spacing = 6, LineSpacing = 6 };
     private readonly Grid _groupChips = new();
@@ -513,10 +514,78 @@ public sealed partial class SettingsPage
             var was = _teamsTeam.Selected;
             return () => _teamsTeam.Set(_teamsList.Select(t => new SearchPicker.Choice(t.Id, t.Name)).ToList(), was);
         });
-        return Page(
+        var shifts = SRow("Time card team", "Its Shifts schedule holds your time card for clocking in and out from the top bar.", _teamsTeam.Root).Root;
+        var chat = TeamsChatSection();
+        var page = Page(
             Label("Account"), Group(account.Root),
             Label("Storage"), Group(storage.Root),
-            Label("Teams Shifts"), Group(SRow("Time card team", "Its Shifts schedule holds your time card for clocking in and out from the top bar.", _teamsTeam.Root).Root));
+            Label("Teams Shifts"), Group(shifts),
+            Label("Teams chat"), chat.Group);
+        page.Loaded += (_, _) => chat.Watch(true);
+        page.Unloaded += (_, _) => chat.Watch(false);
+        return page;
+    }
+
+    /// <summary>
+    /// Settings → Microsoft → Teams chat → Delivery, how Crew hears about new messages: Relay (the organisation's Crew
+    /// chat relay: Graph's notifications as they happen; Test checks it answers and takes the user's sign-in) or
+    /// Checking (Crew asks Teams every minute; Microsoft's rules discourage it). The relay's state shows as a pill.
+    /// </summary>
+    private (Border Group, Action<bool> Watch) TeamsChatSection()
+    {
+        var p = Theme.Current;
+        var up = Ok("Connected");
+        var down = Pill("Down", p.Warning, p.WarningText);
+        var test = CrewButton("\uE703", "Test");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_chatRelayUrl, "Chat relay address");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(test, "Test the chat relay");
+        var relay = _chatRelayRow = SRow("Chat relay", "Your organisation's Crew chat relay: messages arrive as they're sent.", up, down, _chatRelayUrl, test);
+        var checking = SRow("Checking", "Crew asks Teams every minute, the open chat every 15 s. Microsoft's rules for Teams discourage it: for when there's no relay.");
+        var modes = new StackPanel { Children = { relay.Root, checking.Root } };
+
+        void ShowDelivery()
+        {
+            var isRelay = _chatDelivery == "relay";
+            relay.Root.Visibility = isRelay ? Visibility.Visible : Visibility.Collapsed;
+            checking.Root.Visibility = isRelay ? Visibility.Collapsed : Visibility.Visible;
+        }
+        void ShowState()
+        {
+            var chat = TeamsChat.Instance;
+            up.Visibility = chat.RelayState == Crew.Core.Teams.ChatSignalState.Up ? Visibility.Visible : Visibility.Collapsed;
+            down.Visibility = chat.RelayState == Crew.Core.Teams.ChatSignalState.Down ? Visibility.Visible : Visibility.Collapsed;
+            Hint(down, chat.RelayProblem ?? "The chat relay can't be reached");
+        }
+        var (delivery, select) = Segmented([("relay", "Relay"), ("checking", "Checking")], _chatDelivery, key => { _chatDelivery = key; ShowDelivery(); });
+        var deliveryRow = SRow("Delivery", "How Crew hears about new Teams messages", delivery);
+
+        test.Click += async (_, _) =>
+        {
+            test.IsEnabled = false;
+            try
+            {
+                var (ok, message) = await TeamsChat.Instance.TestRelayAsync(_chatRelayUrl.Text);
+                Toast(test, message, error: !ok);
+            }
+            finally { test.IsEnabled = true; }
+        };
+        _chatRelayUrl.LostFocus += (_, _) => Check();
+        _afterLoad.Add(() => { select(_chatDelivery); ShowDelivery(); ShowState(); });
+        Track(() => _chatDelivery, v => { _chatDelivery = v; select(v); ShowDelivery(); });
+        Track(() => _chatRelayUrl.Text, v => _chatRelayUrl.Text = v);
+
+        // The pill follows the relay while the tab is on screen (its events come on a background thread).
+        void Changed() => relay.Root.DispatcherQueue?.TryEnqueue(ShowState);
+        void Watch(bool on)
+        {
+            TeamsChat.Instance.Changed -= Changed;
+            if (on)
+            {
+                TeamsChat.Instance.Changed += Changed;
+                ShowState();
+            }
+        }
+        return (Group(deliveryRow.Root, modes), Watch);
     }
 
     /// <summary>Atlassian's page for API tokens: Create API token there (not the one "with scopes").</summary>
@@ -1140,6 +1209,8 @@ public sealed partial class SettingsPage
     {
         _siteRow.SetError(Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _) ? null : "The Jira site must be a URL, e.g. https://company.atlassian.net.");
         _projectsRow.SetError(SplitList(_projects.Text).Count > 0 ? null : "Add at least one project key.");
+        var relayUrl = _chatRelayUrl.Text.Trim();
+        _chatRelayRow?.SetError(_chatDelivery == "relay" && relayUrl.Length > 0 ? Crew.Core.Teams.ChatRelaySignal.UrlError(relayUrl) : null);
         RefreshMeta();
         return !_rows.Any(r => r.HasError);
     }

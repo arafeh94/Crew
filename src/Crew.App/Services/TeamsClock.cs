@@ -42,6 +42,14 @@ public sealed class TeamsClock
     /// its own token too, asked for the first time a meeting is started.</summary>
     public static readonly string[] MeetingScopes = ["https://graph.microsoft.com/OnlineMeetings.ReadWrite"];
 
+    /// <summary>
+    /// The Crew chat relay's sign-in (<see cref="TeamsChat"/>, Delivery: Relay): a token for a scope Crew's own app
+    /// registration exposes (Expose an API → ChatRelay.Listen), which the relay checks against Microsoft's published
+    /// keys to know who the socket is. Not a Graph token: it is good only for the relay. Settings.TeamsChatRelayScope
+    /// overrides it (another Application ID URI).
+    /// </summary>
+    public static string[] ChatRelayScopes => [S.TeamsChatRelayScope.Trim() is { Length: > 0 } s ? s : $"api://{ClientId}/ChatRelay.Listen"];
+
     public static readonly string[] Scopes =
     [
         "https://graph.microsoft.com/User.Read",
@@ -267,6 +275,7 @@ public sealed class TeamsClock
     /// <summary>Disconnect: Crew forgets the account (Windows keeps the account itself), and the clock state.</summary>
     public async Task SignOutAsync()
     {
+        await TeamsChat.Instance.ForgetRelayAsync(); // the chat subscription ends while there is still a token for it
         try
         {
             var app = await AppAsync(Tenant, ClientId);
@@ -345,6 +354,11 @@ public sealed class TeamsClock
     /// Microsoft's window when chat isn't allowed yet (the user's one-time consent).</summary>
     public Task<string> ChatTokenAsync(bool interactive, CancellationToken ct) =>
         TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, ChatScopes);
+
+    /// <summary>A token for the Crew chat relay (<see cref="ChatRelayScopes"/>). Silent; with <paramref name="interactive"/>,
+    /// Microsoft's window when it isn't allowed yet (Settings → Microsoft → Teams chat → Test).</summary>
+    public Task<string> ChatRelayTokenAsync(bool interactive, CancellationToken ct) =>
+        TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, ChatRelayScopes);
 
     /// <summary>A token for starting meetings (<see cref="MeetingScopes"/>), asked for the first time one is started.</summary>
     public Task<string> MeetingTokenAsync(bool interactive, CancellationToken ct) =>

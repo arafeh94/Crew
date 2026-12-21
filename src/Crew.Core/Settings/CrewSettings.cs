@@ -432,12 +432,21 @@ public class CrewSettings
     public string TeamsTeamName { get; set; } = "";
 
     /// <summary>
-    /// Teams chats: Crew checks for new messages on its own (the chat list every <see cref="TeamsChatListSeconds"/>,
-    /// the open chat every <see cref="TeamsChatOpenSeconds"/>) once the chat view starts the checker. Off by default:
-    /// Microsoft's rules for Teams discourage checking again and again, and how Crew hears about messages isn't decided.
-    /// Reading, sending and the rest work either way, when the user asks.
+    /// Teams chats, Settings → Microsoft → Teams chat → Delivery: Checking. Crew checks for new messages on its own (the
+    /// chat list every <see cref="TeamsChatListSeconds"/>, the open chat every <see cref="TeamsChatOpenSeconds"/>) once
+    /// the chat view starts the checker. Off by default: Microsoft's rules for Teams allow checking for changes about
+    /// once a day, and ask for change notifications instead (<see cref="TeamsChatRelayUrl"/>). While it is on, the chat
+    /// relay doesn't run. Reading, sending and the rest work either way, when the user asks.
     /// </summary>
     public bool TeamsChatChecks { get; set; }
+    /// <summary>
+    /// Teams chats, Delivery: Relay. The address of the organisation's Crew chat relay (server/ChatRelay, https://…):
+    /// Graph's change notifications for the user's chats go there and come to Crew over a WebSocket, so messages arrive
+    /// as they are sent. Empty: no relay. Used while <see cref="TeamsChatChecks"/> is off; it starts with Crew.
+    /// </summary>
+    public string TeamsChatRelayUrl { get; set; } = "";
+    /// <summary>The scope Crew signs in to the chat relay with. Empty: api://&lt;Crew's client id&gt;/ChatRelay.Listen.</summary>
+    public string TeamsChatRelayScope { get; set; } = "";
     /// <summary>Seconds between two reads of the chat list while the checker runs (10 at least).</summary>
     public int TeamsChatListSeconds { get; set; } = 60;
     /// <summary>Seconds between two checks of the open chat while the checker runs (2 at least).</summary>
