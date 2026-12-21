@@ -126,7 +126,13 @@ public sealed class SearchPicker : IPicker
         // A row is picked as the list reports it: a click, or Enter / Space on the focused row (focused is enough, it
         // needn't be selected first; a row's own button doesn't pick it).
         _list.IsItemClickEnabled = true;
-        _list.ItemClick += (_, e) => { if (e.ClickedItem is ListViewItem { Tag: string tag }) Choose(tag); };
+        // A row that is its own ListViewItem reports its Content as the clicked item, not itself: find the row.
+        _list.ItemClick += (_, e) =>
+        {
+            var row = e.ClickedItem as ListViewItem
+                ?? _list.Items.OfType<ListViewItem>().FirstOrDefault(i => ReferenceEquals(i.Content, e.ClickedItem));
+            if (row is { Tag: string tag }) Choose(tag);
+        };
     }
 
     public UIElement Root => _button;
