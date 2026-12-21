@@ -343,6 +343,7 @@ public sealed partial class PullRequestsPage
         var scope = Scope();
         UIElement Nav(SavedView v, bool menu)
         {
+            if (menu && _renaming is { } r && r.Name == v.Name) return r.Row; // its name is being typed in it
             var on = v.Name == _viewName;
             var count = CountOf(v, scope);
             var coming = count is null && _reading is not null && !on;
@@ -457,7 +458,7 @@ public sealed partial class PullRequestsPage
         more.CornerRadius = new CornerRadius(4);
         var rename = new MenuFlyoutItem { Text = "Rename", Icon = new FontIcon { Glyph = "\uE8AC" } };
         var delete = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "\uE74D" } };
-        rename.Click += (_, _) => AskName(more, v.Name, "Rename", name => RenameView(v, name));
+        rename.Click += (_, _) => RenameInPlace(v, name, b);
         delete.Click += (_, _) => DeleteView(v);
         more.Flyout = new MenuFlyout { Items = { rename, delete }, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
         var row = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
@@ -544,6 +545,28 @@ public sealed partial class PullRequestsPage
         DrawSubtitle();
         Toast(_root, $"Saved {name}");
     });
+
+    /// <summary>The saved filter being renamed in place, and its row: kept as it is (no redraw) until the box closes.</summary>
+    private (string Name, UIElement Row)? _renaming;
+
+    /// <summary>Rename: the filter's name in its row turns into a box (<see cref="InlineRename"/>); a name another view has won't do.</summary>
+    private void RenameInPlace(SavedView v, TextBlock name, Button row)
+    {
+        if (_renaming is not null || row.Parent is not UIElement held) return;
+        string? to = null;
+        var edit = InlineRename.Start(name, typed => { to = typed; return Task.FromResult(true); },
+            problem: typed => !typed.Equals(v.Name, StringComparison.OrdinalIgnoreCase) && Views().Any(x => x.Name.Equals(typed, StringComparison.OrdinalIgnoreCase))
+                ? $"A view named {typed} already exists" : null,
+            focusAfter: row);
+        if (edit is null) return;
+        _renaming = (v.Name, held);
+        edit.Ended += () =>
+        {
+            _renaming = null;
+            if (to is not null) RenameView(v, to);
+            else DrawSide(); // what changed while it was open (a count)
+        };
+    }
 
     private void RenameView(SavedView v, string name)
     {

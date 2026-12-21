@@ -422,6 +422,7 @@ internal sealed partial class GitPage
         Add("Copy path", "\uE71B", () => CopyText(full_));
         Add("Copy relative path", "\uE71B", () => CopyText(t.Path));
         Add("Locate", "\uE81D", () => Locate(t.Path, focus: true));
+        if (!t.Diff) Add("Rename", "\uE8AC", () => Rename(t.Path, t.Root)); // in its row in Files
         Add("Show in Explorer", "\uE838", () => Reveal(full_, select: true));
         if (full)
         {

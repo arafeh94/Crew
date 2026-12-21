@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -222,31 +223,61 @@ internal sealed partial class GitPage
         box.ShowCentred(_root);
     }
 
-    private void Rename(string path)
+    /// <summary>
+    /// Renames a file or folder in place, in its row (F2, the right-click menu, a file tab's menu): its folders opened
+    /// and the row scrolled into view first, a filter that leaves it out cleared. When the row can't show (hidden by
+    /// hand, ignored under Hide ignored, the branches column folded) the name box asks, at <paramref name="from"/>.
+    /// </summary>
+    private void Rename(string path, FrameworkElement? from = null)
     {
-        var name = RepoFileOps.NameOf(path);
-        var folder = IsFolder(path);
-        var box = new NameBox("Rename", "New name", "Rename", n => n.Contains('/') ? "No / in a name." : RepoFileOps.NameProblem(n));
-        box.Done = async typed =>
+        if (_repo.Length == 0) return;
+        var repo = _repo;
+        if (FilesShown && _leftPanel.Visibility == Visibility.Visible)
         {
-            if (typed == name) return;
-            try
+            if (!_dirTree.Order.Any(o => o.Path == path))
             {
-                var change = await Task.Run(() => RepoFileOps.Rename(_repo, path, typed));
-                _undo.Push([change]);
-                var to = RepoFileOps.Join(RepoFileOps.Parent(path), typed);
-                Moved(path, to);
-                await LoadDirAsync();
-                Pick([to]);
-                _anchor = to;
+                if (Filtering) { _changedOnly = false; _dirFilter.Text = ""; }
+                OpenParents(path);
+                ShowDir();
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-            {
-                Toast(_root, First(ex.Message), error: true);
-            }
-        };
-        var dot = folder ? -1 : name.LastIndexOf('.');
-        box.ShowAt(_rowEls.TryGetValue(path, out var row) ? row : _dirScroll, name, (0, dot > 0 ? dot : name.Length));
+            Pick([path]);
+            _anchor = path;
+            if (_dirTree.Rename(path, typed => RenameAsync(repo, path, typed), RenameProblem, _dirScroll)) return;
+        }
+        var name = RepoFileOps.NameOf(path);
+        var box = new NameBox("Rename", "New name", "Rename", RenameProblem);
+        box.Done = async typed => { if (InPlaceName.Typed(name, typed) is { } to) await RenameAsync(repo, path, to); };
+        box.ShowAt(from ?? (_rowEls.TryGetValue(path, out var row) ? row : _dirScroll), name, InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
+    }
+
+    private static string? RenameProblem(string name) => name.Contains('/') ? "No / in a name." : RepoFileOps.NameProblem(name);
+
+    /// <summary>Renames in the folder (false: it couldn't, the toast says why); open files and picks follow, Ctrl+Z undoes it.</summary>
+    private async Task<bool> RenameAsync(string repo, string path, string typed)
+    {
+        try
+        {
+            var change = await Task.Run(() => RepoFileOps.Rename(repo, path, typed));
+            if (repo != _repo) return true;
+            _undo.Push([change]);
+            var to = RepoFileOps.Join(RepoFileOps.Parent(path), typed);
+            Moved(path, to); // the picks too
+            if (_anchor == path) _anchor = to;
+            _ = ShowRenamedAsync(to);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Toast(_root, First(ex.Message), error: true);
+            return false;
+        }
+    }
+
+    /// <summary>The folder read again: only the renamed row is new (its path changed), kept in view while it's the one picked.</summary>
+    private async Task ShowRenamedAsync(string to)
+    {
+        await LoadDirAsync();
+        if (_sel.Count == 1 && _sel[0] == to) _dirTree.BringIntoView(to, center: false); // not when a click away picked another
     }
 
     private async Task DuplicateAsync(string path) => await MoveOrCopyAsync([FullOf(path)], RepoFileOps.Parent(path), copy: true, said: null);

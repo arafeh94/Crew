@@ -511,6 +511,7 @@ internal sealed partial class GitPage
     /// <summary>The explorer's keys, while its list has focus.</summary>
     private void TreeKey(object sender, KeyRoutedEventArgs e)
     {
+        if (e.OriginalSource is TextBox) return; // a name typed in a row (renaming in place): its keys are the box's
         var ctrl = Down(VirtualKey.Control);
         var shift = Down(VirtualKey.Shift);
         var last = _sel.Count > 0 ? _sel[^1] : null;

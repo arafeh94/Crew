@@ -22,6 +22,8 @@ internal sealed class ChangedFileRow
     private readonly Border _mark = new() { Background = Theme.Soft(Theme.Current.Accent), CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
 
     public Border Root { get; }
+    /// <summary>The name shown: where a rename in place opens (<see cref="InlineRename"/>).</summary>
+    public TextBlock Label { get; }
     /// <summary>A place before the counts (the Diff tab's comment count).</summary>
     public Border Badge { get; } = new() { VerticalAlignment = VerticalAlignment.Center };
     public bool Selected { set { _selected = value; Paint(); } }
@@ -41,7 +43,7 @@ internal sealed class ChangedFileRow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = 12, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
         var icon = FileIcons.Icon(f.Path);
-        var label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = Label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.Status == "D") label.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         AutomationProperties.SetName(label, f.Path);
         var counts = Counts(f.Added, f.Removed, 11.5);
@@ -66,7 +68,7 @@ internal sealed class ChangedFileRow
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var chevron = new FontIcon { Glyph = closed ? "\uE76C" : "\uE70D", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var icon = new FontIcon { Glyph = closed ? "\uE8B7" : "\uE838", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = Label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(label, name);
         Grid.SetColumn(icon, 1);
         Grid.SetColumn(label, 2);
@@ -118,7 +120,7 @@ internal sealed class ChangedFileRow
 /// and a fresh list (the folder changed, a folder folded) keeps every row whose file or folder looks the same. Building
 /// rows as they scrolled in, and again for every look at the folder, made scrolling the Files tab stutter. The
 /// Files tab adds its explorer's parts through <see cref="Built"/> and <see cref="FolderClick"/>: rows picked several at
-/// once, cut ones faded, the folder something is dragged over outlined.
+/// once, cut ones faded, the folder something is dragged over outlined, a row renamed in place (<see cref="Rename"/>).
 /// </summary>
 internal sealed class FileTreeView<T> where T : class
 {
@@ -135,6 +137,10 @@ internal sealed class FileTreeView<T> where T : class
     private string? _target;
     private FileTree<T> _tree;
     private IReadOnlyList<FileTree<T>.Row> _list = [];
+    /// <summary>The row being renamed in place, and its path: the list waits while it's open (<see cref="List"/>).</summary>
+    private InlineRename? _edit;
+    private string? _editPath;
+    private bool _listWaiting;
 
     public ItemsRepeater Root { get; } = new() { Layout = new StackLayout { Spacing = 2 } };
 
@@ -207,13 +213,41 @@ internal sealed class FileTreeView<T> where T : class
         if (folder is not null && _rows.TryGetValue(folder, out var now)) now.Target = true;
     }
 
-    /// <summary>Scrolls a row to the middle of the list (Locate).</summary>
-    public void BringIntoView(string path)
+    /// <summary>Scrolls a row to the middle of the list (Locate), or with <paramref name="center"/> false only as far as it takes to show it.</summary>
+    public void BringIntoView(string path, bool center = true)
     {
         var at = _list.ToList().FindIndex(r => Key(r) == path);
         if (at < 0) return;
         Root.UpdateLayout();
-        if (Root.GetOrCreateElement(at) is { } row) row.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false });
+        if (Root.GetOrCreateElement(at) is { } row)
+            row.StartBringIntoView(center ? new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false } : new BringIntoViewOptions { AnimationDesired = false });
+    }
+
+    /// <summary>
+    /// Renames a row in place: it's scrolled into view and its name turns into a box (<see cref="InlineRename"/>).
+    /// <paramref name="commit"/> renames (true: done, false: the box stays to fix the name). False when the row isn't in
+    /// the list (filtered out, or in a folded folder). While the box is open the list waits (the folder read again, the
+    /// file watcher), so its row and box stay; it's set once the box closes, or at once when the row's file is gone.
+    /// </summary>
+    public bool Rename(string path, Func<string, Task<bool>> commit, Func<string, string?>? problem, Control? focusAfter)
+    {
+        _edit?.Cancel();
+        var at = _list.ToList().FindIndex(r => Key(r) == path);
+        if (at < 0) return false;
+        BringIntoView(path, center: false);
+        if (!_rows.TryGetValue(path, out var row)) return false;
+        var edit = InlineRename.Start(row.Label, commit, keepExtension: _list[at] is FileTree<T>.FileRow, problem, focusAfter, name: RepoFileOps.NameOf(path));
+        if (edit is null) return false;
+        (_edit, _editPath) = (edit, path);
+        edit.Ended += () =>
+        {
+            if (_edit != edit) return;
+            (_edit, _editPath) = (null, null);
+            if (!_listWaiting) return;
+            _listWaiting = false;
+            List();
+        };
+        return true;
     }
 
     private string Key(FileTree<T>.Row r) => r switch
@@ -226,11 +260,19 @@ internal sealed class FileTreeView<T> where T : class
     /// <summary>
     /// The list as the tree is now. The same lines looking the same (the folder looked at again, nothing changed) leave
     /// it as it is; otherwise it's set again, and the rows that look the same are the kept ones (nothing is built).
+    /// A row being renamed in place holds it until the box closes: setting the list takes the rows off the page and puts
+    /// them back, and the box would lose its focus (and the name typed so far) to a read of the folder.
     /// </summary>
     private void List()
     {
         using var _ui = UiWatch.Doing("file tree list");
         var rows = _tree.Rows();
+        if (_edit is { } edit)
+        {
+            if (rows.Any(r => Key(r) == _editPath)) { _listWaiting = true; return; }
+            _listWaiting = false;
+            edit.Cancel(); // its file is gone (deleted, another repo): nothing left to rename
+        }
         // What the folded folders in the list hold, one level down: built ahead (Prepare), kept with the rest.
         var ahead = rows.OfType<FileTree<T>.FolderRow>().Where(d => d.Node.Closed).SelectMany(_tree.Inside).ToList();
         _now.Clear();

@@ -870,7 +870,7 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>Takes away the × Windows puts in a text box with focus (its template shows it by Visibility, so it gets no width).</summary>
-    private static void HideOwnClear(DependencyObject node)
+    internal static void HideOwnClear(DependencyObject node)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
         {
