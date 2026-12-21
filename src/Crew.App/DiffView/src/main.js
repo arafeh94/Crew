@@ -291,6 +291,7 @@ function oneEditor() {
   one.onDidScrollChange(() => closeFixes());
   one.onDidChangeModel(() => closeFixes());
   one.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Enter, () => codeFixes(one)); // what can be done here (PyCharm's key)
+  one.onDidFocusEditorText(() => { navEd = one; });
   addFileActions(one);
   return one;
 }
@@ -551,13 +552,15 @@ function showDoc(path, view, at) {
   } else if (d.model) {
     showPane('one');
     const ed = oneEditor();
+    // A file opened at a line (a search result, a definition): where you were is kept for Back.
+    if (at && at.focus !== false && ed.getModel() !== d.model) remember(ed);
     if (ed.getModel() !== d.model) {
       ed.setModel(d.model);
       if (d.view) ed.restoreViewState(d.view);
     }
     ed.updateOptions({ readOnly: d.readOnly });
     applyBlame(d);
-    if (at) revealDoc(at);
+    if (!landPending('doc', path) && at) revealDoc(at);
   }
   closeBlameCard();
   showTools(d);
@@ -908,6 +911,7 @@ diff.onDidUpdateDiff(() => {
 let pendingReveal = null;
 function reveal(line, left) {
   if (firstJump) { pendingReveal = { line, left }; return; }
+  if (landPending('diff', currentPath)) return; // Back to a spot in this file: exactly where it was
   const ed = left ? diff.getOriginalEditor() : diff.getModifiedEditor();
   const n = Math.min(Math.max(1, line), ed.getModel()?.getLineCount() ?? 1);
   ed.setPosition({ lineNumber: n, column: 1 }); // unfolds the line if it sat in a folded stretch
@@ -1190,12 +1194,19 @@ monaco.languages.registerReferenceProvider(LOOKED_UP, {
 // file in Crew; any other shows read-only over the diff, with Back.
 monaco.editor.registerEditorOpener({
   openCodeEditor(source, resource, selection) {
-    if (resource.scheme !== 'crewdef') return false;
+    // Every Ctrl+click jump comes here first (this file's own too): where it left from is kept for Back. Not for a
+    // definition shown over the diff: Back closes that.
+    if (resource.scheme !== 'crewdef') {
+      if (source !== peekEditor) remember(source);
+      return false;
+    }
     const info = defInfo.get(resource.toString());
     if (!info) return false;
     const line = selection?.startLineNumber ?? selection?.lineNumber ?? info.line;
-    if (info.inDiff && !info.left && source !== peekEditor) send({ type: 'openFile', path: info.path, line });
-    else showPeek(resource, line, info);
+    if (info.inDiff && !info.left && source !== peekEditor) {
+      remember(source);
+      send({ type: 'openFile', path: info.path, line });
+    } else showPeek(resource, line, info);
     return true;
   },
 });
@@ -1249,6 +1260,121 @@ monaco.languages.registerCompletionItemProvider('*', {
     return { suggestions: out, incomplete: w.word.length > 0 };
   },
 });
+
+// ---------------------------------------------------------------- Back and Forward (the mouse's thumb buttons)
+
+/*
+ * Where you were before a jump (Ctrl+click to a definition or a usage, a search result opened): the mouse's Back
+ * button, or Ctrl+Alt+←, takes you back there, Forward (Ctrl+Alt+→) to where you jumped again, as in PyCharm. A spot is
+ * the file, the side, the cursor and the scroll. One in another file opens that file again (Crew does: openFile), then
+ * lands exactly where you were. A definition shown over the diff closes first.
+ */
+const backSpots = [];
+const forwardSpots = [];
+const MAX_SPOTS = 60;
+let navEd = null;        // the editor last typed or clicked in
+let pendingSpot = null;  // a spot in another file, gone back to once that file shows
+let navReq = 0;
+
+function docKey(model) {
+  for (const [key, d] of docs) if (d.model === model) return key;
+  return null;
+}
+
+/** Where the cursor and the scroll are in an editor now (null when it shows nothing to come back to). */
+function spotOf(ed) {
+  const model = ed?.getModel();
+  const pos = ed?.getPosition();
+  if (!model || !pos) return null;
+  const at = { line: pos.lineNumber, col: pos.column, top: ed.getScrollTop() };
+  if (ed === one) {
+    const key = docKey(model);
+    return key ? { ...at, view: 'doc', key, path: docs.get(key).file?.path ?? key } : null;
+  }
+  const left = ed === diff.getOriginalEditor();
+  if (!left && ed !== diff.getModifiedEditor()) return null;
+  return currentPath ? { ...at, view: 'diff', path: currentPath, left } : null;
+}
+
+const sameSpot = (a, b) => a && b && a.view === b.view && (a.key ?? a.path) === (b.key ?? b.path) && a.left === b.left && a.line === b.line;
+
+/** Keeps where an editor is, before a jump from it. */
+function remember(ed) {
+  if (pendingSpot) return; // going Back or Forward: not a jump of its own
+  const spot = spotOf(ed);
+  if (!spot || sameSpot(spot, backSpots.at(-1))) return;
+  backSpots.push(spot);
+  if (backSpots.length > MAX_SPOTS) backSpots.shift();
+  forwardSpots.length = 0;
+}
+
+function spotNow() {
+  const shown = filesShown() ? one : navEd && navEd !== one ? navEd : diff.getModifiedEditor();
+  return spotOf(shown);
+}
+
+/** The cursor and the scroll put back, in the editor the spot is in (it shows the spot's file). */
+function land(spot) {
+  const ed = spot.view === 'doc' ? one : spot.left ? diff.getOriginalEditor() : diff.getModifiedEditor();
+  const model = ed?.getModel();
+  if (!model) return;
+  const line = Math.min(Math.max(1, spot.line), model.getLineCount());
+  ed.setPosition({ lineNumber: line, column: Math.min(spot.col, model.getLineMaxColumn(line)) });
+  ed.setScrollTop(spot.top, monaco.editor.ScrollType.Immediate);
+  ed.focus();
+}
+
+/** Whether the spot's file is the one on screen. */
+function showing(spot) {
+  if (spot.view === 'doc') return !!one && docOn === spot.key && one.getModel() === docs.get(spot.key)?.model;
+  return spot.path === currentPath;
+}
+
+function goTo(spot) {
+  if (showing(spot)) { land(spot); return; }
+  // Another file: Crew opens it (as Ctrl+click does), and the spot is taken once it shows (reveal / showDoc).
+  pendingSpot = { ...spot, req: ++navReq };
+  const req = navReq;
+  send({ type: 'openFile', path: spot.path, line: spot.line });
+  setTimeout(() => { if (pendingSpot?.req === req) pendingSpot = null; }, 8000); // the file couldn't open
+}
+
+/** The file the spot waited for is on screen: it lands there. True when it did. */
+function landPending(view, key) {
+  const spot = pendingSpot;
+  if (!spot || spot.view !== view || (spot.key ?? spot.path) !== key) return false;
+  pendingSpot = null;
+  land(spot);
+  return true;
+}
+
+function goBack() {
+  if (closePeek()) return;
+  const to = backSpots.pop();
+  if (!to) return;
+  const here = spotNow();
+  if (here && !sameSpot(here, to)) forwardSpots.push(here);
+  goTo(to);
+}
+
+function goForward() {
+  const to = forwardSpots.pop();
+  if (!to) return;
+  const here = spotNow();
+  if (here && !sameSpot(here, to)) backSpots.push(here);
+  goTo(to);
+}
+
+for (const ed of sides()) ed.onDidFocusEditorText(() => { navEd = ed; });
+
+// The mouse's thumb buttons: Back and Forward here, never the browser's own (it would leave the page).
+window.addEventListener('mousedown', (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
+window.addEventListener('mouseup', (e) => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.button === 3) goBack(); else goForward();
+}, true);
 
 let peekEditor = null;
 const peekMarks = [];
@@ -2270,6 +2396,10 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape' && blameCard) { closeBlameCard(); key = 'handled'; }
   else if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';
   else if (e.key === 'F7' && !e.ctrlKey && !e.altKey) { jump(e.shiftKey ? -1 : 1); key = 'handled'; }
+  else if (!typing && e.ctrlKey && e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    if (e.key === 'ArrowLeft') goBack(); else goForward(); // PyCharm's Back and Forward, as the mouse's thumb buttons
+    key = 'handled';
+  }
   else if (!typing && e.altKey && e.key === 'ArrowRight') key = 'nextFile';
   else if (!typing && e.altKey && e.key === 'ArrowLeft') key = 'prevFile';
   else if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) key = 'zoomIn';
