@@ -130,7 +130,7 @@ public sealed partial class DiffPage
         _shownConflict = c;
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         foreach (var row in _fileRows.Values) row.Selected = false;
-        foreach (var (file, row) in _conflictRows) row.Background = file == c ? Brush("CardBackgroundFillColorSecondaryBrush") : clear;
+        foreach (var (file, row) in _conflictRows) row.Background = file == c ? Theme.B(Theme.Current.Card2) : clear;
         SetToolbar(ConflictToolbar(c));
         _shownChange = (-1, c.Spots);
         UpdatePosition();
@@ -167,7 +167,7 @@ public sealed partial class DiffPage
     private Grid ConflictToolbar(ConflictFile c)
     {
         var p = Theme.Current;
-        var bar = new Grid { Padding = new Thickness(14, 10, 10, 10), ColumnSpacing = 10, RowSpacing = 4, Background = Brush("CardBackgroundFillColorSecondaryBrush") };
+        var bar = new Grid { Padding = new Thickness(14, 10, 10, 10), ColumnSpacing = 10, RowSpacing = 4, Background = Theme.B(Theme.Current.Card2) };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

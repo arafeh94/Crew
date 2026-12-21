@@ -60,7 +60,7 @@ public sealed class InboxPage
     {
         if (_openCard is { } was && was != card)
         {
-            was.BorderBrush = Brush("CardStrokeColorDefaultBrush");
+            was.BorderBrush = Theme.B(Theme.Current.Border);
             was.BorderThickness = new Thickness(1);
             was.Padding = new Thickness(was.Padding.Left + 2, was.Padding.Top, was.Padding.Right, was.Padding.Bottom);
         }
@@ -97,7 +97,7 @@ public sealed class InboxPage
     public InboxPage()
     {
         var header = Text("Inbox", "TitleTextBlockStyle");
-        var note = Text("The notifications Crew showed on Windows, newest first.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        var note = Text("The notifications Crew showed on Windows, newest first.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         _markAll.Click += (_, _) =>
         {
             // With Mine or Focused on, only those: the others stay new for when you look at All.
@@ -321,14 +321,14 @@ public sealed class InboxPage
                     : "Nothing your rules catch yet. Notifications they match show up here.",
                 _ when Crew.Core.Settings.InboxRule.TabOf(view) is { } tab => $"Nothing your rules send to {tab} yet. Notifications they match show up here.",
                 _ => "No notifications yet. Changes to your team's issues show up here as Crew notifies you.",
-            }, "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
+            }, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2))));
         // One timeline, newest first, by day: read or not (unread rows keep their dot), so what just came is on top
         // even when its Windows toast was clicked (which marks it read).
         foreach (var day in items.GroupBy(t => t.At.ToLocalTime().Date))
         {
             var label = day.Key == DateTime.Today ? "Today" : day.Key == DateTime.Today.AddDays(-1) ? "Yesterday" : day.Key.ToString("dddd d MMMM");
             var fresh = day.Count(t => !t.Read);
-            var head = Text(fresh > 0 ? $"{label} · {fresh} new" : label, "BodyStrongTextBlockStyle", "TextFillColorSecondaryBrush");
+            var head = Text(fresh > 0 ? $"{label} · {fresh} new" : label, "BodyStrongTextBlockStyle", Theme.B(Theme.Current.Text2));
             head.Margin = new Thickness(2, next.Count == 0 ? 0 : 10, 0, 0);
             next.Add(head);
             foreach (var t in day)
@@ -368,7 +368,7 @@ public sealed class InboxPage
     private static void SetNew(RowView row, bool isNew)
     {
         row.IsNew = isNew;
-        row.Dot.Background = isNew ? Brush("AccentFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        row.Dot.Background = isNew ? Theme.B(Theme.Current.Accent) : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         row.Title.FontWeight = isNew ? FontWeights.SemiBold : FontWeights.Normal;
         row.Read.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -386,7 +386,7 @@ public sealed class InboxPage
     {
         var spans = new List<(int Start, int Length, Microsoft.UI.Xaml.Media.Brush Brush)>();
         foreach (System.Text.RegularExpressions.Match m in People.Matches(text))
-            if (m.Groups["p"].Success) spans.Add((m.Groups["p"].Index, m.Groups["p"].Length, Brush("AccentTextFillColorPrimaryBrush")));
+            if (m.Groups["p"].Success) spans.Add((m.Groups["p"].Index, m.Groups["p"].Length, Theme.B(Theme.Current.AccentText)));
         foreach (System.Text.RegularExpressions.Match m in Keys.Matches(text))
             spans.Add((m.Index, m.Length, Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Info)));
         if (Move.Match(text) is { Success: true } mv)
@@ -453,7 +453,7 @@ public sealed class InboxPage
         };
         var title = new TextBlock { TextWrapping = TextWrapping.Wrap };
         ColorTitle(title, t.Title);
-        var body = Text(t.Body, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        var body = Text(t.Body, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         body.TextWrapping = TextWrapping.Wrap;
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         // What a click opens: an issue (its key), a pull request ("pr:repo#n", a Claude review or a failed merge), or a
@@ -465,11 +465,11 @@ public sealed class InboxPage
         if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : brief ? "Actions" : issueKey) is { } key)
         {
             var k = Text(key, "CaptionTextBlockStyle");
-            k.Foreground = Brush("AccentTextFillColorPrimaryBrush");
+            k.Foreground = Theme.B(Theme.Current.AccentText);
             k.FontWeight = FontWeights.SemiBold;
             meta.Children.Add(k);
         }
-        var ago = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"); // set on each arrange
+        var ago = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)); // set on each arrange
         meta.Children.Add(ago);
         // A rule's Mark as important: a flag in the accent colour, shown or hidden on each arrange.
         var accent = Theme.B(Theme.Current.Accent);

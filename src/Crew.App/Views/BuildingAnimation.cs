@@ -16,6 +16,13 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class BuildingAnimation : Grid
 {
+    /// <summary>
+    /// The logo's own colours, its gradient (red, orange, blue) and its white corners: the one place besides Syntax.cs
+    /// and the file icons' marks that doesn't come from the theme. The agent timeline's logo uses them too.
+    /// </summary>
+    internal static readonly Color[] Logo = [Color.FromArgb(255, 0xFF, 0x4F, 0x6D), Color.FromArgb(255, 0xFF, 0x9A, 0x2E), Color.FromArgb(255, 0x4A, 0x8C, 0xFF)];
+    internal static readonly Color LogoMark = Color.FromArgb(255, 255, 255, 255);
+
     private const double Size = 96;
     private static readonly TimeSpan Loop = TimeSpan.FromMilliseconds(1400);
     private readonly Storyboard _story = new() { RepeatBehavior = RepeatBehavior.Forever };
@@ -32,7 +39,7 @@ public sealed class BuildingAnimation : Grid
         IsHitTestVisible = false;
 
         var turn = new RotateTransform { CenterX = 0.5, CenterY = 0.5 };
-        // The logo's own colours: the one place besides Syntax.cs that doesn't come from the theme.
+        // The logo's own colours (Logo).
         var gradient = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
@@ -40,9 +47,9 @@ public sealed class BuildingAnimation : Grid
             RelativeTransform = turn,
             GradientStops =
             {
-                new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x4F, 0x6D), Offset = 0 },
-                new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x9A, 0x2E), Offset = 0.5 },
-                new GradientStop { Color = Color.FromArgb(255, 0x4A, 0x8C, 0xFF), Offset = 1 },
+                new GradientStop { Color = Logo[0], Offset = 0 },
+                new GradientStop { Color = Logo[1], Offset = 0.5 },
+                new GradientStop { Color = Logo[2], Offset = 1 },
             },
         };
         var tile = new Grid
@@ -63,7 +70,7 @@ public sealed class BuildingAnimation : Grid
             _corners[i] = new Polyline
             {
                 Points = { new Point(x, y), new Point(x + arm, y), new Point(x + arm, y + arm) },
-                Stroke = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+                Stroke = new SolidColorBrush(LogoMark),
                 StrokeThickness = Size * 0.075,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,

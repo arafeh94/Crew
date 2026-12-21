@@ -279,7 +279,7 @@ public sealed class AgentTimeline : Grid
             Add(new DoubleAnimation { From = 0.55, To = 0, Duration = loop, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever }, _rings[i], "Opacity");
         }
 
-        // The logo's own colours: the one place besides Syntax.cs that doesn't come from the theme.
+        // The logo's own colours (BuildingAnimation.Logo).
         var tile = new Grid
         {
             Width = size,
@@ -291,9 +291,9 @@ public sealed class AgentTimeline : Grid
                 EndPoint = new Point(1, 0.6),
                 GradientStops =
                 {
-                    new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x4F, 0x6D), Offset = 0 },
-                    new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x9A, 0x2E), Offset = 0.5 },
-                    new GradientStop { Color = Color.FromArgb(255, 0x4A, 0x8C, 0xFF), Offset = 1 },
+                    new GradientStop { Color = BuildingAnimation.Logo[0], Offset = 0 },
+                    new GradientStop { Color = BuildingAnimation.Logo[1], Offset = 0.5 },
+                    new GradientStop { Color = BuildingAnimation.Logo[2], Offset = 1 },
                 },
             },
         };
@@ -306,7 +306,7 @@ public sealed class AgentTimeline : Grid
             marks.Children.Add(new Polyline
             {
                 Points = { new Point(x, y), new Point(x + arm, y), new Point(x + arm, y + arm) },
-                Stroke = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+                Stroke = new SolidColorBrush(BuildingAnimation.LogoMark),
                 StrokeThickness = size * 0.075,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,

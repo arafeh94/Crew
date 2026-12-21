@@ -470,8 +470,8 @@ public sealed partial class IssuePage
                 foreach (var s in list) rows.Children.Add(SubtaskRow(s));
                 body.Children.Add(rows);
             }
-            else body.Children.Add(Text("No sub-tasks yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-            if (_subtasksError is { } err) body.Children.Add(Text(err, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+            else body.Children.Add(Text("No sub-tasks yet.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
+            if (_subtasksError is { } err) body.Children.Add(Text(err, "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical)));
         }
         body.Children.Add(box);
         slot.Child = body;
@@ -603,7 +603,7 @@ public sealed partial class IssuePage
             body.Children.Add(_linkAdderHost);
         }
         if (_links.Count == 0 && !_linkAdding)
-            body.Children.Add(Text("No linked work items.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            body.Children.Add(Text("No linked work items.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
         foreach (var (relation, group) in WorkLinks.Groups(_links))
         {
             body.Children.Add(new TextBlock { Text = relation, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text2), Margin = new Thickness(0, 2, 0, -4) });
@@ -1329,7 +1329,7 @@ public sealed partial class IssuePage
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(Head("Git", note, buttons.ToArray()));
         if (!g.Any)
-            body.Children.Add(Text($"No branch or commit mentions {g.IssueKey}.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            body.Children.Add(Text($"No branch or commit mentions {g.IssueKey}.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
 
         var rows = new StackPanel();
         foreach (var b in g.Branches.OrderByDescending(b => b.LastCommit))
@@ -1350,7 +1350,7 @@ public sealed partial class IssuePage
             }
             body.Children.Add(commits);
         }
-        foreach (var e in g.Errors) body.Children.Add(Text(e, "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
+        foreach (var e in g.Errors) body.Children.Add(Text(e, "CaptionTextBlockStyle", Theme.B(Theme.Current.Warning)));
         return Card(body);
     }
 
@@ -1424,7 +1424,7 @@ public sealed partial class IssuePage
         var body = new StackPanel { Spacing = 14 };
         body.Children.Add(Head("Comments", note, WidgetRow(ButtonPlaces.Comments).Root, write));
         if (i.Comments.Count == 0)
-            body.Children.Add(Text("Quiet in here. The first comment also posts to Jira.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            body.Children.Add(Text("Quiet in here. The first comment also posts to Jira.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
         foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15).Reverse())
         {
             // Like the description: a reference where each picture or file is, the cards together under the text.
@@ -1492,7 +1492,7 @@ public sealed partial class IssuePage
         body.Children.Add(Head("History", items.Count > 0 ? $"{items.Count}" : null));
         if (items.Count == 0)
         {
-            body.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            body.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
             return Card(body);
         }
         var now = DateTimeOffset.UtcNow;

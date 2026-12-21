@@ -147,7 +147,7 @@ public sealed class ImageViewer
         _textButton = IconButton("", "Add text");
         _markerButton.Click += (_, _) => Use(_tool == Tool.Marker ? Tool.View : Tool.Marker);
         _textButton.Click += (_, _) => Use(_tool == Tool.Text ? Tool.View : Tool.Text);
-        foreach (var hex in new[] { Theme.Current.Critical, Theme.Current.Warning, Theme.Current.Success, Theme.Current.Info, "#FFFFFF" })
+        foreach (var hex in new[] { Theme.Current.Critical, Theme.Current.Warning, Theme.Current.Success, Theme.Current.Info, "#FFFFFF" }) // not a theme colour: ink drawn into the picture (white is one of the pens)
         {
             var dot = new Button
             {
@@ -207,7 +207,7 @@ public sealed class ImageViewer
         _window.SetTitleBar(drag);
         ThemeCaptionButtons(_window);
 
-        var root = new Grid { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 18, 18, 20)), RequestedTheme = Theme.ElementTheme };
+        var root = new Grid { Background = Theme.B(Theme.Current.Page), RequestedTheme = Theme.ElementTheme };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -447,7 +447,7 @@ public sealed class ImageViewer
         pic.VersionsHost.Child = new Border
         {
             Background = Brush("CrewPageBackground"),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderBrush = Theme.B(Theme.Current.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Width = 336,
@@ -481,7 +481,7 @@ public sealed class ImageViewer
         var card = new Border
         {
             Background = Brush("CrewChipBackground"),
-            BorderBrush = on ? Theme.B(Theme.Current.Accent) : Brush("CardStrokeColorDefaultBrush"),
+            BorderBrush = on ? Theme.B(Theme.Current.Accent) : Theme.B(Theme.Current.Border),
             BorderThickness = new Thickness(on ? 2 : 1),
             CornerRadius = new CornerRadius(10),
             Child = stack,
@@ -493,7 +493,7 @@ public sealed class ImageViewer
     private static Border WorkingCard() => new()
     {
         Background = Brush("CrewChipBackground"),
-        BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+        BorderBrush = Theme.B(Theme.Current.Border),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(10),
         Child = new StackPanel
@@ -544,7 +544,7 @@ public sealed class ImageViewer
     private void PaintColors()
     {
         foreach (var dot in _colors.Children.OfType<Button>())
-            dot.BorderBrush = ((SolidColorBrush)dot.Background).Color == _color ? Brush("TextFillColorPrimaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            dot.BorderBrush = ((SolidColorBrush)dot.Background).Color == _color ? Theme.B(Theme.Current.Text1) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     /// <summary>Sizes on screen stay the same at any zoom: marks are made in picture pixels.</summary>
@@ -570,7 +570,7 @@ public sealed class ImageViewer
         }
         else if (_tool == Tool.Text)
         {
-            var shade = new SolidColorBrush(Windows.UI.Color.FromArgb(0x99, 0, 0, 0));
+            var shade = new SolidColorBrush(Windows.UI.Color.FromArgb(0x99, 0, 0, 0)); // not a theme colour: the text's backing, part of the picture's copy
             var box = new TextBox
             {
                 FontSize = Scaled(pic, 22),
@@ -639,7 +639,7 @@ public sealed class ImageViewer
             var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
             data.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
-            _status.Foreground = Brush("TextFillColorPrimaryBrush");
+            _status.Foreground = Theme.B(Theme.Current.Text1);
             _status.Text = "✓ Copied";
         }
         catch (Exception ex) { _status.Text = "Couldn't copy: " + ex.Message; }
@@ -653,7 +653,7 @@ public sealed class ImageViewer
     {
         if (Current is not { } pic || pic.Shown is null || pic.IssueKey is not { } key) return;
         _post.IsEnabled = false;
-        _status.Foreground = Brush("TextFillColorSecondaryBrush");
+        _status.Foreground = Theme.B(Theme.Current.Text2);
         _status.Text = "Posting…";
         try
         {
@@ -666,7 +666,7 @@ public sealed class ImageViewer
             }
             var name = System.IO.Path.GetFileNameWithoutExtension(pic.File.FileName) + (pic.Mine.Count > 0 && pic.Shown != pic.Mine[0].Path ? "-ai" : "-marked") + ".png";
             var posted = await AppHost.Instance.PostCommentAsync(key, "", CancellationToken.None, [new UploadFile(name, data, "image/png")]);
-            _status.Foreground = Brush("TextFillColorSecondaryBrush");
+            _status.Foreground = Theme.B(Theme.Current.Text2);
             _status.Text = $"✓ Posted on {posted.IssueKey}";
         }
         catch (Exception ex) { Fail("Couldn't post it: " + ex.Message, bell: false); }
@@ -686,7 +686,7 @@ public sealed class ImageViewer
             using var output = await file.OpenAsync(Windows.Storage.FileAccessMode.ReadWrite);
             output.Size = 0;
             await RandomAccessStream.CopyAsync(stream, output);
-            _status.Foreground = Brush("TextFillColorPrimaryBrush");
+            _status.Foreground = Theme.B(Theme.Current.Text1);
             _status.Text = "✓ Saved " + file.Name;
         }
         catch (Exception ex) { _status.Text = "Couldn't save: " + ex.Message; }

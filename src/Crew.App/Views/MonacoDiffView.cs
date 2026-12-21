@@ -645,9 +645,9 @@ internal sealed class MonacoDiffView
             }
             : new
             {
-                plain = "#080808", keyword = "#0033B3", str = "#067D17", number = "#1750EB", comment = "#8C8C8C",
-                function = "#00627A", builtin = "#000080", self = "#94558D", decorator = "#9E880D",
-                constant = "#871094", tag = "#0033B3", kwarg = "#660099", doc = "#8C8C8C", dunder = "#B200B2",
+                plain = Syntax.Light.Plain, keyword = Syntax.Light.Keyword, str = Syntax.Light.Str, number = Syntax.Light.Number, comment = Syntax.Light.Comment,
+                function = Syntax.Light.Function, builtin = Syntax.Light.Builtin, self = Syntax.Light.Self, decorator = Syntax.Light.Decorator,
+                constant = Syntax.Light.Constant, tag = Syntax.Light.Tag, kwarg = Syntax.Light.Kwarg, doc = Syntax.Light.Doc, dunder = Syntax.Light.Dunder,
             };
         return Json(new
         {

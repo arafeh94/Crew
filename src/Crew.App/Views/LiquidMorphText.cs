@@ -188,7 +188,7 @@ public sealed class LiquidMorphText : Grid
                 using (var layout = new CanvasTextLayout(ds, text, format, w, h))
                 {
                     layout.SetCharacterSpacing(0, text.Length, 0, (float)(FontSize * Spacing / 1000.0), 0);
-                    ds.DrawTextLayout(layout, 0, 0, Colors.White);
+                    ds.DrawTextLayout(layout, 0, 0, Colors.White); // not a theme colour: a mask, the threshold paints the label's colour
                 }
                 var radius = share <= 0 ? 30 : Math.Min(2.5 / share - 2.5, 30);
                 var blur = new GaussianBlurEffect
@@ -232,6 +232,6 @@ public sealed class LiquidMorphText : Grid
 
     private static class Colors
     {
-        public static readonly Color White = Color.FromArgb(255, 255, 255, 255);
+        public static readonly Color White = Color.FromArgb(255, 255, 255, 255); // not a theme colour: the mask's colour
     }
 }

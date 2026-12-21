@@ -193,12 +193,12 @@ internal static partial class WindowHelpers
         : Application.Current.Resources.TryGetValue(key, out var b) && b is Brush brush ? brush
         : Hex(Crew.App.Services.Theme.Current.Text2);
 
-    public static TextBlock Text(string text, string? style = null, string? brush = null)
+    public static TextBlock Text(string text, string? style = null, Brush? brush = null)
     {
         var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
         // Only set what was asked for: assigning null would wipe the theme's foreground and hide the text.
         if (style is not null && Style(style) is { } s) t.Style = s;
-        if (brush is not null) t.Foreground = Brush(brush);
+        if (brush is not null) t.Foreground = brush;
         return t;
     }
 
@@ -1127,11 +1127,11 @@ internal static partial class WindowHelpers
     /// <summary>
     /// AI text with highlights: **important** in the info colour (blue), !!urgent!! in the warning colour (yellow).
     /// </summary>
-    public static TextBlock Highlighted(string text, string style = "BodyTextBlockStyle", string? brush = null)
+    public static TextBlock Highlighted(string text, string style = "BodyTextBlockStyle", Brush? brush = null)
     {
         var t = new TextBlock { TextWrapping = TextWrapping.Wrap };
         if (Style(style) is { } s) t.Style = s;
-        if (brush is not null) t.Foreground = Brush(brush);
+        if (brush is not null) t.Foreground = brush;
         var p = Crew.App.Services.Theme.Current;
         foreach (var (piece, level) in Crew.Core.Ai.Highlights.Parse(text))
         {
@@ -1249,7 +1249,7 @@ internal static partial class WindowHelpers
             Spacing = 12,
             Children =
             {
-                new TextBlock { Text = $"Long paste · {lines} line{(lines == 1 ? "" : "s")}", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") },
+                new TextBlock { Text = $"Long paste · {lines} line{(lines == 1 ? "" : "s")}", VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.Text2) },
                 asFile,
             },
         };
@@ -1452,8 +1452,8 @@ internal static partial class WindowHelpers
 
     public static Border Card(UIElement child) => new()
     {
-        Background = Brush("CardBackgroundFillColorDefaultBrush"),
-        BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+        Background = Theme.B(Theme.Current.Card),
+        BorderBrush = Theme.B(Theme.Current.Border),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(8),
         Padding = new Thickness(16),

@@ -186,7 +186,7 @@ public sealed partial class MainWindow
         {
             c = _findCard = NewCard();
             // Says why issues the filters hide are here.
-            var note = Text("All statuses and people", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            var note = Text("All statuses and people", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
             note.VerticalAlignment = VerticalAlignment.Center;
             c.Head.Children.Remove(c.Title);
             c.Head.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { c.Title, note } });
@@ -197,14 +197,14 @@ public sealed partial class MainWindow
         var want = new List<UIElement> { c.Head };
         if (_findError is { } error)
         {
-            _findFailed ??= Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+            _findFailed ??= Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical));
             _findFailed.TextWrapping = TextWrapping.Wrap;
             SetText(_findFailed, error);
             want.Add(_findFailed);
         }
         want.AddRange(CopyRows(_findRows, BoardView.Rows(found, _host.Settings, now, PeopleNames.Of), out var more));
         if (_findBusy) want.Add(_findBones ??= SkeletonLines(2)); // more may come from Jira
-        else if (found.Count == 0 && _findError is null) want.Add(_findNone ??= Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        else if (found.Count == 0 && _findError is null) want.Add(_findNone ??= Text("No issues match the search", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
         Sync(c.Panel, want);
         if (_aiSearch is null) BoardShown(found);
         if (!more) return;

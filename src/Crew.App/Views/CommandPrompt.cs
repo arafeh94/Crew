@@ -1,3 +1,4 @@
+using Crew.App.Services;
 using Crew.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -24,7 +25,7 @@ public static class CommandPrompt
             {
                 var pick = new GridPicker { Placeholder = "Pick a branch", Icon = BranchIcon };
                 pick.Set(s.BaseBranches.Select(b => (b, b, "")).ToList(), "");
-                fields.Children.Add(new StackPanel { Spacing = 6, Children = { Text(input.Label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), pick.Root } });
+                fields.Children.Add(new StackPanel { Spacing = 6, Children = { Text(input.Label, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)), pick.Root } });
                 values.Add((input, () => pick.Selected));
             }
             else
@@ -34,7 +35,7 @@ public static class CommandPrompt
                 values.Add((input, () => box.Text.Trim()));
             }
         }
-        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        var error = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical));
         error.TextWrapping = TextWrapping.Wrap;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (back is not null)
@@ -63,7 +64,7 @@ public static class CommandPrompt
             Children =
             {
                 Text(title, "SubtitleTextBlockStyle"),
-                Text(subtitle, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text(subtitle, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2)),
                 fields,
                 IssuePage.PickerFooter(error, buttons),
             },

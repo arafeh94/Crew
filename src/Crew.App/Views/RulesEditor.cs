@@ -37,7 +37,7 @@ public sealed class RulesEditor
     private readonly Dictionary<UIElement, RuleCard> _cards = [];
     private readonly Grid _aiSlot = new();
     private readonly StackPanel _acceptAll = new() { Orientation = Orientation.Horizontal, Spacing = 12, Visibility = Visibility.Collapsed };
-    private readonly TextBlock _acceptAllText = Text("", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _acceptAllText = Text("", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _recount, _save;
 
     /// <summary>The newest notifications (up to 500), read once, for the counts and "Would catch".</summary>
@@ -58,7 +58,7 @@ public sealed class RulesEditor
         var p = Theme.Current;
 
         var title = Text("Notification rules", "SubtitleTextBlockStyle");
-        var subtitle = Text("Each rule reads as a sentence. Top to bottom, every rule that matches applies, unless one says Stop here. Right-click a notification → Create rule to start one from it.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var subtitle = Text("Each rule reads as a sentence. Top to bottom, every rule that matches applies, unless one says Stop here. Right-click a notification → Create rule to start one from it.", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
         subtitle.TextWrapping = TextWrapping.Wrap;
         var add = CrewButton("\uE710", "New rule", primary: true);
         add.VerticalAlignment = VerticalAlignment.Top;
@@ -418,7 +418,7 @@ public sealed class RulesEditor
         private readonly RulesEditor _ed;
         private readonly ToggleSwitch _toggle = new() { OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         private readonly Panel _sentence = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _lead = Text("When it", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        private readonly TextBlock _lead = Text("When it", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         private readonly List<TextBox> _words = [];
         /// <summary>The chips of words the notification must not contain.</summary>
         private readonly HashSet<TextBox> _nots = [];
@@ -594,7 +594,7 @@ public sealed class RulesEditor
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = 4,
-                    Children = { Text($"Same words as rule #{t.Number}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), open },
+                    Children = { Text($"Same words as rule #{t.Number}", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2)), open },
                 });
             }
             if (FromAi)
@@ -616,12 +616,12 @@ public sealed class RulesEditor
         {
             var p = Theme.Current;
             _catch.Children.Clear();
-            var head = Text("WOULD CATCH", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            var head = Text("WOULD CATCH", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
             head.CharacterSpacing = 60;
             _catch.Children.Add(head);
             if (_hits.Count == 0)
             {
-                _catch.Children.Add(Text(Partial() is null ? "Type the words a notification contains." : "Nothing in the Inbox yet.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+                _catch.Children.Add(Text(Partial() is null ? "Type the words a notification contains." : "Nothing in the Inbox yet.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
                 return;
             }
             var words = Words().Where(w => !InboxRule.IsNot(w) && !InboxRule.IsAboutMe(w)).Select(w => w.Trim()).Where(w => w.Length > 0).ToList();
@@ -635,7 +635,7 @@ public sealed class RulesEditor
                     for (var at = line.IndexOf(w, StringComparison.OrdinalIgnoreCase); at >= 0; at = line.IndexOf(w, at + w.Length, StringComparison.OrdinalIgnoreCase))
                         lit.Ranges.Add(new TextRange { StartIndex = at, Length = w.Length });
                 text.TextHighlighters.Add(lit);
-                var age = Text(Age(n.At), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                var age = Text(Age(n.At), "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
                 age.VerticalAlignment = VerticalAlignment.Center;
                 var avatar = Avatar(n.Title.Split(' ', 2)[0], 22);
                 var row = new Grid { ColumnSpacing = 10 };
@@ -680,7 +680,7 @@ public sealed class RulesEditor
             {
                 // What joins it to the sentence: a switch for words ("contains", "and not"), plain text for "about me".
                 if (_words[i].Tag is null) _sentence.Children.Add(Switch(_words[i], first: i == 0));
-                else _sentence.Children.Add(Text(i == 0 ? "is" : "and", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+                else _sentence.Children.Add(Text(i == 0 ? "is" : "and", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
                 _sentence.Children.Add(_words[i]);
             }
             // "+ and": more words, words it must not have, or whether it's about you (the Inbox's Mine tab).
@@ -702,7 +702,7 @@ public sealed class RulesEditor
             }
             and.Flyout = more;
             _sentence.Children.Add(and);
-            _sentence.Children.Add(Text("→", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            _sentence.Children.Add(Text("→", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
             foreach (var (chip, _) in _actions) _sentence.Children.Add(chip);
             if (_actions.All(a => a.Action is not null))
             {

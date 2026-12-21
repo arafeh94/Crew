@@ -23,7 +23,7 @@ public sealed partial class SettingsPage
     // Microsoft account (Teams time clock): the connected work account and the team whose Shifts schedule holds the
     // time card. Crew's app registration is built in (TeamsClock.DefaultTenantId / DefaultClientId).
     private readonly SearchPicker _teamsTeam = new("\uE716", "Search your teams") { Placeholder = "Connect to pick a team" };
-    private readonly TextBlock _teamsResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _teamsResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
     private string _teamsAccount = "";
     // Teams chat → Delivery: "relay" (the Crew chat relay at this address) or "checking" (Settings.TeamsChatChecks).
     private readonly TextBox _chatRelayUrl = new() { PlaceholderText = "Relay address", Width = 300 };
@@ -32,12 +32,12 @@ public sealed partial class SettingsPage
     private readonly TextBox _email = new() { Header = "Jira email" };
     private readonly PasswordBox _token = new() { Header = "Jira API token" };
     private readonly TextBox _projects = new() { Header = "Project keys (comma separated)" };
-    private readonly TextBlock _jiraResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _jiraResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
 
     // Team
     private readonly StackPanel _teamRows = new() { Spacing = 4 };
     private readonly NumberBox _staleDays = new() { Header = "Stale after (days past the due date)", Minimum = 1, Maximum = 60, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
-    private readonly TextBlock _teamResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _teamResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
 
     // Alerts
     private readonly NumberBox _poll = new() { Header = "Poll every (seconds, min 30)", Minimum = 30, Maximum = 3600, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
@@ -90,14 +90,14 @@ public sealed partial class SettingsPage
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
     private List<ModelRef> _chain = [];
-    private readonly TextBlock _aiResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _aiResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
     private readonly ToggleSwitch _daily = new() { Header = "Daily team brief" };
     private readonly TimePicker _dailyAt = new() { Header = "Daily brief at", ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
 
     // Projects: where Claude opens, and the git repos Crew reads
-    private readonly TextBlock _gitResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _gitResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
 
-    private readonly TextBlock _branchResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _branchResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
     private readonly TextBox _baseBranches = new() { Header = "Base branches for new work branches (comma separated, in order)", PlaceholderText = "app, uat, dev" };
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
@@ -146,9 +146,9 @@ public sealed partial class SettingsPage
     private readonly TextBlock _extensionPathText = new() { FontSize = 12.5, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _extensionPath = new() { ColumnSpacing = 6, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, // the button right after the path; a long path wraps
         ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
-    private readonly TextBlock _apiStatus = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _apiStatus = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
 
-    private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+    private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical));
 
     private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name, ComboBox Group, UIElement Root);
     private readonly List<TeamRow> _team = [];
@@ -1288,14 +1288,14 @@ public sealed partial class SettingsPage
                 CornerRadius = new CornerRadius(14),
                 Background = Theme.B(hex),
                 BorderThickness = new Thickness(2),
-                BorderBrush = string.Equals(hex, current, StringComparison.OrdinalIgnoreCase) ? Brush("TextFillColorPrimaryBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderBrush = string.Equals(hex, current, StringComparison.OrdinalIgnoreCase) ? Theme.B(Theme.Current.Text1) : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
             swatch.Click += (_, _) => { _colors[name] = hex; flyout.Hide(); RenderColors(); };
             grid.Children.Add(swatch);
         }
         var auto = CrewButton("\uE72C", "Auto", text: true);
         auto.Click += (_, _) => { _colors.Remove(name); flyout.Hide(); RenderColors(); };
-        flyout.Content = new StackPanel { Spacing = 8, Children = { Text(name, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), grid, auto } };
+        flyout.Content = new StackPanel { Spacing = 8, Children = { Text(name, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2)), grid, auto } };
         flyout.ShowAt(anchor);
     }
 

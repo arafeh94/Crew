@@ -64,7 +64,7 @@ public sealed partial class ReportsPage
         var intro = Text(Crew.Core.Reports.MonthReports.Problem(_host.Settings.ReportPrompt) is { } missing
                 ? missing
                 : "Each month scores the team's finished work with your report prompt (Settings → Performance report) and the scores you set yourself. Reports are kept once made.",
-            "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         intro.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(intro);
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 236, ItemHeight = 132 };
@@ -87,15 +87,15 @@ public sealed partial class ReportsPage
         var lines = new StackPanel { Spacing = 4 };
         lines.Children.Add(Text(new DateTime(year, month, 1).ToString("MMMM yyyy", CultureInfo.InvariantCulture), "SubtitleTextBlockStyle"));
         if (progress is not null)
-            lines.Children.Add(Text("Making the report…", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            lines.Children.Add(Text("Making the report…", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
         else if (cached is not null)
         {
             var top = cached.Ranked.FirstOrDefault(m => m.Sum > 0);
-            lines.Children.Add(Text($"{cached.TaskCount} tasks · {cached.Members.Sum(m => m.Sum)} points", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-            if (top is not null) lines.Children.Add(Text($"Top: {top.Name} ({top.Sum})", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
-            lines.Children.Add(Text((cached.Partial ? "Partial · " : "") + "made " + cached.GeneratedAt.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+            lines.Children.Add(Text($"{cached.TaskCount} tasks · {cached.Members.Sum(m => m.Sum)} points", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
+            if (top is not null) lines.Children.Add(Text($"Top: {top.Name} ({top.Sum})", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
+            lines.Children.Add(Text((cached.Partial ? "Partial · " : "") + "made " + cached.GeneratedAt.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture), "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
         }
-        else lines.Children.Add(Text(current ? "In progress · not made yet" : "Not made yet", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        else lines.Children.Add(Text(current ? "In progress · not made yet" : "Not made yet", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
 
         var card = new Button
         {
@@ -106,8 +106,8 @@ public sealed partial class ReportsPage
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             VerticalContentAlignment = VerticalAlignment.Top,
-            Background = Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            Background = Theme.B(Theme.Current.Card),
+            BorderBrush = Theme.B(Theme.Current.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
         };
@@ -167,7 +167,7 @@ public sealed partial class ReportsPage
             stop.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(stop, 2);
             head.Children.Add(stop);
-            panel.Children.Add(Text(progress, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            panel.Children.Add(Text(progress, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
             panel.Children.Add(Card(SkeletonLines(5)));
             panel.Children.Add(Card(SkeletonLines(4)));
             _body.Content = panel;
@@ -175,7 +175,7 @@ public sealed partial class ReportsPage
         }
         if (_error is { } error)
         {
-            var t = Text("Couldn't make the report: " + error, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
+            var t = Text("Couldn't make the report: " + error, "BodyTextBlockStyle", Theme.B(Theme.Current.Critical));
             t.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(Card(t));
         }
@@ -192,7 +192,7 @@ public sealed partial class ReportsPage
         head.Children.Add(actions);
         if (report is null)
         {
-            if (_error is null) panel.Children.Add(Text("No report for this month yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            if (_error is null) panel.Children.Add(Text("No report for this month yet.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
             _body.Content = panel;
             return;
         }
@@ -201,7 +201,7 @@ public sealed partial class ReportsPage
         var caption = new TextBlock
         {
             Text = $"{Range(report)} · made {report.GeneratedAt.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture)}{(report.Model is { } m ? " · " + m.Split('/')[^1] : "")}",
-            Foreground = Brush("TextFillColorTertiaryBrush"),
+            Foreground = Theme.B(Theme.Current.Text3),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(16, 6, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -258,22 +258,22 @@ public sealed partial class ReportsPage
                     block.Children.Add(head);
                     if (issue is null)
                     {
-                        block.Children.Add(Text("Couldn't read it from Jira: " + error, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+                        block.Children.Add(Text("Couldn't read it from Jira: " + error, "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical)));
                     }
                     else
                     {
-                        var line = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                        var line = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
                         ShowStatusLine(line, (issue.Type ?? "Issue") + " · ", issue.Status, " · " + PeopleNames.Of(issue.Assignee, "unassigned"));
                         block.Children.Add(line);
                         // Rendered like the issue page: bold, code, lists, code blocks, links and images.
                         block.Children.Add(issue.Description.Trim().Length == 0
-                            ? Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
+                            ? Text("No description.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3))
                             : RichText.Render(issue.Description, issue.Attachments ?? [], [], issueKey: key));
                     }
                     list.Children.Add(block);
                 }
                 if (item.Keys.Count > keys.Count)
-                    list.Children.Add(Text($"…and {item.Keys.Count - keys.Count} more in this group.", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+                    list.Children.Add(Text($"…and {item.Keys.Count - keys.Count} more in this group.", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
             });
         });
     }
@@ -297,7 +297,7 @@ public sealed partial class ReportsPage
             });
             grid.Children.Add(b);
         }
-        flyout.Content = new StackPanel { Spacing = 6, Children = { Text("Your score: later reports learn from it", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), grid } };
+        flyout.Content = new StackPanel { Spacing = 6, Children = { Text("Your score: later reports learn from it", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2)), grid } };
         flyout.ShowAt(anchor);
     }
 }

@@ -199,7 +199,7 @@ public static class RichText
                 var label = (image ? "\U0001F5BC " : "\U0001F4CE ") + (name.Length > 0 ? name : image ? "image" : "file");
                 if (file is null)
                 {
-                    into.Add(new Run { Text = label, Foreground = Brush("TextFillColorSecondaryBrush") });
+                    into.Add(new Run { Text = label, Foreground = Theme.B(Theme.Current.Text2) });
                     continue;
                 }
                 var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
@@ -243,7 +243,7 @@ public static class RichText
                 foreach (System.Text.RegularExpressions.Match m in rx.Matches(s))
                 {
                     if (m.Index > last) AddLinks(into, s[last..m.Index], bold);
-                    into.Add(new Run { Text = m.Value, FontWeight = FontWeights.SemiBold, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+                    into.Add(new Run { Text = m.Value, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.AccentText) });
                     last = m.Index + m.Length;
                 }
             if (last < s.Length) AddLinks(into, s[last..], bold);
@@ -328,7 +328,7 @@ public static class RichText
                     target.Add(link);
                 }
                 else if (part.Has(Markup.Style.Code))
-                    target.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+                    target.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Theme.B(Theme.Current.AccentText) });
                 else AddText(target, part.Text, part.Has(Markup.Style.Bold));
             }
         }
@@ -352,7 +352,7 @@ public static class RichText
             return para;
         }
 
-        UIElement ListItem(string marker, string item) => ListRow(Text(marker, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), item);
+        UIElement ListItem(string marker, string item) => ListRow(Text(marker, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)), item);
 
         UIElement ListRow(FrameworkElement marker, string item, bool done = false)
         {
@@ -666,7 +666,7 @@ public static class RichText
             Text = name,
             FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = Brush("TextFillColorSecondaryBrush"),
+            Foreground = Theme.B(Theme.Current.Text2),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 10, 0),
         };
@@ -678,7 +678,7 @@ public static class RichText
             Width = CardWidth,
             Height = CardHeight,
             Background = Brush("CrewChipBackground"),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderBrush = Theme.B(Theme.Current.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Child = grid,
@@ -697,7 +697,7 @@ public static class RichText
     {
         Glyph = glyph,
         FontSize = 30,
-        Foreground = Brush("TextFillColorTertiaryBrush"),
+        Foreground = Theme.B(Theme.Current.Text3),
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
@@ -738,7 +738,7 @@ public static class RichText
             Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { IconArea(Images.IsImage(file.FileName) ? "\uEB9F" : "\uE8A5"), Text(size, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush") },
+            Children = { IconArea(Images.IsImage(file.FileName) ? "\uEB9F" : "\uE8A5"), Text(size, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)) },
         };
         return AttachmentCard(icon, file.FileName, onError, file);
     }

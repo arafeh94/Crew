@@ -264,7 +264,7 @@ public sealed class GridPicker : IPicker
     {
         var chosen = _picked.Select(t => _choices.First(c => c.Tag == t)).ToList();
         _label.Text = chosen.Count == 0 ? Placeholder ?? "" : string.Join(", ", chosen.Select(c => c.Label));
-        _label.Foreground = Brush(chosen.Count == 0 ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _label.Foreground = Theme.B(chosen.Count == 0 ? Theme.Current.Text2 : Theme.Current.Text1);
         _iconHost.Children.Clear();
         _iconHost.Children.Add(_icon);
         _icon.Glyph = chosen.FirstOrDefault().Glyph ?? "";
@@ -293,7 +293,7 @@ public sealed class GridPicker : IPicker
     {
         Selected = c?.Tag ?? "";
         _label.Text = c?.Label ?? Placeholder ?? "";
-        _label.Foreground = Brush(c is null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _label.Foreground = Theme.B(c is null ? Theme.Current.Text2 : Theme.Current.Text1);
         _iconHost.Children.Clear();
         _iconHost.Children.Add(c is { Glyph: "" } && Icon is not null ? IconOf("", 13) : _icon);
         _icon.Glyph = c?.Glyph ?? PlaceholderGlyph ?? "";
@@ -377,7 +377,7 @@ public sealed class GridPicker : IPicker
         var body = new StackPanel();
         if (Header is not null)
         {
-            var title = Text(Header, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            var title = Text(Header, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
             title.Margin = new Thickness(6, 2, 6, 4);
             body.Children.Add(title);
         }
@@ -442,7 +442,7 @@ public sealed class GridPicker : IPicker
         var panel = new StackPanel { Spacing = 2 };
         if (Header is not null)
         {
-            var title = Text(Header, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            var title = Text(Header, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
             title.Margin = new Thickness(6, 2, 6, 4);
             panel.Children.Add(title);
         }

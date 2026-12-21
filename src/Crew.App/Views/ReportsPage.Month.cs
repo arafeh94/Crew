@@ -195,7 +195,7 @@ public sealed partial class ReportsPage
         panel.Children.Add(head);
 
         var people = report.Members.OrderByDescending(m => m.Sum).ThenByDescending(m => m.InReview).ThenBy(m => m.Name).ToList();
-        if (people.Count == 0) panel.Children.Add(Text("No finished work this month.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        if (people.Count == 0) panel.Children.Add(Text("No finished work this month.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
         var maxPoints = people.Count == 0 ? 1 : Math.Max(1, people.Max(m => m.Sum));
         var maxReview = people.Count == 0 ? 1 : Math.Max(1, people.Max(m => m.InReview));
         // Both bars share one scale per kind: the longest is the most points (or the most waiting).
@@ -311,7 +311,7 @@ public sealed partial class ReportsPage
             var body = new StackPanel { Children = { mix, Plain(string.Join(" · ", counts)) } };
             panel.Children.Add(Highlight("\uE80A", Theme.Current.Success, "Task size mix (scored tasks shown)", null, body, last: true));
         }
-        if (panel.Children.Count == 1) panel.Children.Add(Text("Nothing scored yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        if (panel.Children.Count == 1) panel.Children.Add(Text("Nothing scored yet.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
         return panel;
     }
 

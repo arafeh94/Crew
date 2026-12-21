@@ -81,7 +81,7 @@ public sealed class DiscordPage
         catch (Exception ex)
         {
             Log.Write("discord tab: " + ex.Message);
-            loading.Child = Text("Couldn't start the Discord view: " + ex.Message + ". The Microsoft Edge WebView2 Runtime may be missing.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            loading.Child = Text("Couldn't start the Discord view: " + ex.Message + ". The Microsoft Edge WebView2 Runtime may be missing.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         }
     }
 

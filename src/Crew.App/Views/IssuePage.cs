@@ -490,7 +490,7 @@ public sealed partial class IssuePage
         if (note is not null)
         {
             // One line: a long note (a command, a commit) is cut with "…" instead of growing the row.
-            var n = Text(note, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            var n = Text(note, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
             n.TextWrapping = TextWrapping.NoWrap;
             n.TextTrimming = TextTrimming.CharacterEllipsis;
             n.MaxLines = 1;
@@ -507,14 +507,14 @@ public sealed partial class IssuePage
         var box = new Border
         {
             Child = list,
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderBrush = Theme.B(Theme.Current.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(0, 2, 0, 2),
             VerticalAlignment = VerticalAlignment.Top,
         };
         Grid.SetRow(box, 1);
-        g.Children.Add(Text(title, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+        g.Children.Add(Text(title, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2)));
         g.Children.Add(box);
         Grid.SetColumn(g, column);
         return g;
@@ -568,7 +568,7 @@ public sealed partial class IssuePage
         var bases = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 180 };
         // Planning again: the branch made for this issue before is the one Claude works on.
         var name = new TextBox { Header = plan ? "Branch" : "New branch", Text = plan && Branch() is { } had ? had.Branch : Crew.Core.Git.GitBranches.Name(_key, _ctx.Issue.Summary, _ctx.Issue.Type) };
-        var status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var status = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
         status.TextWrapping = TextWrapping.Wrap;
         var ok = CrewButton("\uE73E", "OK", primary: true);
         ok.IsEnabled = false;
@@ -767,7 +767,7 @@ public sealed partial class IssuePage
         }
         var projects = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 220 };
         var prs = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 220 };
-        var status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var status = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
         status.TextWrapping = TextWrapping.Wrap;
         var ours = Branch();
         var lists = paths.ToDictionary(p => p, p => Task.Run(() => Prs.OpenAsync(p, CancellationToken.None)), StringComparer.OrdinalIgnoreCase);
@@ -1084,7 +1084,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         {
             if (_ctx is null) _ctxReady.TrySetResult(); // a Plan click waiting stops waiting
             Log.Write($"issue {_key}: couldn't load: {ex}");
-            var message = Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
+            var message = Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", Theme.B(Theme.Current.Critical));
             message.TextWrapping = TextWrapping.Wrap;
             if (_ctx is null) { _view.Children.Clear(); _view.Children.Add(Card(message)); }
             else if (!_panel) { _ai.Children.Clear(); _ai.Children.Add(message); }
@@ -1132,9 +1132,9 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         _suggested.Children.Clear();
         if (ins.Unavailable is { } u)
         {
-            _ai.Children.Add(Text(u, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+            _ai.Children.Add(Text(u, "BodyTextBlockStyle", Theme.B(Theme.Current.Warning)));
             if (ins.Actions.Count > 0) RenderSuggested(ins); // Crew's own rules still suggest (merged into dev: In Review)
-            else _suggested.Children.Add(Text("Use the actions below.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            else _suggested.Children.Add(Text("Use the actions below.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
             return;
         }
         _ai.Children.Add(HealthPill(ins.Health));
@@ -1143,7 +1143,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         var when = ins.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
         _ai.Children.Add(Text(ins.Cached
             ? $"Saved answer from {when} ({ins.DraftedBy}): the issue hasn't changed since. Use ⇄ (top right) to ask again."
-            : $"Written by {ins.DraftedBy} from the description, history and comments · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+            : $"Written by {ins.DraftedBy} from the description, history and comments · AI-written, check before acting", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
 
         RenderSuggested(ins);
     }
@@ -1153,7 +1153,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     {
         _suggested.Children.Clear();
         if (ins.Actions.Count == 0)
-            _suggested.Children.Add(Text("Nothing to do right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            _suggested.Children.Add(Text("Nothing to do right now.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
         var since = ins.At ?? DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays);
         var taken = _host.State.Actions(_key, since).ToList();
         var first = true;
@@ -1205,7 +1205,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             catch (Exception ex)
             {
                 body.Children.Clear();
-                body.Children.Add(Text("More detail unavailable: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+                body.Children.Add(Text("More detail unavailable: " + ex.Message, "BodyTextBlockStyle", Theme.B(Theme.Current.Warning)));
             }
         };
         holder.Children.Add(link);
@@ -1218,10 +1218,10 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         body.Children.Clear();
         if (x.Unavailable is { } u)
         {
-            body.Children.Add(Text(u, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+            body.Children.Add(Text(u, "BodyTextBlockStyle", Theme.B(Theme.Current.Warning)));
             return;
         }
-        static UIElement Label(string t) => new TextBlock { Text = t.ToUpperInvariant(), FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("TextFillColorTertiaryBrush") };
+        static UIElement Label(string t) => new TextBlock { Text = t.ToUpperInvariant(), FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Theme.B(Theme.Current.Text3) };
         void Section(string title, string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
@@ -1242,7 +1242,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         List("Next steps", x.NextSteps);
         List("Signals", x.Signals ?? []);
         var when = x.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
-        body.Children.Add(Text(x.Cached ? $"Saved answer from {when} ({x.DraftedBy}); the issue hasn't changed since." : $"Written by {x.DraftedBy}", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        body.Children.Add(Text(x.Cached ? $"Saved answer from {when} ({x.DraftedBy}); the issue hasn't changed since." : $"Written by {x.DraftedBy}", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
     }
 
     private static Border HealthPill(string health)
@@ -1399,7 +1399,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     private Button DiffButton(IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
         var diff = CrewButton(DiffPage.Glyph, "Diff");
-        var count = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Brush("TextFillColorSecondaryBrush") };
+        var count = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text2) };
         var chip = new Border
         {
             Background = Brush("CrewChipBackground"),
@@ -1529,7 +1529,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 body.Children.Add(raw);
             }
             foreach (var a in placed.Loose) refs.Add(a);
-            if (i.Description.Length == 0 && refs.Files.Count == 0) body.Children.Add(Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            if (i.Description.Length == 0 && refs.Files.Count == 0) body.Children.Add(Text("No description.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
             if (refs.Row() is { } row) body.Children.Add(row);
             tools.Children.Add(edit);
             return card;
@@ -1550,7 +1550,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         // @ suggests people, channels and branches, as in a comment; saving turns @handles into Jira mentions.
         MentionPopup.Attach(box, () => _host.Settings.Team, () => _host.Settings.DiscordChannels, () => _host.Settings.BaseBranches);
         box.TextChanged += (_, _) => _editing = (box.Text, editing.Images);
-        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        var error = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical));
         error.Visibility = Visibility.Collapsed;
         void ShowError(string s) { error.Text = s; error.Visibility = s.Length == 0 ? Visibility.Collapsed : Visibility.Visible; }
 
@@ -1630,7 +1630,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         body.Children.Add(box);
         body.Children.Add(LinksUnder(box));
         body.Children.Add(Text("**bold**, `code`, - lists, 1. lists and ```code blocks``` become Jira formatting. Headings and tables are saved as plain text; :::crew blocks show as cards in Crew.",
-            "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+            "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
         body.Children.Add(error);
         // AI: improve what's typed, or write a description from the title and comments when the box is empty.
         var ai = CrewButton("\uE945", "Improve", text: true);
@@ -1680,7 +1680,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             Text = _key,
             FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"),
             FontSize = 14,
-            Foreground = Brush("TextFillColorSecondaryBrush"),
+            Foreground = Theme.B(Theme.Current.Text2),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var copy = IconButton(new FontIcon { Glyph = "\uE8C8", FontSize = 13 }, "Copy key");

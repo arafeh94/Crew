@@ -25,7 +25,7 @@ public sealed partial class DiffPage
     /// <summary>Compare mode: the one base the branch is compared with (else each branch's nearest base branch).</summary>
     private readonly string? _compareBase;
     private readonly StackPanel _fileList = new() { Spacing = 2 };
-    private readonly TextBlock _summary = Text("", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _summary = Text("", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
     private readonly Grid _view = new();
     private readonly List<DiffFile> _files = [];
     private readonly Dictionary<DiffFile, ChangedFileRow> _fileRows = [];
@@ -136,8 +136,8 @@ public sealed partial class DiffPage
 
         var right = new Border
         {
-            Background = Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            Background = Theme.B(Theme.Current.Card),
+            BorderBrush = Theme.B(Theme.Current.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Margin = inPanel is null ? new Thickness(8, 8, 24, 24) : new Thickness(6, 6, 16, 16),
@@ -343,7 +343,7 @@ public sealed partial class DiffPage
     {
         if (_files.Count == 0)
         {
-            _fileList.Children.Add(Text("No changes against the base branch (merged already, or nothing pushed yet).", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            _fileList.Children.Add(Text("No changes against the base branch (merged already, or nothing pushed yet).", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
             ShowMessage("Nothing to compare.");
             return;
         }
@@ -425,8 +425,8 @@ public sealed partial class DiffPage
     {
         var head = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6, g.First ? 2 : 14, 6, 4) };
         head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = g.Range.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Project(g.Range.Repo)) });
-        head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {g.Count} file{(g.Count == 1 ? "" : "s")}", Foreground = Brush("TextFillColorTertiaryBrush"), FontSize = 12 });
-        var branch = Text($"{_pr?.Pr.Head ?? g.Range.Branch} → {g.Range.BaseName}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {g.Count} file{(g.Count == 1 ? "" : "s")}", Foreground = Theme.B(Theme.Current.Text3), FontSize = 12 });
+        var branch = Text($"{_pr?.Pr.Head ?? g.Range.Branch} → {g.Range.BaseName}", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
         branch.Margin = new Thickness(6, 0, 6, 6);
         branch.TextTrimming = TextTrimming.CharacterEllipsis;
         return new StackPanel { Spacing = 2, Children = { head, branch } };
@@ -478,7 +478,7 @@ public sealed partial class DiffPage
         _monaco.Root.Visibility = Visibility.Collapsed;
         _message.Visibility = Visibility.Visible;
         if (message is null) { _message.Child = new Border { Padding = new Thickness(16), Child = SkeletonLines(14) }; return; }
-        var t = Text(message, "BodyTextBlockStyle", "TextFillColorTertiaryBrush");
+        var t = Text(message, "BodyTextBlockStyle", Theme.B(Theme.Current.Text3));
         t.HorizontalAlignment = HorizontalAlignment.Center;
         t.VerticalAlignment = VerticalAlignment.Center;
         t.Margin = new Thickness(16);
@@ -556,18 +556,18 @@ public sealed partial class DiffPage
     /// <summary>Top bar: path, status, counts, then differences with ↑ ↓, and files with ← n/N →.</summary>
     private Grid Toolbar(DiffFile f, IReadOnlyList<DiffRow> rows)
     {
-        var bar = new Grid { Padding = new Thickness(14, 10, 10, 10), ColumnSpacing = 10, Background = Brush("CardBackgroundFillColorSecondaryBrush") };
+        var bar = new Grid { Padding = new Thickness(14, 10, 10, 10), ColumnSpacing = 10, Background = Theme.B(Theme.Current.Card2) };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var path = new TextBlock { FontFamily = Mono, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        if (f.OldPath is { } old) path.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = old + "  →  ", Foreground = Brush("TextFillColorTertiaryBrush") });
+        if (f.OldPath is { } old) path.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = old + "  →  ", Foreground = Theme.B(Theme.Current.Text3) });
         path.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = f.Path });
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { StatusChip(f.Status), path, ChangedFileRow.Counts(f.Added, f.Removed, 12.5) } };
         bar.Children.Add(left);
 
         var differences = GitDiffService.Differences(rows);
-        _position = new TextBlock { FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        _position = new TextBlock { FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
         var up = IconButton("\uE70E", "Previous change (Shift+F7)");
         var down = IconButton("\uE70D", "Next change (F7)");
         up.Click += (_, _) => JumpChange(-1);
@@ -580,8 +580,8 @@ public sealed partial class DiffPage
         next.IsEnabled = index < _files.Count - 1;
         prev.Click += (_, _) => StepFile(-1);
         next.Click += (_, _) => StepFile(+1);
-        var fileCount = new TextBlock { Text = $"{index + 1}/{_files.Count} files", FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-        var divider = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        var fileCount = new TextBlock { Text = $"{index + 1}/{_files.Count} files", FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var divider = new Border { Width = 1, Height = 18, Background = Theme.B(Theme.Current.Border), Margin = new Thickness(4, 0, 4, 0) };
         // Whole file / changes only: draws every line, or folds unchanged stretches again.
         var whole = CrewButton(_wholeFile ? "\uE73F" : "\uE740", _wholeFile ? "Changes only" : "Whole file", text: true);
         whole.Click += (_, _) =>
@@ -591,7 +591,7 @@ public sealed partial class DiffPage
             SetToolbar(Toolbar(f, rows)); // the button's label and icon
             UpdatePosition();
         };
-        var divider0 = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        var divider0 = new Border { Width = 1, Height = 18, Background = Theme.B(Theme.Current.Border), Margin = new Thickness(4, 0, 4, 0) };
         _smaller = IconButton("\uE8E7", "Smaller text (Ctrl -)");
         _larger = IconButton("\uE8E8", "Larger text (Ctrl +)");
         _smaller.Click += (_, _) => DiffText.By(-1);
@@ -600,7 +600,7 @@ public sealed partial class DiffPage
         _wrap = IconButton("\uE751", "Wrap lines");
         _wrap.Click += (_, _) => DiffText.ToggleWrap();
         ZoomButtons();
-        var dividerZ = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        var dividerZ = new Border { Width = 1, Height = 18, Background = Theme.B(Theme.Current.Border), Margin = new Thickness(4, 0, 4, 0) };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { CommentNav(), _smaller, _larger, _wrap, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
         Grid.SetColumn(right, 1);
         bar.Children.Add(right);
@@ -698,13 +698,13 @@ public sealed partial class DiffPage
 
     private StackPanel CommentNav()
     {
-        _commentPos = new TextBlock { FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
+        _commentPos = new TextBlock { FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
         var up = IconButton("\uE70E", "Previous comment");
         var down = IconButton("\uE70D", "Next comment");
         up.Click += (_, _) => JumpComment(-1);
         down.Click += (_, _) => JumpComment(+1);
         var icon = new FontIcon { Glyph = "\uE8BD", FontSize = 13, Foreground = Theme.B(Theme.Current.Info), VerticalAlignment = VerticalAlignment.Center };
-        var divider = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        var divider = new Border { Width = 1, Height = 18, Background = Theme.B(Theme.Current.Border), Margin = new Thickness(4, 0, 4, 0) };
         _commentNav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { icon, _commentPos, up, down, divider } };
         UpdateCommentNav();
         return _commentNav;

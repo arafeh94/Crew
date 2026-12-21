@@ -197,7 +197,7 @@ public static class MentionPopup
         Children =
         {
             new TextBlock { Text = "{" + s.Handle + "}", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") },
-            new TextBlock { Text = s.Label, Foreground = Brush("TextFillColorTertiaryBrush") },
+            new TextBlock { Text = s.Label, Foreground = Theme.B(Theme.Current.Text3) },
         },
     };
 
@@ -231,7 +231,7 @@ public static class MentionPopup
             Children =
             {
                 new TextBlock { Text = parts.Length > 1 ? parts[1] : s.Label },
-                new TextBlock { Text = "@" + s.Handle, Foreground = Brush("TextFillColorTertiaryBrush") },
+                new TextBlock { Text = "@" + s.Handle, Foreground = Theme.B(Theme.Current.Text3) },
             },
         };
     }

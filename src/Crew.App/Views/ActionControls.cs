@@ -35,7 +35,7 @@ public static class ActionControls
         var host = AppHost.Instance;
         var (glyph, tag, verb) = Look(a.Type);
 
-        var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        var status = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical));
         status.Visibility = Visibility.Collapsed;
         void ShowError(string message)
         {
@@ -68,7 +68,7 @@ public static class ActionControls
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
         var title = Highlighted(a.Label, "BodyStrongTextBlockStyle");
         title.VerticalAlignment = VerticalAlignment.Center;
         var typeTag = new Border
@@ -89,7 +89,7 @@ public static class ActionControls
         if (!bare) body.Children.Add(header);
         if (!string.IsNullOrWhiteSpace(a.Reason))
         {
-            var reason = Highlighted(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            var reason = Highlighted(a.Reason, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
             reason.Margin = new Thickness(24, -4, 0, 0);
             body.Children.Add(reason);
         }
@@ -108,7 +108,7 @@ public static class ActionControls
             case SupportedActions.Comment when issueKey is not null && !bare && !string.IsNullOrWhiteSpace(a.Comment):
             {
                 var says = Handles.Tag(a.Comment, host.Settings.Team).Trim(); // AI writes "@Full Name": a real tag
-                var preview = Text(says, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                var preview = Text(says, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
                 preview.TextWrapping = TextWrapping.Wrap;
                 preview.MaxLines = 2;
                 preview.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -142,7 +142,7 @@ public static class ActionControls
                 {
                     chips.Children.Clear();
                     var who = CommentService.Mentioned(text.Text, host.Settings.Team);
-                    TextBlock Label(string text, string brush)
+                    TextBlock Label(string text, Microsoft.UI.Xaml.Media.Brush brush)
                     {
                         var t = Text(text, "CaptionTextBlockStyle", brush);
                         t.VerticalAlignment = VerticalAlignment.Center; // level with the middle of the name chips
@@ -150,20 +150,20 @@ public static class ActionControls
                     }
                     var invites = CommentService.Invited(text.Text, host.Settings.DiscordChannels);
                     var branches = CommentService.TaggedBranches(text.Text, host.Settings.BaseBranches);
-                    if (who.Count == 0 && invites.Count == 0 && branches.Count == 0) { chips.Children.Add(Label("No one tagged", "TextFillColorTertiaryBrush")); return; }
+                    if (who.Count == 0 && invites.Count == 0 && branches.Count == 0) { chips.Children.Add(Label("No one tagged", Theme.B(Theme.Current.Text3))); return; }
                     if (who.Count > 0)
                     {
-                        chips.Children.Add(Label("Notifies", "TextFillColorSecondaryBrush"));
+                        chips.Children.Add(Label("Notifies", Theme.B(Theme.Current.Text2)));
                         foreach (var m in who) chips.Children.Add(Chip(PeopleNames.Of(m)));
                     }
                     if (invites.Count > 0)
                     {
-                        chips.Children.Add(Label("Invites to", "TextFillColorSecondaryBrush"));
+                        chips.Children.Add(Label("Invites to", Theme.B(Theme.Current.Text2)));
                         foreach (var c in invites) chips.Children.Add(Chip(c.Name));
                     }
                     if (branches.Count > 0)
                     {
-                        chips.Children.Add(Label(branches.Count == 1 ? "Branch" : "Branches", "TextFillColorSecondaryBrush"));
+                        chips.Children.Add(Label(branches.Count == 1 ? "Branch" : "Branches", Theme.B(Theme.Current.Text2)));
                         foreach (var b in branches) chips.Children.Add(Chip(b));
                     }
                 }
@@ -322,7 +322,7 @@ public static class ActionControls
                     var t = await host.TransitionAsync(issueKey, target, CancellationToken.None);
                     return $"{issueKey} moved to {t.ToStatus}.";
                 });
-                footerLeft = Text($"Moves {issueKey} to {target}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                footerLeft = Text($"Moves {issueKey} to {target}", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
                 break;
             case SupportedActions.Assign when issueKey is not null && a.Assignee is { } member:
                 button.Click += async (_, _) => await Run(async () =>
@@ -338,7 +338,7 @@ public static class ActionControls
                     await host.UnassignAsync(issueKey, CancellationToken.None);
                     return $"{issueKey} unassigned.";
                 });
-                footerLeft = Text("Puts it back in the pool", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                footerLeft = Text("Puts it back in the pool", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
                 break;
             case SupportedActions.AssignWork when person is not null:
             {
@@ -458,7 +458,7 @@ public static class ActionControls
                     newTaskFor?.Invoke("@task \"", person);
                     onDone($"Describe the task for {PeopleNames.Of(person)} in the New issue box.");
                 };
-                footerLeft = Text($"Starts a task for {PeopleNames.Of(person)} in the New issue box", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                footerLeft = Text($"Starts a task for {PeopleNames.Of(person)} in the New issue box", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
                 break;
             }
             default:
@@ -554,8 +554,8 @@ public static class ActionControls
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-        var title = Highlighted(a.Label, "BodyStrongTextBlockStyle", "TextFillColorSecondaryBrush");
+        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var title = Highlighted(a.Label, "BodyStrongTextBlockStyle", Theme.B(Theme.Current.Text2));
         title.VerticalAlignment = VerticalAlignment.Center;
         var pill = TakenPill(t);
         Grid.SetColumn(title, 1);
@@ -566,7 +566,7 @@ public static class ActionControls
         var body = new StackPanel { Spacing = 8, Children = { header } };
         if (t.Kind == "comment" && t.Note.Length > 0)
         {
-            var quote = Text($"“{t.Note}”", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            var quote = Text($"“{t.Note}”", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
             quote.FontStyle = Windows.UI.Text.FontStyle.Italic;
             quote.MaxLines = 3;
             quote.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -643,9 +643,9 @@ public static class ActionControls
     /// <summary>A quieter text box background so a pre-filled comment doesn't glare.</summary>
     internal static void Calm(TextBox t)
     {
-        var bg = Brush("CardBackgroundFillColorDefaultBrush");
+        var bg = Theme.B(Theme.Current.Card);
         t.Resources["TextControlBackground"] = bg;
-        t.Resources["TextControlBackgroundPointerOver"] = Brush("CardBackgroundFillColorSecondaryBrush");
+        t.Resources["TextControlBackgroundPointerOver"] = Theme.B(Theme.Current.Card2);
         t.Resources["TextControlBorderBrush"] = Brush("CrewDivider");
         t.Resources["TextControlBorderBrushPointerOver"] = Brush("CrewDivider");
         t.Background = bg;
@@ -695,7 +695,7 @@ public static class ActionControls
         BasedOn = WindowHelpers.FlyoutBase(),
         Setters =
         {
-            new Setter(Control.BackgroundProperty, Brush("CardBackgroundFillColorDefaultBrush")),
+            new Setter(Control.BackgroundProperty, Theme.B(Theme.Current.Card)),
             new Setter(Control.BorderBrushProperty, Brush("CrewDivider")),
             new Setter(Control.BorderThicknessProperty, new Thickness(1)),
             new Setter(Control.CornerRadiusProperty, new CornerRadius(10)),

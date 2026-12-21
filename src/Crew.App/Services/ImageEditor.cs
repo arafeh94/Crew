@@ -71,7 +71,7 @@ public static class ImageEditor
                             FontWeight = e.Bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
                             WordWrapping = CanvasWordWrapping.NoWrap,
                         })
-                            ds.DrawText(e.Text ?? "", (float)e.X, (float)e.Y, ToColor(e.Color) ?? Colors.Black, format);
+                            ds.DrawText(e.Text ?? "", (float)e.X, (float)e.Y, ToColor(e.Color) ?? Colors.Black, format); // not a theme colour: pixels of the picture
                         break;
                 }
             }
@@ -84,14 +84,14 @@ public static class ImageEditor
     {
         int x0 = Math.Max(0, (int)box.X - 2), y0 = Math.Max(0, (int)box.Y - 2);
         int x1 = Math.Min(w, (int)Math.Ceiling(box.X + box.Width) + 2), y1 = Math.Min(h, (int)Math.Ceiling(box.Y + box.Height) + 2);
-        if (x1 <= x0 || y1 <= y0) return Colors.White;
+        if (x1 <= x0 || y1 <= y0) return Colors.White; // not a theme colour: pixels of the picture
         var pixels = source.GetPixelColors(x0, y0, x1 - x0, y1 - y0);
         var ring = new List<Color>();
         for (var y = y0; y < y1; y++)
             for (var x = x0; x < x1; x++)
                 if (x < box.X || y < box.Y || x >= box.X + box.Width || y >= box.Y + box.Height)
                     ring.Add(pixels[(y - y0) * (x1 - x0) + (x - x0)]);
-        return ImageEdits.MostCommon(ring) ?? Colors.White;
+        return ImageEdits.MostCommon(ring) ?? Colors.White; // not a theme colour: pixels of the picture
     }
 
     private static Color? ToColor(string? hex) =>

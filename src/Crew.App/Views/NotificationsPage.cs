@@ -57,7 +57,7 @@ public sealed class NotificationsPage
         _dismissAll.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (items.Count == 0)
         {
-            _list.Children.Add(Text("All clear. Model errors that need you show up here.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            _list.Children.Add(Text("All clear. Model errors that need you show up here.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
             return;
         }
         var now = DateTimeOffset.UtcNow;
@@ -65,11 +65,11 @@ public sealed class NotificationsPage
         {
             var body = new StackPanel { Spacing = 4 };
             var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            top.Children.Add(new FontIcon { Glyph = "\uE7BA", FontSize = 14, Foreground = Brush("SystemFillColorCriticalBrush"), VerticalAlignment = VerticalAlignment.Center });
+            top.Children.Add(new FontIcon { Glyph = "\uE7BA", FontSize = 14, Foreground = Theme.B(Theme.Current.Critical), VerticalAlignment = VerticalAlignment.Center });
             top.Children.Add(new TextBlock { Text = n.Title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             body.Children.Add(top);
             // Collapsed: one readable line. Expanded: the full error as sent (often JSON), selectable.
-            var summary = Text(Summary(n.Body), "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            var summary = Text(Summary(n.Body), "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
             summary.MaxLines = 2;
             summary.TextTrimming = TextTrimming.CharacterEllipsis;
             body.Children.Add(summary);
@@ -80,14 +80,14 @@ public sealed class NotificationsPage
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
-                Foreground = Brush("TextFillColorSecondaryBrush"),
+                Foreground = Theme.B(Theme.Current.Text2),
             };
             var fullBox = new Border
             {
                 Child = full,
                 Visibility = Visibility.Collapsed,
-                Background = Brush("CardBackgroundFillColorSecondaryBrush"),
-                BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+                Background = Theme.B(Theme.Current.Card2),
+                BorderBrush = Theme.B(Theme.Current.Border),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(12, 10, 12, 10),
@@ -110,7 +110,7 @@ public sealed class NotificationsPage
             };
             body.Children.Add(fullBox);
             var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            var ago = Text(BoardView.Ago(n.At, now), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            var ago = Text(BoardView.Ago(n.At, now), "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
             ago.VerticalAlignment = VerticalAlignment.Center;
             foot.Children.Add(ago);
             foot.Children.Add(toggle);

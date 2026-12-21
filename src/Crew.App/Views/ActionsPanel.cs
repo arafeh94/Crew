@@ -16,7 +16,7 @@ public sealed class ActionsPanel
     private readonly StackPanel _cards = new() { Spacing = 8 };
     private readonly Button _generate = IconButton("\uE945", "Suggest actions");
 
-    private readonly TextBlock _hint = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _hint = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
 
     public ActionsPanel()
     {
@@ -81,7 +81,7 @@ public sealed class ActionsPanel
         {
             _cards.Children.Clear();
             SetHint("");
-            _cards.Children.Add(Text("No actions yet. Click Suggest actions, or wait for the daily run.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            _cards.Children.Add(Text("No actions yet. Click Suggest actions, or wait for the daily run.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)));
         }
     }
 
@@ -95,7 +95,7 @@ public sealed class ActionsPanel
         }
         _cards.Children.Clear();
         SetHint("");
-        _cards.Children.Add(Text(o.Unavailable ?? "Actions unavailable", "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+        _cards.Children.Add(Text(o.Unavailable ?? "Actions unavailable", "BodyTextBlockStyle", Theme.B(Theme.Current.Warning)));
     }
 
     /// <summary>The action that carried out each card of the brief on screen (absent while the card is still open).</summary>
@@ -115,7 +115,7 @@ public sealed class ActionsPanel
         var done = b.Cards.Where(_taken.ContainsKey).ToList();
         var open = b.Cards.Except(done).ToList();
         if (open.Count == 0)
-            _cards.Children.Add(Text(done.Count > 0 ? "All done. Nothing else needs you right now." : "Nothing needs you right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            _cards.Children.Add(Text(done.Count > 0 ? "All done. Nothing else needs you right now." : "Nothing needs you right now.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
         foreach (var c in open) _cards.Children.Add(CardView(c));
         if (done.Count > 0) _cards.Children.Add(DoneSection(done));
         if (cached)
@@ -126,10 +126,10 @@ public sealed class ActionsPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 8,
-                Children = { Text($"Nothing changed since {meta}: showing the saved suggestions.", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"), again },
+                Children = { Text($"Nothing changed since {meta}: showing the saved suggestions.", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)), again },
             });
         }
-        else _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        else _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
     }
 
     private bool _doneOpen; // the Done section stays open across redraws once opened
@@ -179,7 +179,7 @@ public sealed class ActionsPanel
             Spacing = 3,
             Children =
             {
-                new TextBlock { Text = "SUMMARY", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("TextFillColorTertiaryBrush") },
+                new TextBlock { Text = "SUMMARY", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Theme.B(Theme.Current.Text3) },
                 Highlighted(text),
             },
         },
@@ -210,7 +210,7 @@ public sealed class ActionsPanel
             jump.Click += (_, _) => IssueDialog.Show(jump, key);
             Add(jump, GridLength.Auto);
         }
-        var person = Text(c.Person, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        var person = Text(c.Person, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         person.VerticalAlignment = VerticalAlignment.Center;
         person.TextWrapping = TextWrapping.NoWrap;
         person.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -221,13 +221,13 @@ public sealed class ActionsPanel
 
         var body = new StackPanel { Spacing = 4 };
         body.Children.Add(top);
-        body.Children.Add(Highlighted(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        body.Children.Add(Highlighted(c.Issue, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
         var action = Highlighted("→ " + c.Action, "BodyStrongTextBlockStyle");
-        if (c.Priority == "low") action.Foreground = Brush("TextFillColorSecondaryBrush");
+        if (c.Priority == "low") action.Foreground = Theme.B(Theme.Current.Text2);
         body.Children.Add(action);
         if ((c.Comment ?? c.Actions?.FirstOrDefault(a => a.Comment is not null)?.Comment) is { } comment)
         {
-            var quote = Text($"“{comment}”", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            var quote = Text($"“{comment}”", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
             quote.FontStyle = Windows.UI.Text.FontStyle.Italic;
             body.Children.Add(quote);
         }
@@ -245,16 +245,16 @@ public sealed class ActionsPanel
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(10),
-            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
+            Background = Theme.B(Theme.Current.Card2),
         };
         // Calm hover: the card keeps its colour (the default hover fill flashed); only a thin border shows.
-        var cardBrush = Brush("CardBackgroundFillColorSecondaryBrush");
+        var cardBrush = Theme.B(Theme.Current.Card2);
         button.Resources["ButtonBackgroundPointerOver"] = cardBrush;
         button.Resources["ButtonBackgroundPressed"] = cardBrush;
         button.Resources["ButtonBorderBrushPointerOver"] = Brush("CrewDivider");
         button.Resources["ButtonBorderBrushPressed"] = Brush("CrewDivider");
-        button.Resources["ButtonForegroundPointerOver"] = Brush("TextFillColorPrimaryBrush");
-        button.Resources["ButtonForegroundPressed"] = Brush("TextFillColorPrimaryBrush");
+        button.Resources["ButtonForegroundPointerOver"] = Theme.B(Theme.Current.Text1);
+        button.Resources["ButtonForegroundPressed"] = Theme.B(Theme.Current.Text1);
         if (c.Priority == "high")
         {
             button.BorderBrush = Theme.B(priorityHex, 0x70);
@@ -290,7 +290,7 @@ public sealed class ActionsPanel
 
         var title = Highlighted(c.Action, "SubtitleTextBlockStyle");
         title.FontSize = 18;
-        var why = Highlighted(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        var why = Highlighted(c.Issue, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         panel.Children.Add(header);
         panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, -4, 0, -4) });
         panel.Children.Add(new StackPanel { Spacing = 6, Children = { title, why } });
@@ -307,7 +307,7 @@ public sealed class ActionsPanel
             }, NewTaskFor, primary: first));
             first = false;
         }
-        if (first) panel.Children.Add(Text("No action available for this card.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        if (first) panel.Children.Add(Text("No action available for this card.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
 
         // Footer: the issue link on the left; Dismiss (quiet, away from the main action) on the right.
         panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, 2, 0, 0) });
@@ -357,7 +357,7 @@ public sealed class ActionsPanel
     /// </summary>
     private UIElement IssueTitle(string key, Flyout flyout)
     {
-        var summary = new Microsoft.UI.Xaml.Documents.Run { Foreground = Brush("TextFillColorSecondaryBrush"), FontWeight = FontWeights.Normal };
+        var summary = new Microsoft.UI.Xaml.Documents.Run { Foreground = Theme.B(Theme.Current.Text2), FontWeight = FontWeights.Normal };
         var text = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,

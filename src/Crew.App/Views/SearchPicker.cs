@@ -275,7 +275,7 @@ public sealed class SearchPicker : IPicker
     {
         var c = _choices.FirstOrDefault(x => x.Tag == Selected && Selected.Length > 0);
         _label.Text = c is null ? Placeholder ?? "" : c.Group is null || !GroupInLabel ? c.Label : $"{c.Group} / {c.Label}";
-        _label.Foreground = Brush(c is null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _label.Foreground = Theme.B(c is null ? Theme.Current.Text2 : Theme.Current.Text1);
     }
 
     /// <summary>
@@ -398,7 +398,7 @@ public sealed class SearchPicker : IPicker
             var isPick = _mark?.Tag == c.Tag;
             FrameworkElement? right = isPick ? AutoUi.Picked(_mark!.Value.Note, _mark.Value.Scores?.TryGetValue(c.Tag, out var own) == true ? own : null)
                 : _mark?.Scores?.TryGetValue(c.Tag, out var score) == true ? AutoUi.Score(score)
-                : c.Note is { Length: > 0 } note ? new TextBlock { Text = note, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }
+                : c.Note is { Length: > 0 } note ? new TextBlock { Text = note, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center }
                 : null;
             Button? action = null;
             if (c.Action is { Length: > 0 } act && right is null)
@@ -434,9 +434,9 @@ public sealed class SearchPicker : IPicker
             if (_focusPick) marked.Focus(FocusState.Programmatic); // Enter confirms
         }
         if (matches.Count > MaxShown)
-            _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text($"{matches.Count - MaxShown} more: type to narrow down", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush") });
+            _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text($"{matches.Count - MaxShown} more: type to narrow down", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)) });
         if (matches.Count == 0)
-            _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("Nothing matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") });
+            _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("Nothing matches.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)) });
     }
 
     /// <summary>A row with an icon and a second line: the icon, the label over its <see cref="Choice.Sub"/>, the note at the right.</summary>

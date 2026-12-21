@@ -21,7 +21,7 @@ public sealed partial class MainWindow : Window
     private readonly StackPanel _members = new() { Spacing = 12 };
     private readonly StackPanel _feed = new() { Spacing = 0 };
     private readonly PeoplePicker _filter = new();
-    private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
     private readonly QuickIssuePanel _quick = new();
     private readonly ActionsPanel _actions = new();
     private readonly DeadlinesPanel _deadlines = new();
@@ -613,7 +613,7 @@ public sealed partial class MainWindow : Window
             {
                 Spacing = 12,
                 MaxWidth = 360,
-                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
+                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)), go },
             };
             flyout.ShowAt(anchor);
             return;
@@ -632,7 +632,7 @@ public sealed partial class MainWindow : Window
             projectList.Items.Add(IssuePage.PickerItem(Folder(p), p, n == 1 ? "1 command" : $"{n} commands"));
         }
         var commandList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
-        var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        var status = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical));
         status.TextWrapping = TextWrapping.Wrap;
         var runButton = CrewButton("\uE768", "Run", primary: true);
 
@@ -1514,7 +1514,7 @@ public sealed partial class MainWindow : Window
         });
         if (ai.Jql is { } jql)
         {
-            var q = Text(jql, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            var q = Text(jql, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
             q.IsTextSelectionEnabled = true;
             q.TextWrapping = TextWrapping.Wrap;
             about.Children.Add(q);
@@ -1523,7 +1523,7 @@ public sealed partial class MainWindow : Window
         if (ai.Busy) { top.Add(Card(SkeletonLines(4))); Sync(_members, top); return; }
         if (ai.Error is { } err)
         {
-            var t = Text("AI search failed: " + err, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
+            var t = Text("AI search failed: " + err, "BodyTextBlockStyle", Theme.B(Theme.Current.Critical));
             t.TextWrapping = TextWrapping.Wrap;
             top.Add(Card(t));
             Sync(_members, top);
@@ -1551,7 +1551,7 @@ public sealed partial class MainWindow : Window
             else if (e.Key == Windows.System.VirtualKey.Enter && _search.Text.Trim().Length > 0) { _ = RunAiSearchAsync(); e.Handled = true; }
         };
         // While typing: a quiet hint that Enter asks the AI (no button).
-        var hint = Text("Enter · ask AI", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+        var hint = Text("Enter · ask AI", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
         hint.VerticalAlignment = VerticalAlignment.Center;
         hint.IsHitTestVisible = false;
         hint.Visibility = Visibility.Collapsed;
@@ -1998,7 +1998,7 @@ public sealed partial class MainWindow : Window
         if (!_host.IsConfigured) { _status.Text = "Not connected to Jira — open Settings"; return; }
         if (last is null) { _status.Text = "Waiting for the first poll…"; return; }
         _status.Text = last.Ok ? $"Last poll {last.At.ToLocalTime():HH:mm:ss}" : $"Last poll failed at {last.At.ToLocalTime():HH:mm}: {last.Error}";
-        _status.Foreground = Brush(last.Ok ? "TextFillColorSecondaryBrush" : "SystemFillColorCautionBrush");
+        _status.Foreground = Theme.B(last.Ok ? Theme.Current.Text2 : Theme.Current.Warning);
     }
 
     /// <summary>Board rows by issue key, rebuilt on every render.</summary>
@@ -2353,7 +2353,7 @@ public sealed partial class MainWindow : Window
         title.VerticalAlignment = VerticalAlignment.Center;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         head.Children.Add(title);
-        var count = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+        var count = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3));
         count.Inlines.Clear();
         count.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(count, 1);
@@ -2362,7 +2362,7 @@ public sealed partial class MainWindow : Window
     }
 
     private UIElement NoIssues(BoardCard c) =>
-        c.NoIssues ??= Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush");
+        c.NoIssues ??= Text("No issues match the filters", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3));
 
     /// <summary>A person with nothing in progress: the note and "Give … a task", whose picker opens below it.</summary>
     private UIElement[] GiveTask(BoardCard c, Crew.Core.Settings.TeamMember member)
@@ -2386,7 +2386,7 @@ public sealed partial class MainWindow : Window
                 new ActionSpec(Crew.Core.Issues.SupportedActions.AssignWork, $"Give {first} a task", null, null, null, null),
                 null, member, msg => { _status.Text = msg; picker.Content = null; }, _quick.Prefill, primary: true)
             : null;
-        return c.GiveTask = [Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"), give, picker];
+        return c.GiveTask = [Text("Nothing in progress", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)), give, picker];
     }
 
     /// <summary>A searched board's issues as shown: the search's results with the moves made here, those still matching.</summary>
@@ -2499,7 +2499,7 @@ public sealed partial class MainWindow : Window
         }
         var top = new List<UIElement>();
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
-            top.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+            top.Add(Text(_foundError, "CaptionTextBlockStyle", Theme.B(Theme.Current.Critical)));
         // Pinned issues: in a card at the top whatever the filters, and out of their usual cards while pinned.
         _ = LoadPinsAsync(BoardPins.Missing(s.PinnedIssues, all, _pinnedHeld));
         var (pinned, others) = BoardPins.Split(all, s.PinnedIssues, _pinnedHeld);
@@ -2573,7 +2573,7 @@ public sealed partial class MainWindow : Window
     private void RenderGroups(List<UIElement> top, IReadOnlyList<BoardGrouping.Group> groups)
     {
         var now = DateTimeOffset.UtcNow;
-        if (groups.Count == 0) top.Add(_noGroups ??= Card(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
+        if (groups.Count == 0) top.Add(_noGroups ??= Card(Text("No issues match the filters", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3))));
         var cards = new List<(UIElement Card, int Weight)>();
         foreach (var group in groups)
         {
@@ -2830,8 +2830,8 @@ public sealed partial class MainWindow : Window
         var text = block.Text;
         var highlighter = new Microsoft.UI.Xaml.Documents.TextHighlighter
         {
-            Background = Brush("SystemFillColorCautionBackgroundBrush"),
-            Foreground = Brush("SystemFillColorCautionBrush"),
+            Background = Theme.Soft(Theme.Current.Warning),
+            Foreground = Theme.B(Theme.Current.Warning),
         };
         foreach (var word in words)
             for (var at = text.IndexOf(word, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(word, at + word.Length, StringComparison.OrdinalIgnoreCase))
@@ -2850,7 +2850,7 @@ public sealed partial class MainWindow : Window
         var (glyph, brush) = PriorityGlyph(t.Priority);
         FontIcon? priority = null;
         if (glyph != null)
-            line1.Children.Add(priority = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center });
+            line1.Children.Add(priority = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = brush, VerticalAlignment = VerticalAlignment.Center });
         var keyText = new TextBlock { Text = t.Key, FontWeight = FontWeights.SemiBold };
         Grid.SetColumn(keyText, 1);
         line1.Children.Add(keyText);
@@ -2860,7 +2860,7 @@ public sealed partial class MainWindow : Window
         line1.Children.Add(summaryText);
 
         var line2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var meta = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var meta = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
         ShowStatusLine(meta, t.MetaBefore, t.Status, t.MetaAfter());
         line2.Children.Add(meta);
         // Marks the row whose issue is open in the side panel (see MarkOpen).
@@ -2885,7 +2885,7 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(6, 4, 6, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Foreground = Brush("TextFillColorPrimaryBrush"),
+            Foreground = Theme.B(Theme.Current.Text1),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
         link.Click += (_, _) => ShowTaskPanel(parts.Row.Key, new IssuePreview(parts.Row.Summary, parts.Row.Type, parts.Row.Status, parts.Row.InStatus, parts.Row.Priority, Due: parts.Row.Due));
@@ -2964,10 +2964,10 @@ public sealed partial class MainWindow : Window
 
     private Border StaleBadge() => new()
     {
-        Background = Brush("SystemFillColorCautionBackgroundBrush"),
+        Background = Theme.Soft(Theme.Current.Warning),
         CornerRadius = new CornerRadius(4),
         Padding = new Thickness(6, 0, 6, 1),
-        Child = Text("stale", "CaptionTextBlockStyle", "SystemFillColorCautionBrush"),
+        Child = Text("stale", "CaptionTextBlockStyle", Theme.B(Theme.Current.Warning)),
     };
 
     /// <summary>
@@ -2985,9 +2985,9 @@ public sealed partial class MainWindow : Window
         else if (p.Priority is { } icon)
         {
             if (icon.Glyph != glyph) icon.Glyph = glyph;
-            icon.Foreground = Brush(brush);
+            icon.Foreground = brush;
         }
-        else p.Line1.Children.Insert(0, p.Priority = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center });
+        else p.Line1.Children.Insert(0, p.Priority = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = brush, VerticalAlignment = VerticalAlignment.Center });
         if (p.Row.Summary != t.Summary)
         {
             p.Summary.Text = t.Summary;
@@ -3035,14 +3035,14 @@ public sealed partial class MainWindow : Window
         pick.OpenAt(anchor);
     }
 
-    private static (string? Glyph, string Brush) PriorityGlyph(string? p) => p?.ToLowerInvariant() switch
+    private static (string? Glyph, Microsoft.UI.Xaml.Media.Brush? Brush) PriorityGlyph(string? p) => p?.ToLowerInvariant() switch
     {
-        "highest" or "blocker" or "critical" => ("\uE74A", "SystemFillColorCriticalBrush"), // up
-        "high" or "major" => ("\uE74A", "SystemFillColorCautionBrush"),
-        "low" or "minor" => ("\uE74B", "SystemFillColorAttentionBrush"), // down
-        "lowest" or "trivial" => ("\uE74B", "TextFillColorTertiaryBrush"),
-        "medium" => ("\uE738", "TextFillColorSecondaryBrush"), // dash
-        _ => (null, ""),
+        "highest" or "blocker" or "critical" => ("\uE74A", Theme.B(Theme.Current.Critical)), // up
+        "high" or "major" => ("\uE74A", Theme.B(Theme.Current.Warning)),
+        "low" or "minor" => ("\uE74B", Theme.B(Theme.Current.Info)), // down
+        "lowest" or "trivial" => ("\uE74B", Theme.B(Theme.Current.Text3)),
+        "medium" => ("\uE738", Theme.B(Theme.Current.Text2)), // dash
+        _ => (null, null),
     };
 
     private void RenderFilter()

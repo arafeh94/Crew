@@ -165,10 +165,10 @@ public sealed partial class WidgetWindow : Window
             Width = 26,
             Height = 28,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Child = new FontIcon { Glyph = "\uE76F", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            Child = new FontIcon { Glyph = "\uE76F", FontSize = 12, Foreground = Theme.B(Theme.Current.Text3), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
-        grip.PointerEntered += (_, _) => ((FontIcon)grip.Child).Foreground = Brush("TextFillColorPrimaryBrush");
-        grip.PointerExited += (_, _) => ((FontIcon)grip.Child).Foreground = Brush("TextFillColorTertiaryBrush");
+        grip.PointerEntered += (_, _) => ((FontIcon)grip.Child).Foreground = Theme.B(Theme.Current.Text1);
+        grip.PointerExited += (_, _) => ((FontIcon)grip.Child).Foreground = Theme.B(Theme.Current.Text3);
         grip.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
@@ -192,7 +192,7 @@ public sealed partial class WidgetWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Children = { new TextBlock { Text = "Crew", FontSize = 11.5, FontWeight = FontWeights.SemiBold }, _clock },
         };
-        _clock.Foreground = Brush("TextFillColorSecondaryBrush");
+        _clock.Foreground = Theme.B(Theme.Current.Text2);
         Grid.SetColumn(_grip, 2);
         Grid.SetColumn(back, 3);
         Grid.SetColumn(close, 4);
@@ -229,16 +229,16 @@ public sealed partial class WidgetWindow : Window
     private void RenderTotals(IReadOnlyList<TeamCount> rows)
     {
         _totals.Children.Clear();
-        (string n, string label, string? brush)[] items =
+        (string n, string label, string? ink)[] items =
         [
             (rows.Count == 0 ? "–" : rows.Sum(r => r.ToDo).ToString(), "to do", null),
-            (rows.Count == 0 ? "–" : rows.Sum(r => r.InProgress).ToString(), "in progress", "AccentTextFillColorPrimaryBrush"),
-            (rows.Count == 0 ? "–" : rows.Sum(r => r.Stale).ToString(), "stale", "SystemFillColorCautionBrush"),
-            (rows.Count == 0 ? "–" : rows.Sum(r => r.Done).ToString(), "done 7d", "SystemFillColorSuccessBrush"),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.InProgress).ToString(), "in progress", Theme.Current.AccentText),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.Stale).ToString(), "stale", Theme.Current.Warning),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.Done).ToString(), "done 7d", Theme.Current.Success),
         ];
         for (var i = 0; i < items.Length; i++)
         {
-            var (n, label, brush) = items[i];
+            var (n, label, ink) = items[i];
             var cell = new StackPanel
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -246,8 +246,8 @@ public sealed partial class WidgetWindow : Window
                 {
                     rows.Count == 0
                         ? new Border { Height = 23, Child = Bone(26, 16, 4), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-                        : new TextBlock { Text = n, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush(brush ?? "TextFillColorPrimaryBrush") },
-                    new TextBlock { Text = label, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush("TextFillColorTertiaryBrush") },
+                        : new TextBlock { Text = n, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Theme.B(ink ?? Theme.Current.Text1) },
+                    new TextBlock { Text = label, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Theme.B(Theme.Current.Text3) },
                 },
             };
             Grid.SetColumn(cell, i);
@@ -262,7 +262,7 @@ public sealed partial class WidgetWindow : Window
         var events = _host.State.RecentEvents(50).Where(e => e.Kind != EventKind.Notice).Take(FeedRows).ToList();
         if (events.Count == 0)
         {
-            _feed.Children.Add(new TextBlock { Text = "No changes yet.", FontSize = 11, Margin = new Thickness(4, 2, 0, 2), Foreground = Brush("TextFillColorTertiaryBrush") });
+            _feed.Children.Add(new TextBlock { Text = "No changes yet.", FontSize = 11, Margin = new Thickness(4, 2, 0, 2), Foreground = Theme.B(Theme.Current.Text3) });
             return;
         }
         var newest = events[0].HistoryId;
@@ -291,7 +291,7 @@ public sealed partial class WidgetWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var name = new TextBlock { Text = ShortName(e.Member.AccountId, e.Member.DisplayName, s.Team), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var key = new TextBlock { Text = e.IssueKey, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
+        var key = new TextBlock { Text = e.IssueKey, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.Text2) };
         var pill = new Border
         {
             Background = back,
