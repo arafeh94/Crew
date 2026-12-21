@@ -335,6 +335,7 @@ function addFileActions(ed) {
     keybindings: [KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn),
   });
   ed.addAction({ id: 'crew.blame', label: 'Git Blame', contextMenuGroupId: '0_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
+  addRunWith(ed);
 }
 
 // ---------------------------------------------------------------- git blame (F10): who last changed each line
@@ -2760,6 +2761,47 @@ async function codeFixes(ed) {
     }), box.left + at.left, box.top + at.top, at.height);
 }
 
+// ---------------------------------------------------------------- run configurations: Run with…, a .sql file's run
+//
+// Run with… (under Run in the right-click menu) lists the file's run configurations: Crew shows them as its own menu
+// where the page was right-clicked, the same items as the Files tree's and the tab's menus. A .sql file runs the
+// selection, else the statement at the cursor: Crew asks for the text, the selection and the cursor (docSel).
+
+let runMenuAt = null;
+
+function addRunWith(ed) {
+  ed.onContextMenu((e) => {
+    const b = e.event?.browserEvent;
+    runMenuAt = b ? { x: Math.round(b.clientX), y: Math.round(b.clientY) } : null;
+  });
+  ed.addAction({
+    id: 'crew.runWith', label: 'Run with…', precondition: "crewRun != ''", contextMenuGroupId: '0_crew', contextMenuOrder: 1.5,
+    run: () => {
+      let at = runMenuAt;
+      if (!at) {
+        // The menu opened from the keyboard: under the cursor.
+        const p = ed.getScrolledVisiblePosition(ed.getPosition());
+        const box = ed.getDomNode().getBoundingClientRect();
+        at = { x: Math.round(box.left + (p?.left ?? 0)), y: Math.round(box.top + (p ? p.top + p.height : 0)) };
+      }
+      runMenuAt = null;
+      send({ type: 'runWith', x: at.x, y: at.y });
+    },
+  });
+}
+
+/** An open file's text, selection and cursor (offsets in that text; -1 when it isn't the one on screen). */
+function sendSelection(m) {
+  const model = docs.get(m.path)?.model;
+  if (!model) { send({ type: 'docSel', req: m.req, found: false }); return; }
+  const sel = one && one.getModel() === model ? one.getSelection() : null;
+  const at = (p) => (sel ? model.getOffsetAt(p) : -1);
+  send({
+    type: 'docSel', req: m.req, found: true, text: model.getValue(),
+    start: at(sel?.getStartPosition()), end: at(sel?.getEndPosition()), cursor: at(sel?.getPosition()),
+  });
+}
+
 // ---------------------------------------------------------------- Crew's messages and keys
 
 host?.addEventListener('message', (e) => {
@@ -2787,6 +2829,7 @@ host?.addEventListener('message', (e) => {
     case 'docFormatted': formatted(m.path, m.text, m.version); break;
     case 'docFormatNow': formatDoc(m.path); break;
     case 'docTools': setTools(m.path, m.run, m.format); break;
+    case 'docSel': sendSelection(m); break;
     case 'docBlame': setBlame(m.path, m.blame); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;

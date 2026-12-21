@@ -37,6 +37,18 @@ public sealed class TerminalSession
         _make = make;
     }
 
+    /// <summary>
+    /// The program's environment when its start info changes Crew's own (a run configuration's .env files, an agent's
+    /// variables); null when it doesn't, and the program gets Crew's as before.
+    /// </summary>
+    private static IEnumerable<KeyValuePair<string, string?>>? ChangedEnvironment(ProcessStartInfo psi)
+    {
+        var own = Environment.GetEnvironmentVariables();
+        var env = psi.Environment;
+        var same = env.Count == own.Count && env.All(e => own[e.Key] is string v && v == e.Value);
+        return same ? null : env;
+    }
+
     /// <summary>Starts (again). Returns why it couldn't, or null.</summary>
     public string? Start()
     {
@@ -50,7 +62,7 @@ public sealed class TerminalSession
         }
         catch (Exception ex) { return ex.Message; }
         PseudoConsole pty;
-        try { pty = PseudoConsole.Start(line, string.IsNullOrEmpty(psi.WorkingDirectory) ? Environment.CurrentDirectory : psi.WorkingDirectory, _size.Cols, _size.Rows); }
+        try { pty = PseudoConsole.Start(line, string.IsNullOrEmpty(psi.WorkingDirectory) ? Environment.CurrentDirectory : psi.WorkingDirectory, _size.Cols, _size.Rows, ChangedEnvironment(psi)); }
         catch (Exception ex)
         {
             Log.Write($"terminal {Title}: {ex.Message}");

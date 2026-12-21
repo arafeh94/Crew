@@ -20,7 +20,8 @@ public static class CommandRunner
 
     /// <summary>Runs it. Returns an error, or null.</summary>
     /// <param name="terminal">Its terminal's id, when picked beforehand (to open it in the bottom panel).</param>
-    public static string? Run(ProjectCommand c, CrewSettings s, string? terminal = null)
+    /// <param name="env">Variables added to a terminal command's environment (a run configuration's .env files).</param>
+    public static string? Run(ProjectCommand c, CrewSettings s, string? terminal = null, IReadOnlyDictionary<string, string>? env = null)
     {
         if (!c.Runnable) return "The command is empty. Fill it in Settings → Projects → Commands.";
         if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
@@ -39,6 +40,7 @@ public static class CommandRunner
             if (c.Program == "powershell")
                 foreach (var a in new[] { "-NoLogo", "-Command", c.Command }) start.ArgumentList.Add(a);
             else start.Arguments = "/c " + c.Command; // cmd reads the rest of the line; the tab stays when it ends
+            foreach (var (k, v) in env ?? new Dictionary<string, string>()) start.Environment[k] = v;
             return Terminals.Open(title, () => start, id: terminal) is { } error ? $"Couldn't run {title}: {error}" : null;
         }
         catch (Exception ex) { return $"Couldn't run {title}: {ex.Message}"; }

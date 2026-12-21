@@ -1,0 +1,241 @@
+using Crew.App.Services;
+using Crew.Core.Git;
+using Crew.Core.Runs;
+using Crew.Core.Settings;
+using Crew.Core.Sql;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// Running the Git tab's files with run configurations (<see cref="RunConfig"/>): Run uses the file's default (the one
+/// used last; with none, what the project has: Python in its venv, tsx for TypeScript …), Run with… picks one, and a
+/// file that still needs something (a .sql file's database) opens its Run configuration tab instead. A program runs in
+/// a terminal in the bottom panel; a .sql file runs in Crew, its results in a tab of the bottom panel.
+/// </summary>
+internal sealed partial class GitPage
+{
+    private RunConfigStore Runs => _host.Runs;
+
+    /// <summary>What Run says for a file ("Run", "Run tests"), or null when Crew doesn't run it.</summary>
+    private string? RunLabel(string rel)
+    {
+        if (_repo.Length == 0 || RunKinds.Of(rel) is null) return null;
+        var c = Runs.For(_repo).Default(rel) ?? RunConfigs.Detect(_repo, rel, File.Exists, CodeFormat.OnPath);
+        return c is { Kind: RunKinds.Python, TestRunner: "pytest" or "unittest" } ? "Run tests" : "Run";
+    }
+
+    /// <summary>The editor's right-click menu for a file: Run or Run Tests, and Run with… (as <see cref="RunLabel"/>).</summary>
+    private void ShowRunTools(FileTab t)
+    {
+        var run = t.Repo == _repo ? RunLabel(t.Path) : null;
+        _fileCode.DocTools(t.Key, run is null ? "" : run == "Run tests" ? "test" : "run", t.Formatter is not null);
+        if (t == _activeTab) ShowActions();
+    }
+
+    /// <summary>
+    /// Run and Run with… for a file, as every menu that runs files has them (the Files tree's, the tab's): Run uses the
+    /// file's default configuration, Run with… lists them all (<see cref="RunWithItems"/>).
+    /// </summary>
+    private void AddRunItems(IList<MenuFlyoutItemBase> items, string rel)
+    {
+        if (RunLabel(rel) is not { } label) return;
+        items.Add(MenuItem(label, "\uE768", () => RunFile(rel), "Ctrl+Shift+F10"));
+        var with = new MenuFlyoutSubItem { Text = "Run with…", Icon = new FontIcon { Glyph = RunConfigView.Glyph } };
+        foreach (var item in RunWithItems(rel)) with.Items.Add(item);
+        items.Add(with);
+    }
+
+    /// <summary>
+    /// Run with…'s items, the same in every menu (the Files tree's, the tab's, the editor's): the file's configurations,
+    /// the one used last first (its database or program at the right), then New configuration… and Edit configurations….
+    /// </summary>
+    private List<MenuFlyoutItemBase> RunWithItems(string rel)
+    {
+        var list = new List<MenuFlyoutItemBase>();
+        var runs = Runs.For(_repo);
+        foreach (var c in runs.For(rel))
+        {
+            var item = MenuItem(c.Name, RunConfigView.KindGlyph(c.Kind), () => RunFile(rel, c));
+            item.KeyboardAcceleratorTextOverride = RunConfigView.Describe(c, runs);
+            list.Add(item);
+        }
+        if (list.Count > 0) list.Add(new MenuFlyoutSeparator());
+        list.Add(MenuItem("New configuration…", "\uE710", () => _ = OpenRunsTabAsync(rel, add: true)));
+        list.Add(MenuItem("Edit configurations…", RunConfigView.Glyph, () => _ = OpenRunsTabAsync(rel)));
+        return list;
+    }
+
+    /// <summary>Run with… from the editor's right-click menu: the same items, as a menu where the page's was.</summary>
+    private void ShowRunWithAt(double x, double y)
+    {
+        if (_activeTab is not { IsFile: true } t || RunLabel(t.Path) is null) return;
+        var menu = new MenuFlyout();
+        foreach (var item in RunWithItems(t.Path)) menu.Items.Add(item);
+        menu.ShowAt(_fileCode.Root, new Windows.Foundation.Point(x, y));
+    }
+
+    /// <summary>
+    /// The file's Run configuration tab (made, or picked): <paramref name="select"/> a configuration, or
+    /// <paramref name="add"/> a new one.
+    /// </summary>
+    private async Task OpenRunsTabAsync(string rel, string? select = null, bool add = false)
+    {
+        if (_repo.Length == 0) return;
+        if (!FilesShown)
+        {
+            _tabs.Select(FilesTab);
+            ShowLeft();
+        }
+        var t = _tabsHere.Tabs.FirstOrDefault(o => o.Runs && o.Path == rel);
+        if (t is null)
+        {
+            var view = new RunConfigView(_repo, rel, Runs);
+            t = new FileTab { Repo = _repo, Path = rel, Configs = view };
+            var tab = t;
+            view.DirtyChanged += () =>
+            {
+                tab.Dirty = view.Dirty;
+                PaintTab(tab);
+                if (tab == _activeTab) ShowFoot();
+            };
+            view.Run = c => RunFile(tab.Path, c);
+            view.Saved += () => { foreach (var o in OpenTabs(o => o.IsFile && o.Path == tab.Path)) ShowRunTools(o); };
+            AddTab(t);
+        }
+        if (add) t.Configs!.AddNew();
+        else if (select is not null) t.Configs!.Select(select);
+        await ShowTabAsync(t, null);
+    }
+
+    /// <summary>A file or folder moved: its configurations follow it (as its tabs do).</summary>
+    private void RunsMoved(string from, string to)
+    {
+        if (_repo.Length > 0 && Runs.For(_repo).Moved(from, to)) Runs.Save(_repo);
+    }
+
+    /// <summary>
+    /// Runs a file with <paramref name="pick"/>, else its default configuration (Run in its menus, Ctrl+Shift+F10). One
+    /// that still needs something (a .sql file's database) opens the file's Run configuration tab instead. A program
+    /// runs in a new terminal in the bottom panel, the file saved first if its tab has edits; a .sql file runs in Crew.
+    /// </summary>
+    private async void RunFile(string rel, RunConfig? pick = null)
+    {
+        var repo = _repo;
+        if (repo.Length == 0) return;
+        var name = RepoFileOps.NameOf(rel);
+        var runs = Runs.For(repo);
+        var c = pick ?? runs.Default(rel) ?? RunConfigs.Detect(repo, rel, File.Exists, CodeFormat.OnPath);
+        if (c is null)
+        {
+            Toast(_root, $"Crew doesn't know how to run {name}", error: true);
+            return;
+        }
+        var kept = runs.Configs.Contains(c);
+        if (RunConfigs.Missing(c, runs) is { } why)
+        {
+            await OpenRunsTabAsync(rel, select: kept ? c.Id : null, add: !kept && runs.For(rel).Count == 0);
+            Toast(_root, $"{name}: {why}");
+            return;
+        }
+        if (c.Kind == RunKinds.Sql)
+        {
+            if (await RunSqlAsync(repo, rel, c, runs) && kept) Runs.Used(repo, c, DateTimeOffset.Now);
+            return;
+        }
+        if (OpenTabs(t => t.IsFile && t.Repo == repo && t.Path == rel && t.Dirty).FirstOrDefault() is { } edited && !await SaveTabAsync(edited))
+        {
+            Toast(_root, $"{name} isn't saved: not run", error: true);
+            return;
+        }
+        var (run, problem) = RunConfigs.Command(repo, c, f => File.Exists(f) ? File.ReadAllText(f) : null, SourceRoots(repo));
+        if (run is null)
+        {
+            Toast(_root, problem ?? $"Crew doesn't know how to run {name}", error: true);
+            return;
+        }
+        if (run.Folder is { } folder && !Directory.Exists(folder))
+        {
+            Toast(_root, $"The working folder {folder} isn't there", error: true);
+            return;
+        }
+        var terminal = Terminals.NewId();
+        MainWindow.OpenDocked(terminal);
+        var command = new ProjectCommand { Program = "terminal", Project = run.Folder ?? repo, Title = run.Title, Command = run.Command };
+        if (CommandRunner.Run(command, _host.Settings, terminal, run.Env) is { } error)
+        {
+            Toast(_root, error, error: true);
+            return;
+        }
+        Log.Write($"git files: {run.Title} in {Name(repo)}");
+        if (kept) Runs.Used(repo, c, DateTimeOffset.Now);
+    }
+
+    /// <summary>
+    /// Runs a .sql file on its configuration's database: the selection, else the statement at the cursor (Auto), or the
+    /// whole script; from the editor as it is (edits not saved yet included), else from the folder. On a Prod database a
+    /// script that can change it asks first. The results show in the configuration's tab in the bottom panel. False:
+    /// it didn't run.
+    /// </summary>
+    private async Task<bool> RunSqlAsync(string repo, string rel, RunConfig c, RepoRuns runs)
+    {
+        if (runs.ConnectionOf(c) is not { } connection) return false;
+        var name = RepoFileOps.NameOf(rel);
+        var engine = connection.Engine;
+        var open = OpenTabs(t => t.IsFile && t.Repo == repo && t.Path == rel).FirstOrDefault();
+        var editor = open is null ? null : await _fileCode.SelectionAsync(open.Key);
+        string text;
+        if (editor is not null) text = editor.Text;
+        else
+        {
+            try { text = (await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, rel)))).Text ?? ""; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Toast(_root, $"Couldn't read {name}: {First(ex.Message)}", error: true);
+                return false;
+            }
+        }
+        IReadOnlyList<SqlStatement> statements;
+        string what;
+        if (c.Mode == SqlRunMode.Auto && editor is { Start: >= 0 } sel && sel.End > sel.Start)
+            (statements, what) = (SqlScript.SplitPart(text, engine, sel.Start, sel.End), "the selection");
+        else if (c.Mode == SqlRunMode.Auto && editor is { Cursor: >= 0 } at)
+            (statements, what) = (SqlScript.At(text, engine, at.Cursor) is { } one ? [one] : [], "the statement at the cursor");
+        else (statements, what) = (SqlScript.Split(text, engine), name);
+        if (statements.Count == 0)
+        {
+            Toast(_root, $"Nothing to run in {what}", error: true);
+            return false;
+        }
+        var writes = SqlScript.AnyWrites(statements, engine);
+        if (!await SqlResultsView.MayRunAsync(_root.XamlRoot, connection, c, writes, statements.Count)) return false;
+        App.RunSql(new SqlJob
+        {
+            Id = c.Id,
+            Repo = repo,
+            File = rel,
+            ConfigName = c.Name,
+            Connection = connection.Copy(),
+            Password = Runs.Password(connection.Id),
+            Statements = statements,
+            Options = new SqlRunOptions(Math.Max(1, c.RowLimit), c.Rollback, connection.ReadOnly, Math.Max(0, c.TimeoutSeconds)),
+            Writes = writes,
+            What = what,
+            Jump = line => JumpTo(repo, rel, line),
+        });
+        return true;
+    }
+
+    /// <summary>A line of a file run as SQL (an error's, from its results tab): the file in Files, at that line.</summary>
+    private void JumpTo(string repo, string rel, int line)
+    {
+        if (repo != _repo)
+        {
+            Toast(_root, $"{RepoFileOps.NameOf(rel)} is in {Name(repo)}: open that repository first", error: true);
+            return;
+        }
+        ShowCode(rel, line);
+    }
+}

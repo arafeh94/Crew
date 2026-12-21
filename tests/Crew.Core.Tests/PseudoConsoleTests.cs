@@ -52,6 +52,30 @@ public class PseudoConsoleTests
     }
 
     [Fact]
+    public async Task AnEnvironment_IsTheProgramsOwn()
+    {
+        var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .ToDictionary(e => (string)e.Key, e => (string?)e.Value, StringComparer.OrdinalIgnoreCase);
+        env["CREW_RUN_TEST"] = "from-the-config";
+        var output = new StringBuilder();
+        var exited = new TaskCompletionSource<int>();
+        using var pty = PseudoConsole.Start(Environment.SystemDirectory + @"\cmd.exe /c echo [%CREW_RUN_TEST%]", Path.GetTempPath(), 100, 30, env);
+        pty.Output += s => { lock (output) output.Append(s); };
+        pty.Exited += code => exited.TrySetResult(code);
+        pty.Listen();
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        lock (output) Assert.Contains("[from-the-config]", output.ToString());
+    }
+
+    [Fact]
+    public void EnvironmentBlock_IsSortedAndEndsWithTwoNuls()
+    {
+        var block = PseudoConsole.EnvironmentBlock([new("b", "2"), new("A", "1"), new("skip", null), new("=C:", "x")]);
+        Assert.Equal("A=1\0b=2\0\0", block);
+        Assert.Equal("\0\0", PseudoConsole.EnvironmentBlock([]));
+    }
+
+    [Fact]
     public void CommandLine_QuotesLikeTheCRuntimeSplits()
     {
         Assert.Equal("""a.exe plain "two words" "say \"hi\"" C:\dir\ "" "C:\my dir\\" """.TrimEnd(),

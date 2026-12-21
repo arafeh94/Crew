@@ -38,6 +38,8 @@ internal sealed partial class GitPage
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollMode = ScrollMode.Disabled,
     };
+    /// <summary>Where a Run configuration tab's page shows (over the editor, which hides meanwhile).</summary>
+    private readonly Border _runsHost = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel _fileNote = new() { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Visibility = Visibility.Collapsed };
     private readonly TextBlock _footPath = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _footInfo = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
@@ -64,7 +66,10 @@ internal sealed partial class GitPage
         public FileTab? Active { get; set; }
     }
 
-    /// <summary>One open tab: a file of the repo, or a diff (Show changes, Compare); its element is built once and kept.</summary>
+    /// <summary>
+    /// One open tab: a file of the repo, a diff (Show changes, Compare), or a file's run configurations (Run with… →
+    /// Edit configurations); its element is built once and kept.
+    /// </summary>
     private sealed class FileTab
     {
         /// <summary>How Ctrl+Alt+L formats it (null: no formatter, the strip's button wraps lines instead).</summary>
@@ -77,8 +82,13 @@ internal sealed partial class GitPage
         public (string Left, string Right, string Old, string New)? Sides { get; set; }
         public string? Title { get; init; }
         public bool Diff => DiffKey is not null;
+        /// <summary>The file's run configurations, for a Run configuration tab (null: a file or a diff).</summary>
+        public RunConfigView? Configs { get; init; }
+        public bool Runs => Configs is not null;
+        /// <summary>A file of the repo, in the editor or a viewer (not a diff or run configurations).</summary>
+        public bool IsFile => !Diff && !Runs;
         /// <summary>The page's name for the file: its full path with "/" (two repos can't mix up their docs/a.md).</summary>
-        public string Key => DiffKey ?? (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/');
+        public string Key => DiffKey ?? (Runs ? "runs:" : "") + (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/');
         public bool Loaded, Dirty;
         public string View = "code";
         public FileHandler? Viewer;
@@ -164,7 +174,7 @@ internal sealed partial class GitPage
             Margin = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(0, 8, 8, 8),
             Background = Theme.B(p.Card),
-            Children = { _fileCode.Root, _fileNote },
+            Children = { _fileCode.Root, _fileNote, _runsHost },
         };
 
         var foot = new Grid { Padding = new Thickness(18, 4, 18, 6), ColumnSpacing = 16 };
@@ -200,7 +210,7 @@ internal sealed partial class GitPage
         _fileCode.BlameCommit += (key, hash, action) => { if (TabOf(key) is { } t) _ = BlameCommitAsync(t, hash, action); };
         _fileCode.DocCursor += (line, col, lang, eol) =>
         {
-            if (_activeTab is not { Diff: false } t) return;
+            if (_activeTab is not { IsFile: true } t) return;
             t.Cursor = (line, col, lang, eol);
             ShowFoot();
             PlaceChanged();
@@ -218,7 +228,7 @@ internal sealed partial class GitPage
             switch (key)
             {
                 case "closeTab": if (_activeTab is { } t) _ = CloseTabAsync(t, ask: true); break;
-                case "runFile": if (_activeTab is { Diff: false } r) RunFile(r.Path); break;
+                case "runFile": if (_activeTab is { IsFile: true } r) RunFile(r.Path); break;
                 case "nextTab": NextTab(+1); break;
                 case "prevTab": NextTab(-1); break;
                 case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
@@ -226,6 +236,7 @@ internal sealed partial class GitPage
                 case "newFile": NewFileByKey(); break;
             }
         };
+        _fileCode.RunWith += ShowRunWithAt;
         _fileCode.Find += text => OpenFind(text);
         _fileCode.DocBookmarks += (key, lines) => { if (TabOf(key) is { Diff: false } t) Bookmarks.Set(t.Repo, t.Path, lines); };
         // Suggestions while typing: the repo's classes and functions matching what's typed, after the file's own names;
@@ -268,7 +279,8 @@ internal sealed partial class GitPage
         {
             case VirtualKey.F when Down(VirtualKey.Shift): e.Handled = true; OpenFind(); break;
             case VirtualKey.F11: e.Handled = true; OpenFind(kind: FindKind.Bookmarks); break;
-            case VirtualKey.S when t is { Diff: false }: e.Handled = true; _fileCode.SaveDoc(t.Key); break;
+            case VirtualKey.S when t is { Diff: false }: e.Handled = true; SaveAny(t); break;
+            case VirtualKey.F10 when t is { Runs: true } && Down(VirtualKey.Shift): e.Handled = true; t.Configs!.RunPicked(); break;
             case VirtualKey.W when t is not null: e.Handled = true; _ = CloseTabAsync(t, ask: true); break;
             case VirtualKey.Tab or VirtualKey.PageDown: e.Handled = true; NextTab(Down(VirtualKey.Shift) ? -1 : +1); break;
             case VirtualKey.PageUp: e.Handled = true; NextTab(-1); break;
@@ -279,9 +291,9 @@ internal sealed partial class GitPage
 
     // ---- The tab's element -------------------------------------------------------------------------------------------
 
-    /// <summary>A tab's icon: the file's own, or a diff's (tinted by <see cref="PaintTab"/>).</summary>
+    /// <summary>A tab's icon: the file's own, a diff's or run configurations' (tinted by <see cref="PaintTab"/>).</summary>
     private static FrameworkElement TabIcon(FileTab t) =>
-        t.Diff ? new FontIcon { Glyph = "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center } : FileIcons.Icon(t.Path);
+        t.IsFile ? FileIcons.Icon(t.Path) : new FontIcon { Glyph = t.Runs ? RunConfigView.Glyph : "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
 
     private void BuildTab(FileTab t)
     {
@@ -327,7 +339,7 @@ internal sealed partial class GitPage
         PaintTab(t);
     }
 
-    private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? RepoFileOps.NameOf(t.Path);
+    private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? (t.Runs ? RepoFileOps.NameOf(t.Path) + " · Run" : RepoFileOps.NameOf(t.Path));
 
     /// <summary>
     /// The picked tab joins the file below it (the page's colour, its name bright); × shows on it and on hover, ● while
@@ -340,11 +352,11 @@ internal sealed partial class GitPage
         var on = t == _tabsHere.Active;
         t.Root.Background = Theme.B(on ? p.Card : p.Card2, on || t.Hovered ? (byte)255 : (byte)0);
         // Its git status's colour; edits not saved yet count as changed already (as PyCharm's).
-        var status = t.Diff || t.Repo != _dirRepo ? "" : FileAt(t.Path)?.Status ?? "";
-        if (status.Length == 0 && t.Dirty && !t.Diff) status = "M";
+        var status = !t.IsFile || t.Repo != _dirRepo ? "" : FileAt(t.Path)?.Status ?? "";
+        if (status.Length == 0 && t.Dirty && t.IsFile) status = "M";
         t.Name.Foreground = Theme.B(status.Length > 0 ? ChangedFileRow.StatusColor(status) : on ? p.Text1 : p.Text2);
         t.Name.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-        if (t.Diff && t.Icon.Child is FontIcon diff) diff.Foreground = Theme.B(on ? p.AccentText : p.Text3);
+        if (!t.IsFile && t.Icon.Child is FontIcon diff) diff.Foreground = Theme.B(on ? p.AccentText : p.Text3);
         var close = t.Hovered || (on && !t.Dirty);
         t.Close.Visibility = close ? Visibility.Visible : Visibility.Collapsed;
         t.Dot.Visibility = t.Dirty && !t.Hovered ? Visibility.Visible : Visibility.Collapsed;
@@ -403,20 +415,20 @@ internal sealed partial class GitPage
         var tabs = _tabsHere.Tabs;
         var at = tabs.IndexOf(t);
         void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
-        if (!t.Diff && RunOf(t.Path) is { } run)
+        if (!t.Diff && RunLabel(t.Path) is not null)
         {
-            Add(run.Title.StartsWith("Test ") ? "Run tests" : "Run", "\uE768", () => RunFile(t.Path), "Ctrl+Shift+F10");
+            AddRunItems(menu.Items, t.Path);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        if (!t.Diff && t.Formatter is { } formatter)
+        if (t.IsFile && t.Formatter is { } formatter)
         {
             Add("Format", "\uE8E4", () => _fileCode.FormatDoc(t.Key), "Ctrl+Alt+L");
             if (full) Add(_wrapOn ? "Don't wrap lines" : "Wrap lines", "\uE751", ToggleWrap);
         }
         if (!t.Diff)
         {
-            Add("Save", "\uE74E", () => _fileCode.SaveDoc(t.Key), "Ctrl+S", enabled: t.Dirty);
-            if (tabs.Any(o => o.Dirty)) Add("Save all", "\uE74E", () => { foreach (var o in tabs.Where(o => o.Dirty)) _fileCode.SaveDoc(o.Key); });
+            Add("Save", "\uE74E", () => SaveAny(t), "Ctrl+S", enabled: t.Dirty);
+            if (tabs.Any(o => o.Dirty)) Add("Save all", "\uE74E", () => { foreach (var o in tabs.Where(o => o.Dirty).ToList()) SaveAny(o); });
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         Add("Close", "\uE711", () => _ = CloseTabAsync(t, ask: true), "Ctrl+W");
@@ -436,7 +448,14 @@ internal sealed partial class GitPage
             Add("Open with app", "\uE7AC", () => OpenWithApp(full_));
             if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(full_, t.Cursor.Line));
         }
-        if (!t.Diff && FileAt(t.Path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(t.Path));
+        if (t.IsFile && FileAt(t.Path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(t.Path));
+    }
+
+    /// <summary>Saves a tab's edits: a file's (the page sends its text), or run configurations'.</summary>
+    private void SaveAny(FileTab t)
+    {
+        if (t.Configs is { } configs) configs.Save();
+        else if (t.IsFile) _fileCode.SaveDoc(t.Key);
     }
 
     // ---- Opening, showing, closing -----------------------------------------------------------------------------------
@@ -445,7 +464,7 @@ internal sealed partial class GitPage
     private async Task OpenTabAsync(string rel, bool focus = false, (int Line, int Col, int Len)? at = null)
     {
         if (_repo.Length == 0) return;
-        var t = _tabsHere.Tabs.FirstOrDefault(o => !o.Diff && o.Path == rel);
+        var t = _tabsHere.Tabs.FirstOrDefault(o => o.IsFile && o.Path == rel);
         if (t is null)
         {
             t = new FileTab { Repo = _repo, Path = rel };
@@ -478,6 +497,18 @@ internal sealed partial class GitPage
         t.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         if (was != t) ShowAskContext();
         if (_follow && !t.Diff) Locate(t.Path, focus: false);
+        _runsHost.Visibility = t.Runs ? Visibility.Visible : Visibility.Collapsed;
+        if (t.Configs is { } configs)
+        {
+            _fileNote.Visibility = Visibility.Collapsed;
+            _fileCode.Root.Visibility = Visibility.Collapsed;
+            _runsHost.Child = configs.Root;
+            configs.Shown();
+            ShowActions();
+            ShowFoot();
+            return;
+        }
+        _runsHost.Child = null;
         if (t.Diff)
         {
             _fileNote.Visibility = Visibility.Collapsed;
@@ -632,13 +663,10 @@ internal sealed partial class GitPage
     private async Task ReadToolsAsync(FileTab t)
     {
         var (repo, path) = (t.Repo, t.Path);
-        var roots = SourceRoots(repo);
-        var (formatter, run) = await Task.Run(() => (
-            CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null),
-            FileRuns.For(repo, path, File.Exists, CodeFormat.OnPath, roots)));
+        var formatter = await Task.Run(() => CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null));
         if (t.Path != path) return; // renamed meanwhile: its new name is read when it loads
         t.Formatter = formatter;
-        _fileCode.DocTools(t.Key, run is null ? "" : run.Title.StartsWith("Test ", StringComparison.Ordinal) ? "test" : "run", formatter is not null);
+        ShowRunTools(t);
         if (t == _activeTab) ShowActions();
     }
 
@@ -648,6 +676,7 @@ internal sealed partial class GitPage
         if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
         _footPath.Text = Name(t.Repo) + "/" + t.Path;
         if (t.Diff && t.Sides is { } s) { _footInfo.Text = $"{s.Left}  ↔  {s.Right}"; return; }
+        if (t.Runs) { _footInfo.Text = t.Dirty ? "Unsaved" : ""; return; }
         var parts = new List<string>();
         if (t.Text is not null && (t.Viewer is null || t.View == "code"))
         {
@@ -686,7 +715,15 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task<bool> CloseTabAsync(FileTab t, bool ask)
     {
-        if (ask && t.Dirty && !await SaveTabAsync(t))
+        if (ask && t.Configs is { Dirty: true } configs)
+        {
+            // Run configurations aren't saved by leaving them (as a file is): asked.
+            if (_tabsHere.Active != t) await ShowTabAsync(t, null);
+            var answer = await ChoiceAsync(_root.XamlRoot, $"Save the run configurations of {RepoFileOps.NameOf(t.Path)}?", "Your changes are lost if you don't save them.", "Save", "Don't save", "Cancel");
+            if (answer == ContentDialogResult.None) return false;
+            if (answer == ContentDialogResult.Primary && !configs.Save()) return false;
+        }
+        else if (ask && t.Dirty && !await SaveTabAsync(t))
         {
             if (_tabsHere.Active != t) await ShowTabAsync(t, null);
             var answer = await ChoiceAsync(_root.XamlRoot, $"Save changes to {RepoFileOps.NameOf(t.Path)}?", "Your changes are lost if you don't save them.", "Save", "Don't save", "Cancel");
@@ -698,7 +735,8 @@ internal sealed partial class GitPage
         var at = list.Tabs.IndexOf(t);
         list.Tabs.RemoveAt(at);
         if (list == _tabsHere) _tabStrip.Children.Remove(t.Root);
-        if (!t.Diff) _fileCode.CloseDoc(t.Key);
+        if (t.IsFile) _fileCode.CloseDoc(t.Key);
+        t.Configs?.Closed();
         (_, _) = (_blamed.Remove(t.Key), _blames.Remove(t.Key));
         PlaceChanged();
         if (list.Active == t)
@@ -728,7 +766,8 @@ internal sealed partial class GitPage
     {
         var from = t.Key;
         t.Path = rel;
-        _fileCode.RenameDoc(from, t.Key);
+        if (t.IsFile) _fileCode.RenameDoc(from, t.Key);
+        t.Configs?.Moved(rel);
         t.Icon.Child = TabIcon(t);
         AutomationProperties.SetName(t.Root, rel);
         ShowName(t);
@@ -764,7 +803,7 @@ internal sealed partial class GitPage
     /// <summary>The folder was read again: the picked tab takes in a change there (never over unsaved edits).</summary>
     private async Task RefreshTabAsync(FileTab t)
     {
-        if (_dirShown != t || t.Diff) return;
+        if (_dirShown != t || !t.IsFile) return;
         var full = RepoFileOps.Full(t.Repo, t.Path);
         var stamp = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : default;
         if (t.Loaded && stamp == t.Stamp) return;
@@ -778,6 +817,7 @@ internal sealed partial class GitPage
     private async Task<bool> SaveTabAsync(FileTab t)
     {
         if (!t.Dirty) return true;
+        if (t.Configs is { } configs) return configs.Save();
         var done = new TaskCompletionSource<bool>();
         _saves[t.Key] = done;
         _fileCode.SaveDoc(t.Key);

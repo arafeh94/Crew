@@ -461,6 +461,7 @@ internal sealed partial class GitPage
         foreach (var tab in OpenTabs(t => !t.Diff && RepoFileOps.Within(t.Path, from)).ToList()) RetitleTab(tab, Follow(tab.Path));
         if (_compareWith is { } c && RepoFileOps.Within(c, from)) _compareWith = Follow(c);
         Bookmarks.Move(_repo, from, to);
+        RunsMoved(from, to);
     }
 
     private void DragStarting(UIElement sender, DragStartingEventArgs e)

@@ -52,10 +52,10 @@ internal sealed partial class GitPage
         {
             if (repo.Length == 0) continue;
             var r = p.For(repo);
-            r.Tabs = tabs.Tabs.Where(t => !t.Diff).Take(GitPlace.MaxTabs)
+            r.Tabs = tabs.Tabs.Where(t => t.IsFile).Take(GitPlace.MaxTabs)
                 .Select(t => t.Cursor.Line > 0 ? new TabPlace(t.Path, t.Cursor.Line, t.Cursor.Col) : new TabPlace(t.Path, t.Resume?.Line ?? 0, t.Resume?.Col ?? 0))
                 .ToList();
-            r.Active = tabs.Active is { Diff: false } a ? a.Path : null;
+            r.Active = tabs.Active is { IsFile: true } a ? a.Path : null;
         }
         var json = p.ToJson();
         if (json == _placeWritten) return;

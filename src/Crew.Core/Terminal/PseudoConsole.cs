@@ -66,9 +66,27 @@ public sealed class PseudoConsole : IDisposable
     /// <summary>
     /// Starts <paramref name="commandLine"/> (program and arguments, quoted as Windows expects, see
     /// <see cref="CommandLine"/>) in <paramref name="folder"/>; <see cref="Listen"/> then raises what it prints. Throws
-    /// Win32Exception when it can't.
+    /// Win32Exception when it can't. <paramref name="environment"/>: the program's whole environment (null: Crew's own).
     /// </summary>
-    public static PseudoConsole Start(string commandLine, string folder, int cols, int rows)
+    public static PseudoConsole Start(string commandLine, string folder, int cols, int rows, IEnumerable<KeyValuePair<string, string?>>? environment = null)
+    {
+        var block = environment is null ? IntPtr.Zero : Marshal.StringToHGlobalUni(EnvironmentBlock(environment));
+        try { return Start(commandLine, folder, cols, rows, block); }
+        finally { if (block != IntPtr.Zero) Marshal.FreeHGlobal(block); }
+    }
+
+    /// <summary>An environment as CreateProcess takes it: NAME=value, each ended by a NUL, sorted by name, one more NUL at the end.</summary>
+    public static string EnvironmentBlock(IEnumerable<KeyValuePair<string, string?>> environment)
+    {
+        var text = new StringBuilder();
+        foreach (var (name, value) in environment.Where(e => e.Key.Length > 0 && !e.Key.Contains('=') && e.Value is not null)
+                     .OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase))
+            text.Append(name).Append('=').Append(value).Append('\0');
+        if (text.Length == 0) text.Append('\0');
+        return text.Append('\0').ToString();
+    }
+
+    private static PseudoConsole Start(string commandLine, string folder, int cols, int rows, IntPtr environment)
     {
         if (!CreatePipe(out var inRead, out var inWrite, IntPtr.Zero, 0)) throw new Win32Exception();
         if (!CreatePipe(out var outRead, out var outWrite, IntPtr.Zero, 0)) throw new Win32Exception();
@@ -89,7 +107,7 @@ public sealed class PseudoConsole : IDisposable
             si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
             var line = new StringBuilder(commandLine);
             if (!CreateProcessW(null, line, IntPtr.Zero, IntPtr.Zero, false, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-                    IntPtr.Zero, folder, ref si, out var pi))
+                    environment, folder, ref si, out var pi))
                 throw new Win32Exception();
             inRead.Dispose(); // the console holds its own copies now
             outWrite.Dispose();

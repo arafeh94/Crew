@@ -68,6 +68,8 @@ internal sealed class MonacoDiffView
     public event Action? Resized;
     /// <summary>A key for Crew pressed in the diff: nextFile or prevFile.</summary>
     public event Action<string>? Key;
+    /// <summary>Run with… picked in a file's right-click menu, at this point of the page (where the menu was).</summary>
+    public event Action<double, double>? RunWith;
     /// <summary>The browser couldn't start (no WebView2 runtime): the reason.</summary>
     public event Action<string>? Broken;
 
@@ -194,6 +196,25 @@ internal sealed class MonacoDiffView
 
     /// <summary>Formats the file (the Format button): the page sends its text as Ctrl+Alt+L does.</summary>
     public void FormatDoc(string path) => Post(Json(new { type = "docFormatNow", path }));
+
+    /// <summary>An open file as the editor has it: its text (edits not saved yet included), the selection and the cursor (offsets in that text; -1 when it isn't the file on screen).</summary>
+    public sealed record DocSelection(string Text, int Start, int End, int Cursor);
+
+    private readonly Dictionary<int, TaskCompletionSource<DocSelection?>> _selAsks = [];
+    private int _selReq;
+
+    /// <summary>The file's text, selection and cursor in the editor (a .sql run takes the selection, else the statement at the cursor); null when the page doesn't have it.</summary>
+    public async Task<DocSelection?> SelectionAsync(string path)
+    {
+        if (!_ready) return null;
+        var req = ++_selReq;
+        var done = new TaskCompletionSource<DocSelection?>();
+        _selAsks[req] = done;
+        Post(Json(new { type = "docSel", path, req }));
+        var first = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(3)));
+        _selAsks.Remove(req);
+        return first == done.Task ? done.Task.Result : null;
+    }
 
     /// <summary>What the file's right-click menu offers: Run or Run Tests (<paramref name="run"/> "run", "test" or ""), Format Document.</summary>
     public void DocTools(string path, string run, bool format)
@@ -548,6 +569,10 @@ internal sealed class MonacoDiffView
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case "key": Key?.Invoke(S("key")); break;
+                case "runWith": RunWith?.Invoke(I("x"), I("y")); break;
+                case "docSel" when _selAsks.Remove(I("req"), out var ask):
+                    ask.TrySetResult(B("found") ? new DocSelection(S("text"), I("start"), I("end"), I("cursor")) : null);
+                    break;
                 case "scrollTiming": LogScroll(m); break;
             }
         }

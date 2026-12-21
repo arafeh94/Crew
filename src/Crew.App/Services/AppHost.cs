@@ -61,6 +61,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public CrewSettings Settings { get; private set; }
     public StateStore State { get; }
     public ISecretStore Secrets { get; }
+
+    /// <summary>
+    /// Run configurations and database connections, per repo (the Git tab's Run): LocalState\run-configs.json, the
+    /// passwords in the credential locker.
+    /// </summary>
+    public Crew.Core.Runs.RunConfigStore Runs => _runs ??= new(System.IO.Path.Combine(Paths.LocalState, "run-configs.json"), Secrets);
+    private Crew.Core.Runs.RunConfigStore? _runs;
     public IJiraClient Jira { get; private set; } = null!;
     public Poller Poller { get; private set; } = null!;
     public IRelay Relay => _relay;
