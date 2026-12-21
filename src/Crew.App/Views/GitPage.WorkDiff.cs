@@ -13,7 +13,9 @@ namespace Crew.App.Views;
 /// of Files with the changed files as folders (the shared <see cref="FileTreeView{T}"/>; its top edge drags, the height
 /// is kept, ✕ closes it), and a file picked there shows its diff against the last commit over the middle
 /// (<see cref="MonacoDiffView"/>, built the first time; ✕ or Esc closes it, as does anything else taking the middle).
-/// Both follow the changes while open: a file edited, committed or new.
+/// Both follow the changes while open: a file edited, committed or new. Rows pick several with Ctrl and Shift; a
+/// right-click has the changes' menu (GitPage.ChangesMenu: Rollback …), Ctrl+Alt+Z rolls back the picked ones, and the
+/// header's ⋯ (or a right-click on it) has Rollback all and Undo rollback.
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -25,6 +27,13 @@ internal sealed partial class GitPage
     private readonly RowDefinition _workRow = new() { Height = new GridLength(0) };
     private ResizeGrip _workGrip = null!;
     private FileTreeView<WorkChange> _workTree = null!;
+    /// <summary>The header (title, count, ⋯, ✕): Rollback all asks in it, in place.</summary>
+    private readonly Border _workHead = new();
+    private readonly ScrollViewer _workList = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN, IsTabStop = true, UseSystemFocusVisuals = false };
+    /// <summary>The rows picked (files and folders, by path), where a Shift+click range starts, and each row's element.</summary>
+    private readonly List<string> _workSel = [];
+    private string? _workAnchor;
+    private readonly Dictionary<string, FrameworkElement> _workRowEls = new(StringComparer.Ordinal);
 
     // The diff, over the middle.
     private readonly Grid _workView = new() { Visibility = Visibility.Collapsed };
@@ -50,23 +59,53 @@ internal sealed partial class GitPage
         close.Width = close.Height = 26;
         close.CornerRadius = new CornerRadius(6);
         close.Click += (_, _) => CloseWorkPanel();
+        var more = IconButton(new FontIcon { Glyph = "\uE712", FontSize = 12 }, "More");
+        more.Width = more.Height = 26;
+        more.CornerRadius = new CornerRadius(6);
+        var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        moreMenu.Opening += (_, _) => FillWorkMenu(moreMenu);
+        more.Flyout = moreMenu;
         var head = new Grid { ColumnSpacing = 8, Padding = new Thickness(12, 8, 8, 4) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_workCount, 1);
-        Grid.SetColumn(close, 2);
+        Grid.SetColumn(more, 2);
+        Grid.SetColumn(close, 3);
         head.Children.Add(title);
         head.Children.Add(_workCount);
+        head.Children.Add(more);
         head.Children.Add(close);
+        _workHead.Child = head;
+        _workHead.Background = Theme.B(p.Card, 0); // takes right-clicks over its empty part too
+        _workHead.RightTapped += (_, e) =>
+        {
+            if (_workHead.Child != head) return; // asking Rollback all
+            e.Handled = true;
+            var menu = new MenuFlyout();
+            FillWorkMenu(menu);
+            menu.ShowAt(_workHead, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition(_workHead) });
+        };
 
-        _workTree = new FileTreeView<WorkChange>(c => new FileLook(c.Path, c.Untracked ? "A" : c.Status, 0, 0), c => _ = ShowWorkFileAsync(c));
-        var list = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(8, 0, 8, 8), Children = { _workTree.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };
+        _workTree = new FileTreeView<WorkChange>(c => new FileLook(c.Path, c.Untracked ? "A" : c.Status, 0, 0), ClickWorkFile)
+        {
+            FolderClick = ClickWorkFolder,
+            Built = WorkRowBuilt,
+        };
+        _workList.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 8), Children = { _workTree.Root } };
+        _workList.PreviewKeyDown += (_, e) =>
+        {
+            // Ctrl+Alt+Z: PyCharm's Rollback, for the picked rows (asked at the last one).
+            if (e.Key != VirtualKey.Z || !Down(VirtualKey.Control) || !Down(VirtualKey.Menu) || _workSel.Count == 0) return;
+            e.Handled = true;
+            _ = RollbackAsync([.. _workSel], _workRowEls.GetValueOrDefault(_workSel[^1]) ?? _workList);
+        };
         _workPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _workPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(list, 1);
-        _workPanel.Children.Add(head);
-        _workPanel.Children.Add(list);
+        Grid.SetRow(_workList, 1);
+        _workPanel.Children.Add(_workHead);
+        _workPanel.Children.Add(_workList);
         _workPanel.BorderBrush = Theme.B(p.Border);
         _workPanel.BorderThickness = new Thickness(0, 1, 0, 0);
 
@@ -77,6 +116,71 @@ internal sealed partial class GitPage
         body.Children.Add(_workPanel);
         _workGrip = ResizeGrip.BottomRow(body, _workRow, 1, treeRow, ChangesHeight, 90, 120, "Resize changes");
         _workGrip.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>The header's ⋯ and right-click: Rollback all (asked in the header), and Undo rollback while there's one to undo.</summary>
+    private void FillWorkMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        menu.Items.Add(Danger(MenuItem("Rollback all", "\uE777", () => _ = RollbackAllAsync(), enabled: _changes.Count > 0)));
+        if (LastRollback() is { } last)
+            menu.Items.Add(MenuItem(last.Files.Count == 1 ? "Undo rollback" : $"Undo rollback ({last.Files.Count} files)", "\uE7A7", () => _ = UndoRollbackAsync(last)));
+    }
+
+    /// <summary>A row as it's built: its right-click menu acts on the picked rows (this one picked first if it wasn't).</summary>
+    private void WorkRowBuilt(FrameworkElement row, string path, bool folder)
+    {
+        _workRowEls[path] = row;
+        row.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            if (!_workSel.Contains(path)) { WorkPick([path]); _workAnchor = path; }
+            ShowChangeMenu(row, e.GetPosition(row), [.. _workSel], IsWorkFolder);
+        };
+    }
+
+    private bool IsWorkFolder(string path) => _workTree.FolderPaths().Contains(path);
+
+    /// <summary>A file clicked: Ctrl adds it to the picked ones (or takes it out), Shift picks the range; else its diff shows.</summary>
+    private void ClickWorkFile(WorkChange c)
+    {
+        _workList.Focus(FocusState.Pointer);
+        if (Down(VirtualKey.Control)) { WorkToggle(c.Path); return; }
+        if (Down(VirtualKey.Shift)) { WorkRange(c.Path); return; }
+        _workAnchor = c.Path;
+        _ = ShowWorkFileAsync(c);
+    }
+
+    /// <summary>A folder clicked: Ctrl or Shift pick it (true: not folded); a plain click folds it as usual.</summary>
+    private bool ClickWorkFolder(string path)
+    {
+        _workList.Focus(FocusState.Pointer);
+        if (Down(VirtualKey.Control)) { WorkToggle(path); return true; }
+        if (Down(VirtualKey.Shift)) { WorkRange(path); return true; }
+        return false;
+    }
+
+    private void WorkPick(IEnumerable<string> paths)
+    {
+        _workSel.Clear();
+        _workSel.AddRange(paths);
+        _workTree.Select(_workSel);
+    }
+
+    private void WorkToggle(string path)
+    {
+        if (!_workSel.Remove(path)) _workSel.Add(path);
+        _workAnchor = path;
+        _workTree.Select(_workSel);
+    }
+
+    private void WorkRange(string path)
+    {
+        var order = _workTree.Order.Select(o => o.Path).ToList();
+        var from = _workAnchor is { } a ? order.IndexOf(a) : -1;
+        var to = order.IndexOf(path);
+        if (from < 0 || to < 0) { WorkPick([path]); _workAnchor = path; return; }
+        WorkPick(order.GetRange(Math.Min(from, to), Math.Abs(to - from) + 1));
     }
 
     /// <summary>The diff's place over the middle (built once, hidden until a changed file is picked).</summary>
@@ -153,7 +257,7 @@ internal sealed partial class GitPage
         _workView.Visibility = Visibility.Collapsed;
         _workShown = null;
         _workRead++;
-        _workTree.Select([]);
+        WorkPick([]);
     }
 
     /// <summary>The changes were read again (or the panel opened): the tree takes them, and the diff on screen too.</summary>
@@ -162,22 +266,29 @@ internal sealed partial class GitPage
         if (!WorkPanelOpen) return;
         _workCount.Text = _changes.Count == 1 ? "1 file" : $"{_changes.Count} files";
         _workTree.Show(_changes);
+        foreach (var gone in _workRowEls.Keys.Where(k => !_changes.Any(c => c.Path == k || RepoFileOps.Within(c.Path, k))).ToList()) _workRowEls.Remove(gone);
+        // The picks still there stay picked (Show clears them): a file rolled back or committed leaves them.
+        _workSel.RemoveAll(s => !_changes.Any(c => RepoFileOps.Within(c.Path, s)));
+        _workTree.Select(_workSel);
         if (_changes.Count == 0) { CloseWorkDiff(); return; } // all committed: the panel says so by its count
         if (WorkDiffOpen && _workPicked is { } was)
         {
-            if (_changes.FirstOrDefault(c => c.Path == was.Path) is { } now) _ = ShowWorkFileAsync(now);
-            else CloseWorkDiff(); // committed or undone
+            if (_changes.FirstOrDefault(c => c.Path == was.Path) is { } now) _ = ShowWorkFileAsync(now, pick: false);
+            else CloseWorkDiff(); // committed, rolled back or undone
         }
     }
 
-    /// <summary>A changed file's diff: the last commit's (its old name's, when renamed) beside the folder's.</summary>
-    private async Task ShowWorkFileAsync(WorkChange c)
+    /// <summary>
+    /// A changed file's diff: the last commit's (its old name's, when renamed) beside the folder's. <paramref name="pick"/>:
+    /// it becomes the one picked row (a click); false keeps the picks as they are (the changes read again).
+    /// </summary>
+    private async Task ShowWorkFileAsync(WorkChange c, bool pick = true)
     {
         var repo = _repo;
         var read = ++_workRead;
         if (_workPicked?.Path != c.Path) _workShown = null;
         _workPicked = c;
-        _workTree.Pick(c);
+        if (pick) WorkPick([c.Path]);
         _workTitle.Text = RepoFileOps.NameOf(c.Path);
         _workSides.Text = (c.From is { } from && from != c.Path ? from + " → " : "") + RepoFileOps.Parent(c.Path) + "   ·   last commit ↔ working copy";
         Hint(_workSides, c.Path);

@@ -540,6 +540,7 @@ internal sealed partial class GitPage
             case VirtualKey.C when ctrl && _sel.Count > 0: _ = ClipAsync(cut: false); break;
             case VirtualKey.X when ctrl && _sel.Count > 0: _ = ClipAsync(cut: true); break;
             case VirtualKey.V when ctrl: _ = PasteAsync(TargetFolder()); break;
+            case VirtualKey.Z when ctrl && Down(VirtualKey.Menu): _ = RollbackAsync([.. _sel], null); break; // PyCharm's Rollback
             case VirtualKey.Z when ctrl: _ = UndoAsync(); break;
             case VirtualKey.D when ctrl && last is not null: _ = DuplicateAsync(last); break;
             case VirtualKey.A when ctrl: Pick(_dirTree.Order.Select(o => o.Path)); break;

@@ -91,11 +91,7 @@ internal sealed partial class GitPage
         }
         if (path is not null && !folder && !many)
         {
-            Add("Open", "\uE8E5", () => _ = OpenTabAsync(path, focus: true), "Enter");
-            if (RunOf(path) is { } run) Add(run.Title.StartsWith("Test ") ? "Run tests" : "Run", "\uE768", () => RunFile(path), "Ctrl+Shift+F10");
-            Add("Open with app", "\uE7AC", () => OpenWithApp(FullOf(path)));
-            if (FileAt(path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(path));
-            Add("Ask Claude", "\uE8BD", () => _ = AskAboutAsync(path));
+            FileOpenItems(menu, path, FileAt(path)?.Status ?? ""); // Open, Run, Show changes …: the same in the changes' menus
             Line();
         }
         if (!many)
@@ -135,8 +131,9 @@ internal sealed partial class GitPage
         Line();
         if (picked.Count > 0)
         {
+            if (GitRollback.Covered(_changes, picked).Count > 0) menu.Items.Add(RollbackItem(picked, at, where)); // as in the changes' menus
             if (!many) Add("Rename", "\uE8AC", () => Rename(path!), "F2");
-            Add(many ? $"Delete {picked.Count} items" : "Delete", "\uE74D", () => _ = DeleteAsync(picked), "Delete");
+            menu.Items.Add(Danger(MenuItem(many ? $"Delete {picked.Count} items" : "Delete", "\uE74D", () => _ = DeleteAsync(picked, at, where), "Delete")));
             var untracked = picked.Where(p => IsFolder(p) || FileAt(p) is { Untracked: true }).ToList();
             if (untracked.Count == picked.Count) Add("Add to .gitignore", "\uE8F8", () => _ = IgnoreAsync(picked));
             // Out of the tree only (Crew's, kept for the repo): the file stays, git and the search still see it.
@@ -283,14 +280,17 @@ internal sealed partial class GitPage
 
     private async Task DuplicateAsync(string path) => await MoveOrCopyAsync([FullOf(path)], RepoFileOps.Parent(path), copy: true, said: null);
 
-    private async Task DeleteAsync(IReadOnlyList<string> paths)
+    /// <summary>Deletes to the Recycle Bin, asked first at the row (<paramref name="at"/>; the last picked row for the Delete key).</summary>
+    private async Task DeleteAsync(IReadOnlyList<string> paths, FrameworkElement? at = null, Point? where = null)
     {
         if (paths.Count == 0) return;
         var name = RepoFileOps.NameOf(paths[0]);
         var unsaved = OpenTabs(t => paths.Any(p => RepoFileOps.Within(t.Path, p)) && t.Dirty).Any();
         var body = (paths.Count == 1 ? $"{name} goes to the Recycle Bin." : $"{paths.Count} items go to the Recycle Bin.")
             + (unsaved ? " Unsaved changes in open files are lost." : "");
-        if (!await ConfirmAsync(_root.XamlRoot, paths.Count == 1 ? $"Delete {name}?" : $"Delete {paths.Count} items?", body, "Delete", "Cancel")) return;
+        var anchor = at is { XamlRoot: not null } ? at : RowFor(paths[^1]);
+        if (!await InlineConfirm.AtAsync(anchor, paths.Count == 1 ? $"Delete {name}?" : $"Delete {paths.Count} items?", "Delete", body,
+                paths.Count > 1 ? paths : null, where: at is null ? null : where)) return;
         var gone = 0;
         foreach (var p in paths)
         {

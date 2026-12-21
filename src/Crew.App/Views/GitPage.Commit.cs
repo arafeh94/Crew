@@ -13,7 +13,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// The top bar's Commit and Push. Commit's block says how many files have changes (in the changed colour, as the
 /// branch's name while something waits to be committed); a click opens the changes, new and deleted files too, each
-/// ticked to go in, with a summary and a description: Commit, or Commit &amp; push. The block beside it pulls, or pushes
+/// ticked to go in, with a summary and a description: Commit, or Commit &amp; push; a file's right-click has the changes'
+/// menu (GitPage.ChangesMenu: Rollback …). The block beside it pulls, or pushes
 /// (Push origin when the branch has commits origin doesn't, Publish branch when origin hasn't got it yet), as
 /// GitHub Desktop's does. Only a click commits or pushes.
 /// </summary>
@@ -150,6 +151,12 @@ internal sealed partial class GitPage
         }, tintName: true);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tick, c.Path);
         var grid = new Grid { ColumnSpacing = 2 };
+        // The changes' menu (Rollback …), for this file: the panel stays open, and closes for what opens elsewhere.
+        grid.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            ShowChangeMenu(grid, e.GetPosition(grid), [c.Path], _ => false, leaving: _commitFlyout.Hide);
+        };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(row.Root, 1);
