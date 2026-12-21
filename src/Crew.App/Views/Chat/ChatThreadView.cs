@@ -71,7 +71,7 @@ internal sealed class ChatThreadView
         _subtitle = new TextBlock { FontSize = 11.5, Foreground = Theme.B(t.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var state = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _dot, _subtitle } };
         var names = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _title, state } };
-        var teams = ChatSession.HeaderButton(ChatSession.TeamsMark(), "Open in Teams");
+        var teams = ChatSession.HeaderButton(Glyphs.OpenOutside, "Open in Teams");
         teams.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(teams, Chat?.WebUrl);
         _meet = ChatSession.HeaderButton(ChatGlyphs.Video, "Start meeting");
         _meet.Click += async (_, _) => await StartMeetingAsync();

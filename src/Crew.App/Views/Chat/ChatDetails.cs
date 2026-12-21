@@ -59,7 +59,7 @@ internal sealed class ChatDetails
         };
         _line = new TextBlock { FontSize = 12, Foreground = Theme.B(t.Text2), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         _lineRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Children = { _dot, _line } };
-        _teams = CrewButton(ChatGlyphs.OpenInTab, "Teams");
+        _teams = CrewButton(Glyphs.OpenOutside, "Teams");
         _teams.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(_teams, _chat?.WebUrl);
         Hint(_teams, "Open this chat in Teams");
         _issues = CrewButton(ChatGlyphs.Issues, "Issues");

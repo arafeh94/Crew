@@ -73,6 +73,13 @@ public static class Glyphs
         _ => "",                                // calendar
     };
 
+    /// <summary>
+    /// Opens something outside Crew, in its own app (a chat in Teams): a bare arrow out (↗). Neutral on purpose: no
+    /// app's logo or a lookalike. Not U+E8A7 (a box with that arrow), which is Crew's "open in a tab": the chat
+    /// dropdown's header shows both side by side.
+    /// </summary>
+    public const string OpenOutside = "\uE8AD";
+
     /// <summary>Where someone clocked in (ClockPlace): a house for Remote, a briefcase for Office.</summary>
     public static string ClockPlace(string? place) =>
         string.Equals(place, Crew.Core.Teams.ClockPlace.Remote, StringComparison.OrdinalIgnoreCase) ? "\uE80F" : "\uE821";

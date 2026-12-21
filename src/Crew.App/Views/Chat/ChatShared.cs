@@ -48,7 +48,6 @@ internal static class ChatGlyphs
     public const string Message = "\uE8BD";
     public const string Send = "\uE724";
     public const string NewChat = "\uE70F";
-    public const string OpenInTab = "\uE8A7";
     public const string Back = "\uE72B";
     public const string Details = "\uE946";
     public const string People = "\uE716";
@@ -80,26 +79,6 @@ internal static class ChatSession
 
     /// <summary>A person's clock today, by Microsoft user id.</summary>
     public static TeamClock? Clock(string? userId) => ChatView.ClockOf(userId, TeamsClock.Instance.Team);
-
-    /// <summary>The Teams mark for "Open in Teams": a T in a rounded square (Segoe Fluent has no Teams icon).</summary>
-    public static UIElement TeamsMark(double size = 16) => new Border
-    {
-        Width = size,
-        Height = size,
-        CornerRadius = new CornerRadius(4),
-        BorderThickness = new Thickness(1.5),
-        BorderBrush = Theme.B(Theme.Current.Text2),
-        Child = new TextBlock
-        {
-            Text = "T",
-            FontSize = size * 0.62,
-            FontWeight = FontWeights.Bold,
-            Foreground = Theme.B(Theme.Current.Text2),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, -1, 0, 0),
-        },
-    };
 
     /// <summary>Opens a Teams link (a chat's, a meeting's) in the Teams app when it's here, else the browser.</summary>
     public static async Task OpenInTeamsAsync(FrameworkElement anchor, string? url, string missing = "Teams gave no link for this chat.")
