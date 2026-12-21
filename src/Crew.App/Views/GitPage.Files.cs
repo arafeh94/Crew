@@ -104,7 +104,7 @@ internal sealed partial class GitPage
         _dirEmpty.Foreground = Theme.B(p.Text3);
         for (var i = 0; i < 6; i++) _dirSkeleton.Children.Add(SkeletonLines(1));
 
-        // The toolbar: Run alone at the left, the other buttons on the right (VS Code's explorer row, without the folder's name).
+        // The toolbar: Run and Run file at the left, the other buttons on the right (VS Code's explorer row, without the folder's name).
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right };
         Button Tool(string glyph, string name, Action run)
         {
@@ -115,8 +115,17 @@ internal sealed partial class GitPage
         }
         var run = ToolButton("\uE768", "Run"); // the project's Run command (Settings → Commands, ▶)
         run.Click += (_, _) => RunProject(run);
-        run.HorizontalAlignment = HorizontalAlignment.Left;
         if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
+        // Run file: the file shown in the tab, with its default configuration (Ctrl+Shift+F10): ▶ with a small file.
+        var fileMark = GridPicker.Badge("\uE768", "\uE8A5", 13);
+        if (fileMark is Grid { Children: [FontIcon filePlay, ..] }) filePlay.Foreground = Theme.B(p.SuccessText);
+        var runFile = ToolButton(fileMark, "Run file");
+        runFile.Click += (_, _) =>
+        {
+            if (_activeTab is { IsFile: true } t) RunFile(t.Path);
+            else Toast(_root, "Open a file to run it.", error: true);
+        };
+        var runs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Children = { run, runFile } };
         Tool("\uE710", "New file", () => NewItem(NewTarget(), folder: false, _dirHead)); // Ctrl+N too, in the middle of the page
         Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
         Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
@@ -136,7 +145,7 @@ internal sealed partial class GitPage
             if (e.Key == VirtualKey.Down) { e.Handled = true; FocusTree(); MoveSel(+1, extend: false); }
             else if (e.Key == VirtualKey.Escape && _dirFilter.Text.Length > 0) { e.Handled = true; _dirFilter.Text = ""; }
         };
-        _dirHead.Children.Add(new Grid { Children = { run, tools } });
+        _dirHead.Children.Add(new Grid { Children = { runs, tools } });
         _dirHead.Children.Add(_dirFilterBox);
 
         _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };

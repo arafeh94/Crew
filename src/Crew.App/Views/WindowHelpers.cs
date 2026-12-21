@@ -1599,6 +1599,12 @@ internal static partial class WindowHelpers
     private static partial uint GetDpiForWindow(IntPtr hwnd);
 
     [LibraryImport("user32.dll")]
+    private static partial uint GetDoubleClickTime();
+
+    /// <summary>Windows' double-click time (the user's setting): two clicks closer than this are one double-click.</summary>
+    public static TimeSpan DoubleClickTime => TimeSpan.FromMilliseconds(GetDoubleClickTime());
+
+    [LibraryImport("user32.dll")]
     private static partial IntPtr GetForegroundWindow();
 
     [LibraryImport("user32.dll")]

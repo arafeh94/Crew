@@ -136,6 +136,8 @@ internal sealed class FileTreeView<T> where T : class
     private readonly Dictionary<string, string> _shows = new(StringComparer.Ordinal);
     /// <summary>The list's files and folders now, by path: a kept row's click acts on the current one.</summary>
     private readonly Dictionary<string, FileTree<T>.Row> _now = new(StringComparer.Ordinal);
+    /// <summary>The folder last opened or folded, and when: a second click on it within a double-click is no fold.</summary>
+    private (string Path, long At) _lastToggle = ("", 0);
     private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dimmed = new(StringComparer.Ordinal);
     private string? _target;
@@ -360,6 +362,11 @@ internal sealed class FileTreeView<T> where T : class
     private void Toggle(string path)
     {
         if (FolderClick?.Invoke(path) == true || _now.GetValueOrDefault(path) is not FileTree<T>.FolderRow d) return;
+        // A double-click (or a touchpad tap read twice) came as two clicks: it opened the folder and folded it again at
+        // once. The second click of one is taken as nothing.
+        var now = Environment.TickCount64;
+        if (_lastToggle.Path == path && now - _lastToggle.At < WindowHelpers.DoubleClickTime.TotalMilliseconds) return;
+        _lastToggle = (path, now);
         d.Node.Closed = !d.Node.Closed;
         Folded?.Invoke(path, d.Node.Closed);
         List();
