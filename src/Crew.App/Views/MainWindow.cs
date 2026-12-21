@@ -221,20 +221,20 @@ public sealed partial class MainWindow : Window
         // The widget launcher, the Inbox bell (with its unread badge), Settings and widget mode sit in the title bar,
         // left of minimize.
         _launcherButton.Click += (_, _) => OpenWidgetsPage(); // the widgets page; the sidebar's + keeps the launcher
-        // The AI log, left of the widget launcher: today's tokens on it, the log in a tab on a click.
+        // The AI log, left of the widget launcher: this month's tokens on it, the log in a tab on a click.
         _aiButton = CaptionButton(new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children = { new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Theme.B(Theme.Current.AccentText) }, _aiTokens },
-        }, "AI log");
+        }, "AI log · tokens this month");
         _aiButton.Width = double.NaN;
         _aiButton.Padding = new Thickness(12, 0, 12, 0);
         _aiButton.Click += (_, _) => OpenAiLogTab();
         ShowAiTokens();
         if (AiLog.Current is { } aiLog) aiLog.Changed += _ => DispatcherQueue.TryEnqueue(ShowAiTokens);
-        // Past midnight the count starts again, also when no AI call comes to say so.
+        // On the 1st the count starts again, also when no AI call comes to say so.
         _aiTokensDay = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        _aiTokensDay.Tick += (_, _) => { if (_aiTokensOf != AiLog.DayOf(DateTimeOffset.Now)) ShowAiTokens(); };
+        _aiTokensDay.Tick += (_, _) => { if (_aiTokensOf != AiLog.MonthOf(DateTimeOffset.Now)) ShowAiTokens(); };
         _aiTokensDay.Start();
         Closed += (_, _) => _aiTokensDay.Stop();
         _bellButton.Click += (_, _) => OpenInboxTab();
@@ -436,11 +436,12 @@ public sealed partial class MainWindow : Window
     private AiLogPage? _aiLog;
     private TabViewItem? _aiLogTab;
 
-    /// <summary>Today's tokens on the AI log button.</summary>
+    /// <summary>This month's tokens on the AI log button (it starts again on the 1st).</summary>
     private void ShowAiTokens()
     {
-        _aiTokensOf = AiLog.DayOf(DateTimeOffset.Now);
-        var (tin, tout) = AiLog.Current?.Tokens(_aiTokensOf) ?? (0, 0);
+        var now = DateTimeOffset.Now;
+        _aiTokensOf = AiLog.MonthOf(now);
+        var (tin, tout) = AiLog.Current?.MonthTokens(AiLog.DayOf(now)) ?? (0, 0);
         _aiTokens.Text = AiLog.Short(tin + tout);
     }
 

@@ -20,11 +20,15 @@ public sealed record AiCall(
 /// Every AI call Crew makes (the AI log page, and the title bar's tokens). The Relay and Jeff clients record into
 /// <see cref="Current"/>, so no feature can call AI without showing here; a feature names itself with
 /// <see cref="As"/> around its work. Finished calls go to one file per day (JSON lines) and are kept
-/// <see cref="KeepDays"/> days; a call still running lives only in memory.
+/// <see cref="KeepDays"/> days; a call still running lives only in memory. A day's tokens outlive its calls: when its
+/// file goes, its totals stay in totals.json (<see cref="TotalsKeptDays"/> days), for the month's count
+/// (<see cref="MonthTokens"/>).
 /// </summary>
 public sealed class AiLog
 {
     public const int KeepDays = 7;
+    /// <summary>How long a deleted day's token totals are kept: over a year, so any month can still be counted.</summary>
+    public const int TotalsKeptDays = 400;
     public const string Other = "Other";
 
     /// <summary>The app's log; null in tests and tools that keep none.</summary>
@@ -56,6 +60,8 @@ public sealed class AiLog
     private readonly Func<DateTimeOffset> _now;
     private readonly object _gate = new();
     private readonly Dictionary<DateOnly, List<AiCall>> _days = [];
+    /// <summary>The tokens of days whose calls were deleted (older than <see cref="KeepDays"/>).</summary>
+    private readonly Dictionary<DateOnly, (long In, long Out)> _totals = [];
 
     /// <summary>A call started, changed or finished (on the thread that made it).</summary>
     public event Action<AiCall>? Changed;
@@ -67,12 +73,40 @@ public sealed class AiLog
         try
         {
             Directory.CreateDirectory(folder);
-            var oldest = DateOnly.FromDateTime(_now().LocalDateTime).AddDays(-(KeepDays - 1));
-            foreach (var file in Directory.EnumerateFiles(folder, "*.jsonl"))
-                if (DateOnly.TryParse(Path.GetFileNameWithoutExtension(file), out var day) && day < oldest) File.Delete(file);
+            ReadTotals();
+            var today = DateOnly.FromDateTime(_now().LocalDateTime);
+            var oldest = today.AddDays(-(KeepDays - 1));
+            var changed = false;
+            foreach (var file in Directory.EnumerateFiles(folder, "*.jsonl").ToList())
+                if (DateOnly.TryParse(Path.GetFileNameWithoutExtension(file), out var day) && day < oldest)
+                {
+                    var calls = ReadDay(file);
+                    _totals[day] = (calls.Sum(c => c.TokensIn), calls.Sum(c => c.TokensOut)); // its tokens stay
+                    File.Delete(file);
+                    changed = true;
+                }
+            foreach (var day in _totals.Keys.Where(d => d < today.AddDays(-TotalsKeptDays)).ToList()) changed |= _totals.Remove(day);
+            if (changed) WriteTotals();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
+
+    private string TotalsFile => Path.Combine(_folder, "totals.json");
+
+    private void ReadTotals()
+    {
+        if (!File.Exists(TotalsFile)) return;
+        try
+        {
+            var saved = JsonSerializer.Deserialize<Dictionary<string, long[]>>(File.ReadAllText(TotalsFile)) ?? [];
+            foreach (var (key, t) in saved)
+                if (DateOnly.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var day) && t is [var tin, var tout]) _totals[day] = (tin, tout);
+        }
+        catch (JsonException) { } // unreadable: the old days count as none
+    }
+
+    private void WriteTotals() => File.WriteAllText(TotalsFile, JsonSerializer.Serialize(
+        _totals.OrderBy(e => e.Key).ToDictionary(e => e.Key.ToString("yyyy-MM-dd"), e => new[] { e.Value.In, e.Value.Out })));
 
     public static DateOnly DayOf(DateTimeOffset at) => DateOnly.FromDateTime(at.LocalDateTime);
 
@@ -146,6 +180,25 @@ public sealed class AiLog
         }
     }
 
+    /// <summary>
+    /// Tokens spent in <paramref name="day"/>'s month, from its 1st up to that day: the title bar's count, which starts
+    /// again each month. Days whose calls are gone count from their kept totals.
+    /// </summary>
+    public (long In, long Out) MonthTokens(DateOnly day)
+    {
+        long tin = 0, tout = 0;
+        lock (_gate)
+            for (var d = new DateOnly(day.Year, day.Month, 1); d <= day; d = d.AddDays(1))
+            {
+                if (_totals.TryGetValue(d, out var kept)) { tin += kept.In; tout += kept.Out; continue; }
+                foreach (var c in Load(d)) { tin += c.TokensIn; tout += c.TokensOut; }
+            }
+        return (tin, tout);
+    }
+
+    /// <summary>The month <paramref name="at"/> falls in, as its 1st.</summary>
+    public static DateOnly MonthOf(DateTimeOffset at) => DayOf(at) is var d ? new DateOnly(d.Year, d.Month, 1) : default;
+
     private string FileOf(DateOnly day) => Path.Combine(_folder, day.ToString("yyyy-MM-dd") + ".jsonl");
 
     /// <summary>The day's list (under the lock): read from its file the first time.</summary>
@@ -155,16 +208,22 @@ public sealed class AiLog
         list = [];
         try
         {
-            if (File.Exists(FileOf(day)))
-                foreach (var line in File.ReadLines(FileOf(day)))
-                {
-                    if (line.Length == 0) continue;
-                    try { if (JsonSerializer.Deserialize<AiCall>(line, Json) is { } c) list.Add(c); }
-                    catch (JsonException) { } // a line cut short by a crash
-                }
+            if (File.Exists(FileOf(day))) list = ReadDay(FileOf(day));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         _days[day] = list;
+        return list;
+    }
+
+    private static List<AiCall> ReadDay(string file)
+    {
+        var list = new List<AiCall>();
+        foreach (var line in File.ReadLines(file))
+        {
+            if (line.Length == 0) continue;
+            try { if (JsonSerializer.Deserialize<AiCall>(line, Json) is { } c) list.Add(c); }
+            catch (JsonException) { } // a line cut short by a crash
+        }
         return list;
     }
 

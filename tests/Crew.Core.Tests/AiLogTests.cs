@@ -73,6 +73,26 @@ public class AiLogTests : IDisposable
     }
 
     [Fact]
+    public void The_month_count_adds_every_day_of_the_month_even_those_whose_calls_were_deleted()
+    {
+        void Spend(DateTimeOffset at, long tin, long tout)
+        {
+            var log = new AiLog(_dir, () => at);
+            log.End(log.Start("ask", "q", null, null, null, null), "a", null, "claude", "sonnet", 10, tin, tout);
+        }
+        Spend(new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero), 5000, 500); // last month: not counted
+        Spend(new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), 1000, 100);   // this month, older than a week by Now
+        Spend(new(2026, 12, 5, 9, 0, 0, TimeSpan.Zero), 2000, 200);
+        var log = Log();
+        Assert.False(File.Exists(Path.Combine(_dir, "2026-12-01.jsonl"))); // its calls went, its tokens stay
+        log.End(log.Start("ask", "q", null, null, null, null), "a", null, "claude", "sonnet", 10, 300, 30);
+        Assert.Equal((3300L, 330L), log.MonthTokens(AiLog.DayOf(Now)));
+        Assert.Equal((3300L, 330L), Log().MonthTokens(AiLog.DayOf(Now))); // after a restart too
+        Assert.Equal((5000L, 500L), Log().MonthTokens(new DateOnly(2026, 11, 30)));
+        Assert.Equal(new DateOnly(2026, 12, 1), AiLog.MonthOf(Now));
+    }
+
+    [Fact]
     public void The_latest_day_is_the_last_one_with_calls_until_today_has_one()
     {
         Assert.Equal(new DateOnly(2026, 12, 8), Log().LatestDay()); // nothing logged: today
