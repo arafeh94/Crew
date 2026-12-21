@@ -6,5 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- NU1603/NU1608: transitive version resolution noise from preview packages. -->
     <WarningsNotAsErrors>NU1603;NU1608;NU1701</WarningsNotAsErrors>
+    <!-- Symbols inside each DLL: a stack in crew.log names the file and line, in the installed app too. -->
+    <DebugType>embedded</DebugType>
   </PropertyGroup>
 </Project>

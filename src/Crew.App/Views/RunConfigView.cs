@@ -958,7 +958,9 @@ internal sealed class RunConfigView : ITabPage
             var file = e == SqlEngine.Sqlite;
             // SQL Server has no read-only session: its Read only is a run rolled back at the end (and Prod still asks).
             Hint(readOnlyRow.Root, SqlGuard.HasReadOnlySession(e) ? "Can't write, and rolled back at the end" : "SQL Server has no read-only session: only rolled back at the end");
-            foreach (var r in new[] { hostRow, userRow, passwordRow, sslRow }) ((FrameworkElement)r.Root.Parent).Visibility = file ? Visibility.Collapsed : Visibility.Visible;
+            // Each row's divider border when it has one (every row of a group but the first), else the row itself.
+            foreach (var r in new[] { hostRow, userRow, passwordRow, sslRow })
+                ((r.Root.Parent as FrameworkElement) ?? r.Root).Visibility = file ? Visibility.Collapsed : Visibility.Visible;
             databaseRow.Label.Text = file ? "File" : "Database";
             database.PlaceholderText = file ? "app.db" : "Database";
             browseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
