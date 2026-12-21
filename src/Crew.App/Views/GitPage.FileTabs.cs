@@ -147,7 +147,7 @@ internal sealed partial class GitPage
             return b;
         }
         _viewSwitch = new Segments([("\uE890", "Preview"), ("\uE943", "Code"), ("\uE70F", "Editor")], new Thickness(0, 0, 6, 0));
-        _viewSwitch.Root.Padding = new Thickness(2);
+        _viewSwitch.FitHeight(ToolSize); // as tall as the tool buttons beside it: showing it doesn't grow the strip
         _viewSwitch.SetShown(2, false);
         _viewSwitch.Picked += i =>
         {

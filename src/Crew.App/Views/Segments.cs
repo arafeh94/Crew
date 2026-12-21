@@ -153,6 +153,25 @@ public sealed class Segments
         Balance();
     }
 
+    /// <summary>
+    /// Holds the row to a fixed height, for a strip of tool buttons (<see cref="WindowHelpers.ToolSize"/>): the segments
+    /// fill it and centre their icon and label, so showing or hiding the row (the file view's Preview · Code) never
+    /// changes the strip's height.
+    /// </summary>
+    public void FitHeight(double height)
+    {
+        Root.Height = height;
+        Root.Padding = new Thickness(2);
+        foreach (var it in _items)
+        {
+            var side = it.Label.Visibility == Visibility.Visible ? 8 : 12;
+            it.Box.Padding = new Thickness(side, 0, side, 0);
+            it.Box.VerticalAlignment = VerticalAlignment.Stretch;
+            it.Box.VerticalContentAlignment = VerticalAlignment.Center;
+        }
+        Balance(); // the side padding is part of each segment's measured width
+    }
+
     /// <summary>Scrolls the row (only the row: not the page around it) to show the picked segment whole, clear of the fades.</summary>
     private void Reveal(bool animate)
     {
