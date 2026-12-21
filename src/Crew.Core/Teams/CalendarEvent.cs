@@ -53,8 +53,16 @@ public record CalendarEvent(
     /// <summary>One of a series (an occurrence or a moved one), or the series itself.</summary>
     public bool Recurring => SeriesMasterId is not null || Type is "occurrence" or "exception" or "seriesMaster";
 
-    /// <summary>Where: the location, else "Teams meeting" for an online one, else nothing.</summary>
-    public string Where => Location.Trim() is { Length: > 0 } l ? l : IsOnlineMeeting || JoinUrl is not null ? "Teams meeting" : "";
+    /// <summary>
+    /// Where, one rule for the calendar's rows, its details and the reminders: the room (the location); else the host
+    /// of a meeting that isn't on Teams ("zoom.us", <see cref="TeamsApp.JoinHost"/>); else "Teams meeting" for a Teams
+    /// link, or an online meeting with no link; else nothing (a link Join won't open names nothing).
+    /// </summary>
+    public string Where =>
+        Location.Trim() is { Length: > 0 } l ? l
+        : TeamsApp.JoinHost(JoinUrl) is { Length: > 0 } host ? host
+        : TeamsApp.IsTeamsLink(JoinUrl) || (IsOnlineMeeting && string.IsNullOrEmpty(JoinUrl)) ? "Teams meeting"
+        : "";
 
     /// <summary>Over: it ended at or before <paramref name="now"/>.</summary>
     public bool Ended(DateTimeOffset now) => End <= now;

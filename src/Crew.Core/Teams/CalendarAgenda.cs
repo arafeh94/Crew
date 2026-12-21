@@ -92,20 +92,20 @@ public static class CalendarAgenda
     /// <summary>
     /// A meeting's reminder as shown, <see cref="ReminderWay"/>'s one way: in Crew, "Standup in 5 min"; on Windows the
     /// name, then when and where ("09:00–09:15 · Room 4"). <see cref="MeetingReminder.Join"/> is the meeting's link, or
-    /// null for one in a room: no Join then. A link that isn't Teams' says its host on the meeting's line ("Standup in
-    /// 5 min · zoom.us", "09:00–09:15 · zoom.us", <see cref="TeamsApp.JoinHost"/>), as a notification's Join has no
-    /// hover to say where it goes; such a meeting isn't called a "Teams meeting" either.
+    /// null for one in a room: no Join then. Where is <see cref="CalendarEvent.Where"/>. A link that isn't Teams' says its
+    /// host on the meeting's line ("Standup in 5 min · zoom.us", "09:00–09:15 · zoom.us", after the room when there is
+    /// one: <see cref="TeamsApp.JoinHost"/>), as a notification's Join has no hover to say where it goes.
     /// </summary>
     public static MeetingReminder ReminderOf(CalendarEvent e, DateTimeOffset now, TimeZoneInfo zone, bool crewInFront, TimeSpan idle)
     {
         var way = ReminderWay(crewInFront, idle);
         var join = e.JoinUrl is { Length: > 0 } link ? link : null;
         var host = TeamsApp.JoinHost(join);
-        var where = host.Length == 0 ? e.Where : e.Location.Trim();
+        var where = e.Where;
         static string Line(params string[] parts) => string.Join(" · ", parts.Where(p => p.Length > 0));
         return way == ChatNoticeWay.InWindow
             ? new(way, Line(Reminder(e, now), host), "", join)
-            : new(way, Short(e.Title), Line(TimeRange(e, zone), where, host), join);
+            : new(way, Short(e.Title), Line(TimeRange(e, zone), where, host == where ? "" : host), join);
     }
 
     /// <summary>

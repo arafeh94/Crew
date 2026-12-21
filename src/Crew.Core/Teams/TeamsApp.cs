@@ -80,4 +80,7 @@ public static class TeamsApp
         if (!Uri.TryCreate(ChatText.SafeJoinLink(url), UriKind.Absolute, out var uri)) return "";
         return uri.Scheme == "msteams" || uri.IdnHost.Equals("teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ? "" : uri.IdnHost;
     }
+
+    /// <summary>A link Join opens that is Teams' own (teams.microsoft.com, or its msteams:// form).</summary>
+    public static bool IsTeamsLink(string? url) => ChatText.SafeJoinLink(url).Length > 0 && JoinHost(url).Length == 0;
 }

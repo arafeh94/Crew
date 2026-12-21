@@ -181,6 +181,17 @@ public class TeamsAppTests
         Assert.Equal(host, TeamsApp.JoinHost(url));
 
     [Theory]
+    [InlineData(Meeting, true)]
+    [InlineData("https://teams.microsoft.com/meet/2915684371920?p=Zr8", true)]
+    [InlineData("msteams://teams.microsoft.com/l/meetup-join/x", true)]
+    [InlineData("https://zoom.us/j/123", false)]
+    [InlineData("https://teams.microsoft.com@evil.example/l/x", false)]
+    [InlineData("ms-settings:privacy", false)]
+    [InlineData(null, false)]
+    public void Only_a_link_join_opens_on_teams_is_a_teams_link(string? url, bool teams) =>
+        Assert.Equal(teams, TeamsApp.IsTeamsLink(url));
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     [InlineData(null)]

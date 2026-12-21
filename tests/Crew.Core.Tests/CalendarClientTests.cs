@@ -591,6 +591,7 @@ public class CalendarAgendaTests
     {
         var zoom = Meeting("z", Nine, 15, join: "https://zoom.us/j/123?pwd=x");
         var at = Nine.AddMinutes(-5);
+        Assert.Equal("zoom.us", zoom.Where); // the calendar's rows and details say the same as the reminder
         // No hover on a notification: the host goes in the words, Join stays Join; and it isn't a "Teams meeting".
         Assert.Equal(new MeetingReminder(ChatNoticeWay.Windows, "Standup", "09:00–09:15 · zoom.us", "https://zoom.us/j/123?pwd=x"),
             CalendarAgenda.ReminderOf(zoom, at, Zone, crewInFront: false, idle: TimeSpan.Zero));
@@ -598,9 +599,22 @@ public class CalendarAgendaTests
             CalendarAgenda.ReminderOf(zoom, at, Zone, crewInFront: true, idle: TimeSpan.Zero));
         Assert.Equal("09:00–09:15 · Room 4 · acme.webex.com",
             CalendarAgenda.ReminderOf(zoom with { JoinUrl = "https://acme.webex.com/j.php?MTID=m1", Location = "Room 4" }, at, Zone, false, TimeSpan.Zero).Body);
-        // A link Join won't open names no host either.
-        Assert.Equal("09:00–09:15 · Teams meeting",
+        // A link Join won't open names nothing: no host, and it isn't a Teams meeting.
+        Assert.Equal("09:00–09:15",
             CalendarAgenda.ReminderOf(zoom with { JoinUrl = "ms-settings:privacy" }, at, Zone, false, TimeSpan.Zero).Body);
+    }
+
+    [Fact]
+    public void Where_is_the_room_else_a_non_Teams_host_else_Teams_meeting_for_Teams()
+    {
+        var teams = Meeting("t", Nine, 15);
+        Assert.Equal("Teams meeting", teams.Where);
+        Assert.Equal("Teams meeting", (teams with { JoinUrl = "https://teams.microsoft.com/meet/2915684371920?p=Zr8" }).Where);
+        Assert.Equal("Teams meeting", (teams with { JoinUrl = null }).Where); // online, Graph sent no link
+        Assert.Equal("zoom.us", (teams with { JoinUrl = "https://zoom.us/j/123" }).Where);
+        Assert.Equal("Room 4", (teams with { JoinUrl = "https://zoom.us/j/123", Location = " Room 4 " }).Where);
+        Assert.Equal("", (teams with { JoinUrl = "ms-settings:privacy" }).Where);
+        Assert.Equal("", (teams with { JoinUrl = null, IsOnlineMeeting = false }).Where); // the user's own time
     }
 
     [Fact]
