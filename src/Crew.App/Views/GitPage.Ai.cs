@@ -616,6 +616,9 @@ internal sealed partial class GitPage
                 OpenTabs = tabs.Count > 0 ? tabs : null,
                 OpenLine = commit is null && _activeTab is { Diff: false } on && on.Path == open ? on.Cursor.Line : 0,
             };
+            // A .sql file: its run configuration's database (Crew keeps it, not the repository), tables and keys.
+            if (commit is null && open is { } sqlFile && sqlFile.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+                state = state with { Database = await SqlContextAsync(repo, sqlFile) };
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
             if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, readOnly || _host.Settings.GitAskReadOnly))
             {

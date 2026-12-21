@@ -254,4 +254,61 @@ internal sealed partial class GitPage
         }
         ShowCode(rel, line);
     }
+
+    private static readonly Dictionary<string, (DateTime At, Task<SqlSchemaInfo?> Read)> SqlSchemas = [];
+
+    /// <summary>
+    /// A .sql file's database (its default run configuration's connection): tables, columns and foreign keys, read
+    /// once and kept 5 minutes per connection (a minute when it couldn't be read). Null: no SQL configuration.
+    /// </summary>
+    private Task<SqlSchemaInfo?> SqlSchemaAsync(string repo, string rel)
+    {
+        var runs = Runs.For(repo);
+        if (runs.For(rel).FirstOrDefault(x => x.Kind == RunKinds.Sql) is not { } c || runs.ConnectionOf(c) is not { } connection)
+            return Task.FromResult<SqlSchemaInfo?>(null);
+        var key = $"{connection.Id}|{connection.Engine}|{connection.Host}|{connection.Port}|{connection.Database}|{connection.User}";
+        lock (SqlSchemas)
+        {
+            if (SqlSchemas.TryGetValue(key, out var kept) && DateTime.UtcNow - kept.At < TimeSpan.FromMinutes(kept.Read is { IsCompletedSuccessfully: true, Result: null } ? 1 : 5))
+                return kept.Read;
+            var copy = connection.Copy();
+            var password = Runs.Password(connection.Id);
+            var read = Task.Run(async () =>
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var (schema, error) = await SqlSchema.ReadAsync(copy, password, repo, cts.Token);
+                Log.Write(schema is null ? $"sql schema: {copy.Name}: {error}" : $"sql schema: {copy.Name}: {schema.Tables.Count} tables, {schema.Keys.Count} keys");
+                return schema;
+            });
+            SqlSchemas[key] = (DateTime.UtcNow, read);
+            return read;
+        }
+    }
+
+    /// <summary>
+    /// What Ask Claude is told about a .sql file's database (no password): its engine and database, then each table
+    /// with its columns and the foreign keys, cut short for a big database. Null: no SQL configuration or no schema.
+    /// </summary>
+    private async Task<string?> SqlContextAsync(string repo, string rel)
+    {
+        var runs = Runs.For(repo);
+        if (runs.For(rel).FirstOrDefault(x => x.Kind == RunKinds.Sql) is not { } c || runs.ConnectionOf(c) is not { } connection) return null;
+        var schema = await SqlSchemaAsync(repo, rel);
+        var text = new System.Text.StringBuilder();
+        text.Append($"{rel} runs on {SqlConnectionInfo.EngineName(connection.Engine)}, database \"{connection.Database}\" (run configuration \"{c.Name}\"");
+        text.Append(connection.ReadOnly ? ", read only)." : ").");
+        if (schema is null) return text.Append(" Its tables couldn't be read.").ToString();
+        text.Append("\nTables (columns):");
+        foreach (var t in schema.Tables)
+        {
+            if (text.Length > 24000) { text.Append("\n…and more tables."); break; }
+            text.Append($"\n- {(t.Schema.Length > 0 && t.Schema != "public" && t.Schema != "dbo" && t.Schema != "main" ? t.Schema + "." : "")}{t.Name} ({string.Join(", ", t.Columns)})");
+        }
+        if (schema.Keys.Count > 0)
+        {
+            text.Append("\nForeign keys:");
+            foreach (var k in schema.Keys.Take(400)) text.Append($"\n- {k.Table}.{k.Column} -> {k.RefTable}.{k.RefColumn}");
+        }
+        return text.ToString();
+    }
 }

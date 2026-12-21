@@ -261,6 +261,14 @@ internal sealed partial class GitPage
             return RepoSymbols.Find(symbols, prefix, max: 80).DistinctBy(s => s.Name).Take(40)
                 .Select(s => (object)new { name = s.Name, kind = KindOf(s), path = s.Path }).ToList();
         };
+        _fileCode.SqlSchema = async key => TabOf(key) is { } t && t.Path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
+            && await SqlSchemaAsync(t.Repo, t.Path) is { } s
+            ? new
+            {
+                tables = s.Tables.Select(x => new { name = x.Name, schema = x.Schema, columns = x.Columns }),
+                keys = s.Keys.Select(k => new { table = k.Table, column = k.Column, refTable = k.RefTable, refColumn = k.RefColumn }),
+            }
+            : null;
         _fileCode.ModuleNames = async files =>
         {
             var symbols = await SymbolsAsync(_repo);

@@ -121,4 +121,16 @@ public class GitAgentTests
         Assert.Contains("Open in Files' tabs: app/main.py, tests/test_a.py", prompt);
         Assert.Contains("\"open\": [{\"path\", \"line\"}]", prompt);
     }
+
+    [Fact]
+    public void A_sql_file_s_database_goes_in_the_prompt()
+    {
+        var s = new GitState("app", "dev", false, [], [], OpenFile: "q.sql", Database: "q.sql runs on MySQL, database \"shop\".\n- users (id, email)");
+
+        var prompt = GitAssist.Prompt(s, [], "write a query", DateTimeOffset.Now, reads: true);
+
+        Assert.Contains("The open .sql file's database", prompt);
+        Assert.Contains("- users (id, email)", prompt);
+        Assert.DoesNotContain("The open .sql file's database", GitAssist.Prompt(s with { Database = null }, [], "q", DateTimeOffset.Now, reads: true));
+    }
 }

@@ -30,6 +30,7 @@ import { hasService, serviceSuggestions, warmService } from './services.js'; // 
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
 import { mayWrite, base64 } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
 import { askFormat, formatAnswered } from './textops.js'; // Format: one at a time per file
+import { suggestSql } from './sql.js'; // a .sql file's tables, columns and joins from its database
 import { panEditor } from './pan.js'; // the middle button drags the code, as the designer's canvas
 
 self.MonacoEnvironment = {
@@ -1524,6 +1525,25 @@ const within = (promise, ms, otherwise) => Promise.race([promise, new Promise((r
 const namesWaiting = new Map();
 let namesReq = 0;
 
+const schemaWaiting = new Map();
+const schemas = new Map(); // path -> { at, answer }: a .sql file's database, asked again after a minute
+
+/** A .sql file's database (its run configuration's): tables with their columns, and foreign keys; null when none. */
+function sqlSchemaOf(path) {
+  const was = schemas.get(path);
+  if (was && performance.now() - was.at < 60000) return was.answer;
+  const answer = new Promise((resolve) => {
+    const req = ++namesReq;
+    schemaWaiting.set(req, resolve);
+    send({ type: 'sqlSchema', req, path });
+    setTimeout(() => { if (schemaWaiting.delete(req)) resolve(null); }, 15000);
+  });
+  schemas.set(path, { at: performance.now(), answer });
+  answer.then((s) => { if (!s) schemas.delete(path); }); // no answer: ask again next time
+  return answer;
+}
+const isSql = (lang, path) => /sql/i.test(lang) || /\.sql$/i.test(path);
+
 /** The repo's classes and functions whose names match what's typed (Crew ranks them as its search does). */
 function askNames(prefix) {
   return new Promise((resolve) => {
@@ -1579,17 +1599,33 @@ function suggestionOf(c, range) {
 }
 
 monaco.languages.registerCompletionItemProvider('*', {
-  triggerCharacters: ['.', '>', ':', '<', '/'],
+  triggerCharacters: ['.', '>', ':', '<', '/', ' '],
   async provideCompletionItems(model, position, context, token) {
     const d = docOf(model);
     if (!d || inlineOpen()) return NONE;
     const lang = model.getLanguageId();
+    // A space opens the list in a .sql file only, after FROM, JOIN or ON (below).
+    if (context.triggerCharacter === ' ' && !isSql(lang, d.file?.path ?? d.path ?? '')) return NONE;
     const words = await wordsOfLanguage(lang);
     if (token.isCancellationRequested) return NONE;
     const line = model.getLineContent(position.lineNumber);
     const before = line.slice(0, position.column - 1);
     const byChar = context.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter;
     if (byChar && placeOf(model, position, words.syntax) !== 'code') return NONE;
+    const path0 = (d.file?.path ?? d.path ?? '').replace(/\\/g, '/');
+    if (isSql(lang, path0)) {
+      // The database's own names first: tables after FROM / JOIN, a table's columns after its alias's dot, joins.
+      const schema = await within(sqlSchemaOf(path0), 2500, null);
+      if (token.isCancellationRequested || model.isDisposed()) return NONE;
+      const sql = suggestSql(model.getValue(), model.getOffsetAt(position), schema);
+      if (context.triggerCharacter === ' ' && !['table', 'join', 'joined', 'on'].includes(sql.kind)) return NONE;
+      if (sql.items.length) {
+        const w0 = model.getWordUntilPosition(position);
+        const range0 = new monaco.Range(position.lineNumber, w0.startColumn, position.lineNumber, position.column);
+        const ranked = Suggest.rank(sql.items.map((i) => ({ ...i, weight: 3 })), sql.typed, 200);
+        return { suggestions: ranked.map((c) => suggestionOf({ ...c, kind: c.kind === 'snippet' ? SuggestKind.Snippet : c.kind }, range0)), incomplete: true };
+      }
+    }
     const at = Suggest.contextBefore(before, lang);
     if (!at) return NONE;
     // A trigger character asks for members (. -> ::), or a language service's names (HTML after <, CSS after :).
@@ -2937,6 +2973,7 @@ host?.addEventListener('message', (e) => {
     case 'docBlame': setBlame(m.path, m.blame); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
+    case 'sqlSchema': schemaWaiting.get(m.req)?.(m.schema ?? null); schemaWaiting.delete(m.req); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
     case 'moduleNames': modulesWaiting.get(m.req)?.(m.list ?? []); modulesWaiting.delete(m.req); break;
     case 'fixes': fixWaiting.get(m.req)?.(m); fixWaiting.delete(m.req); break;

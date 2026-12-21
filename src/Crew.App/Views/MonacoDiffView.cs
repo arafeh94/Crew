@@ -167,6 +167,9 @@ internal sealed class MonacoDiffView
     /// <summary>After <c>module.</c> in an open file: an imported project module's top-level names ({ name, kind, path }), from the first of these files the repo has.</summary>
     public Func<IReadOnlyList<string>, Task<IReadOnlyList<object>>>? ModuleNames { get; set; }
 
+    /// <summary>A .sql file's database for its suggestions (tables, columns, foreign keys), by the file's key; null when none.</summary>
+    public Func<string, Task<object?>>? SqlSchema { get; set; }
+
     /// <summary>
     /// Opens a file of the folder, or takes it in again after it changed there: its text in the code view (null: a file
     /// only its viewer shows), its viewer ({ slug, binary, editor } or null; editor: its editor page) with the file's
@@ -450,6 +453,14 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "fixes", req, word, items }));
     }
 
+    private async void AnswerSqlSchema(int req, string key)
+    {
+        object? schema = null;
+        try { if (SqlSchema is { } read) schema = await read(key); }
+        catch (Exception ex) { Log.Write("diff view: sql schema: " + ex.Message); }
+        Post(Json(new { type = "sqlSchema", req, schema }));
+    }
+
     private async void AnswerNames(int req, string prefix)
     {
         IReadOnlyList<object> list = [];
@@ -622,6 +633,7 @@ internal sealed class MonacoDiffView
                     break;
                 }
                 case "names": AnswerNames(I("req"), S("prefix")); break;
+                case "sqlSchema": AnswerSqlSchema(I("req"), S("path")); break;
                 case "moduleNames":
                     AnswerModuleNames(I("req"), m.TryGetProperty("files", out var fs) && fs.ValueKind == JsonValueKind.Array
                         ? fs.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Take(20).ToList() : []);

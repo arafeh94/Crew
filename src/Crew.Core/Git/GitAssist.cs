@@ -12,7 +12,7 @@ namespace Crew.Core.Git;
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
-    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0);
+    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -106,6 +106,13 @@ public static class GitAssist
             b.AppendLine($"Open on screen: {looking}{(s.OpenLine > 0 ? $", the cursor on line {s.OpenLine}" : "")}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
         if (s.OpenTabs is { Count: > 0 } tabs)
             b.AppendLine("Open in Files' tabs: " + string.Join(", ", tabs.Take(20)) + (tabs.Count > 20 ? $", and {tabs.Count - 20} more" : ""));
+        if (s.Database is { Length: > 0 } database)
+        {
+            // A .sql file's run configuration lives in Crew, not the repository: its database, so SQL fits it.
+            b.AppendLine("The open .sql file's database, from its run configuration in Crew (Crew runs the file there; you can't connect to it):");
+            b.AppendLine(database);
+            b.AppendLine("Write SQL for that engine with those tables, columns and foreign keys.");
+        }
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
