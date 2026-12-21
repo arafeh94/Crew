@@ -1186,6 +1186,52 @@
     } catch { /* read-only here */ }
   }
 
+  /**
+   * localStorage, sessionStorage and document.cookie for the sandboxed frame: the browser refuses them there ("The
+   * document is sandboxed and lacks the 'allow-same-origin' flag"), and a component that reads a saved setting or a
+   * token on start then couldn't draw. Each is kept in memory for this preview only (nothing reaches the project's
+   * site or another preview).
+   */
+  function installStorage(win) {
+    const memory = () => {
+      const items = new Map();
+      const store = {
+        getItem: (k) => (items.has(String(k)) ? items.get(String(k)) : null),
+        setItem: (k, v) => { items.set(String(k), String(v)); },
+        removeItem: (k) => { items.delete(String(k)); },
+        clear: () => { items.clear(); },
+        key: (i) => [...items.keys()][i] ?? null,
+      };
+      Object.defineProperty(store, "length", { get: () => items.size });
+      return store;
+    };
+    for (const name of ["localStorage", "sessionStorage"]) {
+      let works = false;
+      try { works = !!win[name]; } catch { /* sandboxed: the getter throws */ }
+      if (!works) try { Object.defineProperty(win, name, { value: memory(), configurable: true }); } catch { /* read-only here */ }
+    }
+    const doc = win.document;
+    if (!doc) return;
+    let readable = false;
+    try { void doc.cookie; readable = true; } catch { /* sandboxed */ }
+    if (readable) return;
+    const jar = new Map();
+    try {
+      Object.defineProperty(doc, "cookie", {
+        configurable: true,
+        get: () => [...jar].map(([k, v]) => `${k}=${v}`).join("; "),
+        set: (text) => {
+          const [pair, ...attrs] = String(text).split(";");
+          const at = pair.indexOf("=");
+          const k = (at < 0 ? pair : pair.slice(0, at)).trim();
+          if (!k) return;
+          const gone = attrs.some((a) => /^\s*max-age\s*=\s*-?0*\s*$|^\s*max-age\s*=\s*-/i.test(a) || (/^\s*expires\s*=/i.test(a) && Date.parse(a.split("=").slice(1).join("=")) < Date.now()));
+          if (gone) jar.delete(k); else jar.set(k, at < 0 ? "" : pair.slice(at + 1).trim());
+        },
+      });
+    } catch { /* read-only here */ }
+  }
+
   /** The default export, else the first exported component (a capitalised function, memo or forwardRef); null if none. */
   function pickComponent(ns, order, isComp) {
     if (!ns) return null;
@@ -1340,7 +1386,7 @@
     const page = colour(l.page, dark ? "#1a1a1a" : "#ffffff");
     const cfg = { entry: p.entry, order: p.order, props: p.props, providers: p.providers, dark, page, component: p.component || null };
     const env = { NODE_ENV: "development", MODE: "development", DEV: true, PROD: false, SSR: false, BASE_URL: "/", PUBLIC_URL: "" };
-    const stubs = `(${installStubs})(window, ${emptyAnswer}, function () { if (!window.__crewTold) { window.__crewTold = true; parent.postMessage({ crewReact: true, type: "api" }, "*"); } });`;
+    const stubs = `(${installStorage})(window);(${installStubs})(window, ${emptyAnswer}, function () { if (!window.__crewTold) { window.__crewTold = true; parent.postMessage({ crewReact: true, type: "api" }, "*"); } });`;
     return "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
       + (p.base ? `<base href="${escAttr(p.base)}">` : "")
       + `<style>:where(html){color-scheme:${dark ? "dark" : "light"}}`
@@ -1424,6 +1470,6 @@
     extOf, splitQuery, kindOf, transformsFor, packageName, candidates, parseJsonc, pinVersion, dependencies, versionOf,
     externalsFor, esmUrl, esmFile, packageMap, cssAbsolute, cssClasses, styleModule, assetModule, dataUrl, shortPath,
     findProject, aliasTargets, buildGraph, detectProviders, plan,
-    emptyAnswer, installStubs, pickComponent, frameMain, frameHtml, shorten, esmPackage, whereOf, explain,
+    emptyAnswer, installStubs, installStorage, pickComponent, frameMain, frameHtml, shorten, esmPackage, whereOf, explain,
   };
 });

@@ -300,6 +300,39 @@ test("API calls answer an empty list or object", () => {
   assert.equal(R.emptyAnswer("POST", "/api/users"), "{}");
 });
 
+test("storage in the sandbox: localStorage, sessionStorage and cookies work in memory where the browser refuses them", () => {
+  const doc = {};
+  Object.defineProperty(doc, "cookie", { configurable: true, get() { throw new Error("sandboxed"); }, set() { throw new Error("sandboxed"); } });
+  const win = { document: doc };
+  for (const name of ["localStorage", "sessionStorage"])
+    Object.defineProperty(win, name, { configurable: true, get() { throw new Error("The document is sandboxed and lacks the 'allow-same-origin' flag"); } });
+  R.installStorage(win);
+  win.localStorage.setItem("lang", "ar");
+  assert.equal(win.localStorage.getItem("lang"), "ar");
+  assert.equal(win.localStorage.length, 1);
+  assert.equal(win.sessionStorage.getItem("lang"), null); // each its own
+  win.localStorage.removeItem("lang");
+  assert.equal(win.localStorage.getItem("lang"), null);
+  doc.cookie = "token=abc; path=/";
+  doc.cookie = "theme=dark";
+  assert.equal(doc.cookie, "token=abc; theme=dark");
+  doc.cookie = "token=; max-age=0";
+  assert.equal(doc.cookie, "theme=dark");
+});
+
+test("storage that works is left alone", () => {
+  const real = { getItem: () => "real" };
+  const win = { localStorage: real, sessionStorage: real, document: { cookie: "a=1" } };
+  R.installStorage(win);
+  assert.equal(win.localStorage, real);
+  assert.equal(win.document.cookie, "a=1");
+});
+
+test("the frame installs the storage before anything else runs", () => {
+  const html = R.frameHtml({ imports: {}, entry: "", providers: [] }, {});
+  assert.ok(html.indexOf("installStorage") < html.indexOf("installStubs"));
+});
+
 test("the stubs: fetch and XHR answer empty without the network, sockets never connect, each call is told", async () => {
   const calls = [];
   const real = [];
