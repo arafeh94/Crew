@@ -1,12 +1,16 @@
 using System.Diagnostics;
+using Crew.Core.Settings;
+using Crew.Core.Teams;
 
 namespace Crew.App.Services;
 
 /// <summary>
-/// The command-line tools Crew can't do without: Claude Code (claude), the coding agent Crew starts, and GitHub's CLI
-/// (gh) for pull requests, merging and reviews. When any is missing Crew says so once a run, in one notification with
-/// an Install button: one Terminal tab installs every missing tool and signs in to each, then Crew restarts so it finds
-/// them on the new PATH. One tab for all of them, because the restart would end a second install still running.
+/// What Crew needs on this PC besides its settings. The command-line tools it can't do without: Claude Code (claude),
+/// the coding agent Crew starts, and GitHub's CLI (gh) for pull requests, merging and reviews. When any is missing Crew
+/// says so once a run, in one notification with an Install button: one Terminal tab installs every missing tool and
+/// signs in to each, then Crew restarts so it finds them on the new PATH. One tab for all of them, because the restart
+/// would end a second install still running. Optional: the Microsoft Teams app (<see cref="TeamsAppAsync"/>), for Join
+/// and Open in Teams; without it they open on the web. <see cref="MissingTools"/> says what the notification says.
 /// </summary>
 public static class Requirements
 {
@@ -34,11 +38,47 @@ public static class Requirements
 
     public static List<Tool> Missing() => All.Where(t => !t.Installed).ToList();
 
-    /// <summary>At start: when a tool is missing, the notification with the Install button.</summary>
-    public static void CheckAtStart() => _ = Task.Run(() =>
+    /// <summary>
+    /// At start: Windows asked about the Teams app (Join uses the answer), then, when a tool is missing, the notification
+    /// with the Install button (and Get Teams when the Teams app is missing too).
+    /// </summary>
+    public static void CheckAtStart() => _ = Task.Run(async () =>
     {
-        if (Missing() is { Count: > 0 } missing) Toasts.ShowMissingTools(missing);
+        var teams = await TeamsAppAsync(recheck: true);
+        if (TeamsApp.Missing(teams)) Log.Write("requirements: no Teams app (nothing takes msteams: links): Join and Open in Teams open on the web");
+        var tools = Missing().Select(t => new MissingTools.Tool(t.Name, t.Command, t.Why)).ToList();
+        if (MissingTools.AtStart(tools, teams) is { } notice) Toasts.ShowMissingTools(notice);
     });
+
+    private static bool? _teamsApp;
+    private static bool _teamsAsked;
+
+    /// <summary>
+    /// Whether an app on this PC takes msteams: links (new Teams or classic), as Windows says: true, false, or null when
+    /// it couldn't say. Asked without starting anything. Kept, and asked again only with <paramref name="recheck"/>
+    /// (the check at start, setup's Teams step each time it shows, its Retry), as Teams can be installed while Crew runs.
+    /// </summary>
+    public static async Task<bool?> TeamsAppAsync(bool recheck = false)
+    {
+        if (_teamsAsked && !recheck) return _teamsApp;
+        bool? found;
+        try
+        {
+            var support = await Windows.System.Launcher.QueryUriSupportAsync(new Uri("msteams://teams.microsoft.com/"), Windows.System.LaunchQuerySupportType.Uri);
+            found = support == Windows.System.LaunchQuerySupportStatus.Available;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("requirements: can't tell whether the Teams app is here: " + ex.Message);
+            found = null;
+        }
+        _teamsApp = found;
+        _teamsAsked = true;
+        return found;
+    }
+
+    /// <summary>The last answer of <see cref="TeamsAppAsync"/>, without asking; null before the first.</summary>
+    public static bool? TeamsAppKnown => _teamsApp;
 
     /// <summary>The script that installs these tools, then signs in to each. Exits 1 when one didn't install.</summary>
     private static string Script(IReadOnlyList<Tool> tools)

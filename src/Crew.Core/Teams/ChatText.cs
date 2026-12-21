@@ -234,12 +234,22 @@ public static partial class ChatText
     /// <summary>
     /// The link that opens a meeting straight in the Teams app: msteams:// in place of https:// for a
     /// teams.microsoft.com/l/… link (Teams' own deep-link scheme, no browser page first). Null for other links (the
-    /// newer /meet/ ones open through the browser). Only for a PC with the Teams app: without it the scheme does nothing.
+    /// newer /meet/ ones open through the browser). Only for a PC with the Teams app: without it the scheme does nothing
+    /// (<see cref="TeamsApp.Link"/> decides).
     /// </summary>
     public static string? AppLink(string joinUrl) =>
         joinUrl.StartsWith("https://teams.microsoft.com/l/", StringComparison.OrdinalIgnoreCase)
             ? "msteams://" + joinUrl["https://".Length..]
             : null;
+
+    /// <summary>
+    /// <see cref="AppLink"/> undone: an msteams://teams.microsoft.com/l/… link back in its https:// form, the same
+    /// meeting or chat on the web, for a PC without the Teams app. Any other link is given back as it is.
+    /// </summary>
+    public static string WebLink(string link) =>
+        link.StartsWith("msteams://teams.microsoft.com/l/", StringComparison.OrdinalIgnoreCase)
+            ? "https://" + link["msteams://".Length..]
+            : link;
 
     /// <summary>
     /// A join link Crew may hand to Windows to open: an absolute https: link with no user name before its host (Zoom,

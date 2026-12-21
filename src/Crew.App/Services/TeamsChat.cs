@@ -404,35 +404,14 @@ public sealed class TeamsChat
     }
 
     /// <summary>
-    /// The link to open for a meeting: msteams:// (straight into the Teams app, no browser page first) when an app on
-    /// this PC takes msteams: links and the link is a teams.microsoft.com/l/ one, else the https join link. Only those
+    /// The link to open for a meeting or a chat: msteams:// (straight into the Teams app, no browser page first) when an
+    /// app on this PC takes msteams: links (<see cref="Requirements.TeamsAppAsync"/>, its last answer) and the link is a
+    /// teams.microsoft.com/l/ one, else the same meeting or chat on the web (<see cref="TeamsApp.Link"/>). Only those
     /// two (<see cref="ChatText.SafeJoinLink"/>): any other link (file:, ms-settings:, another app's protocol) is "",
     /// so nothing opens.
     /// </summary>
-    public static async Task<string> JoinLinkAsync(string joinUrl)
-    {
-        var link = ChatText.SafeJoinLink(joinUrl);
-        if (link.Length == 0) return "";
-        return ChatText.AppLink(link) is { } app && await TeamsAppAsync() ? ChatText.SafeJoinLink(app) : link;
-    }
-
-    private static bool? _teamsApp;
-    /// <summary>An app on this PC opens msteams: links (the Teams app), as Windows says. Asked once.</summary>
-    public static async Task<bool> TeamsAppAsync()
-    {
-        if (_teamsApp is { } known) return known;
-        try
-        {
-            var support = await Windows.System.Launcher.QueryUriSupportAsync(new Uri("msteams://teams.microsoft.com/"), Windows.System.LaunchQuerySupportType.Uri);
-            _teamsApp = support == Windows.System.LaunchQuerySupportStatus.Available;
-        }
-        catch (Exception ex)
-        {
-            Log.Write("teams chat: can't tell whether the Teams app is here: " + ex.Message);
-            _teamsApp = false;
-        }
-        return _teamsApp.Value;
-    }
+    public static async Task<string> JoinLinkAsync(string joinUrl) =>
+        TeamsApp.Link(joinUrl, await Requirements.TeamsAppAsync());
 
     /// <summary>The issue keys a message names, of the Jira projects in Settings (for issue cards under it).</summary>
     public static IReadOnlyList<string> IssueKeys(string text) => ChatText.IssueKeys(text, S.ProjectKeys);

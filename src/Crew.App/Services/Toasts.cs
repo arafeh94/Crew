@@ -23,6 +23,7 @@ public static class Toasts
     private const string InboxAction = "inbox"; // the Inbox (the "while you were away" notification)
     private const string ToolsAction = "install-tools"; // Claude Code or GitHub's CLI is missing: install in a Terminal tab
     private const string GhAction = "install-gh"; // older toasts still in Action Center: same as ToolsAction
+    private const string GetTeamsAction = "get-teams"; // the Teams app is missing: its download page in the browser
     private const string JoinArg = "join"; // a Teams meeting's join link: the reminder's Join opens it in Teams
     private const string ChatArg = "chat"; // a Teams chat's id: a click or Open opens the chat in Crew
     private const string ChatActionArg = "chat-action"; // with ChatArg: SendAction, the chat's Send
@@ -170,21 +171,27 @@ public static class Toasts
             .AddButton(update), title, quiet: rules.Quiet);
     }
 
-    /// <summary>Tools Crew needs aren't installed: the button installs them in a Terminal tab, then Crew restarts.</summary>
-    public static void ShowMissingTools(IReadOnlyList<Requirements.Tool> tools)
+    /// <summary>
+    /// Tools Crew needs aren't installed (<see cref="MissingTools.AtStart"/>): Install installs them in a Terminal tab,
+    /// then Crew restarts; Get Teams, when the Teams app is missing too, opens its download page in the browser.
+    /// </summary>
+    public static void ShowMissingTools(MissingTools.Notice notice)
     {
-        var title = tools.Count == 1 ? $"{tools[0].Name} isn't installed" : $"{string.Join(" and ", tools.Select(t => t.Name))} aren't installed";
-        var body = string.Join("; ", tools.Select(t => $"{t.Name} ({t.Command}): {t.Why}"))
-            + $". Install {(tools.Count == 1 ? "it" : "them")} now? Crew restarts when it's done.";
-        var id = Keep(title, body, null);
-        var install = new AppNotificationButton("Install").AddArgument(ActionArg, ToolsAction);
-        if (id is { } read) install.AddArgument(ReadArg, read.ToString());
-        Send(new AppNotificationBuilder()
+        var id = Keep(notice.Title, notice.Body, null);
+        AppNotificationButton Button(string label, string action)
+        {
+            var button = new AppNotificationButton(label).AddArgument(ActionArg, action);
+            if (id is { } read) button.AddArgument(ReadArg, read.ToString());
+            return button;
+        }
+        var b = new AppNotificationBuilder()
             .AddArgument(ActionArg, ToolsAction)
             .Reads([id])
-            .AddText(title)
-            .AddText(body)
-            .AddButton(install), title);
+            .AddText(notice.Title)
+            .AddText(notice.Body)
+            .AddButton(Button("Install", ToolsAction));
+        if (notice.GetTeams) b.AddButton(Button("Get Teams", GetTeamsAction));
+        Send(b, notice.Title);
     }
 
     /// <summary>A merge GitHub refused: a click opens the pull request's diff in the Pull Requests page's side panel.</summary>
@@ -378,6 +385,8 @@ public static class Toasts
                 App.ShowMain();
                 if (Requirements.Install() is { } why) ShowText("Couldn't install", why);
             });
+        else if (a == GetTeamsAction)
+            _ = GetTeamsAsync();
         else if (a == UpdateAction)
             App.RunOnUi(() =>
             {
@@ -417,6 +426,13 @@ public static class Toasts
             else Log.Write("toast: join: not a Teams or web link, not opened");
         }
         catch (Exception ex) { Log.Write("toast: join: " + ex.Message); }
+    }
+
+    /// <summary>Get Teams: Microsoft's download page for the Teams app, in the browser.</summary>
+    private static async Task GetTeamsAsync()
+    {
+        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(Crew.Core.Teams.TeamsApp.Download)); }
+        catch (Exception ex) { Log.Write("toast: get teams: " + ex.Message); }
     }
 
     private static void Show(AppNotification n)

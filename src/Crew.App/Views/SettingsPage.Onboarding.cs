@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Settings;
+using Crew.Core.Teams;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static Crew.App.Views.WindowHelpers;
@@ -214,25 +215,64 @@ public sealed partial class SettingsPage
         Foreground = Theme.B(Theme.Current.Text2),
     };
 
-    /// <summary>A warning box: what won't work without this step.</summary>
-    private static Border Warning(string text) => new()
+    /// <summary>A warning box: what won't work without this step, with the buttons that fix it under the words.</summary>
+    private static Border Warning(string text, params Button[] actions)
     {
-        CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(12, 10, 12, 10),
-        Background = Theme.Soft(Theme.Current.Warning),
-        BorderThickness = new Thickness(1),
-        BorderBrush = Theme.B(Theme.Current.Warning, 0x55),
-        Child = new StackPanel
+        var words = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
             Spacing = 10,
-            Children =
+            Children = { new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(Theme.Current.Text1), MaxWidth = 600 } },
+        };
+        if (actions.Length > 0) words.Children.Add(Row(actions));
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Background = Theme.Soft(Theme.Current.Warning),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.B(Theme.Current.Warning, 0x55),
+            Child = new StackPanel
             {
-                new FontIcon { Glyph = "", FontSize = 14, Foreground = Theme.B(Theme.Current.Warning), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) },
-                new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(Theme.Current.Text1), MaxWidth = 600 },
+                Orientation = Orientation.Horizontal,
+                Spacing = 10,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE7BA", FontSize = 14, Foreground = Theme.B(Theme.Current.Warning), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) },
+                    words,
+                },
             },
-        },
-    };
+        };
+    }
+
+    /// <summary>
+    /// Setup's word on the Microsoft Teams app (<see cref="TeamsApp"/>): nothing while Windows has an app for msteams:
+    /// links, or can't say; else that meetings and chats open in the browser, with Get Teams (Microsoft's download page,
+    /// in the browser) and Retry. Windows is asked again each time the step shows and on Retry, as Teams can be installed
+    /// while setup is open; the box shows or hides in place.
+    /// </summary>
+    private static Border TeamsAppNote()
+    {
+        var get = CrewButton("\uE896", "Get Teams");
+        var retry = CrewButton("\uE72C", "Retry", text: true);
+        var box = Warning(TeamsApp.Note(false)!, get, retry);
+        void Set(bool? found) => box.Visibility = TeamsApp.Missing(found) ? Visibility.Visible : Visibility.Collapsed;
+        Set(Requirements.TeamsAppKnown); // the last answer while Windows is asked again: no box popping in and out
+        async Task CheckAsync(bool said)
+        {
+            retry.IsEnabled = false;
+            try
+            {
+                var found = await Requirements.TeamsAppAsync(recheck: true);
+                Set(found);
+                if (said) Toast(retry, TeamsApp.Checked(found), error: found is null);
+            }
+            finally { retry.IsEnabled = true; }
+        }
+        get.Click += async (_, _) => await OpenInBrowserAsync(new Uri(TeamsApp.Download));
+        retry.Click += async (_, _) => await CheckAsync(said: true);
+        _ = CheckAsync(said: false);
+        return box;
+    }
 
     /// <summary>Moves a field out of whatever panel held it on an earlier visit, so it can be shown again.</summary>
     private static T Free<T>(T e) where T : FrameworkElement
@@ -280,7 +320,7 @@ public sealed partial class SettingsPage
                     if (_teamsTeam.Selected.Length == 0 && _teamsList.Count > 1) _teamsTeam.Open(); // the choice, straight away
                     _teamsResult.Text = _teamsTeam.Selected.Length > 0 ? $"Connected as {_teamsAccount}." : $"Connected as {_teamsAccount}. Now pick your team.";
                 };
-                return Fields(Row(connect, Free(_teamsResult)), which);
+                return Fields(Row(connect, Free(_teamsResult)), which, TeamsAppNote());
             },
             () => Task.FromResult(
                 _teamsAccount.Length == 0 ? "Connect your Microsoft account first."
