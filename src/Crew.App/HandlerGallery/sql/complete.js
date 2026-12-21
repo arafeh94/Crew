@@ -737,7 +737,9 @@
     if (clause === "join" || clause === "from") {
       // Right after a table (and its alias): the ON of a join, or what can follow a FROM.
       const lastRef = block.refs.filter((r) => r.at < (prev ? prev.e : 0)).pop();
-      const endOfRef = lastRef && (lastRef.aliasTok ? lastRef.aliasTok.e : lastRef.end);
+      // A word being typed where an alias could go (`FROM user inn|`) is as likely the next keyword (INNER JOIN, WHERE).
+      const typingAlias = lastRef && lastRef.aliasTok && lastRef.aliasTok.s < ctx.offset && ctx.offset <= lastRef.aliasTok.e;
+      const endOfRef = lastRef && (lastRef.aliasTok && !typingAlias ? lastRef.aliasTok.e : lastRef.end);
       if (lastRef && prev && prev.e === endOfRef && innerDepth === 0) return { kind: clause === "join" ? "joined" : "afterFrom", ref: lastRef };
     }
     if (clause === "on" || ((lastWord === "and" || lastWord === "or") && clause === "on")) return { kind: "on" };
@@ -841,7 +843,48 @@
   }
 
   // A keyword, a table, a join takes a space after it when picked at the end of a line (Crew's page adds it: `space`).
-  const kw = (word, up, group = 6, detail = "") => ({ label: up(word), kind: "keyword", insertText: up(word), group, detail, space: true });
+  const kw = (word, up, group = 6, detail = "") => ({ label: up(word), kind: "keyword", insertText: up(word), group, detail, space: true, distance: usage(word) });
+
+  // How often SQL is written with each keyword, most used first (counted over public query logs and code): within one
+  // group the list shows the common word first (WHERE before WHEN), unless this file uses the other more (`fileUse`).
+  const FREQUENT = ["select", "from", "where", "and", "as", "on", "join", "by", "order by", "group by", "in", "not", "null", "is null",
+    "is not null", "left join", "or", "insert into", "values", "update", "set", "desc", "limit", "case", "when", "then", "else", "end",
+    "distinct", "inner join", "count", "having", "like", "between", "exists", "union", "union all", "all", "asc", "delete from", "into",
+    "create table", "primary key", "not null", "default", "with", "offset", "is", "true", "false", "outer join", "right join", "using",
+    "returning", "full join", "cross join", "alter table", "drop table", "references", "foreign key", "unique", "index", "view",
+    "intersect", "except", "lateral", "over", "partition by", "nulls first", "nulls last", "fetch", "top"];
+  const FREQ_RANK = new Map(FREQUENT.map((w, i) => [w, i]));
+  let fileUse = new Map();
+  /** A keyword's place in the list: the common ones first, the file's own habits counting more. */
+  function usage(word) {
+    const w = word.toLowerCase();
+    const base = FREQ_RANK.has(w) ? FREQ_RANK.get(w) : FREQUENT.length + 10;
+    const own = fileUse.get(w.split(" ")[0]) || 0;
+    return base / (1 + Math.min(own, 20) / 4);
+  }
+
+  // The word a word always takes next (INNER → JOIN, GROUP → BY): the SQL grammar's follow set for these words.
+  const FOLLOW = {
+    inner: ["JOIN"], left: ["JOIN", "OUTER JOIN"], right: ["JOIN", "OUTER JOIN"], full: ["JOIN", "OUTER JOIN"], outer: ["JOIN"], cross: ["JOIN", "APPLY"],
+    natural: ["JOIN", "LEFT JOIN"], group: ["BY"], order: ["BY"], partition: ["BY"], union: ["ALL", "SELECT"], intersect: ["SELECT"], except: ["SELECT"],
+    insert: ["INTO"], delete: ["FROM"], create: ["TABLE", "VIEW", "INDEX", "UNIQUE INDEX", "OR REPLACE VIEW", "SCHEMA", "TRIGGER", "FUNCTION", "PROCEDURE"],
+    alter: ["TABLE", "VIEW", "INDEX"], drop: ["TABLE", "VIEW", "INDEX", "SCHEMA", "TABLE IF EXISTS"], truncate: ["TABLE"], not: ["NULL", "IN", "EXISTS", "LIKE", "BETWEEN"],
+    is: ["NULL", "NOT NULL", "TRUE", "FALSE", "DISTINCT FROM"], primary: ["KEY"], foreign: ["KEY"], nulls: ["FIRST", "LAST"], if: ["EXISTS", "NOT EXISTS"],
+    distinct: [], case: ["WHEN"], add: ["COLUMN", "CONSTRAINT", "PRIMARY KEY", "FOREIGN KEY", "INDEX", "UNIQUE"], rename: ["TO", "COLUMN"],
+  };
+  // The clauses of each statement, in the order SQL takes them: after one, the ones that may follow.
+  const CLAUSE_ORDER = {
+    select: ["from", "where", "group by", "having", "window", "order by", "limit", "offset", "fetch"],
+    update: ["set", "from", "where", "returning", "order by", "limit"],
+    delete: ["from", "using", "where", "returning", "order by", "limit"],
+    insert: ["values", "select", "on conflict", "on duplicate key update", "returning"],
+  };
+  // Words that need something after them: after any other word a value is whole (`user`, `id`, `null`, `end`).
+  const WANTS_MORE = new Set(["select", "from", "where", "and", "or", "not", "in", "is", "like", "ilike", "between", "on", "by", "as", "set", "values",
+    "distinct", "case", "when", "then", "else", "join", "inner", "left", "right", "full", "outer", "cross", "union", "all", "intersect", "except",
+    "group", "order", "having", "limit", "offset", "into", "update", "delete", "insert", "with", "exists", "any", "some", "using", "over", "partition",
+    "table", "create", "alter", "drop", "add", "column", "primary", "foreign", "references", "default", "returning", "top", "lateral", "escape", "nulls"]);
+  const JOINS = ["JOIN", "LEFT JOIN", "INNER JOIN", "RIGHT JOIN", "FULL JOIN", "CROSS JOIN"];
 
   /**
    * The suggestions at `offset` in `text`, from `schema` (above) on `engine`: {items, typed, from, place}. Each item:
@@ -865,6 +908,7 @@
     if (!place || place.kind === "none") return { items: [], typed: ctx.typed || "", from: offset, place: "none", opens: false };
     const index = indexOf(schema, text, eng);
     const up = caseOf(text);
+    fileUse = useOf(text);
     const items = [];
     const { blocks, block } = ctx;
     const visible = chain(blocks, block).flatMap((b) => b.refs.map((r) => ({ ref: r, block: b })));
@@ -1070,6 +1114,7 @@
           }
         }
         columnsFor(visible, 1);
+        aliases(2);
         functions(4);
         break;
       }
@@ -1150,7 +1195,8 @@
         for (const t of TYPES[eng] || TYPES.postgresql) items.push({ label: t, kind: "type", insertText: t, group: 2 });
         break;
       case "afterTable":
-        keywords(place.clause === "update" ? ["SET"] : ["ADD COLUMN", "DROP COLUMN", "RENAME TO", "ALTER COLUMN"], 0);
+        if (place.clause === "update") keywords(["SET"], 0);
+        else if (low(ctx.tokens[0]) === "alter") keywords(["ADD COLUMN", "DROP COLUMN", "RENAME TO", "ALTER COLUMN", "ADD CONSTRAINT"], 0);
         break;
       case "start": {
         const snippets = [
@@ -1179,7 +1225,80 @@
         break;
       }
     }
+    if (place.kind !== "member") following(ctx, place, items, up, eng);
     return { items, typed: ctx.typed, from: ctx.from, place: place.kind, opens: opensOnSpace(ctx, place) };
+  }
+
+  /** How often the file uses each word (keywords; its habits weigh in the order). */
+  function useOf(text) {
+    const m = new Map();
+    for (const t of tokenize(text.length > 200000 ? text.slice(0, 200000) : text, "")) if (t.t === "word") { const w = t.v.toLowerCase(); m.set(w, (m.get(w) || 0) + 1); }
+    return m;
+  }
+
+  /**
+   * The keywords the grammar allows next, whatever the place: the word a word takes (INNER → JOIN), the clauses that
+   * may follow the one the caret is in (SET … → WHERE), a CASE's own words only inside it, SELECT in a "(" just opened,
+   * AS after a WITH's name. Right after a whole value (a column, a number, ")") they come first: that's where a clause
+   * or an AND starts; after an operator the values do.
+   */
+  function following(ctx, place, items, up, eng) {
+    const { tokens, cut, before } = ctx;
+    const prev = tokens[cut - 1];
+    const prevWord = low(prev);
+    const level = before.filter((x) => x.depth === 0).map((x) => x.tok);
+    const words = level.map(low);
+    const first = words[0] || "";
+    const add = (list, group) => { for (const w of list) items.push(kw(w, up, group)); };
+    // Not a CASE's words outside one; and an open CASE's at hand.
+    const caseWords = new Set(["when", "then", "else", "end"]);
+    let open = 0;
+    for (const x of before) { const w = low(x.tok); if (w === "case") open++; else if (w === "end" && open > 0) open--; }
+    for (let k = items.length - 1; k >= 0; k--) if (items[k].kind === "keyword" && caseWords.has(items[k].label.toLowerCase()) && !open) items.splice(k, 1);
+    if (open && prevWord !== "case") add(["WHEN", "THEN", "ELSE", "END"], 0);
+
+    if ((prevWord === "all" || prevWord === "distinct") && /^(union|intersect|except)$/.test(low(tokens[cut - 2]))) { add(["SELECT"], 0); return; }
+    if (FOLLOW[prevWord] && prev.t === "word") { add(FOLLOW[prevWord], 0); return; }
+    if (place.kind === "type") return;
+    // A "(" just opened, or IN ( / EXISTS (: a subquery.
+    if (prev && prev.t === "punct" && prev.v === "(") { add(["SELECT"], 1); return; }
+    // WITH name |: AS. WITH name AS ( … ) |: the statement.
+    if (first === "with") {
+      if (isName(prev) && (low(level[level.length - 2]) === "with" || (level[level.length - 2] && level[level.length - 2].v === ","))) { add(["AS"], 0); return; }
+      if (prev && prev.t === "punct" && prev.v === ")" && before[before.length - 1].depth === 0) { add(["SELECT", "INSERT INTO", "UPDATE", "DELETE FROM"], 0); return; }
+    }
+    // ALTER TABLE t ADD [COLUMN] name |: its type.
+    if (first === "alter" && isName(prev) && /^(column|add)$/.test(low(tokens[cut - 2]))) {
+      for (const t of TYPES[eng] || TYPES.postgresql) items.push({ label: t, kind: "type", insertText: t, group: 0, space: true });
+      return;
+    }
+    const statement = first === "with" ? (words.find((w) => CLAUSE_ORDER[w]) || "select") : first;
+    const order = CLAUSE_ORDER[statement];
+    if (!order) return;
+    // The clause the caret is in: the last of the statement's clauses written before it.
+    const written = [];
+    for (let k = 0; k < words.length; k++) {
+      const two = words[k] + " " + (words[k + 1] || "");
+      if (order.includes(two)) written.push(two);
+      else if (order.includes(words[k])) written.push(words[k]);
+      else if (words[k] === "join" || words[k] === "on") written.push("from");
+    }
+    const lastAt = written.length ? Math.max(...written.map((w) => order.indexOf(w))) : statement === "select" ? -1 : -1;
+    const value = prev && (prev.t === "number" || prev.t === "string" || prev.t === "ident" || prev.t === "var"
+      || (prev.t === "punct" && prev.v === ")") || (prev.t === "word" && !WANTS_MORE.has(prevWord) && !CLAUSES.has(prevWord))
+      || (prev.t === "op" && prev.v === "*" && words[words.length - 1] === "select"));
+    const group = value ? 0 : 7;
+    let next = order.slice(lastAt + 1).filter((w) => !written.includes(w));
+    if (statement === "select" && lastAt < 0) next = ["from", ...next.filter((w) => w !== "from")];
+    if (eng === "sqlserver") next = next.filter((w) => w !== "limit" && w !== "returning");
+    if (eng !== "mysql") next = next.filter((w) => w !== "on duplicate key update");
+    if (eng !== "postgresql" && eng !== "sqlite") next = next.filter((w) => w !== "on conflict");
+    if (statement === "insert" && !(prev && prev.t === "punct" && prev.v === ")") && !words.includes("values") && !words.includes("select") && lastAt < 0) next = next.filter((w) => w === "values" || w === "select");
+    add(next.map((w) => w.toUpperCase()), group);
+    if (statement === "select" && written.includes("from") && !written.some((w) => order.indexOf(w) > 0) && value) add(JOINS, 1);
+    if (statement === "select" && written.includes("from") && value) add(["UNION", "UNION ALL", "INTERSECT", "EXCEPT"], 3);
+    if (value && /^(where|having|on)$/.test(clauseNameBefore(ctx) || "")) { add(["AND", "OR"], 0); add(["IS NULL", "IS NOT NULL", "IN", "NOT IN", "LIKE", "BETWEEN"], 1); }
+    if (value && /^(order)$/.test(words.includes("order") ? "order" : "") && order.indexOf("order by") >= lastAt) add(["ASC", "DESC"], 1);
   }
 
   /** Whether a space typed here opens the list: after FROM, JOIN, ON, SET, SELECT, a joined table … not mid-expression. */
@@ -1316,5 +1435,194 @@
     return out;
   }
 
-  return { suggest, hover, check, tokenize, analyze, aliasFor, ownTables, engineOf, linksBetween: (schema, a, b) => linksBetween(indexOf(schema, "", ""), a, b) };
+  // ---------------------------------------------------------------- format (Ctrl+Alt+L)
+
+  // Words the formatter writes in the file's keyword case. Not names: a word right after FROM / JOIN / INTO / UPDATE /
+  // TABLE / AS or beside a "." keeps its case (a MySQL table name is case-sensitive on Linux).
+  const FMT_WORDS = new Set(["select", "from", "where", "and", "or", "not", "in", "is", "null", "like", "ilike", "between", "join", "inner", "left",
+    "right", "full", "outer", "cross", "natural", "on", "as", "by", "group", "order", "having", "limit", "offset", "union", "all", "distinct", "insert",
+    "into", "values", "update", "set", "delete", "case", "when", "then", "else", "end", "exists", "asc", "desc", "create", "table", "alter", "drop",
+    "primary", "foreign", "key", "references", "default", "unique", "with", "returning", "using", "over", "partition", "true", "false", "fetch",
+    "lateral", "intersect", "except", "escape", "any", "some", "if", "add", "column", "constraint", "check", "index", "view", "truncate", "cascade",
+    "nulls", "first", "last", "conflict", "do", "nothing", "duplicate", "window", "rows", "range", "preceding", "following", "unbounded", "current", "row"]);
+  const NAME_AFTER = new Set(["from", "join", "into", "update", "table", "as", "references", "index", "view", "exists", "column", "constraint"]);
+  // A clause starts its own line; the words that make it, longest first.
+  const FMT_CLAUSES = [
+    ["on", "duplicate", "key", "update"], ["left", "outer", "join"], ["right", "outer", "join"], ["full", "outer", "join"], ["natural", "left", "join"],
+    ["union", "all"], ["group", "by"], ["order", "by"], ["insert", "into"], ["delete", "from"], ["left", "join"], ["right", "join"], ["full", "join"],
+    ["inner", "join"], ["cross", "join"], ["natural", "join"], ["on", "conflict"], ["join"], ["select"], ["from"], ["where"], ["having"], ["limit"],
+    ["offset"], ["fetch"], ["union"], ["intersect"], ["except"], ["values"], ["set"], ["returning"], ["window"], ["update"], ["delete"], ["using"]];
+  const PROCEDURAL = /^(begin|declare|delimiter|do|if|while|loop|function|procedure|trigger|for|exec|execute|call)$/;
+  const BINARY = new Set(["=", "<", ">", "<=", ">=", "<>", "!=", "||", "+", "-", "*", "/", "%", ":=", "->", "->>", "#>", "#>>", "@>", "<@", "&&"]);
+  const IND = "    ";
+
+  /**
+   * The text laid out the way SQL style guides agree on: each clause on its own line (SELECT, FROM, JOINs, WHERE, GROUP BY
+   * …), a long select or SET list one item a line, AND / OR of a WHERE on their own lines, a subquery and a CREATE
+   * TABLE's columns indented inside their parentheses, several VALUES rows one a line, one blank line between
+   * statements, keywords in the file's case. Only whitespace and keyword case change: a statement whose words wouldn't
+   * come out the same, or that's procedural (BEGIN … END, a function's body, DELIMITER), is left as written.
+   */
+  function format(text, engine) {
+    const eng = engineOf(engine);
+    const toks = tokenize(text, eng);
+    const up = caseOf(text);
+    const pieces = [];
+    let start = 0;
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i];
+      const go = eng === "sqlserver" && t.t === "word" && /^go$/i.test(t.v) && /(^|\n)[ \t]*$/.test(text.slice(0, t.s)) && /^[ \t]*(\r?\n|$)/.test(text.slice(t.e));
+      if (t.t === "punct" && t.v === ";") {
+        let end = i + 1;
+        // A comment on the same line after the ";" stays with its statement.
+        if (toks[end] && toks[end].t === "comment" && !/\n/.test(text.slice(t.e, toks[end].s))) end++;
+        pieces.push(toks.slice(start, end));
+        start = end;
+        i = end - 1;
+      } else if (go) {
+        if (i > start) pieces.push(toks.slice(start, i));
+        pieces.push([t]);
+        start = i + 1;
+      }
+    }
+    if (start < toks.length) pieces.push(toks.slice(start));
+    if (!pieces.length) return text;
+    const out = pieces.map((p) => formatStatement(text, p, eng, up)).filter((x) => x.length);
+    return out.join("\n\n") + "\n";
+  }
+
+  function formatStatement(text, toks, eng, up) {
+    const original = text.slice(toks[0].s, toks[toks.length - 1].e).trim();
+    const words = toks.filter((t) => t.t === "word").map((t) => t.v.toLowerCase());
+    if (words.some((w) => PROCEDURAL.test(w)) || toks.some((t) => t.t === "string" && t.dollar)) return original;
+    const src = (t) => text.slice(t.s, t.e);
+    const lines = [];
+    let cur = "";
+    let fresh = true;
+    const nl = (indent) => { if (cur.trim()) lines.push(cur.replace(/\s+$/, "")); cur = indent; fresh = true; };
+    const put = (str, space) => { if (!fresh && space) cur += " "; cur += str; fresh = false; };
+    const indentOf = () => /^ */.exec(cur)[0];
+    // Frames: the statement, then each "(": its kind (sub: a subquery, defs: CREATE TABLE's columns, call: anything
+    // else, inline), the indent its lines take, the clause it's in, whether its list breaks a line per item.
+    const frames = [{ kind: "stmt", base: "", clause: "", breaks: false, between: false }];
+    const top = () => frames[frames.length - 1];
+    const lowAt = (k) => (toks[k] && toks[k].t === "word" ? toks[k].v.toLowerCase() : "");
+    const nextSig = (k) => { let j = k + 1; while (toks[j] && toks[j].t === "comment") j++; return j; };
+    // The words of a clause starting at k (FMT_CLAUSES' longest match), or null.
+    const clauseAt = (k) => {
+      for (const c of FMT_CLAUSES) if (c.every((w, n) => lowAt(k + n) === w)) return c;
+      return null;
+    };
+    // Whether the list a clause starts at k is long: several items over 60 characters, or four and more.
+    const longList = (k) => {
+      let depth = 0, commas = 0, len = 0;
+      for (let j = k; j < toks.length; j++) {
+        const t = toks[j];
+        if (t.t === "punct" && t.v === "(") depth++;
+        else if (t.t === "punct" && t.v === ")") { if (depth === 0) break; depth--; }
+        else if (depth === 0 && t.t === "punct" && (t.v === ";")) break;
+        else if (depth === 0 && t.t === "punct" && t.v === ",") commas++;
+        else if (depth === 0 && j > k && clauseAt(j)) break;
+        len += t.e - t.s + 1;
+      }
+      return commas >= 3 || (commas >= 1 && len > 60);
+    };
+    let prev = null;
+    let unary = false;
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i];
+      const f = top();
+      const w = t.t === "word" ? t.v.toLowerCase() : "";
+      if (t.t === "comment") {
+        put(src(t).replace(/\s+$/, ""), !fresh);
+        if (t.line) nl(indentOf());
+        prev = t;
+        continue;
+      }
+      // A clause: its own line in a statement or a subquery.
+      const clause = (f.kind === "stmt" || f.kind === "sub") && t.t === "word" && !(prev && prev.t === "punct" && prev.v === ".") ? clauseAt(i) : null;
+      const isJoinOn = clause && clause[0] === "on" && clause.length === 1;
+      if (clause && !isJoinOn && !(clause[0] === "using" && f.clause !== "delete from") && !(clause[0] === "set" && f.clause === "on duplicate key update")
+        && !(clause[0] === "update" && f.clause === "on duplicate key update") && !(clause[0] === "select" && /^(insert into|union|union all|intersect|except)$/.test(f.clause) && false)) {
+        if (!(lines.length === 0 && fresh && !cur.trim())) nl(f.base);
+        const name = clause.join(" ");
+        put(clause.map((x) => up(x)).join(" "), true);
+        f.clause = name;
+        f.between = false;
+        f.breaks = (name === "select" || name === "set" || name === "values" || name === "returning" || name === "group by" || name === "order by") && longList(i + clause.length);
+        if (name === "select" && /^(distinct|all)$/.test(lowAt(i + 1))) { put(up(toks[i + 1].v), true); i++; }
+        if (f.breaks) nl(f.base + IND);
+        i += clause.length - 1;
+        prev = toks[i];
+        unary = false;
+        continue;
+      }
+      if (t.t === "punct" && t.v === "(") {
+        const j = nextSig(i);
+        const sub = /^(select|with)$/.test(lowAt(j));
+        const defs = !sub && frames.length === 1 && words[0] === "create" && words.includes("table") && f.kind === "stmt" && !frames.some((x) => x.kind === "defs") && /^(table|exists)$/.test(lowAt(i - 2) || lowAt(i - 4) || "") ;
+        const call = prev && (prev.t === "word" || prev.t === "ident") && prev.e === t.s && !FMT_WORDS.has(low(prev));
+        put("(", !call && !(prev && prev.t === "punct" && prev.v === "(") && !fresh);
+        const kind = sub ? "sub" : defs || (words[0] === "create" && f.kind === "stmt" && frames.length === 1 && /^(table)$/.test(words[1] || "") && !frames.some((x) => x.kind === "defs")) && !call ? "defs" : "call";
+        frames.push({ kind, base: indentOf() + IND, close: indentOf(), clause: "", breaks: kind === "defs", between: false });
+        if (kind !== "call") nl(indentOf() + IND);
+        prev = t;
+        unary = false;
+        continue;
+      }
+      if (t.t === "punct" && t.v === ")") {
+        if (frames.length > 1) {
+          const g = frames.pop();
+          if (g.kind !== "call") nl(g.close);
+        }
+        put(")", false);
+        prev = t;
+        continue;
+      }
+      if (t.t === "punct" && t.v === ",") {
+        put(",", false);
+        if (f.breaks) nl(f.kind === "defs" ? f.base : f.base + IND);
+        prev = t;
+        unary = false;
+        continue;
+      }
+      if (t.t === "punct" && t.v === ";") { put(";", false); prev = t; continue; }
+      // AND / OR of a WHERE, HAVING or ON: a line each (not BETWEEN's AND).
+      if ((w === "and" || w === "or") && (f.kind === "stmt" || f.kind === "sub") && /^(where|having)$/.test(f.clause)) {
+        if (w === "and" && f.between) { f.between = false; put(up(t.v), true); prev = t; continue; }
+        nl(f.base + "  ");
+        put(up(t.v), true);
+        prev = t;
+        unary = false;
+        continue;
+      }
+      if (w === "between") f.between = true;
+      // Everything else: spaced as SQL is read.
+      let text0 = src(t);
+      if (t.t === "word" && FMT_WORDS.has(w) && !(prev && prev.t === "punct" && prev.v === ".") && !(toks[i + 1] && toks[i + 1].t === "punct" && toks[i + 1].v === ".")
+        && !(prev && prev.t === "word" && NAME_AFTER.has(prev.v.toLowerCase()) && !FMT_WORDS.has(w === "select" ? "" : "~"))) text0 = up(t.v);
+      let space = !fresh;
+      if (prev) {
+        if (prev.t === "punct" && (prev.v === "(" || prev.v === ".")) space = false;
+        if (prev.t === "op" && (prev.v === "::" || prev.v === ".")) space = false;
+        if (unary) space = false;
+      }
+      if (t.t === "punct" && t.v === ".") space = false;
+      if (t.t === "op" && t.v === "::") space = false;
+      unary = false;
+      if (t.t === "op" && (t.v === "-" || t.v === "+") && (!prev || prev.t === "op" || (prev.t === "punct" && prev.v !== ")") || (prev.t === "word" && WANTS_MORE.has(prev.v.toLowerCase())))) unary = true;
+      if (t.t === "op" && !BINARY.has(t.v) && t.v !== "::") space = space && t.s > 0 && /\s/.test(text[t.s - 1]);
+      if (t.t === "op" && t.v === "*" && prev && ((prev.t === "punct" && (prev.v === "(" || prev.v === ".")) )) space = false;
+      if (prev && prev.t === "op" && !BINARY.has(prev.v) && prev.v !== "::" && !/\s/.test(text[t.s - 1] || "")) space = false;
+      put(text0, space);
+      prev = t;
+    }
+    nl("");
+    const result = lines.join("\n").trim();
+    // Nothing but whitespace and case changed, else it stays as written.
+    const sig = (x) => tokenize(x, eng).map((k) => (k.t === "word" ? k.v.toLowerCase() : k.t === "comment" ? x.slice(k.s, k.e).trim() : x.slice(k.s, k.e))).join("\u0001");
+    return sig(result) === sig(original) ? result : original;
+  }
+
+  return { suggest, hover, check, format, tokenize, analyze, aliasFor, ownTables, engineOf, linksBetween: (schema, a, b) => linksBetween(indexOf(schema, "", ""), a, b) };
 });

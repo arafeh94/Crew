@@ -13,6 +13,8 @@ namespace Crew.Core.Git;
 public sealed record Formatter(string Name, string Exe, IReadOnlyList<string> Args, bool Downloads = false)
 {
     public const string BuiltIn = "";
+    /// <summary>A file handler's own script formats it, in the code page (the SQL package): never run here.</summary>
+    public const string Page = "page";
 }
 
 /// <summary>
@@ -159,6 +161,7 @@ public static class CodeFormat
     public static async Task<(bool Ok, string Text, string Error)> RunAsync(Formatter f, string text, string folder, CancellationToken ct, TimeSpan? limit = null)
     {
         if (f.Exe == Formatter.BuiltIn) return Json(text);
+        if (f.Exe == Formatter.Page) return (false, text, $"{f.Name} formats in the code view: try again in a moment");
         var script = f.Exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || f.Exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
         var start = new ProcessStartInfo(script ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : f.Exe)
         {

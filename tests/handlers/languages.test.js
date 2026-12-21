@@ -439,3 +439,14 @@ test("pseudocode: each word once in its keyword list (what suggestions read); ot
   for (const w of ["if", "def", "function", "await", "BEGIN", "ENDIF", "REPEAT", "UNTIL", "OTHERWISE"]) assert.ok(g.keywords.includes(w), w);
   for (const w of [...g.pseudoTitle, ...g.pseudoLower]) assert.ok(g.keywords.includes(w.toUpperCase()), `${w} is a form of a listed word`);
 });
+
+test("pseudocode: Kotlin, TypeScript, TSX and JSON read as they do in their own files", () => {
+  colours(psu("data class User(val id: Int, val name: String?)"), [["data", "keyword"], ["class", "keyword"], ["User", "type.identifier"], ["val", "keyword"], ["id", "identifier"], ["Int", "type.identifier"], ["String", "type.identifier"]]);
+  colours(psu("fun greet(hi: str): Unit"), [["fun", "keyword"], ["greet", "function"], ["hi", "identifier"], ["str", "type"], ["Unit", "type.identifier"]]);
+  colours(psu("def charge(order, card: Card) -> Receipt:"), [["def", "keyword"], ["charge", "function"], ["Card", "type.identifier"], ["->", "operator"], ["Receipt", "type.identifier"]]);
+  colours(psu("interface Cart { total: number; items: Item[] }"), [["interface", "keyword"], ["Cart", "type.identifier"], ["total", "identifier"], ["number", "type"], ["Item", "type.identifier"]]);
+  colours(psu('{ "id": 7, "tags": ["a"] }'), [['"id"', "key"], ["7", "number"], ['"tags"', "key"], ['"a"', "string"]]);
+  colours(psu("  <Checkout cart={cart} />\n  </Checkout>"), [["Checkout", "tag"], ["Checkout", "tag"]]);
+  colours(psu("when (state) { is Paid -> done() }"), [["when", "keyword"], ["is", "keyword"], ["->", "operator"]]);
+  colours(psu("TODO: confirm the limits"), [["TODO", "annotation.todo"]]);
+});

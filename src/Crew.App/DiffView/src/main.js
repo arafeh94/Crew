@@ -708,6 +708,16 @@ function formatDoc(path, save = false) {
   if (ask !== 'send') return;
   // A selection: its lines only. Format on save: the whole file.
   const lines = !save && one?.getModel() === d.model ? formatScope(one) : null;
+  // A package's own formatter (the SQL package): here, at once, in its database's dialect.
+  const engine = engineOf(d.model.getLanguageId());
+  if (engine?.format) {
+    const text = d.model.getValue();
+    let done = null;
+    try { done = engine.format(text, schemas.get(d.path)?.engineName ?? null); } catch (err) { console.warn('completion engine', err); }
+    if (done != null && done === text && !save) send({ type: 'toast', text: `${path.split(/[\\/]/).pop()} is already formatted` });
+    formatted(path, done != null && done !== text ? done : null, version, lines, save);
+    return;
+  }
   send({ type: 'docFormat', path, text: d.model.getValue(), version, lines, save });
 }
 
@@ -1604,8 +1614,9 @@ function sqlSchemaOf(path) {
     send({ type: 'sqlSchema', req, path });
     setTimeout(() => { if (schemaWaiting.delete(req)) resolve(null); }, 15000);
   });
-  schemas.set(path, { at: performance.now(), answer });
-  answer.then((s) => { if (!s) schemas.delete(path); }); // no answer: ask again next time
+  const kept = { at: performance.now(), answer, engineName: null };
+  schemas.set(path, kept);
+  answer.then((s) => { if (!s) schemas.delete(path); else kept.engineName = s.engine ?? null; }); // no answer: ask again next time
   return answer;
 }
 /** Offsets in a model as a range. */
@@ -1618,7 +1629,8 @@ function rangeOf(model, from, to) {
 const ENGINE_KINDS = {
   table: SuggestKind.Struct, view: SuggestKind.Interface, cte: SuggestKind.Module, schema: SuggestKind.Folder, column: SuggestKind.Field,
   alias: SuggestKind.Variable, join: SuggestKind.Reference, function: SuggestKind.Function, keyword: SuggestKind.Keyword,
-  type: SuggestKind.TypeParameter, snippet: SuggestKind.Snippet,
+  // Not Monaco's Snippet kind: the editor hides those (showSnippets off), and a package's are its statements and lists.
+  type: SuggestKind.TypeParameter, snippet: SuggestKind.Value,
 };
 
 /** A package engine's suggestions at the caret, as Monaco takes them (null: the engine failed, the page's own go). */

@@ -28,7 +28,9 @@ internal sealed partial class GitPage
 
     /// <summary>A file's formatter, the project's pick first (Project settings → Format). Off the UI thread: <paramref name="prefer"/> is read before.</summary>
     private static Formatter? FormatterFor(string repo, string path, string prefer) =>
-        CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, ReadIfThere, prefer.Length > 0 ? prefer : null);
+        CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, ReadIfThere, prefer.Length > 0 ? prefer : null)
+        // Else its package's own (the SQL package): the code page runs it.
+        ?? (FileHandlerHost.ViewerFor(path) is { Formats: true } v ? new Formatter(v.Name, Formatter.Page, []) : null);
 
     /// <summary>Ctrl+S formats the file first: Project settings → Format on save, for a file with a formatter.</summary>
     private bool FormatsOnSave(FileTab t) => t.Formatter is not null && ProjectOf(t.Repo).FormatOnSave;

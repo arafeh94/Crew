@@ -287,3 +287,39 @@ test("keywords, tables and joins take the space after them; columns in a select 
   assert.ok(at("select * from |").every((x) => x.kind !== "table" || x.space));
   assert.ok(!at("select | from users").some((x) => x.kind === "column" && x.space));
 });
+
+test("what the grammar allows next comes first, the common word before the rare one", () => {
+  const top = (t, eng = "mysql") => {
+    const i = t.indexOf("|");
+    const r = S.suggest(t.replace("|", ""), i, schema, eng);
+    const typed = r.typed.toLowerCase();
+    return r.items.filter((x) => (x.filterText || x.label).toLowerCase().startsWith(typed))
+      .sort((a, b) => a.group - b.group || (a.distance ?? 1e9) - (b.distance ?? 1e9))[0]?.label.toLowerCase();
+  };
+  assert.equal(top("update users set name = 1 wh|"), "where");
+  assert.equal(top("select * from users w|"), "where");
+  assert.equal(top("select * from users inn|"), "inner join");
+  assert.equal(top("select * from users inner j|"), "join");
+  assert.equal(top("select * from users group b|"), "by");
+  assert.equal(top("select count(*) from orders group by user_id h|"), "having");
+  assert.equal(top("insert into users (name) v|"), "values");
+  assert.equal(top("select * from users where id in (s|"), "select");
+  assert.equal(top("select * from users union all s|"), "select");
+  assert.equal(top("select case when id > 1 th|"), "then");
+  assert.equal(top("delete f|"), "from");
+  assert.equal(top("upda|"), "update");
+  // WHEN only inside a CASE.
+  assert.ok(!S.suggest("update users set name = 1 w", 27, schema, "mysql").items.some((x) => /^when$/i.test(x.label)));
+});
+
+test("format lays SQL out by clause and changes nothing but whitespace and keyword case", () => {
+  assert.equal(S.format("select id, name, email, total from users u join orders o on o.user_id = u.id where u.id > 1 and o.total between 1 and 9 order by u.id;", "postgresql"),
+    "select\n    id,\n    name,\n    email,\n    total\nfrom users u\njoin orders o on o.user_id = u.id\nwhere u.id > 1\n  and o.total between 1 and 9\norder by u.id;\n");
+  assert.equal(S.format("delete from orders where user_id in (select id from users);", "mysql"),
+    "delete from orders\nwhere user_id in (\n    select id\n    from users\n);\n");
+  assert.equal(S.format("CREATE TABLE t (id INT PRIMARY KEY, name TEXT);"), "CREATE TABLE t (\n    id INT PRIMARY KEY,\n    name TEXT\n);\n");
+  // Two statements, a comment kept on its line; a function body left as written.
+  assert.equal(S.format("select 1; -- one\nselect 2;"), "select 1; -- one\n\nselect 2;\n");
+  const body = "create function f() returns int as $$ begin return 1; end $$ language plpgsql;";
+  assert.ok(S.format(body, "postgresql").includes("$$ begin return 1;"));
+});

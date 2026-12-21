@@ -35,12 +35,16 @@ namespace Crew.Core.Handlers;
 /// A script of the viewer's folder the code view loads for its files' suggestions (meta.json "completion":
 /// "complete.js"), for the code language <paramref name="Language"/> (meta.json "language", Monaco's id: "sql").
 /// </param>
+/// <param name="Formats">
+/// Its <paramref name="Completion"/> script formats its files too (meta.json "format": true, a <c>format(text, engine)</c>):
+/// Format and Ctrl+Alt+L run it in the code page when no formatter tool takes the file.
+/// </param>
 public sealed record FileHandler(
     string Slug, string Name, string Icon, string Description, string Dir, string Kind,
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
     bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
     string? Editor = null, string? Writes = null, bool Database = false, IReadOnlyList<HandlerCommand>? Commands = null,
-    string? Completion = null, string? Language = null)
+    string? Completion = null, string? Language = null, bool Formats = false)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
@@ -104,7 +108,8 @@ public static class HandlerGallery
                 Database: kind == HandlerKinds.Viewer && !binary && Flag("database"),
                 Commands: kind == HandlerKinds.Viewer ? CommandsOf(r) : null,
                 Completion: kind == HandlerKinds.Viewer && !binary ? OwnFile(dir, Str("completion"), ".js") : null,
-                Language: Str("language") is { } lang && System.Text.RegularExpressions.Regex.IsMatch(lang, "^[a-z][a-z0-9-]{0,31}$") ? lang : null);
+                Language: Str("language") is { } lang && System.Text.RegularExpressions.Regex.IsMatch(lang, "^[a-z][a-z0-9-]{0,31}$") ? lang : null,
+                Formats: kind == HandlerKinds.Viewer && !binary && Flag("format") && OwnFile(dir, Str("completion"), ".js") is not null);
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
     }
