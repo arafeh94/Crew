@@ -62,11 +62,11 @@ public class DiffReviewTests
     {
         var kept = DiffReview.Keep(
         [
-            new DiffReview.Raw(11, "BUG", "Breaks when empty."),
-            new DiffReview.Raw(99, "nit", "Name it better."),
-            new DiffReview.Raw(3, "risk", "  "),
-            new DiffReview.Raw(5, "question", "Why?"),
-            new DiffReview.Raw(6, "risk", "Slow on big lists."),
+            new DiffReview.Raw(11, "BUG", "Breaks when empty.", Checked: "this file"),
+            new DiffReview.Raw(99, "nit", "Name it better.", Checked: "this file"),
+            new DiffReview.Raw(3, "risk", "  ", Checked: "this file"),
+            new DiffReview.Raw(5, "question", "Why?", Checked: "this file"),
+            new DiffReview.Raw(6, "risk", "Slow on big lists.", Checked: "this file"),
         ], File("app/models.py"), Rows());
         Assert.Equal(3, kept.Count);
         Assert.Equal(new ReviewComment("schools_backend", "app/models.py", 6, "risk", "Slow on big lists."), kept[0]);
@@ -78,7 +78,7 @@ public class DiffReviewTests
     public async Task Reviews_a_file_on_the_ai_chain()
     {
         var relay = new FakeRelay();
-        relay.Results.Enqueue(new AskResult("```json\n" + """{"comments":[{"line":11,"severity":"bug","text":"`added()` can throw."}]}""" + "\n```", null, "claude", "opus", null, 10));
+        relay.Results.Enqueue(new AskResult("```json\n" + """{"comments":[{"line":11,"severity":"bug","text":"`added()` can throw.","checked":"this file"}]}""" + "\n```", null, "claude", "opus", null, 10));
         var (comments, error) = await DiffReview.ReviewFileAsync(relay, "K-1", null, File("app/models.py"), Rows(), new CrewSettings { AiFallbackToAuto = false }, CancellationToken.None);
         Assert.Null(error);
         Assert.Equal(11, Assert.Single(comments).Line);
@@ -87,10 +87,17 @@ public class DiffReviewTests
     }
 
     [Fact]
+    public void A_comment_that_names_nothing_it_checked_is_dropped()
+    {
+        Assert.True(DiffReview.TryParse(new AskResult("""{"comments":[{"line":11,"severity":"risk","text":"If the service doesn't check it, a chair could list other departments."},{"line":6,"severity":"bug","text":"Breaks when empty.","checked":"app/models.py:6"}]}""", null, "claude", "opus", null, 10), out var raw));
+        Assert.Equal(6, Assert.Single(DiffReview.Keep(raw!, File("app/models.py"), Rows())).Line);
+    }
+
+    [Fact]
     public void Each_comment_carries_its_fix_apart_from_what_goes_wrong()
     {
         Assert.Contains("fix", DiffReview.FilePrompt("K-1", null, File("app/models.py"), Rows()));
-        Assert.True(DiffReview.TryParse(new AskResult("""{"comments":[{"line":11,"severity":"bug","text":"Breaks when empty.","fix":" Return early when `items` is empty. "},{"line":6,"severity":"question","text":"Why twice?","fix":""}]}""", null, "claude", "opus", null, 10), out var raw));
+        Assert.True(DiffReview.TryParse(new AskResult("""{"comments":[{"line":11,"severity":"bug","text":"Breaks when empty.","fix":" Return early when `items` is empty. ","checked":"this file"},{"line":6,"severity":"question","text":"Why twice?","fix":"","checked":"app/models.py:6"}]}""", null, "claude", "opus", null, 10), out var raw));
         var kept = DiffReview.Keep(raw!, File("app/models.py"), Rows());
         Assert.Equal("Return early when `items` is empty.", kept.Single(c => c.Line == 11).Fix);
         Assert.Null(kept.Single(c => c.Line == 6).Fix); // a question asks; it has no fix

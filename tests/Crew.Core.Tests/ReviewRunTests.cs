@@ -17,7 +17,7 @@ public class ReviewRunTests
     ];
 
     private static AskResult Comment(int line) =>
-        new("```json\n{\"comments\":[{\"line\":" + line + ",\"severity\":\"bug\",\"text\":\"`added()` can throw.\"}]}\n```", null, "claude", "opus", null, 10);
+        new("```json\n{\"comments\":[{\"line\":" + line + ",\"severity\":\"bug\",\"text\":\"`added()` can throw.\",\"checked\":\"this file\"}]}\n```", null, "claude", "opus", null, 10);
 
     private static AskResult Verdict => new("""{"summary":"One bug to fix first."}""", null, "claude", "opus", null, 10);
 

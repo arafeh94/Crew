@@ -45,9 +45,10 @@ public static class DiffReview
                   "line": { "type": "integer" },
                   "severity": { "type": "string", "enum": ["bug", "risk", "suggestion", "question"] },
                   "text": { "type": "string" },
-                  "fix": { "type": "string" }
+                  "fix": { "type": "string" },
+                  "checked": { "type": "string" }
                 },
-                "required": ["line", "severity", "text"]
+                "required": ["line", "severity", "text", "checked"]
               }
             }
           },
@@ -85,8 +86,11 @@ public static class DiffReview
         b.AppendLine($"You are reviewing one file of a teammate's change for {key}, the way a friendly senior colleague comments on a pull request.");
         b.AppendLine();
         b.AppendLine("Comment only on what really matters: something that breaks, loses or leaks data, a case that isn't handled, or something the task asks for that this file gets wrong.");
-        b.AppendLine($"At most {MaxPerFile} comments. If the file looks fine, answer with no comments: that is a good answer.");
-        b.AppendLine("Skip style, naming, formatting, missing docs and anything a linter would catch.");
+        b.AppendLine($"At most {MaxPerFile} comments. Most files need none: an empty list is the usual answer and a good one.");
+        b.AppendLine("Before keeping a comment, ask: would the author change the code because of it? If not, drop it. Drop in particular:");
+        b.AppendLine("- style, naming, formatting, missing docs, missing tests and anything a linter would catch;");
+        b.AppendLine("- \"consider...\", \"you might want to...\", a matter of taste, or a defensive check for a case that can't happen here;");
+        b.AppendLine("- a question whose answer is in the code or the task (look it up instead), and anything the diff didn't change.");
         b.AppendLine();
         if (canLook)
         {
@@ -94,10 +98,12 @@ public static class DiffReview
             b.AppendLine("- When a worry depends on code outside this file (a check the service or a dependency may already do, a caller, a model, a setting), open that code and read it first.");
             b.AppendLine("- Comment only on what you checked and found to be a real problem. If the code already handles it, say nothing.");
             b.AppendLine("- Never write \"if `x` doesn't...\" or \"make sure `x`...\" about code you could open: open it, then either say what is wrong or drop the comment.");
+            b.AppendLine("- checked: where you saw the problem, as path:line (\"app/services/program.py:42\"), or \"this file\" when this file alone shows it.");
         }
         else
         {
             b.AppendLine("You can't see the rest of the project: comment only on what this file itself shows. Never on what other code might or might not do (\"if the service doesn't check...\").");
+            b.AppendLine("- checked: \"this file\", or the line numbers that show the problem.");
         }
         b.AppendLine();
         b.AppendLine("Write each comment for a person, not a machine:");
@@ -108,7 +114,7 @@ public static class DiffReview
         b.AppendLine("- No labels like \"Case:\" or \"Fix:\", no jargon, no restating the code. Put `names` from the code in backticks.");
         b.AppendLine("- severity: bug (it's wrong), risk (it can go wrong sometimes), suggestion (a clearly better way), question (you can't tell what's intended: ask).");
         b.AppendLine("- line: the number in the NEW column of the line you mean (for a removed line, the nearest new line).");
-        b.AppendLine("Answer as JSON: {\"comments\": [{\"line\": 12, \"severity\": \"risk\", \"text\": \"...\", \"fix\": \"...\"}]}");
+        b.AppendLine("Answer as JSON: {\"comments\": [{\"line\": 12, \"severity\": \"risk\", \"text\": \"...\", \"fix\": \"...\", \"checked\": \"...\"}]}");
         if (!string.IsNullOrWhiteSpace(task))
         {
             b.AppendLine();
@@ -167,7 +173,8 @@ public static class DiffReview
     }
 
     /// <summary>
-    /// Keeps comments with text on a line of the branch's version: a line number past the end or on no row moves to
+    /// Keeps comments with text that say where they were checked (one that names nothing it looked at is a guess), on a
+    /// line of the branch's version: a line number past the end or on no row moves to
     /// the closest new line. Unknown severities become "suggestion". At most <see cref="MaxPerFile"/>, worst first.
     /// </summary>
     public static IReadOnlyList<ReviewComment> Keep(IEnumerable<Raw> comments, DiffFile f, IReadOnlyList<DiffRow> rows)
@@ -175,7 +182,7 @@ public static class DiffReview
         var lines = rows.Where(r => r.NewNo is not null).Select(r => r.NewNo!.Value).ToList();
         if (lines.Count == 0) return [];
         return comments
-            .Where(c => !string.IsNullOrWhiteSpace(c.Text))
+            .Where(c => !string.IsNullOrWhiteSpace(c.Text) && !string.IsNullOrWhiteSpace(c.Checked))
             .Select(c => new ReviewComment(f.Range.Repo, f.Path,
                 lines.Contains(c.Line) ? c.Line : lines.MinBy(n => Math.Abs(n - c.Line)),
                 Severities.FirstOrDefault(x => x.Equals(c.Severity?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "suggestion",
@@ -187,7 +194,8 @@ public static class DiffReview
             .ToList();
     }
 
-    public sealed record Raw(int Line, string Severity, string Text, string? Fix = null);
+    /// <param name="Checked">Where Claude saw the problem (path:line, "this file"): a comment without is dropped.</param>
+    public sealed record Raw(int Line, string Severity, string Text, string? Fix = null, string? Checked = null);
 
     public static bool TryParse(AskResult r, out List<Raw>? parsed)
     {
@@ -198,7 +206,7 @@ public static class DiffReview
             if (!root.TryGetProperty("comments", out var list) || list.ValueKind != JsonValueKind.Array) return false;
             parsed = list.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object).Select(c => new Raw(
                 c.TryGetProperty("line", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var n) ? n : 0,
-                S(c, "severity"), S(c, "text"), S(c, "fix"))).ToList();
+                S(c, "severity"), S(c, "text"), S(c, "fix"), S(c, "checked"))).ToList();
             return true;
         }
     }
