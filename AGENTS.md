@@ -110,6 +110,11 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   with language packs, both from the Marketplace. Each is a folder in `src/Crew.App/HandlerGallery/<slug>/`: `meta.json`
   (name, version, `type` viewer or language, the extensions and file names it takes) with `index.html` for a viewer
   (it talks to the page through `_shared/crew-handler.js`) or `language.json` (a Monarch grammar) for a language.
+  A text viewer's `meta.json` can name an `"editor"`: a page of its own folder (`"editor.html"`, or `"index.html"`
+  when one page does both) that edits the format. Files then offers **Preview · Code · Editor**; the page learns its
+  view from `CrewHandler.view` and sends the file's whole new text with `CrewHandler.edit(text)`, which goes into the
+  same document Code edits (unsaved until saved, Code's Undo takes it back; nothing when `CrewHandler.readOnly`). The
+  `.env` table is the first. A language pack's `language.json` always has `configuration.comments` (Ctrl+/).
   Their logic is tested with `node --test tests/handlers`; a change bumps the `version`, as for widgets.
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
