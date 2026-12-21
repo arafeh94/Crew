@@ -1,0 +1,14 @@
+{
+  "name": "React preview",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "info",
+  "description": "React components (.tsx, .jsx) drawn live with their imports, styles and sample props; API calls answer empty.",
+  "extensions": [".tsx", ".jsx"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": false,
+  "mode": "text",
+  "start": "code"
+}

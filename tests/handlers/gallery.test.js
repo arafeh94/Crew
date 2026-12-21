@@ -18,7 +18,7 @@ const TOKENS = ["keyword", "keyword.flow", "storage", "string", "string.escape",
 
 test("the gallery has the handlers Crew expects", () => {
   for (const s of ["markdown", "pdf", "word", "spreadsheet", "csv", "image", "svg", "media", "json", "html", "notebook", "env", "font",
-    "godot-scene", "zip", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja"]) {
+    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja"]) {
     assert.ok(slugs.includes(s), `missing handler ${s}`);
   }
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
