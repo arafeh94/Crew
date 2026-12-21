@@ -130,11 +130,12 @@ internal sealed class MonacoDiffView
     /// <summary>Save this file with this text (Ctrl+S, or <see cref="SaveDoc"/>).</summary>
     public event Action<string, string>? DocSave;
     /// <summary>
-    /// Ctrl+Alt+L: format this file's text (path, text, the page's version of it); true when it's Ctrl+S with Format on
-    /// save, and the page saves once <see cref="Formatted"/> answers (always answer then, with the text as it was if
-    /// it couldn't be formatted).
+    /// Ctrl+Alt+L: format this file's text (path, text, the page's version of it, the selected lines [first, last] or
+    /// null for the whole file); true when it's Ctrl+S with Format on save, and the page saves once
+    /// <see cref="Formatted"/> answers (always answer then, with the text as it was if it couldn't be formatted). The
+    /// lines go back with the answer.
     /// </summary>
-    public event Action<string, string, int, bool>? DocFormat;
+    public event Action<string, string, int, int[]?, bool>? DocFormat;
     /// <summary>Ctrl+Alt+O: optimize this file's imports (path, text, version); the answer goes back through <see cref="Formatted"/>.</summary>
     public event Action<string, string, int>? DocImports;
     /// <summary>The cursor in the open file: line, column, language, line endings (0 and "": a viewer shows).</summary>
@@ -273,10 +274,13 @@ internal sealed class MonacoDiffView
     }
 
     /// <summary>
-    /// The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since; with
-    /// <paramref name="save"/> the page saves the file after it (Format on save).
+    /// The formatted text for <see cref="DocFormat"/> or <see cref="DocImports"/>: applied as one undoable edit, unless
+    /// typed on since. <paramref name="lines"/>: the request's own (a selection's, from DocFormat), so only their changes
+    /// apply; null for the whole file (always for Optimize Imports). With <paramref name="save"/> the page saves the
+    /// file after it (Format on save).
     /// </summary>
-    public void Formatted(string path, string text, int version, bool save = false) => Post(Json(new { type = "docFormatted", path, text, version, save }));
+    public void Formatted(string path, string text, int version, int[]? lines = null, bool save = false) =>
+        Post(Json(new { type = "docFormatted", path, text, version, lines, save }));
 
     /// <summary>The file wasn't written (an error, or the user kept the folder's version): auto-save waits for Ctrl+S.</summary>
     public void SaveFailed(string path) => Post(Json(new { type = "docSaveFailed", path }));
@@ -575,7 +579,14 @@ internal sealed class MonacoDiffView
                     break;
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
                 case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
-                case "docFormat": DocFormat?.Invoke(S("path"), S("text"), I("version"), B("save")); break;
+                case "docFormat":
+                {
+                    var lines = m.TryGetProperty("lines", out var l) && l.ValueKind == JsonValueKind.Array && l.GetArrayLength() == 2
+                        && l[0].ValueKind == JsonValueKind.Number && l[1].ValueKind == JsonValueKind.Number
+                            ? new[] { l[0].GetInt32(), l[1].GetInt32() } : null;
+                    DocFormat?.Invoke(S("path"), S("text"), I("version"), lines, B("save"));
+                    break;
+                }
                 case "docImports": DocImports?.Invoke(S("path"), S("text"), I("version")); break;
                 case "blame": Blame?.Invoke(S("path")); break;
                 case "blameOff": BlameOff?.Invoke(S("path")); break;

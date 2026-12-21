@@ -207,8 +207,8 @@ internal sealed partial class GitPage
             PaintTab(t);
         };
         _fileCode.DocSave += (key, text) => _ = SaveAsync(key, text);
-        _fileCode.DocFormat += (key, text, version, save) => _ = FormatAsync(key, text, version, save);
-        _fileCode.DocImports += (key, text, version) => _ = FormatAsync(key, text, version, imports: true);
+        _fileCode.DocFormat += (key, text, version, lines, save) => _ = FormatAsync(key, text, version, lines, save);
+        _fileCode.DocImports += (key, text, version) => _ = FormatAsync(key, text, version, lines: null, imports: true);
         _fileCode.Blame += key => { if (TabOf(key) is { Diff: false } t) _ = BlameAsync(t, quiet: false); };
         _fileCode.BlameOff += key => _blamed.Remove(key);
         _fileCode.BlameCommit += (key, hash, action) => { if (TabOf(key) is { } t) _ = BlameCommitAsync(t, hash, action); };
@@ -681,13 +681,15 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task ReadToolsAsync(FileTab t)
     {
+        // Project files are read with ReadIfThere: one that can't be read (no access, locked) counts as absent, so the
+        // tab still gets its tools.
         var (repo, path, prefer) = (t.Repo, t.Path, ProjectOf(t.Repo).Formatter);
         var formatter = await Task.Run(() => FormatterFor(repo, path, prefer));
         if (t.Path != path) return; // renamed meanwhile: its new name is read when it loads
         t.Formatter = formatter;
         // .editorconfig: the editor's indent, ruler and what a save tidies; a file with nothing in it yet is saved in
         // the charset it asks for (one with text keeps the encoding it was read in).
-        var rules = await Task.Run(() => EditorConfig.For(repo, path, f => File.Exists(f) ? File.ReadAllText(f) : null));
+        var rules = await Task.Run(() => EditorConfig.For(repo, path, ReadIfThere));
         if (t.Path != path) return;
         if (!rules.IsEmpty)
         {
@@ -910,11 +912,13 @@ internal sealed partial class GitPage
     /// Ctrl+Alt+L: formats the file with its language's standard tool and the project's own settings (black or ruff
     /// for Python, Prettier for web files, rustfmt, gofmt; the one Project settings picks first), run in the repo's
     /// folder; the page applies the result as one undoable edit. A formatter that has to be fetched first (uvx, npx)
-    /// says so. <paramref name="save"/>: Ctrl+S with Format on save; the page saves once answered, so it always is
-    /// (with the text as it was when it couldn't be formatted). <paramref name="imports"/>: Ctrl+Alt+O, Optimize
-    /// Imports (ruff's import fixes, or isort), applied the same way.
+    /// says so. <paramref name="lines"/>: the selection Format was asked for ([first, last], null for the whole file),
+    /// sent back with the text so only its changes apply. <paramref name="save"/>: Ctrl+S with Format on save; the page
+    /// saves once answered, so it always is (with the text as it was when it couldn't be formatted).
+    /// <paramref name="imports"/>: Ctrl+Alt+O, Optimize Imports (ruff's import fixes, or isort), applied the same way to
+    /// the whole file.
     /// </summary>
-    private async Task FormatAsync(string key, string text, int version, bool save = false, bool imports = false)
+    private async Task FormatAsync(string key, string text, int version, int[]? lines, bool save = false, bool imports = false)
     {
         if (TabOf(key) is not { } t || !_formatting.Add(key))
         {
@@ -927,7 +931,7 @@ internal sealed partial class GitPage
         {
             var (repo, path, prefer) = (t.Repo, t.Path, ProjectOf(t.Repo).Formatter);
             var formatter = await Task.Run(() => imports
-                ? CodeFormat.Imports(repo, path, File.Exists, CodeFormat.OnPath)
+                ? CodeFormat.Imports(repo, path, File.Exists, CodeFormat.OnPath, ReadIfThere)
                 : FormatterFor(repo, path, prefer));
             if (formatter is null)
             {
@@ -945,7 +949,7 @@ internal sealed partial class GitPage
             }
             if (save) answer = done;
             else if (done == text) Toast(_root, imports ? $"{name}'s imports are in order" : $"{name} is already formatted");
-            else _fileCode.Formatted(key, done, version);
+            else _fileCode.Formatted(key, done, version, imports ? null : lines);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {

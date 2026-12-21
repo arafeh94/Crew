@@ -36,7 +36,7 @@ public static class CodeFormat
     public static Formatter? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read, string? prefer = null)
     {
         var ext = Path.GetExtension(rel).ToLowerInvariant();
-        if (ext is ".py" or ".pyi") return Python(repo, rel, exists, onPath, read, prefer);
+        if (IsPython(rel)) return Python(repo, rel, exists, onPath, read, prefer);
         if (PrettierTypes.Contains(ext))
         {
             var local = Path.Combine(repo, "node_modules", ".bin", "prettier.cmd");
@@ -78,22 +78,57 @@ public static class CodeFormat
         return null;
     }
 
+    /// <summary>A Python file: .py, .pyi or .pyw.</summary>
+    public static bool IsPython(string rel) => Path.GetExtension(rel).ToLowerInvariant() is ".py" or ".pyi" or ".pyw";
+
     /// <summary>
     /// Optimize Imports (Ctrl+Alt+O) for <paramref name="rel"/>, or null when Crew has nothing for its type (Python
     /// only): ruff sorting them as isort does and dropping the unused ones (its I and F401 fixes, with the project's own
-    /// settings), else isort; the .venv's first, then PATH's, then ruff through uvx. Text in on stdin, out on stdout,
-    /// as a <see cref="Formatter"/>.
+    /// settings), else isort; the .venv's first, then PATH's, then ruff through uvx. A project that configures isort and
+    /// not ruff (pyproject.toml's [tool.isort], .isort.cfg, setup.cfg's or tox.ini's [isort]) gets isort, its own rules:
+    /// the .venv's, PATH's, then through uvx, and ruff only when there's no other way. Text in on stdin, out on stdout,
+    /// as a <see cref="Formatter"/>. <paramref name="read"/> reads a project file (null when it isn't there).
     /// </summary>
-    public static Formatter? Imports(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath)
+    public static Formatter? Imports(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read)
     {
-        if (Path.GetExtension(rel).ToLowerInvariant() is not (".py" or ".pyi")) return null;
+        if (!IsPython(rel)) return null;
         string[] RuffArgs() => ["check", "--fix-only", "--select", "I,F401", "--stdin-filename", rel, "-"];
+        string[] IsortArgs() => ["--filename", rel, "-"];
         string? Find(string tool) => new[] { ".venv", "venv", "env" }
             .Select(v => Path.Combine(repo, v, "Scripts", tool + ".exe")).FirstOrDefault(exists) ?? onPath(tool);
+        if (UsesIsort(repo, exists, read))
+        {
+            if (Find("isort") is { } own) return new Formatter("isort", own, IsortArgs());
+            if (onPath("uvx") is { } uvxIsort) return new Formatter("isort", uvxIsort, ["isort", .. IsortArgs()], Downloads: true);
+        }
         if (Find("ruff") is { } ruff) return new Formatter("ruff", ruff, RuffArgs());
-        if (Find("isort") is { } isort) return new Formatter("isort", isort, ["--filename", rel, "-"]);
+        if (Find("isort") is { } isort) return new Formatter("isort", isort, IsortArgs());
         if (onPath("uvx") is { } uvx) return new Formatter("ruff", uvx, ["ruff", .. RuffArgs()], Downloads: true);
         return null;
+    }
+
+    /// <summary>Whether the project sorts its imports with isort: it configures isort, and not ruff.</summary>
+    private static bool UsesIsort(string repo, Func<string, bool> exists, Func<string, string?> read)
+    {
+        var project = read(Path.Combine(repo, "pyproject.toml")) ?? "";
+        if (project.Contains("[tool.ruff", StringComparison.Ordinal) || exists(Path.Combine(repo, "ruff.toml")) || exists(Path.Combine(repo, ".ruff.toml")))
+            return false;
+        static bool Section(string? text, params string[] names) =>
+            text is not null && text.Split('\n').Any(l => names.Contains(l.Trim(), StringComparer.Ordinal));
+        return Section(project, "[tool.isort]")
+            || exists(Path.Combine(repo, ".isort.cfg"))
+            || Section(read(Path.Combine(repo, "setup.cfg")), "[isort]", "[tool:isort]")
+            || Section(read(Path.Combine(repo, "tox.ini")), "[isort]", "[tool:isort]");
+    }
+
+    /// <summary>
+    /// A project file's text, or null when it isn't there or can't be read (no access, locked by another program):
+    /// reading the project's settings never stops what asked for them.
+    /// </summary>
+    public static string? ReadFile(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path) : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
 
     /// <summary>A program on PATH: its .exe, .cmd or .bat (null when there's none).</summary>

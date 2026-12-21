@@ -665,29 +665,29 @@ function saveKey(path) {
 
 /**
  * Ctrl+Alt+L: Crew formats the file with its language's standard tool (black or ruff, Prettier, rustfmt …) and sends
- * the text back to {@link formatted}. The version says whether it was typed on in between; save: it's Ctrl+S's.
+ * the text back to {@link formatted}. The version says whether it was typed on in between; save: it's Ctrl+S's. `lines`
+ * (a selection's, [first, last]) come back with the answer, so nothing is kept here that a later answer (Optimize
+ * Imports) could take.
  */
 function formatDoc(path, save = false) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
-  const version = d.model.getAlternativeVersionId();
   // A selection: its lines only. Format on save: the whole file.
-  d.formatLines = { version, lines: !save && one?.getModel() === d.model ? formatScope(one) : null };
-  send({ type: 'docFormat', path, text: d.model.getValue(), version, save });
+  const lines = !save && one?.getModel() === d.model ? formatScope(one) : null;
+  send({ type: 'docFormat', path, text: d.model.getValue(), version: d.model.getAlternativeVersionId(), lines, save });
 }
 
 /**
  * The formatted text, as one edit that Ctrl+Z takes back: only the stretch between the first and the last character
- * that differ is replaced, so the cursor, folds and bookmarks outside it stay. Dropped when typed on meanwhile. save:
- * Ctrl+S's (Format on save), so the file is saved after it either way.
+ * that differ is replaced, so the cursor, folds and bookmarks outside it stay. Dropped when typed on meanwhile. `lines`:
+ * the selection the format was asked for (its request's, echoed), null for the whole file. save: Ctrl+S's (Format on
+ * save), so the file is saved after it either way.
  */
-function formatted(path, text, version, save) {
+function formatted(path, text, version, lines, save) {
   const d = docs.get(path);
   if (!d?.model) return;
   if (d.model.getAlternativeVersionId() === version) {
-    const lines = d.formatLines?.version === version ? d.formatLines.lines : null;
-    d.formatLines = null;
-    const only = lines ? onlyLines(d.model, text, lines) : text;
+    const only = Array.isArray(lines) && lines.length === 2 ? onlyLines(d.model, text, lines) : text;
     if (only === null) send({ type: 'toast', text: 'The selected lines are formatted already' });
     else if (putText(d.model, only)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
   }
@@ -2901,7 +2901,7 @@ host?.addEventListener('message', (e) => {
     case 'docSaveKey': saveKey(m.path); break; // the user's Save outside the page: as Ctrl+S
     case 'docSaved': savedDoc(m.path); break;
     case 'docSaveFailed': saveFailed(m.path); break;
-    case 'docFormatted': formatted(m.path, m.text, m.version, !!m.save); break;
+    case 'docFormatted': formatted(m.path, m.text, m.version, m.lines, !!m.save); break;
     case 'docFormatNow': formatDoc(m.path); break;
     case 'viewerReply': viewerReply(m); break;
     case 'docTools': setTools(m.path, m.run, m.format, m.formatOnSave); break;

@@ -82,6 +82,32 @@ public class EditorConfigTests
     }
 
     [Fact]
+    public void A_header_with_a_comment_after_it_starts_its_section()
+    {
+        // The review's: [*.md] # docs wasn't a header, so its properties went to [*.py] and *.md got nothing.
+        const string text = "[*.py]\nindent_size = 4\n[*.md] # docs\ntrim_trailing_whitespace = false\nindent_size = 2\n";
+
+        var py = For("a.py", (Repo, text));
+        Assert.Equal(4, py.IndentSize);
+        Assert.Null(py.TrimTrailingWhitespace);
+        var md = For("a.md", (Repo, text));
+        Assert.Equal(2, md.IndentSize);
+        Assert.False(md.TrimTrailingWhitespace);
+        Assert.Equal(8, For("x.c", (Repo, "[*.[ch]] ; C\r\ntab_width = 8\r\n")).TabWidth);
+        Assert.Equal(3, For("a.js", (Repo, "[a] # [b]\nindent_size = 1\n[*.js]\nindent_size = 3\n")).IndentSize);
+    }
+
+    [Fact]
+    public void A_line_that_starts_like_a_header_but_isn_t_one_takes_no_file()
+    {
+        const string text = "[*]\nindent_size = 4\n[*.md\nindent_size = 2\n[a#b]\nindent_size = 6\n";
+
+        Assert.Equal(4, For("a.md", (Repo, text)).IndentSize); // nothing leaks into [*] above
+        Assert.Equal(4, For("a#b", (Repo, text)).IndentSize);
+        Assert.Equal(5, For("a.md", (Repo, text + "[*.md]\nindent_size = 5\n")).IndentSize); // the next good header counts
+    }
+
+    [Fact]
     public void Charsets_become_the_encodings_a_new_file_is_saved_in()
     {
         Assert.Equal(Encoding.UTF8.GetPreamble(), EditorConfig.EncodingOf("utf-8-bom")!.GetPreamble());

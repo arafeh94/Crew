@@ -100,10 +100,11 @@ public class CodeFormatTests
         Assert.NotEmpty(error);
     }
 
-    private static Formatter? Imports(string rel, string[]? files = null, string[]? onPath = null) =>
+    private static Formatter? Imports(string rel, string[]? files = null, string[]? onPath = null, Dictionary<string, string>? texts = null) =>
         CodeFormat.Imports(Repo, rel,
             f => files?.Contains(f) == true,
-            name => onPath?.Contains(name) == true ? $@"C:\tools\{name}.exe" : null);
+            name => onPath?.Contains(name) == true ? $@"C:\tools\{name}.exe" : null,
+            f => texts?.GetValueOrDefault(Path.GetFileName(f)));
 
     [Fact]
     public void Optimize_imports_runs_ruff_s_import_fixes_and_only_on_python()
@@ -126,5 +127,59 @@ public class CodeFormatTests
         Assert.True(uvx!.Downloads);
         Assert.Equal("ruff", uvx.Args[0]);
         Assert.Null(Imports("main.py"));
+    }
+
+    [Fact]
+    public void Optimize_imports_takes_isort_when_the_project_configures_isort_and_not_ruff()
+    {
+        string[] both = ["ruff", "isort", "uvx"];
+        var pyproject = new Dictionary<string, string> { ["pyproject.toml"] = "[tool.isort]\nprofile = \"black\"\nknown_first_party = [\"app\"]\n" };
+
+        var f = Imports("app/main.py", onPath: both, texts: pyproject);
+        Assert.Equal("isort", f?.Name);
+        Assert.Equal(["--filename", "app/main.py", "-"], f!.Args);
+        Assert.Equal("isort", Imports("main.py", files: [Path.Combine(Repo, ".isort.cfg")], onPath: both)?.Name);
+        Assert.Equal("isort", Imports("main.py", onPath: both, texts: new() { ["setup.cfg"] = "[metadata]\r\nname = app\r\n[isort]\r\nprofile = black\r\n" })?.Name);
+        Assert.Equal("isort", Imports("main.py", onPath: both, texts: new() { ["tox.ini"] = "[tool:isort]\nline_length = 100\n" })?.Name);
+        // ruff configured too, or no isort settings: ruff, as before.
+        Assert.Equal("ruff", Imports("main.py", onPath: both, texts: new() { ["pyproject.toml"] = "[tool.isort]\n[tool.ruff.lint]\nselect = [\"I\"]\n" })?.Name);
+        Assert.Equal("ruff", Imports("main.py", files: [Path.Combine(Repo, ".isort.cfg"), Path.Combine(Repo, "ruff.toml")], onPath: both)?.Name);
+        Assert.Equal("ruff", Imports("main.py", onPath: both)?.Name);
+        // isort not installed: isort through uvx (its own rules), and ruff only when there's no other way.
+        var uvx = Imports("main.py", onPath: ["ruff", "uvx"], texts: pyproject);
+        Assert.Equal(("isort", true), (uvx?.Name, uvx!.Downloads));
+        Assert.Equal(["isort", "--filename", "main.py", "-"], uvx.Args);
+        Assert.Equal("ruff", Imports("main.py", onPath: ["ruff"], texts: pyproject)?.Name);
+    }
+
+    [Fact]
+    public void Pyw_files_are_python_too()
+    {
+        Assert.Equal("ruff", Imports("tool.pyw", onPath: ["ruff"])?.Name);
+        Assert.Equal("ruff", For("tool.pyw", onPath: ["ruff"])?.Name);
+        Assert.True(CodeFormat.IsPython("a/B.PYW"));
+        Assert.False(CodeFormat.IsPython("a.pyc"));
+    }
+
+    [Fact]
+    public void A_project_file_that_can_t_be_read_counts_as_absent()
+    {
+        var dir = Directory.CreateTempSubdirectory("crew-read-");
+        try
+        {
+            var file = Path.Combine(dir.FullName, ".editorconfig");
+            File.WriteAllText(file, "root = true\n");
+            Assert.Equal("root = true\n", CodeFormat.ReadFile(file));
+            Assert.Null(CodeFormat.ReadFile(Path.Combine(dir.FullName, "missing")));
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // another program holds it
+                Assert.Null(CodeFormat.ReadFile(file));
+            // so the rules are read as if it weren't there, instead of the read failing
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert.True(EditorConfig.For(dir.FullName, "a.py", f => f.StartsWith(dir.FullName, StringComparison.OrdinalIgnoreCase) ? CodeFormat.ReadFile(f) : null).IsEmpty);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 }

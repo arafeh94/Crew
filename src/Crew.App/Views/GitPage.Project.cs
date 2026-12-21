@@ -18,11 +18,7 @@ internal sealed partial class GitPage
     /// <summary>A repo's Project settings (kept with its run configurations, in Crew's local state).</summary>
     private Crew.Core.Projects.ProjectSettings ProjectOf(string repo) => Runs.For(repo).Project;
 
-    private static string? ReadIfThere(string file)
-    {
-        try { return File.Exists(file) ? File.ReadAllText(file) : null; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
+    private static string? ReadIfThere(string file) => CodeFormat.ReadFile(file);
 
     private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 

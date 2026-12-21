@@ -55,7 +55,7 @@ public static class EditorConfig
             var path = Path.GetRelativePath(dir, full).Replace('\\', '/');
             foreach (var (glob, props) in Sections(text))
             {
-                if (!Matches(glob, path)) continue;
+                if (glob is null || !Matches(glob, path)) continue;
                 foreach (var (k, v) in props) values[k] = v;
             }
         }
@@ -98,17 +98,27 @@ public static class EditorConfig
         return (key, value.ToLowerInvariant());
     }
 
-    /// <summary>Each section's glob and its properties, in the file's order (what comes before the first section is left out).</summary>
-    private static List<(string Glob, List<(string, string)> Props)> Sections(string text)
+    /// <summary>
+    /// A section's header: [glob], with a comment after it if any ([*.md] # docs). The glob holds no unescaped # or ;
+    /// (as editorconfig's own parser reads it).
+    /// </summary>
+    private static readonly Regex Header = new(@"^\[((?:[^#;]|\\#|\\;)+)\]\s*(?:[#;].*)?$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Each section's glob and its properties, in the file's order (what comes before the first section is left out). A
+    /// line that starts like a header but isn't one starts a section with no glob (null), which takes no file: the
+    /// properties under it don't land in the section above.
+    /// </summary>
+    private static List<(string? Glob, List<(string, string)> Props)> Sections(string text)
     {
-        var sections = new List<(string, List<(string, string)>)>();
+        var sections = new List<(string?, List<(string, string)>)>();
         List<(string, string)>? current = null;
         foreach (var line in Lines(text))
         {
-            if (line.StartsWith('[') && line.EndsWith(']'))
+            if (line.StartsWith('['))
             {
                 current = [];
-                sections.Add((line[1..^1], current));
+                sections.Add((Header.Match(line) is { Success: true } m ? m.Groups[1].Value : null, current));
             }
             else if (current is not null && Property(line) is { } p) current.Add(p);
         }

@@ -241,7 +241,7 @@ function moveStatementBy(ed, dir) {
     ed.trigger('keyboard', dir < 0 ? 'editor.action.moveLinesUpAction' : 'editor.action.moveLinesDownAction', null);
     return;
   }
-  const r = ops.moveStatement(model.getLinesContent(), sel.startLineNumber - 1, dir);
+  const r = ops.moveStatement(model.getLinesContent(), sel.startLineNumber - 1, dir, model.getLanguageId());
   if (!r) return; // the edge of its block: it stays in it
   const range = new monaco.Range(r.from + 1, 1, r.to + 1, model.getLineMaxColumn(r.to + 1));
   const by = r.at[0] - r.was[0];
@@ -252,19 +252,22 @@ function moveStatementBy(ed, dir) {
   ed.revealRangeInCenterIfOutsideViewport(moved);
 }
 
-/** Toggle Case: the selection, or the word at the caret, upper case (lower when it is already). */
+/**
+ * Toggle Case: the selection, or the word at the caret, upper case (lower when it is already). Two carets in one word
+ * (or a caret in a selected word) change it once.
+ */
 function toggleCaseAt(ed) {
   const model = ed.getModel();
   if (!model) return;
   const sels = ed.getSelections();
-  const edits = [];
+  const ranges = [];
   for (const s of sels) {
-    let range = s;
-    if (s.isEmpty()) {
-      const w = model.getWordAtPosition(s.getPosition());
-      if (!w) continue;
-      range = new monaco.Range(s.startLineNumber, w.startColumn, s.startLineNumber, w.endColumn);
-    }
+    if (!s.isEmpty()) { ranges.push(s); continue; }
+    const w = model.getWordAtPosition(s.getPosition());
+    if (w) ranges.push(new monaco.Range(s.startLineNumber, w.startColumn, s.startLineNumber, w.endColumn));
+  }
+  const edits = [];
+  for (const range of ops.mergeRanges(ranges)) {
     const text = model.getValueInRange(range);
     if (ops.toggleCase(text) !== text) edits.push({ range, text: ops.toggleCase(text) });
   }
@@ -431,9 +434,10 @@ monaco.languages.registerDocumentSymbolProvider('*', {
   },
 });
 
-// Rename (Shift+F6): a function's own name (a parameter, a local) in that function; anything else in the whole file,
-// by name, never inside strings or comments. A name other files use too is left alone: renaming it here only would
-// break them (Crew asks the folder, as Find Usages does).
+// Rename (Shift+F6): a function's own name (a parameter, a local) in the nearest function that owns it; anything else
+// in the whole file, by name, never inside strings or comments, never an attribute (obj.name) or a keyword argument
+// (f(name=…)) unless the rename starts on an attribute. A name other files use too is left alone: renaming it here only
+// would break them (Crew asks the folder, as Find Usages does).
 const NAME = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
 
 function renamePlan(model, position) {
@@ -449,16 +453,12 @@ function renamePlan(model, position) {
     return !/string|comment/.test(type);
   };
   if (!inCode(position.lineNumber - 1, w.startColumn - 1)) return { reject: 'Not a name in the code', word: w.word, range };
-  const lines = model.getLinesContent();
-  const attribute = /\.\s*$/.test(lines[position.lineNumber - 1].slice(0, w.startColumn - 1));
-  const scope = attribute ? null : ops.renameScope(lines, position.lineNumber - 1, w.word, lang);
-  const [first, last] = scope ?? [0, lines.length - 1];
-  const rx = new RegExp(`(?<![\\p{L}\\p{N}_$])${w.word.replace(/\$/g, '\\$')}(?![\\p{L}\\p{N}_$])`, 'gu');
-  const ranges = [];
-  for (let i = first; i <= last; i++) {
-    for (const m of lines[i].matchAll(rx)) if (inCode(i, m.index)) ranges.push(new monaco.Range(i + 1, m.index + 1, i + 1, m.index + 1 + w.word.length));
-  }
-  return { word: w.word, range, scope, ranges };
+  const plan = ops.renameTargets(model.getLinesContent(), position.lineNumber - 1, w.startColumn - 1, w.word, lang);
+  if (plan.reject) return { reject: 'A keyword argument: rename the parameter in its function', word: w.word, range };
+  const ranges = plan.uses
+    .filter((u) => inCode(u.line, u.col))
+    .map((u) => new monaco.Range(u.line + 1, u.col + 1, u.line + 1, u.col + 1 + w.word.length));
+  return { word: w.word, range, scope: plan.scope, ranges };
 }
 
 monaco.languages.registerRenameProvider('*', {
