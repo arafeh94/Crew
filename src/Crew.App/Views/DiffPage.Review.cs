@@ -317,7 +317,7 @@ public sealed partial class DiffPage
                         foreach (var (path, _) in OpenPrs()) await ReloadAsync(path);
                     }
                     ApplyLocal(p);
-                    foreach (var f in _files) Changed(f);
+                    Changed(_files);
                 }
                 _seen = p;
                 if (!p.Running)
@@ -374,16 +374,22 @@ public sealed partial class DiffPage
     }
 
     /// <summary>A file's threads changed: its count, the open diff if it's this file, the footer; the first commented file opens.</summary>
-    private void Changed(DiffFile f)
+    private void Changed(DiffFile f) => Changed([f]);
+
+    /// <summary>
+    /// Files' threads changed (every file, on each step of a review): the counts that differ, then once the footer and
+    /// the open diff. Each step used to redo the footer and the diff's cards once per file (71 times every 1.5 s).
+    /// </summary>
+    private void Changed(IReadOnlyCollection<DiffFile> files)
     {
-        UpdateBadge(f);
+        foreach (var f in files) UpdateBadge(f);
         UpdateFooter();
-        if (!_opened && _reviewing && ThreadsOn(f).Any())
+        if (!_opened && _reviewing && files.FirstOrDefault(f => ThreadsOn(f).Any()) is { } first)
         {
             _opened = true;
-            if (_current is null || !ThreadsOn(_current).Any()) { _ = OpenAsync(f); return; }
+            if (_current is null || !ThreadsOn(_current).Any()) { _ = OpenAsync(first); return; }
         }
-        if (_current == f) Redraw();
+        if (_current is { } open && files.Contains(open)) Redraw();
     }
 
     /// <summary>The open file's threads changed: the diff draws new and changed cards, keeps the rest and where it's scrolled to.</summary>
@@ -397,8 +403,10 @@ public sealed partial class DiffPage
     {
         if (!_badges.TryGetValue(f, out var badge)) return;
         var threads = ThreadsOn(f).ToList();
-        if (threads.Count == 0) { badge.Child = null; return; }
         var open = threads.Count(t => !t.Resolved);
+        if (badge.Tag is ValueTuple<int, int> was && was == (open, threads.Count)) return; // the same count: nothing to change
+        badge.Tag = (open, threads.Count);
+        if (threads.Count == 0) { badge.Child = null; return; }
         var color = open > 0 ? Theme.Current.Info : Theme.Current.Text3;
         badge.Child = new StackPanel
         {

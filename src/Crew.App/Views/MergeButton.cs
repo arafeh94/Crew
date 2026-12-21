@@ -130,7 +130,8 @@ public sealed class MergeButton
         {
             var asked = MergeDialog.AllowedOf(repo);
             if (asked.IsCompletedSuccessfully) allowed = allowed.Intersect(asked.Result).ToHashSet();
-            else if (!asked.IsCompleted) _ = asked.ContinueWith(_ => App.RunOnUi(Refresh), TaskScheduler.Default); // again once GitHub answers
+            else if (!asked.IsCompleted && _waitingFor.Add(asked)) // again once GitHub answers: once, however often it's asked meanwhile
+                _ = asked.ContinueWith(_ => App.RunOnUi(() => { _waitingFor.Remove(asked); Refresh(); }), TaskScheduler.Default);
         }
         var options = MergeMethods.Options(allowed, repos.SelectMany(r => MergeMethods.For(Settings, r)).Distinct().ToList());
         var chosen = MergeMethods.Chosen(Settings.MergeMethod, options);
@@ -143,9 +144,16 @@ public sealed class MergeButton
         ShowLabel();
     }
 
+    /// <summary>The answers <see cref="Refresh"/> waits for (one wait each).</summary>
+    private readonly HashSet<Task> _waitingFor = [];
+
+    /// <summary>What the label shows now: the same again changes nothing.</summary>
+    private (string Label, string? Blocker)? _shown;
+
     /// <summary>The method's name, or while blocked the reason's icon and name.</summary>
     private void ShowLabel()
     {
+        if (_shown == (_label, _blocker) && _labelRow is not null) return;
         if (_main.Content is not Viewbox box) return;
         // The icon and the words side by side, each centred on the row (the icon as a Run sat on the text's baseline,
         // above the capitals). Made once: the icon shows only while blocked.
@@ -158,6 +166,7 @@ public sealed class MergeButton
             _labelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _blockIcon, first } };
             box.Child = _labelRow;
         }
+        _shown = (_label, _blocker);
         var text = (TextBlock)_labelRow.Children[1];
         text.Inlines.Clear();
         if (_blocker is { } why)

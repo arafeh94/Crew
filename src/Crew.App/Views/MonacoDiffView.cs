@@ -246,7 +246,12 @@ internal sealed class MonacoDiffView
     private void TakeLanguages() => Post(_languages);
 
     /// <summary>The open file's threads changed: new and changed cards are drawn, the rest (and replies being typed) stay.</summary>
-    public void SetThreads(IReadOnlyList<object> threads, bool commentable = false) => Post(_threads = Json(new { type = "threads", threads, commentable }));
+    public void SetThreads(IReadOnlyList<object> threads, bool commentable = false)
+    {
+        var json = Json(new { type = "threads", threads, commentable });
+        if (json == _threads && _ready) return; // the same cards again: the page has them
+        Post(_threads = json);
+    }
 
     /// <summary>A comment of your own went up: its box closes (the thread comes with the next threads).</summary>
     public void Posted(string key) => Post(Json(new { type = "posted", key }));

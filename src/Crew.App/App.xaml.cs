@@ -53,6 +53,7 @@ public partial class App : Application
         _ = Task.Run(Crew.Core.Git.GitService.CleanScratch); // the git checks' throwaway objects from earlier runs
         Theme.Apply(AppHost.Instance.Settings.Theme);
         Toasts.Register();
+        UiWatch.ReportRestart(); // Crew started again by itself because its window had stopped: says so
 
         var host = AppHost.Instance;
         _tray = new Tray();
@@ -505,9 +506,14 @@ public partial class App : Application
             }
             finally { _askingToQuit = false; }
         }
+        if (StartsAgainAfterExit()) QuitNow();
+    }
+
+    /// <summary>A hidden PowerShell waits for this Crew to exit, then starts it again from its package. False when it couldn't.</summary>
+    private static bool StartsAgainAfterExit()
+    {
         try
         {
-            // A hidden PowerShell waits for this Crew to exit, then starts it again from its package.
             var app = $"shell:AppsFolder\\{Windows.ApplicationModel.Package.Current.Id.FamilyName}!App";
             var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
@@ -518,9 +524,22 @@ public partial class App : Application
                 $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Start-Process '{app}'" })
                 psi.ArgumentList.Add(a);
             System.Diagnostics.Process.Start(psi);
+            return true;
         }
-        catch (Exception ex) { Log.Error("restart", ex); return; }
-        QuitNow();
+        catch (Exception ex) { Log.Error("restart", ex); return false; }
+    }
+
+    /// <summary>
+    /// Starts again from a background thread when the UI thread can't run anything (<see cref="UiWatch"/>): no window
+    /// can close and nothing queued for the UI runs, so this Crew ends at once and the next one opens the tabs it had.
+    /// </summary>
+    public static void RestartStuck()
+    {
+        if (_quitting || !StartsAgainAfterExit()) return;
+        _quitting = true;
+        // The terminals' programs end with their consoles; a few seconds at most, so a stuck one can't keep Crew stuck.
+        Task.Run(Terminals.CloseAll).Wait(TimeSpan.FromSeconds(3));
+        System.Diagnostics.Process.GetCurrentProcess().Kill();
     }
 
     private static void QuitNow()
