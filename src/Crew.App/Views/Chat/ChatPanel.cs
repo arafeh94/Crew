@@ -152,7 +152,9 @@ internal sealed class ChatPanel : IChatView
     private readonly ChatListView _list;
     private readonly ChatThreadView _thread;
     private readonly ChatConnect _connect = new();
+    private readonly ChatNewView _new = new(back: true);
     private bool _inThread;
+    private bool _inNew;
 
     public ChatPanel()
     {
@@ -161,6 +163,11 @@ internal sealed class ChatPanel : IChatView
         _list.Opened += chat => _ = ShowThreadAsync(chat);
         _list.PersonPicked += (person, at) => _ = PersonAsync(person, at);
         _thread = new ChatThreadView(t.Card) { Back = ShowList };
+        _new.Back = ShowList;
+        _new.Created += chat => { _inNew = false; _ = ShowThreadAsync(chat); };
+        var newChat = ChatSession.HeaderButton(ChatGlyphs.NewChat, "New chat");
+        newChat.Click += (_, _) => ShowNew();
+        _headerActions.Children.Add(newChat);
         _header.Children.Add(new TextBlock
         {
             Text = "Chats",
@@ -182,7 +189,7 @@ internal sealed class ChatPanel : IChatView
             Height = 560,
             Padding = new Thickness(8, 14, 8, 10),
             Background = Theme.B(t.Card),
-            Children = { _listPage, _thread.Root, _connect.Root },
+            Children = { _listPage, _thread.Root, _new.Root, _connect.Root },
         };
         ShowState();
     }
@@ -198,8 +205,8 @@ internal sealed class ChatPanel : IChatView
     /// <summary>A header button of the list (New chat, Open in a tab).</summary>
     public void AddListAction(Button b) => _headerActions.Children.Add(b);
 
-    /// <summary>A header button of the conversation (Open in a tab).</summary>
-    public void AddThreadAction(Button b) => _thread.AddAction(b);
+    /// <summary>A header button of the conversation (Open in a tab; Members, for groups only).</summary>
+    public void AddThreadAction(Button b, Func<ChatThread, bool>? showFor = null) => _thread.AddAction(b, showFor);
 
     /// <summary>The conversation, for a host that adds to it.</summary>
     public ChatThreadView Thread => _thread;
@@ -263,13 +270,15 @@ internal sealed class ChatPanel : IChatView
         var blocked = ChatConnect.Blocked;
         _connect.Show(TeamsChat.Instance.State);
         _connect.Root.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
-        _listPage.Visibility = !blocked && !_inThread ? Visibility.Visible : Visibility.Collapsed;
+        _listPage.Visibility = !blocked && !_inThread && !_inNew ? Visibility.Visible : Visibility.Collapsed;
         _thread.Root.Visibility = !blocked && _inThread ? Visibility.Visible : Visibility.Collapsed;
+        _new.Root.Visibility = !blocked && _inNew ? Visibility.Visible : Visibility.Collapsed;
         return !blocked;
     }
 
     private async Task ShowThreadAsync(ChatThread chat)
     {
+        _inNew = false;
         _inThread = true;
         ShowState();
         _thread.Showing = IsOpen;
@@ -281,9 +290,18 @@ internal sealed class ChatPanel : IChatView
     private void ShowList()
     {
         if (_inThread) _thread.Leave();
-        _inThread = false;
+        _inThread = _inNew = false;
         ShowState();
         _list.Render();
+    }
+
+    /// <summary>New chat, in place of the list.</summary>
+    private void ShowNew()
+    {
+        _new.Reset();
+        _inNew = true;
+        ShowState();
+        _new.OpenPeople();
     }
 
     /// <summary>Someone online was clicked: their chat (Teams makes it the first time).</summary>

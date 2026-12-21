@@ -11,8 +11,9 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The Chats tab's right pane: who the chat is with (their face, clock state, Teams and their issues on the board),
-/// what they have in progress, and the issues named in this chat. Its cards are kept by key: a new message or a
-/// change to an issue changes only what it touches.
+/// what they have in progress, and the issues named in this chat; for a group, its members with their clock state,
+/// Add and Rename. Its cards and rows are kept by key: a new message, a change to an issue or someone's clock changes
+/// only what it touches.
 /// </summary>
 internal sealed class ChatDetails
 {
@@ -27,6 +28,11 @@ internal sealed class ChatDetails
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Button _teams;
     private readonly Button _issues;
+    private readonly Button _add;
+    private readonly Button _rename;
+    private readonly StackPanel _membersBlock;
+    private readonly StackPanel _members = new() { Spacing = 4 };
+    private readonly Dictionary<string, MemberRow> _memberRows = [];
     private readonly StackPanel _progressBlock;
     private readonly StackPanel _progress = new() { Spacing = 8 };
     private readonly StackPanel _inChatBlock;
@@ -59,12 +65,20 @@ internal sealed class ChatDetails
         _issues = CrewButton(ChatGlyphs.Issues, "Issues");
         _issues.Click += (_, _) => { if (_member is { } m) showIssues(m.AccountId); };
         Hint(_issues, "Their issues on the board");
+        _add = CrewButton(ChatGlyphs.Add, "Add");
+        _add.Click += (_, _) => OpenAdd();
+        Hint(_add, "Add people to this chat");
+        _rename = CrewButton(ChatGlyphs.Rename, "Rename");
+        _rename.Click += (_, _) => OpenRename();
         _buttons.Children.Add(_teams);
         _buttons.Children.Add(_issues);
+        _buttons.Children.Add(_add);
+        _buttons.Children.Add(_rename);
+        _membersBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("Members"), _members } };
         _progressBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("In progress"), _progress } };
         _inChatBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("In this chat"), _inChat } };
         var top = new StackPanel { Spacing = 8, Children = { _faceHolder, _name, _lineRow } };
-        _body = new StackPanel { Spacing = 20, Padding = new Thickness(16, 20, 16, 20), Children = { top, _buttons, _progressBlock, _inChatBlock } };
+        _body = new StackPanel { Spacing = 20, Padding = new Thickness(16, 20, 16, 20), Children = { top, _buttons, _membersBlock, _progressBlock, _inChatBlock } };
         Root = new ScrollViewer
         {
             Content = _body,
@@ -106,15 +120,13 @@ internal sealed class ChatDetails
             _faceHolder.Children.Add(face);
         }
         if (_name.Text != chat.Title) _name.Text = chat.Title;
+        var group = chat.Kind == ChatKind.Group;
         _issues.Visibility = _member is null ? Visibility.Collapsed : Visibility.Visible;
-        _teams.Visibility = chat.WebUrl is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        _teams.Visibility = chat.WebUrl is { Length: > 0 } && !group ? Visibility.Visible : Visibility.Collapsed;
+        _add.Visibility = _rename.Visibility = _membersBlock.Visibility = group ? Visibility.Visible : Visibility.Collapsed;
         ShowPresence();
         ShowInProgress();
-        GroupShown?.Invoke(chat);
     }
-
-    /// <summary>Raised when a chat shows (a group's members follow).</summary>
-    public event Action<ChatThread>? GroupShown;
 
     /// <summary>The clock changed: the state line and the dot.</summary>
     public void ShowPresence()
@@ -135,6 +147,159 @@ internal sealed class ChatDetails
         }
         if (_line.Text != line) _line.Text = line;
         _lineRow.Visibility = line.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (chat.Kind == ChatKind.Group) ShowMembers(chat);
+    }
+
+    /// <summary>
+    /// The group's members (the user first, then in, on a break, out), each row kept by user id: a clock change
+    /// changes its dot and line.
+    /// </summary>
+    private void ShowMembers(ChatThread chat)
+    {
+        var team = TeamsClock.Instance.Team;
+        var seq = new List<UIElement>(chat.Members.Count + 1);
+        var me = TeamsClock.Instance.MyName is { Length: > 0 } my ? my : "You";
+        seq.Add(Row(MeId, me + " (you)", MyClock(me), message: false).Root);
+        foreach (var m in ChatView.MembersOrder(chat.Members, team))
+            seq.Add(Row(m.UserId, m.Name, ChatView.ClockOf(m.UserId, team), message: true).Root);
+        ChatThreadView.Arrange(_members, seq);
+    }
+
+    private const string MeId = "me"; // the user's row (Graph's ids are GUIDs)
+
+    private MemberRow Row(string userId, string name, TeamClock? clock, bool message)
+    {
+        if (!_memberRows.TryGetValue(userId, out var row))
+            _memberRows[userId] = row = new MemberRow(name, message ? new ChatPerson(userId, name) : null, _background);
+        row.Show(name, clock);
+        return row;
+    }
+
+    /// <summary>The user on the clock, as a teammate's state (null while Crew doesn't know it).</summary>
+    private static TeamClock? MyClock(string name)
+    {
+        var clock = TeamsClock.Instance;
+        if (clock.Card is { } c)
+            return new TeamClock(MeId, name, c.OnBreak ? ClockState.Break : ClockState.In, c.OnBreak ? c.BreakSince ?? c.ClockedInAt : c.ClockedInAt, c.Place);
+        return clock.Known ? new TeamClock(MeId, name, ClockState.Out, DateTimeOffset.MinValue) : null;
+    }
+
+    /// <summary>Add: the shared people picker, several at once, then Add; each found in Teams and added.</summary>
+    private void OpenAdd()
+    {
+        if (_chat is not { Kind: ChatKind.Group } chat) return;
+        var s = AppHost.Instance.Settings;
+        // The team, without the user and those already in the chat.
+        var inChat = chat.Members.Select(m => ChatView.JiraOf(m, s.Team, PeopleNames.EmailOf)?.AccountId).OfType<string>().ToHashSet();
+        var team = s.Team.Where(m => m.AccountId != s.MyAccountId && !inChat.Contains(m.AccountId)).ToList();
+        var picker = new PeoplePicker(pickGroups: false) { Multiple = true, Placeholder = "Add people" };
+        picker.SetMany([], team, []);
+        if (picker.Root is FrameworkElement pickerRoot) pickerRoot.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var go = CrewButton(ChatGlyphs.Add, "Add", primary: true);
+        go.IsEnabled = false;
+        go.HorizontalAlignment = HorizontalAlignment.Right;
+        picker.PickedChanged += picked => go.IsEnabled = picked.Count > 0;
+        var flyout = new Flyout
+        {
+            Content = new StackPanel
+            {
+                Spacing = 12,
+                Width = 280,
+                Children =
+                {
+                    new TextBlock { Text = "Add people", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text1) },
+                    picker.Root,
+                    go,
+                },
+            },
+        };
+        go.Click += async (_, _) =>
+        {
+            var people = picker.Picked.Select(id => team.FirstOrDefault(m => m.AccountId == id)).OfType<TeamMember>().ToList();
+            flyout.Hide();
+            await AddAsync(chat.Id, people);
+        };
+        flyout.ShowAt(_add);
+    }
+
+    private async Task AddAsync(string chatId, IReadOnlyList<TeamMember> people)
+    {
+        var added = new List<string>();
+        foreach (var m in people)
+        {
+            var name = PeopleNames.Of(m);
+            var person = await TeamsChat.Instance.FindPersonAsync(m.AccountId, name, PeopleNames.EmailOf(m.AccountId));
+            if (person is null)
+            {
+                Toast(_add, $"Couldn't find {name} in Teams.", error: true);
+                continue;
+            }
+            var done = await TeamsChat.Instance.AddMemberAsync(chatId, person);
+            if (!done.Ok)
+            {
+                Toast(_add, done.Error ?? $"Couldn't add {name}.", error: true);
+                return;
+            }
+            added.Add(ChatView.FirstName(name));
+        }
+        if (added.Count > 0) Toast(_add, "Added " + string.Join(", ", added));
+    }
+
+    /// <summary>Rename: the shared name box, with Teams' rules for a chat name.</summary>
+    private void OpenRename()
+    {
+        if (_chat is not { Kind: ChatKind.Group } chat) return;
+        var box = new NameBox("Rename chat", "Chat name", "Rename", ChatClient.TopicError)
+        {
+            Done = async name =>
+            {
+                var done = await TeamsChat.Instance.RenameAsync(chat.Id, name);
+                if (!done.Ok) Toast(_rename, done.Error ?? "Couldn't rename the chat.", error: true);
+            },
+        };
+        box.ShowAt(_rename, chat.Topic ?? "");
+    }
+
+    /// <summary>A member: their face with its clock dot, their name and state, and Message (not the user's own row).</summary>
+    private sealed class MemberRow
+    {
+        private readonly PresenceFace _face;
+        private readonly TextBlock _name;
+        private readonly TextBlock _line;
+
+        public Grid Root { get; } = new() { ColumnSpacing = 10, Padding = new Thickness(0, 4, 0, 4) };
+
+        public MemberRow(string name, ChatPerson? person, string background)
+        {
+            var t = Theme.Current;
+            _face = new PresenceFace(name, 30, background);
+            _face.Root.VerticalAlignment = VerticalAlignment.Center;
+            _name = new TextBlock { FontSize = 13, Foreground = Theme.B(t.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+            _line = new TextBlock { FontSize = 11.5, Foreground = Theme.B(t.Text2), TextTrimming = TextTrimming.CharacterEllipsis };
+            var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _name, _line } };
+            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(text, 1);
+            Root.Children.Add(_face.Root);
+            Root.Children.Add(text);
+            if (person is not null)
+            {
+                var message = ChatWith.Button("Message " + name, 28);
+                message.Click += (_, _) => _ = ChatWith.PersonAsync(message, person);
+                Grid.SetColumn(message, 2);
+                Root.Children.Add(message);
+            }
+        }
+
+        public void Show(string name, TeamClock? clock)
+        {
+            if (_name.Text != name) _name.Text = name;
+            _face.Show(clock);
+            var line = ChatView.PresenceLine(clock);
+            if (_line.Text != line) _line.Text = line;
+            _line.Visibility = line.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     /// <summary>The person's issues in progress (the projects' open issues assigned to them): shown when there are any.</summary>

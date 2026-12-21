@@ -220,8 +220,17 @@ internal sealed class ChatThreadView
         }
     }
 
-    /// <summary>A host's own header button (Open in a tab, Details), after the view's own.</summary>
-    public void AddAction(Button b) => _actions.Children.Add(b);
+    /// <summary>
+    /// A host's own header button (Open in a tab, Details), after the view's own; with <paramref name="showFor"/>, only
+    /// for the chats it says (Members: groups).
+    /// </summary>
+    public void AddAction(Button b, Func<ChatThread, bool>? showFor = null)
+    {
+        _actions.Children.Add(b);
+        if (showFor is not null) _shownFor.Add((b, showFor));
+    }
+
+    private readonly List<(Button Button, Func<ChatThread, bool> For)> _shownFor = [];
 
     /// <summary>A header button of the view's own, before the others (Start meeting).</summary>
     public void AddFirstAction(Button b) => _actions.Children.Insert(0, b);
@@ -355,6 +364,7 @@ internal sealed class ChatThreadView
             _faceHolder.Children.Add(face);
         }
         if (_title.Text != chat.Title) _title.Text = chat.Title;
+        foreach (var (button, showFor) in _shownFor) button.Visibility = showFor(chat) ? Visibility.Visible : Visibility.Collapsed;
         ShowPresence();
     }
 

@@ -204,6 +204,24 @@ public static partial class ChatView
         return $"{line} · {Online(chat.Members, team) + (meOnline ? 1 : 0)} online";
     }
 
+    /// <summary>
+    /// A group's members in the details' order: in, on a break, out, then those the clock doesn't have; by name within
+    /// each.
+    /// </summary>
+    public static IReadOnlyList<ChatPerson> MembersOrder(IEnumerable<ChatPerson> members, IReadOnlyList<TeamClock> team) =>
+        members.OrderBy(m => ClockOf(m.UserId, team)?.State switch { ClockState.In => 0, ClockState.Break => 1, ClockState.Out => 2, _ => 3 })
+            .ThenBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    /// <summary>
+    /// New chat's line over Start: who it will be with ("Pick people", "One to one with Layla", "2 people with you").
+    /// </summary>
+    public static string NewChatLine(IReadOnlyList<string> names) => names.Count switch
+    {
+        0 => "Pick people",
+        1 => "One to one with " + FirstName(names[0]),
+        _ => $"{names.Count} people with you",
+    };
+
     // ---- The box: @mentions and #issues ----
 
     /// <summary>

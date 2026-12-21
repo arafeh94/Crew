@@ -221,8 +221,10 @@ public sealed class PeoplePicker : IPicker
     {
         foreach (var (tag, check) in _checks) check.Opacity = IsPicked(tag) ? 1 : 0;
         var chosen = Entries("").Where(e => e.Tag is { } t && IsPicked(t)).DistinctBy(e => e.Tag).ToList();
-        _label.Text = string.Join(", ", chosen.Select(e => e.Text));
-        _label.Foreground = Brush("TextFillColorPrimaryBrush");
+        // Nobody picked: the placeholder, as in single mode (New chat's "Add people").
+        var none = chosen.Count == 0 && Placeholder is not null;
+        _label.Text = none ? Placeholder! : string.Join(", ", chosen.Select(e => e.Text));
+        _label.Foreground = Brush(none ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
         _lead.Child = chosen is [{ Kind: 2 } one] ? Avatar(one.Text) : new FontIcon { Glyph = "\uE716", FontSize = 13 };
     }
 

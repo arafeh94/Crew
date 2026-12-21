@@ -128,6 +128,29 @@ public class ChatViewTests
     }
 
     [Fact]
+    public void Members_go_in_then_on_a_break_then_out_then_unknown()
+    {
+        var team = new List<TeamClock>
+        {
+            new("id-sara", "Sara Nassar", ClockState.In, Now),
+            new("id-omar", "Omar Khalil", ClockState.Out, Now),
+            new("id-layla", "Layla Hammoud", ClockState.Break, Now),
+        };
+        var aya = new ChatPerson("id-aya", "Aya Shahal");
+        var adam = new ChatPerson("id-adam", "Adam Ali");
+        Assert.Equal(["Sara Nassar", "Layla Hammoud", "Omar Khalil", "Adam Ali", "Aya Shahal"],
+            ChatView.MembersOrder([aya, Omar, Layla, adam, Sara], team).Select(m => m.Name));
+    }
+
+    [Fact]
+    public void New_chat_says_who_it_will_be_with()
+    {
+        Assert.Equal("Pick people", ChatView.NewChatLine([]));
+        Assert.Equal("One to one with Layla", ChatView.NewChatLine(["Layla Hammoud"]));
+        Assert.Equal("2 people with you", ChatView.NewChatLine(["Layla Hammoud", "Omar Khalil"]));
+    }
+
+    [Fact]
     public void Mentions_use_first_names_unless_two_members_share_one()
     {
         var omar2 = new ChatPerson("id-omar2", "Omar Haddad");

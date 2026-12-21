@@ -26,6 +26,10 @@ public sealed partial class MainWindow
         var chatTab = ChatSession.HeaderButton(ChatGlyphs.OpenInTab, "Open in a tab");
         chatTab.Click += (_, _) => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id);
         _chatButton.Panel.AddThreadAction(chatTab);
+        // A group's members: its details, in the tab.
+        var members = ChatSession.HeaderButton(ChatGlyphs.People, "Members");
+        members.Click += (_, _) => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id);
+        _chatButton.Panel.AddThreadAction(members, chat => chat.Kind == Crew.Core.Teams.ChatKind.Group);
         _chatButton.DropdownClosed += () => _chatsPage?.TakeBack();
         _tabs.SelectionChanged += (_, _) => _chatsPage?.Shown(ChatsInFront());
         AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) _chatsPage?.Shown(ChatsInFront()); };

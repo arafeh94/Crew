@@ -22,6 +22,7 @@ internal sealed class ChatsPage : IChatView
     private readonly ChatThreadView _thread;
     private readonly ChatDetails _details;
     private readonly ChatConnect _connect = new();
+    private readonly ChatNewView _new = new(back: false);
     private readonly FrameworkElement _pick;
     private readonly Border _detailsColumn;
     private readonly Border _detailsRule;
@@ -76,7 +77,14 @@ internal sealed class ChatsPage : IChatView
             },
         };
         _thread.Root.Visibility = Visibility.Collapsed;
-        var middle = new Grid { Padding = new Thickness(20, 16, 20, 14), Children = { _pick, _thread.Root } };
+        _new.Root.Visibility = Visibility.Collapsed;
+        _new.Root.MaxWidth = 520;
+        _new.Root.HorizontalAlignment = HorizontalAlignment.Left;
+        _new.Created += chat => _ = OpenAsync(chat);
+        var newChat = ChatSession.HeaderButton(ChatGlyphs.NewChat, "New chat");
+        newChat.Click += (_, _) => ShowNew();
+        _listActions.Children.Add(newChat);
+        var middle = new Grid { Padding = new Thickness(20, 16, 20, 14), Children = { _pick, _thread.Root, _new.Root } };
 
         _detailsRule = new Border { Width = 1, Background = Theme.B(t.Border) };
         _detailsColumn = new Border { Child = _details.Root };
@@ -189,7 +197,11 @@ internal sealed class ChatsPage : IChatView
     {
         var on = _detailsOn && _thread.Chat is not null;
         _detailsColumn.Visibility = _detailsRule.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        if (_detailsToggle.Content is FontIcon icon) icon.Foreground = Theme.B(_detailsOn ? Theme.Current.AccentText : Theme.Current.Text2);
+        if (_detailsToggle.Content is FontIcon icon)
+        {
+            icon.Glyph = _thread.Chat?.Kind == ChatKind.Group ? ChatGlyphs.People : ChatGlyphs.Details; // a group's: its members
+            icon.Foreground = Theme.B(_detailsOn ? Theme.Current.AccentText : Theme.Current.Text2);
+        }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_detailsToggle, _detailsOn ? "Hide details" : "Show details");
     }
 
@@ -212,10 +224,20 @@ internal sealed class ChatsPage : IChatView
             Toast(_root, read.Error ?? "Couldn't read your chats.", error: true);
     }
 
+    /// <summary>New chat, in the middle (the chat on show stays behind it).</summary>
+    private void ShowNew()
+    {
+        _new.Reset();
+        _pick.Visibility = _thread.Root.Visibility = Visibility.Collapsed;
+        _new.Root.Visibility = Visibility.Visible;
+        _detailsColumn.Visibility = _detailsRule.Visibility = Visibility.Collapsed;
+        _new.OpenPeople();
+    }
+
     private async Task OpenAsync(ChatThread chat)
     {
         _list.Select(chat.Id);
-        _pick.Visibility = Visibility.Collapsed;
+        _pick.Visibility = _new.Root.Visibility = Visibility.Collapsed;
         _thread.Root.Visibility = Visibility.Visible;
         _thread.Showing = _shown;
         _details.Show(chat);
