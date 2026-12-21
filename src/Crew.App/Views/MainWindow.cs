@@ -305,6 +305,11 @@ public sealed partial class MainWindow : Window
         root.Children.Add(_tabs);
         root.Children.Add(content);
         root.Children.Add(corner); // over the page's top-left
+        // The widget launcher, over the tab strip and the page (right of the sidebar, which stays usable), while open.
+        var launcher = (FrameworkElement)LauncherLayer();
+        Grid.SetRowSpan(launcher, 2);
+        Grid.SetColumn(launcher, 1);
+        root.Children.Add(launcher);
         SyncSidebar();
         if (_dockFolded) FoldDock(true);
         return root;

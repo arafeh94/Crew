@@ -2,59 +2,65 @@ using Crew.App.Services;
 using Crew.Core.Widgets;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// The widget launcher, under the sidebar's toggle: every installed widget as a tile (its icon and name, by name) in a
-/// grid that opens beside the button, with a search over it once there are many, and the Marketplace last. A tile opens
-/// its widget in a tab (an ordinary one at the end of the strip, or, pinned, its sidebar button's) and closes the
-/// launcher; Esc or a click outside closes it. Widgets pin as any tab does (Pin tab / Unpin tab): from the tile (the pin
-/// on hover, or its right-click menu) or the tab's menu. The pinned ones are the sidebar's buttons below the launcher
-/// (<see cref="WidgetPins"/>, kept in Settings), the others are a tab while open and otherwise only here. The grid is the shared
-/// <see cref="GridPicker"/>: its tiles are built once per widget and kept, so a search or a pin only re-arranges them.
+/// The widget launcher, from the sidebar's grid button (<see cref="WidgetLauncher"/>): every installed widget as a large
+/// tile over the whole window right of the sidebar, with a search, the one on screen picked and the Marketplace last.
+/// The button opens and closes it; a tile opens its widget in a tab (an ordinary one at the end of the strip, or,
+/// pinned, its sidebar button's) and closes it, as does Esc, a click on its background or a pick in the sidebar. Widgets
+/// pin as any tab does (Pin tab / Unpin tab): from the tile (the pin on hover, or its right-click menu) or the tab's
+/// menu. The pinned ones are the sidebar's buttons below the launcher (<see cref="WidgetPins"/>, kept in Settings), the
+/// others are a tab while open and otherwise only here. Its tiles are built once per widget and kept, so opening it
+/// again, a search or a pin only re-arranges them.
 /// </summary>
 public sealed partial class MainWindow
 {
     private WidgetPins _widgetPins = new([], []);
-    private GridPicker? _launcher;
+    private WidgetLauncher? _launcher;
+    /// <summary>The tab selected when the launcher opened: another one picked (the sidebar, the strip) closes it.</summary>
+    private object? _launcherOver;
 
-    private void OpenLauncher(FrameworkElement anchor)
+    /// <summary>
+    /// The launcher's layer, for the window's root grid (over the tab strip and the page, right of the sidebar). Built
+    /// with the window, empty: its tiles are built the first time it opens. A pick in the sidebar or the strip closes it.
+    /// </summary>
+    private UIElement LauncherLayer()
     {
-        _launcher ??= NewLauncher();
+        var launcher = _launcher = new WidgetLauncher(OpenWidget, OpenWidgetStoreTab, id => _widgetPins.IsPinned(id), SetWidgetPinned,
+            PinTabText, UnpinTabText); // the same pin as a tab's
+        // Checked once the change settles: a pin from the launcher slides the selection onto the tab it puts in and
+        // puts it back (SetWidgetPinned), and that's no reason to close.
+        _tabs.SelectionChanged += (_, _) =>
+        {
+            if (!launcher.IsOpen) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (launcher.IsOpen && !ReferenceEquals(_tabs.SelectedItem, _launcherOver)) launcher.Close();
+            });
+        };
+        return launcher.Root;
+    }
+
+    /// <summary>The sidebar's launcher button: opens the launcher, or closes it when it is open.</summary>
+    private void ToggleLauncher()
+    {
+        if (_launcher is null) return;
+        if (_launcher.IsOpen)
+        {
+            _launcher.Close();
+            return;
+        }
         // Names and icons from the pages (kept up to date with each widget): no widget file is read to open it.
         var tiles = _widgetPages.Values
             .Where(p => _widgetPins.IsInstalled(p.Id))
-            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(p => p.Id, StringComparer.Ordinal)
             .Select(p => (p.Id, p.Name, p.Icon))
             .ToList();
-        // The widget on screen is the highlighted tile.
+        // The widget on screen is the picked tile.
         var shown = _tabs.SelectedItem is TabViewItem t && _widgetPages.TryGetValue(t, out var page) ? page.Id : "";
-        _launcher.Set(tiles, shown);
-        _launcher.OpenAt(anchor);
-    }
-
-    private GridPicker NewLauncher()
-    {
-        var picker = new GridPicker(columns: 4)
-        {
-            Header = "Widgets",
-            Command = true,
-            PinnedOf = id => _widgetPins.IsPinned(id),
-            PinLabel = PinTabText, // the same pin as a tab's
-            UnpinLabel = UnpinTabText,
-            SearchFrom = 9,
-            MaxRows = 5,
-            TileIconSize = 20,
-            Placement = FlyoutPlacementMode.RightEdgeAlignedTop, // out of the sidebar, like a start menu
-            TimingName = "widget launcher",
-            Add = ("Marketplace", OpenWidgetStoreTab),
-        };
-        picker.Changed += OpenWidget;
-        picker.PinChanged += SetWidgetPinned;
-        return picker;
+        _launcherOver = _tabs.SelectedItem;
+        _launcher.Show(tiles, shown);
     }
 
     /// <summary>

@@ -146,19 +146,19 @@ public sealed class GridPicker : IPicker
 
     /// <summary>
     /// A pin in each tile's top-right corner, shown while the pointer is on the tile, and Pin / Unpin in the tile's
-    /// right-click menu (the widget launcher): whether a tag is pinned, or null for a tile without one. Asked each time
-    /// the pin shows, so it follows pins changed elsewhere. Clicking the pin raises <see cref="PinChanged"/> and leaves
-    /// the tiles open; clicking the rest of the tile picks it as usual.
+    /// right-click menu (<see cref="TilePin"/>, as the widget launcher's tiles): whether a tag is pinned, or null for a
+    /// tile without one. Asked each time the pin shows, so it follows pins changed elsewhere. Clicking the pin raises
+    /// <see cref="PinChanged"/> and leaves the tiles open; clicking the rest of the tile picks it as usual.
     /// </summary>
     public Func<string, bool?>? PinnedOf { get; init; }
 
     /// <summary>A tile's pin was clicked (or its menu's Pin / Unpin): the tag and whether it should now be pinned.</summary>
     public event Action<string, bool>? PinChanged;
 
-    /// <summary>The pin's name and menu item for an unpinned tile (the launcher's "Pin tab").</summary>
+    /// <summary>The pin's name and menu item for an unpinned tile (a tab's "Pin tab").</summary>
     public string PinLabel { get; init; } = "Pin";
 
-    /// <summary>The pin's name and menu item for a pinned tile (the launcher's "Unpin tab").</summary>
+    /// <summary>The pin's name and menu item for a pinned tile (a tab's "Unpin tab").</summary>
     public string UnpinLabel { get; init; } = "Unpin";
 
     /// <summary>
@@ -180,7 +180,7 @@ public sealed class GridPicker : IPicker
         init => _flyout.Placement = value;
     }
 
-    /// <summary>Names the picker in a "timing:" line in crew.log whenever an opening builds tiles (the widget launcher).</summary>
+    /// <summary>Names the picker in a "timing:" line in crew.log whenever an opening builds tiles.</summary>
     public string? TimingName { get; init; }
 
     /// <summary>
@@ -530,58 +530,12 @@ public sealed class GridPicker : IPicker
         return item;
     }
 
-    /// <summary>
-    /// The tile with its pin over the top-right corner, shown while the pointer is on the tile: filled in the accent when
-    /// pinned, an outline when not. The tile's right-click menu has the same Pin / Unpin.
-    /// </summary>
+    /// <summary>The tile with its pin over the top-right corner and Pin / Unpin in its right-click menu (<see cref="TilePin"/>).</summary>
     private Grid WithPin(GridViewItem item, UIElement tile, string tag)
     {
-        var p = Theme.Current;
-        var icon = new FontIcon { FontSize = 12 };
-        var pin = new Button
-        {
-            Content = icon,
-            Width = 24,
-            Height = 24,
-            Padding = new Thickness(0),
-            MinWidth = 0,
-            MinHeight = 0,
-            CornerRadius = new CornerRadius(12),
-            Margin = new Thickness(0, -2, -2, 0),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Visibility = Visibility.Collapsed,
-            IsTabStop = false, // the keyboard has the tile's menu (Shift+F10)
-        };
-        var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        Paint(pin, clear, Hex(p.Text1, 0x14), Hex(p.Text1, 0x24), Hex(p.Text2), Hex(p.Text1), clear, clear);
-        NameHint(pin);
         bool On() => PinnedOf?.Invoke(tag) == true;
-        void Show()
-        {
-            var on = On();
-            icon.Glyph = on ? "\uE841" : "\uE718";
-            icon.Foreground = Theme.B(on ? p.Accent : p.Text2);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pin, on ? UnpinLabel : PinLabel);
-        }
-        void Toggle()
-        {
-            PinChanged?.Invoke(tag, !On());
-            Show(); // as the owner has it now
-        }
-        pin.Tapped += (_, e) => e.Handled = true; // not a pick of the tile
-        pin.Click += (_, _) => Toggle();
-        Hover(item, () => { Show(); pin.Visibility = Visibility.Visible; }, () => pin.Visibility = Visibility.Collapsed);
-
-        var menuItem = MenuItem(PinLabel, Toggle); // its words and icon follow the pin as the menu opens
-        var menu = new MenuFlyout { Items = { menuItem } };
-        menu.Opening += (_, _) =>
-        {
-            var on = On();
-            menuItem.Text = on ? UnpinLabel : PinLabel;
-            menuItem.Icon = new FontIcon { Glyph = on ? "\uE77A" : "\uE718" }; // as a tab's Pin tab / Unpin tab
-        };
-        item.ContextFlyout = menu;
+        var pin = TilePin.Attach(item, On, () => PinChanged?.Invoke(tag, !On()), PinLabel, UnpinLabel);
+        pin.Margin = new Thickness(0, -2, -2, 0);
         return new Grid { Children = { tile, pin } };
     }
 }

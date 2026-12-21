@@ -53,7 +53,7 @@ public sealed partial class MainWindow
         _sideAdd.Click += (_, _) => OpenWidgetStoreTab(); // + adds a widget from the Marketplace (pinned when installed)
         // Under the toggle: the launcher, every installed widget in a grid; the pinned ones are the buttons below it.
         var launcher = SideButton(new FontIcon { Glyph = "\uE71D", FontSize = 16 }, "Widgets"); // all apps: a grid of squares
-        launcher.Click += (_, _) => OpenLauncher(launcher);
+        launcher.Click += (_, _) => ToggleLauncher(); // the whole window right of the sidebar, as Launchpad
         _sideRule.Background = Theme.B(Theme.Current.Border);
         _sideColumn.Children.Add(launcher);
         _sideColumn.Children.Add(_sideRule);
@@ -118,6 +118,7 @@ public sealed partial class MainWindow
         Remember(onDisk);
         _host.SettingsStore.Save(onDisk);
         Named(toggle, hidden ? "Show sidebar" : "Hide sidebar");
+        if (hidden) _launcher?.Close(); // its button goes with the sidebar
 
         _sideSlide?.Stop(); // a second click mid-slide turns it around
         _sideSlide = null;
@@ -200,7 +201,11 @@ public sealed partial class MainWindow
         if (_sideButtons.TryGetValue(t, out var known)) return known;
         var button = SideButton(SideIcon(t), SideName(t));
         t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => button.Content = SideIcon(t));
-        button.Click += (_, _) => _tabs.SelectedItem = t;
+        button.Click += (_, _) =>
+        {
+            _launcher?.Close(); // the tab on screen already: still what the click is for
+            _tabs.SelectedItem = t;
+        };
         button.ContextFlyout = t.ContextFlyout; // right-click: the tab's own menu (Unpin, the widget's items…)
         var mark = new Border
         {
