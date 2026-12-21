@@ -66,13 +66,45 @@ public sealed class WidgetLauncher
     private Storyboard? _motion;
     private FrameworkElement? _focusBefore;
 
+    // ---- The owner's arrangement: dragged tiles and folders (LauncherLayout, kept in Settings) ----
+    private readonly Func<IEnumerable<LauncherEntry>?> _loadLayout;
+    private readonly Action<List<LauncherEntry>> _saveLayout;
+    private LauncherLayout? _layout;
+    /// <summary>An open folder: the dim layer over the grid, its panel, its name and its own grid of the folder's tiles.</summary>
+    private readonly Grid _folderLayer;
+    private readonly Border _folderPanel;
+    private readonly TextBlock _folderName;
+    private readonly TileGrid _folderGrid = new() { CellWidth = TileWidth, CellHeight = TileHeight, Gap = Gap, MaxColumns = 4 };
+    private string? _openFolder;
+    /// <summary>A press on a tile that may become a drag: the tile's id and where it was pressed.</summary>
+    private (string Id, Point At, Point Grab)? _press;
+    private string? _drag;
+    private string? _mergeTarget;
+    private string? _dwellOn;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _dwell;
+    private int _dropAt = -1;
+    private bool _eatClick;
+    private Point _pointer;
+
     /// <summary>One widget's tile: its card (the clickable, highlighted element), icon, name and picked mark.</summary>
-    private sealed class Tile(Border card, FontIcon icon, TextBlock name, Grid picked)
+    private sealed class Tile(Border card, FontIcon icon, TextBlock name, Grid picked, Grid? minis = null)
     {
         public Border Card { get; } = card;
         public FontIcon Icon { get; } = icon;
         public TextBlock Name { get; } = name;
         public Grid Picked { get; } = picked;
+        /// <summary>A folder's tile: its first four widgets' icons, small, two by two.</summary>
+        public Grid? Minis { get; } = minis;
+        public TranslateTransform Shift { get; } = new();
+
+        /// <summary>A folder's name and its first four widgets' icons, changed in place.</summary>
+        public void ShowFolder(string label, IReadOnlyList<string> glyphs)
+        {
+            Show(label, "");
+            if (Minis is null) return;
+            for (var i = 0; i < Minis.Children.Count; i++)
+                if (Minis.Children[i] is FontIcon mini) mini.Glyph = i < glyphs.Count ? glyphs[i] : "";
+        }
 
         /// <summary>A renamed widget or a new icon changes the kept tile in place.</summary>
         public void Show(string label, string glyph)
@@ -90,9 +122,12 @@ public sealed class WidgetLauncher
     /// <param name="marketplace">Opens the Marketplace (the last tile).</param>
     /// <param name="pinned">Whether a widget is pinned (asked as its pin or menu shows).</param>
     /// <param name="setPinned">Pins or unpins a widget; the launcher stays open.</param>
+    /// <param name="loadLayout">The arrangement Settings kept; <paramref name="saveLayout"/> keeps a new one.</param>
     public WidgetLauncher(Action<string> open, Action marketplace, Func<string, bool> pinned, Action<string, bool> setPinned,
-        string pinLabel, string unpinLabel)
+        string pinLabel, string unpinLabel, Func<IEnumerable<LauncherEntry>?> loadLayout, Action<List<LauncherEntry>> saveLayout)
     {
+        _loadLayout = loadLayout;
+        _saveLayout = saveLayout;
         _open = open;
         _marketplace = marketplace;
         _pinned = pinned;
@@ -119,6 +154,9 @@ public sealed class WidgetLauncher
         };
         Grid.SetRow(_noMatch, 1);
 
+        // Tiles slide to their new places (a drag, a search), on the GPU.
+        _grid.ChildrenTransitions = [new RepositionThemeTransition()];
+        _folderGrid.ChildrenTransitions = [new RepositionThemeTransition()];
         _grid.HorizontalAlignment = HorizontalAlignment.Center;
         _grid.VerticalAlignment = VerticalAlignment.Top;
         _scroll = new ScrollViewer
@@ -131,6 +169,7 @@ public sealed class WidgetLauncher
         Grid.SetRow(_scroll, 2);
         _search.TextChanged += (_, _) =>
         {
+            if (_openFolder is not null && _search.Text.Length > 0) CloseFolder(); // a search looks through every folder
             Arrange();
             _scroll.ChangeView(null, 0, null, disableAnimation: true); // the best match is at the top
         };
@@ -145,12 +184,43 @@ public sealed class WidgetLauncher
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
+        // An open folder: its panel over the grid, dimmed; its name renames in place.
+        _folderName = new TextBlock { FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var nameHost = new Grid { HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 160, Children = { _folderName } };
+        _folderName.Tapped += (_, e) => { e.Handled = true; RenameFolder(); };
+        Hint(nameHost, "Rename");
+        _folderPanel = new Border
+        {
+            Background = Theme.B(p.Card),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(20),
+            Padding = new Thickness(24, 18, 24, 24),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel { Spacing = 16, Children = { nameHost, _folderGrid } },
+        };
+        _folderPanel.Tapped += (_, e) => e.Handled = true; // inside the panel: not the dim around it
+        _folderLayer = new Grid
+        {
+            Background = Theme.B(p.Page, 0xC0),
+            Visibility = Visibility.Collapsed,
+            Children = { _folderPanel },
+        };
+        _folderLayer.Tapped += (_, e) => { e.Handled = true; CloseFolder(); };
+        _dwell = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _dwell.Interval = TimeSpan.FromMilliseconds(400);
+        _dwell.IsRepeating = false;
+        _dwell.Tick += (_, _) => MergeReady();
+        _grid.LayoutUpdated += (_, _) => Follow();
+        _folderGrid.LayoutUpdated += (_, _) => Follow();
+
         _root = new Grid
         {
             Background = Theme.B(p.Page, 0xFA), // the page, almost solid: what's behind barely shows
             Visibility = Visibility.Collapsed,
             Opacity = 0,
-            Children = { body },
+            Children = { body, _folderLayer },
         };
         _root.PreviewKeyDown += OnKey;
         // A click on the empty background (between and around the tiles, beside the search) closes.
@@ -234,6 +304,8 @@ public sealed class WidgetLauncher
     public void Close()
     {
         if (!IsOpen) return;
+        CancelDrag();
+        if (_openFolder is not null) CloseFolder();
         IsOpen = false;
         Light(-1);
         // Before the fade, so typing stops going into the search at once.
@@ -302,12 +374,27 @@ public sealed class WidgetLauncher
                 built++;
             }
         }
-        foreach (var gone in _tiles.Keys.Where(id => id != LauncherTiles.Marketplace && !widgets.ContainsKey(id)).ToList())
+        // The owner's arrangement follows what's installed; each folder has a tile (its name, four small icons).
+        _layout ??= LauncherLayout.From(_loadLayout());
+        _layout.Sync(widgets.Select(w => (w.Key, w.Value.Name)));
+        foreach (var folder in _layout.Top.Where(LauncherLayout.IsFolder))
+        {
+            if (!_tiles.TryGetValue(folder, out var tile))
+            {
+                tile = NewTile(folder, _layout.NameOf(folder), "");
+                _tiles[folder] = tile;
+                _grid.Children.Add(tile.Card);
+                built++;
+            }
+            tile.ShowFolder(_layout.NameOf(folder), FolderGlyphs(folder));
+        }
+        foreach (var gone in _tiles.Keys.Where(id => id != LauncherTiles.Marketplace && !widgets.ContainsKey(id)
+                     && !(LauncherLayout.IsFolder(id) && _layout.Top.Contains(id))).ToList())
         {
             var tile = _tiles[gone];
             if (ReferenceEquals(_litTile, tile)) _litTile = null;
             if (ReferenceEquals(_pickedTile, tile)) _pickedTile = null;
-            _grid.Children.Remove(tile.Card);
+            if (tile.Card.Parent is Panel holder) holder.Children.Remove(tile.Card);
             _tiles.Remove(gone);
         }
         return built;
@@ -336,16 +423,34 @@ public sealed class WidgetLauncher
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        // A folder: its first four widgets' icons, small, two by two.
+        Grid? minis = null;
+        if (LauncherLayout.IsFolder(id))
+        {
+            minis = new Grid { RowSpacing = 6, ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            for (var i = 0; i < 2; i++)
+            {
+                minis.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
+                minis.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            }
+            for (var i = 0; i < 4; i++)
+            {
+                var mini = new FontIcon { FontSize = 20, Foreground = Theme.B(p.Text1) };
+                Grid.SetRow(mini, i / 2);
+                Grid.SetColumn(mini, i % 2);
+                minis.Children.Add(mini);
+            }
+        }
         var square = new Border
         {
             Width = IconBox,
             Height = IconBox,
             CornerRadius = new CornerRadius(20),
-            Background = Theme.B(p.Card),
+            Background = Theme.B(minis is null ? p.Card : p.Card2),
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = icon,
+            Child = minis ?? (UIElement)icon,
         };
         var label = new TextBlock
         {
@@ -387,7 +492,7 @@ public sealed class WidgetLauncher
         // Cut to two lines: the full name on a long hover (no hint that repeats a name shown whole).
         label.IsTextTrimmedChanged += (_, _) => Hint(card, label.IsTextTrimmed ? label.Text : "");
         Button? pin = null;
-        if (!marketplace)
+        if (!marketplace && minis is null)
         {
             pin = TilePin.Attach(card, () => _pinned(id), () => _setPinned(id, !_pinned(id)), _pinLabel, _unpinLabel);
             pin.Margin = new Thickness(0, 6, 6, 0);
@@ -397,13 +502,19 @@ public sealed class WidgetLauncher
         }
         Pressable(card, () => Run(id), pin is null ? [] : new FrameworkElement[] { pin });
         card.Tapped += (_, e) => e.Handled = true; // a tile, not the background
-        return new Tile(card, icon, label, picked);
+        var tile = new Tile(card, icon, label, picked, minis);
+        card.RenderTransform = tile.Shift;
+        if (!marketplace) Draggable(tile, id);
+        return tile;
     }
 
     /// <summary>Opens a tile: closes the launcher, then opens the widget or the Marketplace.</summary>
     private void Run(string id)
     {
         if (!IsOpen) return;
+        if (_drag is not null) return; // the release that ends a drag (its drop runs just after)
+        if (_eatClick) { _eatClick = false; return; }
+        if (LauncherLayout.IsFolder(id)) { OpenFolder(id); return; }
         Close();
         if (id == LauncherTiles.Marketplace) _marketplace();
         else _open(id);
@@ -425,15 +536,13 @@ public sealed class WidgetLauncher
     /// </summary>
     private void Arrange()
     {
+        if (_openFolder is not null) { ArrangeFolder(); return; }
         var typed = _search.Text.Trim().Length > 0;
-        _order = LauncherTiles.Show(_widgets.Select(w => (w.Id, w.Name)), _search.Text);
-        var shown = new HashSet<string>(_order, StringComparer.Ordinal);
-        foreach (var (id, tile) in _tiles)
-        {
-            var v = shown.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
-            if (tile.Card.Visibility != v) tile.Card.Visibility = v;
-        }
-        _grid.Order = [.. _order.Where(_tiles.ContainsKey).Select(id => (UIElement)_tiles[id].Card)];
+        // Typed: the matching widgets, best first, wherever they are (in folders too). Not: the owner's arrangement.
+        _order = typed || _layout is null
+            ? LauncherTiles.Show(_widgets.Select(w => (w.Id, w.Name)), _search.Text)
+            : [.. _layout.Top.Where(_tiles.ContainsKey), LauncherTiles.Marketplace];
+        Place(_grid);
         // Screen readers count the tiles in the order shown (the grid's children stay in the order they were built).
         for (var i = 0; i < _grid.Order.Count; i++)
         {
@@ -442,6 +551,263 @@ public sealed class WidgetLauncher
         }
         _noMatch.Visibility = typed && _order.Count <= 1 ? Visibility.Visible : Visibility.Collapsed;
         Light(typed ? 0 : -1);
+    }
+
+    /// <summary>Shows <see cref="_order"/>'s tiles in <paramref name="grid"/>, in that order; the others there take no room.</summary>
+    private void Place(TileGrid grid)
+    {
+        var shown = new HashSet<string>(_order, StringComparer.Ordinal);
+        foreach (var (id, tile) in _tiles)
+        {
+            if (!ReferenceEquals(tile.Card.Parent, grid)) continue;
+            var v = shown.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
+            if (tile.Card.Visibility != v) tile.Card.Visibility = v;
+        }
+        grid.Order = [.. _order.Where(_tiles.ContainsKey).Select(id => (UIElement)_tiles[id].Card)];
+    }
+
+    // ---- Folders --------------------------------------------------------------------------------------------------
+
+    /// <summary>A folder's first four widgets' icons, for its tile.</summary>
+    private List<string> FolderGlyphs(string folder) => _layout is null ? [] : _layout.Items(folder).Take(4)
+        .Select(id => _widgets.FirstOrDefault(w => w.Id == id).Glyph ?? "").ToList();
+
+    /// <summary>Opens a folder over the grid: its widgets' tiles move into its panel (the same kept tiles).</summary>
+    private void OpenFolder(string folder)
+    {
+        if (_layout is null || _layout.Items(folder).Count == 0) return;
+        _openFolder = folder;
+        Light(-1);
+        foreach (var id in _layout.Items(folder))
+        {
+            if (!_tiles.TryGetValue(id, out var tile)) continue;
+            if (tile.Card.Parent is Panel from && !ReferenceEquals(from, _folderGrid)) from.Children.Remove(tile.Card);
+            if (tile.Card.Parent is null) _folderGrid.Children.Add(tile.Card);
+        }
+        _folderName.Text = _layout.NameOf(folder);
+        _folderLayer.Visibility = Visibility.Visible;
+        ArrangeFolder();
+    }
+
+    private void ArrangeFolder()
+    {
+        _order = _layout is null || _openFolder is null ? [] : [.. _layout.Items(_openFolder).Where(_tiles.ContainsKey)];
+        Place(_folderGrid);
+        _noMatch.Visibility = Visibility.Collapsed;
+        Light(-1);
+    }
+
+    /// <summary>Closes the open folder: its tiles go back to the grid, its tile shows what's in it now.</summary>
+    private void CloseFolder()
+    {
+        if (_openFolder is not { } folder) return;
+        _openFolder = null;
+        foreach (var card in _folderGrid.Children.ToList())
+        {
+            _folderGrid.Children.Remove(card);
+            _grid.Children.Add(card);
+        }
+        _folderGrid.Order = [];
+        _folderLayer.Visibility = Visibility.Collapsed;
+        if (_layout is not null && _tiles.TryGetValue(folder, out var tile)) tile.ShowFolder(_layout.NameOf(folder), FolderGlyphs(folder));
+        Arrange();
+    }
+
+    /// <summary>The open folder's name turns into a box (Enter keeps it, Esc leaves it).</summary>
+    private void RenameFolder()
+    {
+        if (_openFolder is not { } folder || _layout is null) return;
+        InlineRename.Start(_folderName, name =>
+        {
+            if (_layout.Rename(folder, name))
+            {
+                SaveLayout();
+                _folderName.Text = _layout.NameOf(folder);
+                if (_tiles.TryGetValue(folder, out var tile)) tile.ShowFolder(_layout.NameOf(folder), FolderGlyphs(folder));
+            }
+            return Task.FromResult(true);
+        });
+    }
+
+    private void SaveLayout()
+    {
+        if (_layout is not null) _saveLayout(_layout.ToSettings());
+    }
+
+    // ---- Dragging tiles ---------------------------------------------------------------------------------------------
+
+    private TileGrid Active => _openFolder is null ? _grid : _folderGrid;
+
+    /// <summary>
+    /// A tile can be dragged (not while a search is typed: the order is the matches' then). Pressed and moved a few
+    /// pixels, it follows the pointer and the others slide aside to show where it lands; held over another tile's middle
+    /// (400 ms) it goes into it, as a new folder or into that folder; dragged out of an open folder's panel, it leaves the
+    /// folder. A short press is still a click.
+    /// </summary>
+    private void Draggable(Tile tile, string id)
+    {
+        var card = tile.Card;
+        card.PointerPressed += (_, e) =>
+        {
+            _eatClick = false;
+            if (!e.GetCurrentPoint(card).Properties.IsLeftButtonPressed || _layout is null) return;
+            if (_openFolder is null && _search.Text.Trim().Length > 0) return;
+            _press = (id, e.GetCurrentPoint(Active).Position, e.GetCurrentPoint(card).Position);
+        };
+        card.PointerMoved += (_, e) =>
+        {
+            if (_press is not { } press || press.Id != id) return;
+            _pointer = e.GetCurrentPoint(Active).Position;
+            if (_drag is null)
+            {
+                if (Math.Abs(_pointer.X - press.At.X) + Math.Abs(_pointer.Y - press.At.Y) < 8) return;
+                StartDrag(id);
+            }
+            UpdateDrag();
+        };
+        void Finish()
+        {
+            // After the pointer event: a drop moves tiles between the grid and a folder, and a card taken off mid-event
+            // made WinUI's input fail natively (see Pressable).
+            if (_drag == id) AfterPointerEvent(EndDrag);
+            else if (_press?.Id == id) _press = null;
+        }
+        card.PointerReleased += (_, _) => Finish();
+        card.PointerCaptureLost += (_, _) => Finish();
+    }
+
+    private void StartDrag(string id)
+    {
+        _drag = id;
+        _dropAt = -1;
+        Light(-1);
+        var card = _tiles[id].Card;
+        Canvas.SetZIndex(card, 100);
+        card.Opacity = 0.9;
+    }
+
+    /// <summary>The dragged tile on the pointer; the others make room, or the tile under it waits to take it in.</summary>
+    private void UpdateDrag()
+    {
+        if (_drag is not { } drag || _layout is null) return;
+        Follow();
+        var grid = Active;
+        if (_openFolder is { } folder)
+        {
+            // Out of the panel: it will leave the folder.
+            var inPanel = grid.TransformToVisual(_folderPanel).TransformPoint(_pointer);
+            if (inPanel.X < 0 || inPanel.Y < 0 || inPanel.X > _folderPanel.ActualWidth || inPanel.Y > _folderPanel.ActualHeight)
+            {
+                _dropAt = -2;
+                _folderPanel.Opacity = 0.6;
+                return;
+            }
+            _folderPanel.Opacity = 1;
+            Reorder([.. _layout.Items(folder)], drag, grid.IndexAt(_pointer).Index);
+            return;
+        }
+        var (at, middle) = grid.IndexAt(_pointer);
+        var over = at >= 0 && at < _order.Count ? _order[at] : null;
+        if (middle && over is not null && over != drag && over != LauncherTiles.Marketplace && !LauncherLayout.IsFolder(drag))
+        {
+            if (_dwellOn == over) return;
+            Unmerge();
+            _dwellOn = over;
+            _dwell.Stop();
+            _dwell.Start();
+            return;
+        }
+        _dwellOn = null;
+        _dwell.Stop();
+        Unmerge();
+        Reorder([.. _layout.Top], drag, at);
+    }
+
+    /// <summary>Shows <paramref name="items"/> with the dragged tile at <paramref name="at"/> (the Marketplace stays last).</summary>
+    private void Reorder(List<string> items, string drag, int at)
+    {
+        items.Remove(drag);
+        at = Math.Clamp(at, 0, items.Count);
+        if (at == _dropAt) return;
+        _dropAt = at;
+        items.Insert(at, drag);
+        if (_openFolder is null) items.Add(LauncherTiles.Marketplace);
+        _order = items;
+        Place(Active);
+    }
+
+    /// <summary>Keeps the dragged tile under the pointer, where it was grabbed (its place in the grid moves under it).</summary>
+    private void Follow()
+    {
+        if (_drag is not { } drag || _press is not { } press || !_tiles.TryGetValue(drag, out var tile)) return;
+        var at = tile.Card.ActualOffset;
+        tile.Shift.X = _pointer.X - press.Grab.X - at.X;
+        tile.Shift.Y = _pointer.Y - press.Grab.Y - at.Y;
+    }
+
+    /// <summary>Held long enough over a tile: dropping now puts the dragged widget into it (ringed in the accent).</summary>
+    private void MergeReady()
+    {
+        if (_drag is null || _dwellOn is not { } target || !_tiles.TryGetValue(target, out var tile)) return;
+        _mergeTarget = target;
+        tile.Card.BorderBrush = _ring;
+    }
+
+    private void Unmerge()
+    {
+        if (_mergeTarget is { } was && _tiles.TryGetValue(was, out var tile) && !ReferenceEquals(tile, _litTile)) tile.Card.BorderBrush = _clear;
+        _mergeTarget = null;
+    }
+
+    /// <summary>Dropped: into a tile, out of the folder, or at the place shown. Kept in Settings.</summary>
+    private void EndDrag()
+    {
+        if (_drag is not { } drag || _layout is null) return;
+        var (merge, at, folder) = (_mergeTarget, _dropAt, _openFolder);
+        Release();
+        var changed = merge is not null ? _layout.Merge(drag, merge) is not null
+            : folder is not null && at == -2 ? Out(drag)
+            : folder is not null && at >= 0 ? _layout.MoveInFolder(folder, drag, at)
+            : at >= 0 && _layout.Move(drag, at);
+        if (changed) SaveLayout();
+        Sync();
+        if (_openFolder is { } open && _layout.Items(open).Count == 0) CloseFolder();
+        if (_openFolder is not null) ArrangeFolder(); else Arrange();
+    }
+
+    /// <summary>Takes a widget out of the open folder and closes it: the widget lands just after the folder.</summary>
+    private bool Out(string widget)
+    {
+        CloseFolder();
+        return _layout?.TakeOut(widget) == true;
+    }
+
+    /// <summary>Esc while dragging: the tile goes back where it was.</summary>
+    private void CancelDrag()
+    {
+        if (_drag is null) return;
+        Release();
+        if (_openFolder is not null) ArrangeFolder(); else Arrange();
+    }
+
+    /// <summary>The dragged tile back to normal; the release that ends the drag opens nothing.</summary>
+    private void Release()
+    {
+        if (_drag is { } drag && _tiles.TryGetValue(drag, out var tile))
+        {
+            Canvas.SetZIndex(tile.Card, 0);
+            tile.Card.Opacity = 1;
+            tile.Shift.X = tile.Shift.Y = 0;
+        }
+        _drag = null;
+        _press = null;
+        _dwell.Stop();
+        _dwellOn = null;
+        Unmerge();
+        _dropAt = -1;
+        _folderPanel.Opacity = 1;
+        _eatClick = true;
+        _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _eatClick = false);
     }
 
     /// <summary>Highlights the tile at <paramref name="at"/> in the order shown (-1: none): a ring in the accent.</summary>
@@ -458,10 +824,13 @@ public sealed class WidgetLauncher
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
         if (!IsOpen) return;
+        if (e.OriginalSource is TextBox box && !ReferenceEquals(box, _search)) return; // a folder's name being renamed
         switch (e.Key)
         {
             case VirtualKey.Escape:
-                if (_search.Text.Length > 0) _search.Text = ""; // the search first, as the board's
+                if (_drag is not null) CancelDrag();
+                else if (_openFolder is not null) CloseFolder();
+                else if (_search.Text.Length > 0) _search.Text = ""; // the search first, as the board's
                 else Close();
                 break;
             case VirtualKey.Enter:
@@ -479,7 +848,7 @@ public sealed class WidgetLauncher
 
     private void Move(int dx, int dy)
     {
-        Light(LauncherTiles.Move(_lit, _order.Count, _grid.Columns, dx, dy));
+        Light(LauncherTiles.Move(_lit, _order.Count, _openFolder is null ? _grid.Columns : _folderGrid.Columns, dx, dy));
         _litTile?.Card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
     }
 
@@ -520,6 +889,22 @@ public sealed class WidgetLauncher
 
         /// <summary>The columns the width took at the last measure: the arrange keeps them (it can get a hair less).</summary>
         private int _fit = 1;
+        private double _left;
+
+        /// <summary>
+        /// The place in the order under <paramref name="at"/> (the grid's own coordinates; past a row's end, its last;
+        /// below the tiles, after them), and whether it's over the middle of the cell (its icon), not between tiles.
+        /// </summary>
+        public (int Index, bool Middle) IndexAt(Point at)
+        {
+            var cols = Math.Max(1, Columns);
+            var col = Math.Clamp((int)Math.Floor((at.X - _left) / (CellWidth + Gap)), 0, cols - 1);
+            var row = Math.Max(0, (int)Math.Floor(at.Y / (CellHeight + Gap)));
+            var dx = at.X - _left - col * (CellWidth + Gap);
+            var dy = at.Y - row * (CellHeight + Gap);
+            var middle = dx > CellWidth * 0.22 && dx < CellWidth * 0.78 && dy > CellHeight * 0.08 && dy < CellHeight * 0.66;
+            return (Math.Min(row * cols + col, _order.Count), middle);
+        }
 
         private int Fit(double width) =>
             double.IsInfinity(width) || double.IsNaN(width) ? MaxColumns
@@ -544,7 +929,7 @@ public sealed class WidgetLauncher
             var count = _order.Count;
             var columns = Math.Max(1, Math.Min(_fit, count));
             Columns = columns;
-            var left = Math.Max(0, (final.Width - WidthOf(columns)) / 2);
+            var left = _left = Math.Max(0, (final.Width - WidthOf(columns)) / 2);
             var placed = new HashSet<UIElement>();
             for (var i = 0; i < count; i++)
             {

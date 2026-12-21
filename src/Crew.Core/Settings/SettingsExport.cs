@@ -19,7 +19,7 @@ public static class SettingsExport
         nameof(CrewSettings.MyAccountId), nameof(CrewSettings.MyDisplayName),
         nameof(CrewSettings.TeamsTenantId), nameof(CrewSettings.TeamsClientId), nameof(CrewSettings.TeamsAccount),
         nameof(CrewSettings.WidgetX), nameof(CrewSettings.WidgetY), nameof(CrewSettings.BottomPanelHeight),
-        nameof(CrewSettings.PinnedTabs), nameof(CrewSettings.PinnedWidgets), nameof(CrewSettings.OpenTabs), nameof(CrewSettings.DockedTabs), nameof(CrewSettings.SelectedTab),
+        nameof(CrewSettings.PinnedTabs), nameof(CrewSettings.PinnedWidgets), nameof(CrewSettings.LauncherLayout), nameof(CrewSettings.OpenTabs), nameof(CrewSettings.DockedTabs), nameof(CrewSettings.SelectedTab),
         nameof(CrewSettings.OnboardedSteps), nameof(CrewSettings.OnboardingShown), nameof(CrewSettings.OnboardedVersion),
         nameof(CrewSettings.SetupAfterUpdates),
     ];

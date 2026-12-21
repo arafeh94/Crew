@@ -612,6 +612,12 @@ public class CrewSettings
     /// </summary>
     public List<string>? PinnedWidgets { get; set; }
 
+    /// <summary>
+    /// The widget launcher as the owner arranged it (dragged, in folders): <see cref="Widgets.LauncherLayout"/>. Empty
+    /// until the first drag: every widget by name.
+    /// </summary>
+    public List<Widgets.LauncherEntry> LauncherLayout { get; set; } = [];
+
     /// <summary>Issues pinned on the Home board (right-click a row → Pin), in pin order: shown at the top whatever the filters.</summary>
     public List<string> PinnedIssues { get; set; } = [];
 

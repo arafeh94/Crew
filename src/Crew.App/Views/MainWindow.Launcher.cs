@@ -29,7 +29,8 @@ public sealed partial class MainWindow
     private UIElement LauncherLayer()
     {
         var launcher = _launcher = new WidgetLauncher(OpenWidget, OpenWidgetStoreTab, id => _widgetPins.IsPinned(id), SetWidgetPinned,
-            PinTabText, UnpinTabText); // the same pin as a tab's
+            PinTabText, UnpinTabText, // the same pin as a tab's
+            () => _host.Settings.LauncherLayout, SaveLauncherLayout);
         // Checked once the change settles: a pin from the launcher slides the selection onto the tab it puts in and
         // puts it back (SetWidgetPinned), and that's no reason to close.
         _tabs.SelectionChanged += (_, _) =>
@@ -118,6 +119,15 @@ public sealed partial class MainWindow
             .Select(t => _widgetPages.TryGetValue(t, out var p) ? p.Id : null)
             .OfType<string>();
         if (_widgetPins.Order(order)) SaveWidgetPins();
+    }
+
+    /// <summary>The launcher as the owner arranged it (dragged tiles, folders), kept in Settings as the pins are.</summary>
+    private void SaveLauncherLayout(List<Crew.Core.Widgets.LauncherEntry> layout)
+    {
+        _host.Settings.LauncherLayout = layout;
+        var onDisk = _host.SettingsStore.Load();
+        onDisk.LauncherLayout = layout;
+        _host.SettingsStore.Save(onDisk);
     }
 
     /// <summary>Keeps the pins in Settings (and in the copy Crew holds), as the sidebar's other state is kept.</summary>
