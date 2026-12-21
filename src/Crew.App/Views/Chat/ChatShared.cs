@@ -187,17 +187,54 @@ internal static class ChatSession
 
 /// <summary>
 /// Issue cards in chat (under a message, the details' "In progress" and "In this chat"): Crew's own Jira data (the
-/// projects' open issues, an issue tab's copy), never a Jira read per message; every card on screen changes in place
-/// when Crew changes or reads the issue (<see cref="IssuePatch"/> through <c>AppHost.Issues</c>).
+/// projects' open issues, an issue tab's copy), never a Jira read per message. A key Crew hasn't read shows a key-only
+/// card; when such cards come into view their issues are read once a session, together (<see cref="IssueFill"/>: one
+/// <c>key in (…)</c> search with only what a card shows), and published like any read, so the cards fill in place.
+/// Keys Jira doesn't return stay key-only ("Not found" on a long hover). Every card on screen changes in place when
+/// Crew changes or reads the issue (<see cref="IssuePatch"/> through <c>AppHost.Issues</c>): nothing polls.
 /// </summary>
 internal static class ChatIssues
 {
     private static readonly List<WeakReference<ChatIssueCard>> Cards = [];
     private static bool _hooked;
     private static Task? _listing;
+    private static IssueFill? _fill;
 
-    /// <summary>The issue as Crew has it, or null when Crew hasn't read it.</summary>
-    public static JiraIssue? Find(string key)
+    /// <summary>The key-only cards' reads, made the first time one comes into view.</summary>
+    private static IssueFill Fill => _fill ??= new IssueFill(
+        () => AppHost.Instance.Jira,
+        key => Known(key) is not null,
+        i => AppHost.Instance.Issues.Publish(IssuePatch.Card(i)), // every card of it fills in, here and in other chats
+        keys => App.RunOnUi(() => ShowMissing(keys)),
+        TimeProvider.System,
+        log: Log.Write);
+
+    /// <summary>The issue as Crew has it (its lists, an issue tab, a card read), or null when Crew hasn't read it.</summary>
+    public static JiraIssue? Find(string key) => Known(key) ?? _fill?.Held(key);
+
+    /// <summary>Jira didn't return the key when its card asked: the card stays key-only.</summary>
+    public static bool IsMissing(string key) => _fill?.IsMissing(key) == true;
+
+    /// <summary>
+    /// A key-only card came into view: its issue is read soon, with the others that came into view with it. After the
+    /// projects' open issues when those are being read (they may have it).
+    /// </summary>
+    public static void Want(string key)
+    {
+        if (!AppHost.Instance.IsConfigured) return;
+        Hook();
+        if (_listing is { IsCompleted: false } listing) _ = AfterAsync(listing, key);
+        else Fill.Want([key]);
+
+        static async Task AfterAsync(Task listing, string key)
+        {
+            await listing; // ListAsync logs its own failure
+            Fill.Want([key]);
+        }
+    }
+
+    /// <summary>The issue in Crew's own lists: the projects' open issues, or an issue tab's copy.</summary>
+    private static JiraIssue? Known(string key)
     {
         var host = AppHost.Instance;
         if (host.OpenIssues.Kept?.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } open) return open;
@@ -226,13 +263,20 @@ internal static class ChatIssues
 
     public static void Track(ChatIssueCard card)
     {
-        if (!_hooked)
-        {
-            _hooked = true;
-            AppHost.Instance.Issues.Changed += patch => App.RunOnUi(() => Patch(patch));
-            AppHost.Instance.OpenIssues.Changed += () => App.RunOnUi(Refresh);
-        }
+        Hook();
         Cards.Add(new WeakReference<ChatIssueCard>(card));
+    }
+
+    private static void Hook()
+    {
+        if (_hooked) return;
+        _hooked = true;
+        AppHost.Instance.Issues.Changed += patch =>
+        {
+            _fill?.Apply(patch); // the copies read for key-only cards keep up too
+            App.RunOnUi(() => Patch(patch));
+        };
+        AppHost.Instance.OpenIssues.Changed += () => App.RunOnUi(Refresh);
     }
 
     private static IEnumerable<ChatIssueCard> Alive()
@@ -242,12 +286,25 @@ internal static class ChatIssues
             if (w.TryGetTarget(out var card)) yield return card;
     }
 
-    /// <summary>An edit Crew made, or a read of the issue: the cards showing it change those fields.</summary>
+    /// <summary>
+    /// An edit Crew made, or a read of the issue: the cards showing it change those fields; a key-only card fills in
+    /// from a read (a patch with the summary and status).
+    /// </summary>
     private static void Patch(IssuePatch patch)
     {
         foreach (var card in Alive())
-            if (card.Key.Equals(patch.Key, StringComparison.OrdinalIgnoreCase) && card.Issue is { } i)
-                card.Show(patch.ApplyTo(i));
+            if (card.Key.Equals(patch.Key, StringComparison.OrdinalIgnoreCase))
+            {
+                if (card.Issue is { } i) card.Show(patch.ApplyTo(i));
+                else if (patch.AsIssue() is { } read) card.Show(read);
+            }
+    }
+
+    /// <summary>Keys Jira didn't return: their cards say "Not found" on a long hover.</summary>
+    private static void ShowMissing(IReadOnlyList<string> keys)
+    {
+        foreach (var card in Alive())
+            if (card.Issue is null && keys.Contains(card.Key, StringComparer.OrdinalIgnoreCase)) card.ShowMissing();
     }
 
     /// <summary>The open issues changed (a check, the first read): each card takes its issue when that differs.</summary>
@@ -273,6 +330,9 @@ internal sealed class ChatIssueCard
     public string Key { get; }
     public JiraIssue? Issue { get; private set; }
     public Border Root { get; }
+    private bool _watching;
+    private bool _missing;
+    private DateTimeOffset _askedAt = DateTimeOffset.MinValue;
 
     /// <param name="background">The card's colour (the page's, under a message on the card colour).</param>
     public ChatIssueCard(string key, string background)
@@ -313,11 +373,58 @@ internal sealed class ChatIssueCard
         Root = Pressable(card, () => App.OpenIssue(Key));
         Show(ChatIssues.Find(key));
         ChatIssues.Track(this);
+        if (Issue is not null) return;
+        if (ChatIssues.IsMissing(key)) ShowMissing();
+        else Watch(true);
+    }
+
+    /// <summary>Jira didn't return the issue: key-only, "Not found" on a long hover.</summary>
+    public void ShowMissing()
+    {
+        Watch(false);
+        if (_missing) return;
+        _missing = true;
+        Hint(Root, "Not found");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, $"{Key}, not found. Open");
+    }
+
+    /// <summary>A key-only card watches for coming into view (its issue is read then), until it has its issue.</summary>
+    private void Watch(bool on)
+    {
+        if (_watching == on) return;
+        _watching = on;
+        if (on) Root.EffectiveViewportChanged += InView;
+        else Root.EffectiveViewportChanged -= InView;
+    }
+
+    private void InView(FrameworkElement sender, EffectiveViewportChangedEventArgs e)
+    {
+        if (Issue is not null || ChatIssues.IsMissing(Key))
+        {
+            Watch(false);
+            return;
+        }
+        var v = e.EffectiveViewport;
+        if (v.Width <= 0 || v.Height <= 0 || v.Right <= 0 || v.Bottom <= 0 || v.X >= sender.ActualWidth || v.Y >= sender.ActualHeight) return;
+        // Asked again only after a read that failed has had time to come back.
+        var now = DateTimeOffset.UtcNow;
+        if (now - _askedAt < IssueFill.RetryAfter) return;
+        _askedAt = now;
+        ChatIssues.Want(Key);
     }
 
     public void Show(JiraIssue? i)
     {
         Issue = i;
+        if (i is not null)
+        {
+            Watch(false);
+            if (_missing)
+            {
+                _missing = false;
+                Hint(Root, "");
+            }
+        }
         var glyph = Glyphs.Type(i?.Type ?? "task");
         if (_type.Glyph != glyph) _type.Glyph = glyph;
         PaintStatusPill(_pill, i?.Status);

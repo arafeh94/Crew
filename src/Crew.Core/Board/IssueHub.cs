@@ -69,6 +69,27 @@ public sealed record IssuePatch(string Key)
         Due = i.Due,
     };
 
+    /// <summary>
+    /// What a card read knows (<see cref="Jira.IJiraClient.SearchCardsAsync"/>): type, summary, status and assignee, and
+    /// nothing it didn't read (epic, due date, priority and the update time stay as each view has them).
+    /// </summary>
+    public static IssuePatch Card(JiraIssue i) => new(i.Key)
+    {
+        Type = i.Type,
+        Summary = i.Summary,
+        Status = i.Status,
+        StatusCategory = i.StatusCategory,
+        SetsAssignee = true,
+        Assignee = i.Assignee,
+    };
+
+    /// <summary>
+    /// The issue as far as this patch says, for a view that had nothing of it (a key-only card): null unless it carries
+    /// a summary and a status (a read, not an edit of one field).
+    /// </summary>
+    public JiraIssue? AsIssue() => Summary is null || Status is null ? null
+        : ApplyTo(new JiraIssue(Key, "", "", null, null, default, null, 0, 0));
+
     /// <summary>Everything an issue read knows of the shared fields (Jira's copy).</summary>
     public static IssuePatch Of(IssueDetail i) => new(i.Key)
     {

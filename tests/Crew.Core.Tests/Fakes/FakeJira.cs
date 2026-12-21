@@ -39,10 +39,14 @@ public class FakeJira : IJiraClient
 
     public async Task<int> CountAsync(string jql, CancellationToken ct) => (await SearchAsync(jql, ct)).Count;
 
+    /// <summary>A search's failure by its query (Jira refusing a key it doesn't know); null: answered as usual.</summary>
+    public Func<string, Exception?>? SearchThrows { get; set; }
+
     public Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue)
     {
         if (Throw != null) throw Throw;
         Jqls.Add(jql);
+        if (SearchThrows?.Invoke(jql) is { } refused) throw refused;
         IReadOnlyList<JiraIssue> r = jql.Contains("updated >=") ? Changed.ToList() : Board.ToList();
         // A query narrowed to one issue (BoardPatch.OneIssue) returns only that issue.
         if (System.Text.RegularExpressions.Regex.Match(jql, "key = \"([^\"]+)\"") is { Success: true } one)

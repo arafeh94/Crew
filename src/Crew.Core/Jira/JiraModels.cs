@@ -226,6 +226,12 @@ public interface IJiraClient
         if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
     }
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
+
+    /// <summary>
+    /// Like SearchAsync, with only what an issue card shows (<see cref="JiraClient.CardFields"/>: type, summary, status,
+    /// assignee, when it changed): the rest of each issue is left empty. Clients without a lighter read do a full search.
+    /// </summary>
+    Task<IReadOnlyList<JiraIssue>> SearchCardsAsync(string jql, CancellationToken ct) => SearchAsync(jql, ct);
     Task<int> CountAsync(string jql, CancellationToken ct);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);

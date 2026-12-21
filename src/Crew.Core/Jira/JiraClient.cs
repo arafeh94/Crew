@@ -9,6 +9,9 @@ namespace Crew.Core.Jira;
 public partial class JiraClient : IJiraClient
 {
     private const string BaseFields = "summary,status,assignee,reporter,priority,updated,statuscategorychangedate,subtasks,description,issuetype,parent,duedate";
+
+    /// <summary>What an issue card shows (a chat's issue cards): <see cref="SearchCardsAsync"/> reads only these.</summary>
+    public const string CardFields = "summary,status,issuetype,assignee,updated";
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _peopleFields = new(StringComparer.OrdinalIgnoreCase);
     private string SearchFields => _peopleFields.IsEmpty ? BaseFields : BaseFields + "," + string.Join(",", _peopleFields.Keys.Order(StringComparer.Ordinal));
 
@@ -107,18 +110,24 @@ public partial class JiraClient : IJiraClient
         return ParseUser(doc.RootElement)!;
     }
 
-    public async Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue)
+    public Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue) =>
+        SearchAsync(jql, SearchFields, _peopleFields.Keys, ct, max);
+
+    public Task<IReadOnlyList<JiraIssue>> SearchCardsAsync(string jql, CancellationToken ct) =>
+        SearchAsync(jql, CardFields, null, ct, int.MaxValue);
+
+    private async Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, string fields, IEnumerable<string>? peopleFields, CancellationToken ct, int max)
     {
         var result = new List<JiraIssue>();
         string? token = null;
         while (true)
         {
-            var url = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields={SearchFields}&maxResults=100";
+            var url = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields={fields}&maxResults=100";
             if (token != null) url += "&nextPageToken=" + Uri.EscapeDataString(token);
             using var doc = await GetAsync(url, ct);
             var root = doc.RootElement;
             if (root.TryGetProperty("issues", out var issues))
-                foreach (var i in issues.EnumerateArray()) result.Add(ParseIssue(i, _peopleFields.Keys));
+                foreach (var i in issues.EnumerateArray()) result.Add(ParseIssue(i, peopleFields));
             if (result.Count >= max) return result.Take(max).ToList();
             token = Str(root, "nextPageToken");
             var isLast = root.TryGetProperty("isLast", out var il) && il.ValueKind == JsonValueKind.True;
