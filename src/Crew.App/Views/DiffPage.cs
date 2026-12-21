@@ -663,15 +663,22 @@ public sealed partial class DiffPage
                 thinking,
                 // Every note's text: an edit of any of them draws the card again.
                 sig = $"{t.Resolved}|{t.ResolvedBy}|{waiting}|{t.Left}{t.Line}|{t.Notes.Count}|{last.Author}|{string.Join('\u001f', t.Notes.Select(n => n.Text)).GetHashCode():x}|{thinking}",
-                notes = t.Notes.Select(n => new
+                notes = t.Notes.Select(n =>
                 {
-                    author = n.Author,
-                    mine = n.Editable,
-                    claude = n.Claude,
-                    when = When(n.At),
-                    color = Theme.Project(n.Author),
-                    text = n.Text,
-                    severity = n.Claude ? new { label = Severity(n.Severity).Label, color = Severity(n.Severity).Color } : null,
+                    // Claude's review comments: the explanation, and what to do (or the question) shown apart.
+                    var (text, advice) = n.Claude && n.Severity is { } sev && DiffReview.Severities.Contains(sev) ? PrComments.Advice(n.Text, sev) : (n.Text, null);
+                    return new
+                    {
+                        author = n.Author,
+                        mine = n.Editable,
+                        claude = n.Claude,
+                        when = When(n.At),
+                        color = Theme.Project(n.Author),
+                        text,
+                        advice,
+                        adviceLabel = n.Severity == "question" ? "Question" : "Recommendation",
+                        severity = n.Claude ? new { label = Severity(n.Severity).Label, color = Severity(n.Severity).Color } : null,
+                    };
                 }).ToList(),
             });
         }

@@ -7,7 +7,9 @@ namespace Crew.Core.Git;
 
 /// <summary>One of Claude's review comments, on a line of the branch's version of a file.</summary>
 /// <param name="Severity">bug, risk, suggestion or question.</param>
-public record ReviewComment(string Repo, string Path, int Line, string Severity, string Text);
+/// <param name="Text">What could go wrong (or, for a question, what's unclear and the question).</param>
+/// <param name="Fix">What to do about it, in a sentence: shown apart, as the recommendation. Null for a question.</param>
+public record ReviewComment(string Repo, string Path, int Line, string Severity, string Text, string? Fix = null);
 
 /// <summary>
 /// The Diff tab's Review with Claude: each changed file goes to the AI model chain from Settings → Relay in its
@@ -42,7 +44,8 @@ public static class DiffReview
                 "properties": {
                   "line": { "type": "integer" },
                   "severity": { "type": "string", "enum": ["bug", "risk", "suggestion", "question"] },
-                  "text": { "type": "string" }
+                  "text": { "type": "string" },
+                  "fix": { "type": "string" }
                 },
                 "required": ["line", "severity", "text"]
               }
@@ -85,12 +88,14 @@ public static class DiffReview
         b.AppendLine("Skip style, naming, formatting, missing docs and anything a linter would catch. Don't guess about code you can't see.");
         b.AppendLine();
         b.AppendLine("Write each comment for a person, not a machine:");
-        b.AppendLine("- Plain everyday English, as you'd say it to the author. Two or three short sentences, under 60 words.");
-        b.AppendLine("- Say what could go wrong in real use (\"a teacher who edits a copy loses their changes when...\"), then what to do about it.");
+        b.AppendLine("- Plain everyday English, as you'd say it to the author. Short sentences, under 60 words in all.");
+        b.AppendLine("- text: what could go wrong in real use (\"a teacher who edits a copy loses their changes when...\"), in one or two sentences. Not the fix.");
+        b.AppendLine("- fix: what to do about it, one short sentence that starts with a verb (\"Call `db.flush()` before returning early.\"). It is shown apart, as the recommendation.");
+        b.AppendLine("- For a question: ask it at the end of text and leave fix empty.");
         b.AppendLine("- No labels like \"Case:\" or \"Fix:\", no jargon, no restating the code. Put `names` from the code in backticks.");
         b.AppendLine("- severity: bug (it's wrong), risk (it can go wrong sometimes), suggestion (a clearly better way), question (you can't tell what's intended: ask).");
         b.AppendLine("- line: the number in the NEW column of the line you mean (for a removed line, the nearest new line).");
-        b.AppendLine("Answer as JSON: {\"comments\": [{\"line\": 12, \"severity\": \"risk\", \"text\": \"...\"}]}");
+        b.AppendLine("Answer as JSON: {\"comments\": [{\"line\": 12, \"severity\": \"risk\", \"text\": \"...\", \"fix\": \"...\"}]}");
         if (!string.IsNullOrWhiteSpace(task))
         {
             b.AppendLine();
@@ -158,7 +163,7 @@ public static class DiffReview
             .Select(c => new ReviewComment(f.Range.Repo, f.Path,
                 lines.Contains(c.Line) ? c.Line : lines.MinBy(n => Math.Abs(n - c.Line)),
                 Severities.FirstOrDefault(x => x.Equals(c.Severity?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "suggestion",
-                c.Text.Trim()))
+                c.Text.Trim(), string.IsNullOrWhiteSpace(c.Fix) ? null : c.Fix.Trim()))
             .DistinctBy(c => (c.Line, c.Text))
             .OrderBy(c => Array.IndexOf(Severities, c.Severity))
             .Take(MaxPerFile)
@@ -166,7 +171,7 @@ public static class DiffReview
             .ToList();
     }
 
-    public sealed record Raw(int Line, string Severity, string Text);
+    public sealed record Raw(int Line, string Severity, string Text, string? Fix = null);
 
     public static bool TryParse(AskResult r, out List<Raw>? parsed)
     {
@@ -177,7 +182,7 @@ public static class DiffReview
             if (!root.TryGetProperty("comments", out var list) || list.ValueKind != JsonValueKind.Array) return false;
             parsed = list.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object).Select(c => new Raw(
                 c.TryGetProperty("line", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var n) ? n : 0,
-                S(c, "severity"), S(c, "text"))).ToList();
+                S(c, "severity"), S(c, "text"), S(c, "fix"))).ToList();
             return true;
         }
     }
@@ -191,7 +196,7 @@ public static class DiffReview
         b.AppendLine("No jargon, no lists, no file names unless needed. Answer as JSON: {\"summary\": \"...\"}");
         b.AppendLine();
         if (comments.Count == 0) b.AppendLine("(No comments: nothing worth raising.)");
-        foreach (var c in comments) b.AppendLine($"- [{c.Severity}] {c.Path}:{c.Line}: {c.Text}");
+        foreach (var c in comments) b.AppendLine($"- [{c.Severity}] {c.Path}:{c.Line}: {c.Text}{(c.Fix is { } fix ? " Fix: " + fix : "")}");
         return b.ToString();
     }
 

@@ -342,8 +342,9 @@ public sealed partial class DiffPage
         foreach (var (repoPath, c) in p.Local)
         {
             var repo = Repo(repoPath);
-            if (repo.Threads.Any(t => t.Local && t.Path == c.Path && t.Line == c.Line && t.Notes[0].Text == c.Text)) continue;
-            repo.Threads.Add(new ReviewThread("", c.Path, c.Line, false, null, [new ThreadNote(0, "Claude", DateTimeOffset.Now, c.Text, true, c.Severity)]));
+            var words = PrComments.Words(c); // the text, then the recommendation (shown apart)
+            if (repo.Threads.Any(t => t.Local && t.Path == c.Path && t.Line == c.Line && t.Notes[0].Text == words)) continue;
+            repo.Threads.Add(new ReviewThread("", c.Path, c.Line, false, null, [new ThreadNote(0, "Claude", DateTimeOffset.Now, words, true, c.Severity)]));
         }
     }
 

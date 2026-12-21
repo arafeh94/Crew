@@ -87,6 +87,16 @@ public class DiffReviewTests
     }
 
     [Fact]
+    public void Each_comment_carries_its_fix_apart_from_what_goes_wrong()
+    {
+        Assert.Contains("fix", DiffReview.FilePrompt("K-1", null, File("app/models.py"), Rows()));
+        Assert.True(DiffReview.TryParse(new AskResult("""{"comments":[{"line":11,"severity":"bug","text":"Breaks when empty.","fix":" Return early when `items` is empty. "},{"line":6,"severity":"question","text":"Why twice?","fix":""}]}""", null, "claude", "opus", null, 10), out var raw));
+        var kept = DiffReview.Keep(raw!, File("app/models.py"), Rows());
+        Assert.Equal("Return early when `items` is empty.", kept.Single(c => c.Line == 11).Fix);
+        Assert.Null(kept.Single(c => c.Line == 6).Fix); // a question asks; it has no fix
+    }
+
+    [Fact]
     public async Task The_verdict_falls_back_to_a_count()
     {
         var relay = new FakeRelay();

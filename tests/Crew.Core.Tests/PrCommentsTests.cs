@@ -29,6 +29,32 @@ public class PrCommentsTests
     }
 
     [Fact]
+    public void The_recommendation_is_posted_as_its_own_paragraph_and_shown_apart()
+    {
+        var fixing = Risk with { Fix = "Copy the keys only the source has before saving." };
+        var body = PrComments.Body(fixing);
+        Assert.Contains("A key only in the source is dropped.\n\n**Recommendation:** Copy the keys only the source has before saving.\n\n<!--", body);
+        var (text, _, severity, _) = PrComments.Read(body);
+        Assert.Equal(("A key only in the source is dropped.", "Copy the keys only the source has before saving."), PrComments.Advice(text, severity));
+        Assert.Equal("A key only in the source is dropped.", PrComments.Words(Risk)); // no fix: nothing added
+    }
+
+    [Theory]
+    // Comments posted before the recommendation was a field of its own: advice in the last sentence.
+    [InlineData("risk", "Saving twice loses the first edit. Call `save()` once, after the loop.",
+        "Saving twice loses the first edit.", "Call `save()` once, after the loop.")]
+    [InlineData("bug", "`total` is read before it's set (see `load()`). Consider computing it first.",
+        "`total` is read before it's set (see `load()`).", "Consider computing it first.")]
+    [InlineData("question", "A teacher can be in two schools here. Should both get the copy?",
+        "A teacher can be in two schools here.", "Should both get the copy?")]
+    // A last sentence that explains, or a single sentence: all of it is the explanation.
+    [InlineData("risk", "It breaks on an empty list. That happens on a first login.", "It breaks on an empty list. That happens on a first login.", null)]
+    [InlineData("suggestion", "Use a set (e.g. `seen`) so the lookup stays fast.", "Use a set (e.g. `seen`) so the lookup stays fast.", null)]
+    [InlineData("risk", "Slow on big lists, e.g. Use is rare. Fine otherwise.", "Slow on big lists, e.g. Use is rare. Fine otherwise.", null)]
+    public void Older_comments_show_their_advice_apart(string severity, string text, string explanation, string? advice) =>
+        Assert.Equal((explanation, advice), PrComments.Advice(text, severity));
+
+    [Fact]
     public async Task Posts_on_the_line_and_on_the_file_when_github_refuses_the_line()
     {
         var gh = new FakeGh();

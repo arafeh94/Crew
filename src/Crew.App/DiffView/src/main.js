@@ -1459,6 +1459,20 @@ function body(text) {
   return b;
 }
 
+/**
+ * What to do about one of Claude's review comments (or the question it asks), on a line of its own under the
+ * explanation, with its icon and label: the part a reader acts on stands out.
+ */
+function advice(words, label) {
+  const question = label === 'Question';
+  const box = el('div', 'advice' + (question ? ' ask' : ''));
+  box.appendChild(el('span', 'codicon codicon-' + (question ? 'question' : 'lightbulb')));
+  const text = el('div', 'advice-text');
+  text.append(el('div', 'advice-label', label), body(words));
+  box.appendChild(text);
+  return box;
+}
+
 /** A comment in a thread; <c>onEdit</c> (for one of your own) gets an Edit button at the end of its line. */
 function note(n, first, onEdit) {
   const row = el('div', 'note');
@@ -1471,6 +1485,7 @@ function note(n, first, onEdit) {
   text.appendChild(head);
   const shown = body(n.text);
   text.appendChild(shown);
+  if (n.advice) text.appendChild(advice(n.advice, n.adviceLabel));
   if (onEdit) {
     const edit = button('Edit', 'edit');
     edit.classList.add('edit');

@@ -44,11 +44,56 @@ public sealed partial class PrComments(IGitRunner gh)
     [GeneratedRegex(@"\A\s*\*\*Claude\*\*[^\n]*\n")]
     private static partial Regex HeadRx();
 
-    /// <summary>The body posted for one of Claude's comments; <paramref name="onFile"/> when GitHub took it on the file, not the line.</summary>
+    /// <summary>
+    /// The body posted for one of Claude's comments; <paramref name="onFile"/> when GitHub took it on the file, not the
+    /// line. Its fix is a paragraph of its own (<see cref="RecommendationLead"/>), which <see cref="Advice"/> finds again.
+    /// </summary>
     public static string Body(ReviewComment c, bool onFile = false)
     {
         var label = char.ToUpperInvariant(c.Severity[0]) + c.Severity[1..];
-        return $"**Claude** · {label}{(onFile ? $" · line {c.Line}" : "")}\n\n{c.Text}\n\n<!-- crew-review severity={c.Severity} line={c.Line} -->";
+        return $"**Claude** · {label}{(onFile ? $" · line {c.Line}" : "")}\n\n{Words(c)}\n\n<!-- crew-review severity={c.Severity} line={c.Line} -->";
+    }
+
+    /// <summary>A comment's words as people read them (on GitHub, and kept in Crew without a pull request): the text, then the recommendation's paragraph.</summary>
+    public static string Words(ReviewComment c) => c.Fix is { Length: > 0 } f ? $"{c.Text}\n\n{RecommendationLead} {f}" : c.Text;
+
+    /// <summary>How the recommendation's paragraph starts in a posted comment (bold on GitHub).</summary>
+    public const string RecommendationLead = "**Recommendation:**";
+
+    [GeneratedRegex(@"(?:\A|\n\s*\n)\s*\*\*Recommendation:\*\*\s*(?<fix>[\s\S]+?)\s*\z")]
+    private static partial Regex RecommendationRx();
+
+    // A sentence ends at . ! or ? after a word or a bracket, then a space and a capital or a `name` (not "e.g. Use").
+    [GeneratedRegex(@"(?<=\S[.!?])(?<!\.\w\.)\s+(?=[A-Z`])")]
+    private static partial Regex SentenceEndRx();
+
+    /// <summary>How advice starts, for a comment posted before recommendations were a field of their own.</summary>
+    private static readonly string[] AdviceStarts =
+    [
+        "Consider ", "Use ", "Add ", "Call ", "Move ", "Check ", "Wrap ", "Make ", "Return ", "Guard ", "Handle ", "Pass ",
+        "Keep ", "Validate ", "Prefer ", "Replace ", "Remove ", "Avoid ", "Set ", "Store ", "Raise ", "Catch ", "Log ",
+        "Either ", "Instead", "Try ", "Filter ", "Compare ", "Sort ", "Cache ", "Build ", "Skip ", "Default ", "Rename ",
+        "Split ", "Fetch ", "Load ", "Run ", "Clamp ", "Limit ", "Reuse ", "Drop ", "Flush ", "Commit ", "Close ", "Await ",
+        "It would be safer to ", "It's safer to ", "Better to ", "You could ", "You may want to ", "You might want to ",
+    ];
+
+    /// <summary>
+    /// One of Claude's comments as the diff shows it: the explanation, and apart from it what to do: the recommendation
+    /// (its own paragraph, or in an older comment a last sentence that gives advice) or, for a question, the question
+    /// asked at the end. Null when it has neither (the whole text is the explanation).
+    /// </summary>
+    public static (string Text, string? Advice) Advice(string text, string? severity)
+    {
+        text = text.Trim();
+        var m = RecommendationRx().Match(text);
+        if (m.Success && m.Index > 0) return (text[..m.Index].Trim(), m.Groups["fix"].Value.Trim());
+        var ends = SentenceEndRx().Matches(text);
+        if (ends.Count == 0) return (text, null);
+        var cut = ends[^1];
+        var last = text[(cut.Index + cut.Length)..].Trim();
+        var asks = severity == "question" && last.EndsWith('?');
+        var advises = AdviceStarts.Any(s => last.StartsWith(s, StringComparison.Ordinal));
+        return asks || advises ? (text[..cut.Index].Trim(), last) : (text, null);
     }
 
     /// <summary>The body posted for Claude's answer in a thread (Discuss): marked as Claude's, like its comments.</summary>
