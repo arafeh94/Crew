@@ -19,6 +19,7 @@ public sealed partial class MainWindow
 {
     private WidgetPins _widgetPins = new([], []);
     private WidgetLauncher? _launcher;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _launcherWarm;
     /// <summary>The tab selected when the launcher opened: another one picked (the sidebar, the strip) closes it.</summary>
     private object? _launcherOver;
 
@@ -42,10 +43,15 @@ public sealed partial class MainWindow
             });
         };
         // Its tiles built ahead, once the window has drawn and Crew is idle (the widgets' pages are listed by then).
-        var warm = DispatcherQueue.CreateTimer();
+        // Kept in a field: a timer nothing refers to can be collected before it fires (it did: no warm-up ran).
+        var warm = _launcherWarm = DispatcherQueue.CreateTimer();
         warm.Interval = TimeSpan.FromSeconds(4);
         warm.IsRepeating = false;
-        warm.Tick += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => launcher.Prepare(LauncherWidgets()));
+        warm.Tick += (_, _) =>
+        {
+            _launcherWarm = null;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => launcher.Prepare(LauncherWidgets()));
+        };
         warm.Start();
         return launcher.Root;
     }
