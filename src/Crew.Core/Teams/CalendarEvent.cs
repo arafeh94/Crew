@@ -44,6 +44,9 @@ public record CalendarEvent(
     /// <summary>The subject as shown: trimmed, "(No title)" for none.</summary>
     public string Title => Subject.Trim() is { Length: > 0 } s ? s : "(No title)";
 
+    /// <summary>What the sender wrote, without the Teams / Zoom / Meet block Join stands for (<see cref="MeetingInvite.Strip"/>).</summary>
+    public string Description => MeetingInvite.Strip(BodyPreview);
+
     /// <summary>A meeting (others on it, or online), not a block of the user's own time.</summary>
     public bool IsMeeting => IsOnlineMeeting || JoinUrl is not null || Attendees.Count > 0;
 

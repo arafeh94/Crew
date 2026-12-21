@@ -299,11 +299,41 @@ internal sealed class MeetingDetails
         _decline = CrewButton(CalendarGlyphs.Decline, "Decline");
         AutomationProperties.SetName(_tentative, "Tentative");
         Hint(_tentative, "Tentative");
-        foreach (var b in new[] { _accept, _tentative, _decline }) b.Padding = new Thickness(10, 5, 12, 5);
+        var answers = new[] { _accept, _tentative, _decline };
+        foreach (var b in answers)
+        {
+            b.Padding = new Thickness(8, 5, 8, 5);
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalContentAlignment = HorizontalAlignment.Center;
+        }
         _accept.Click += async (_, _) => await AnswerAsync(MeetingAnswer.Accept);
         _tentative.Click += async (_, _) => await AnswerAsync(MeetingAnswer.Tentative);
         _decline.Click += async (_, _) => await AnswerAsync(MeetingAnswer.Decline);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _accept, _tentative, _decline } };
+        // Three equal columns across the details' width (the dropdown's is narrow): never wider than it. When a label
+        // doesn't fit its column the three show their icons only, each named on a long hover.
+        var buttons = new Grid { ColumnSpacing = 6 };
+        for (var i = 0; i < answers.Length; i++)
+        {
+            buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(answers[i], i);
+            buttons.Children.Add(answers[i]);
+        }
+        var names = new[] { "Accept", "Tentative", "Decline" };
+        var labels = answers.Select(b => b.Content is StackPanel { Children: [_, TextBlock label] } ? label : null).ToList();
+        var needs = 0.0; // measured once, while the labels show (a hidden one measures 0)
+        buttons.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Width == e.PreviousSize.Width) return;
+            var column = (e.NewSize.Width - buttons.ColumnSpacing * 2) / 3;
+            // What a button needs with its label: the label's own width, the icon, the gap and the padding.
+            if (needs == 0) needs = labels.Max(l => l is null ? 0 : FeedRow.MeasuredWidth(l) + 13 + 8 + 16 + 2);
+            var iconsOnly = column < needs;
+            for (var i = 0; i < answers.Length; i++)
+            {
+                if (labels[i] is { } l) l.Visibility = iconsOnly ? Visibility.Collapsed : Visibility.Visible;
+                Hint(answers[i], iconsOnly || i == 1 ? names[i] : ""); // Maybe is "Tentative" on a hover always
+            }
+        };
         _answerBlock = new StackPanel { Spacing = 8, Children = { ChatSession.Caps("Your answer"), _note, buttons } };
 
         _outlook = CrewButton(CalendarGlyphs.Outlook, "Outlook", text: true);
@@ -349,8 +379,9 @@ internal sealed class MeetingDetails
             _note.Text = "";
             _more.Fold();
         }
-        MeetingText.Linked(_preview, e.BodyPreview);
-        _previewBlock.Visibility = e.BodyPreview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var description = e.Description;
+        MeetingText.Linked(_preview, description);
+        _previewBlock.Visibility = description.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _answerBlock.Visibility = e.IsInvitation ? Visibility.Visible : Visibility.Collapsed;
         PaintAnswers(e.MyResponse);
         _outlook.Visibility = e.WebLink is null ? Visibility.Collapsed : Visibility.Visible;

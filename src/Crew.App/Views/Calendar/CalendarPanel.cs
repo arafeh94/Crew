@@ -58,7 +58,8 @@ internal sealed class CalendarPanel : ICalendarView
         for (var i = 0; i < 4; i++) _skeleton.Children.Add(SkeletonRow());
         _scroll = new ScrollViewer
         {
-            Content = new StackPanel { Children = { _skeleton, _empty, _failed.Root, _list } },
+            // Room on the right for the bar, so it never lies over a meeting's words or buttons.
+            Content = new StackPanel { Padding = new Thickness(0, 0, 10, 0), Children = { _skeleton, _empty, _failed.Root, _list } },
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
