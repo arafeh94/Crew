@@ -503,48 +503,29 @@ public sealed partial class PullRequestsPage
         Log.Write($"timing: pull requests {v.Name}: {_rowsBuilt} rows built, in {clicked.ElapsedMilliseconds} ms");
     }
 
-    /// <summary>Asks for a view's name in a small flyout under <paramref name="anchor"/>.</summary>
-    private void AskName(FrameworkElement anchor, string current, string action, Action<string> done)
-    {
-        var box = new TextBox { Text = current, Header = "Name", Width = 240 };
-        AutomationProperties.SetName(box, "View name");
-        var ok = CrewButton("\uE74E", action, primary: true);
-        ok.HorizontalAlignment = HorizontalAlignment.Right;
-        var flyout = new Flyout
-        {
-            Content = new StackPanel { Spacing = 10, Children = { box, ok } },
-            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
-            FlyoutPresenterStyle = FlyoutBase(),
-        };
-        void Done()
-        {
-            var name = box.Text.Trim();
-            if (name.Length == 0) return;
-            if (!name.Equals(current, StringComparison.OrdinalIgnoreCase) && Views().Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            {
-                Toast(_root, $"A view named {name} already exists", error: true);
-                return;
-            }
-            flyout.Hide();
-            done(name);
-        }
-        ok.Click += (_, _) => Done();
-        box.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Done(); } };
-        flyout.Opened += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
-        flyout.ShowAt(anchor);
-    }
+    /// <summary>A name another view has already (null: none has it).</summary>
+    private string? NameTaken(string name, string? mine = null) =>
+        (mine is null || !name.Equals(mine, StringComparison.OrdinalIgnoreCase)) && Views().Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ? $"A view named {name} already exists" : null;
 
-    private void SaveView(FrameworkElement anchor) => AskName(anchor, "", "Save", name =>
+    /// <summary>Save view: the filters as they are, under a name asked in the shared name box.</summary>
+    private void SaveView(FrameworkElement anchor)
     {
-        var view = new SavedView(name, _filter);
-        MergeDialog.Remember(s => s.PrSavedFilters = [.. s.PrSavedFilters, view]);
-        _viewName = name;
-        Persist();
-        DrawSide();
-        DrawFilters();
-        DrawSubtitle();
-        Toast(_root, $"Saved {name}");
-    });
+        var box = new NameBox("Save view", "View name", "Save", name => NameTaken(name));
+        box.Done = name =>
+        {
+            var view = new SavedView(name, _filter);
+            MergeDialog.Remember(s => s.PrSavedFilters = [.. s.PrSavedFilters, view]);
+            _viewName = name;
+            Persist();
+            DrawSide();
+            DrawFilters();
+            DrawSubtitle();
+            Toast(_root, $"Saved {name}");
+            return Task.CompletedTask;
+        };
+        box.ShowAt(anchor);
+    }
 
     /// <summary>The saved filter being renamed in place, and its row: kept as it is (no redraw) until the box closes.</summary>
     private (string Name, UIElement Row)? _renaming;
@@ -554,10 +535,7 @@ public sealed partial class PullRequestsPage
     {
         if (_renaming is not null || row.Parent is not UIElement held) return;
         string? to = null;
-        var edit = InlineRename.Start(name, typed => { to = typed; return Task.FromResult(true); },
-            problem: typed => !typed.Equals(v.Name, StringComparison.OrdinalIgnoreCase) && Views().Any(x => x.Name.Equals(typed, StringComparison.OrdinalIgnoreCase))
-                ? $"A view named {typed} already exists" : null,
-            focusAfter: row);
+        var edit = InlineRename.Start(name, typed => { to = typed; return Task.FromResult(true); }, problem: typed => NameTaken(typed, mine: v.Name), focusAfter: row);
         if (edit is null) return;
         _renaming = (v.Name, held);
         edit.Ended += () =>

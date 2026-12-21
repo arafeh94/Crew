@@ -225,9 +225,9 @@ internal sealed class FileTreeView<T> where T : class
 
     /// <summary>
     /// Renames a row in place: it's scrolled into view and its name turns into a box (<see cref="InlineRename"/>).
-    /// <paramref name="commit"/> renames (true: done, false: the box stays to fix the name). False when the row isn't in
-    /// the list (filtered out, or in a folded folder). While the box is open the list waits (the folder read again, the
-    /// file watcher), so its row and box stay; it's set once the box closes, or at once when the row's file is gone.
+    /// <paramref name="commit"/> renames (true: done, false: it couldn't and said why). False when the row isn't in the
+    /// list (filtered out, or in a folded folder). While the box is open the list waits (the folder read again, the file
+    /// watcher), so its row and box stay; it's set once the box closes, or at once when the row's file is gone.
     /// </summary>
     public bool Rename(string path, Func<string, Task<bool>> commit, Func<string, string?>? problem, Control? focusAfter)
     {

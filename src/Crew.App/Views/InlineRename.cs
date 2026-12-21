@@ -14,9 +14,10 @@ namespace Crew.App.Views;
 /// Renaming in place, as in VS Code's and PyCharm's trees: the name a row shows turns into a text box in the same spot,
 /// in the same font and size, with the name picked (a file's without its extension, <see cref="InPlaceName.Pick"/>).
 /// Enter or a click away keeps the new name, Esc puts the old one back; an empty or unchanged name changes nothing. A
-/// name that won't do, or a rename that failed, says why in a toast and the box stays open with the text, to fix it.
+/// name that won't do, or a rename that failed, says why in one toast: after Enter the box stays open with the text, to
+/// fix it; after a click away (the focus gone elsewhere) the old name comes back, and the focus stays where it went.
 /// The one rename for anything shown in a list or tree (the Git tab's Files, Pull Requests' saved filters);
-/// <see cref="NameBox"/> asks for a name where there's no row yet (New branch, New file).
+/// <see cref="NameBox"/> asks for a name where there's no row yet (New branch, New file, Save view).
 /// </summary>
 internal sealed class InlineRename
 {
@@ -38,7 +39,6 @@ internal sealed class InlineRename
     private readonly PointerEventHandler _pressedAnywhere;
     private UIElement? _window;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _focusing;
-    private (string Name, DateTime At) _toasted;
     private bool _busy, _over, _focused;
 
     /// <summary>The box closed: renamed, left as it was, or cancelled.</summary>
@@ -47,7 +47,7 @@ internal sealed class InlineRename
     /// <summary>
     /// Turns <paramref name="label"/> (a row's name, in a panel) into the box. <paramref name="commit"/> gets the new name
     /// (trimmed, not empty, not the old one, and fine by <paramref name="problem"/>) and renames: true when it's done,
-    /// false to keep the box open (it said why). <paramref name="keepExtension"/>: a file's name, picked up to its
+    /// false when it couldn't (it said why). <paramref name="keepExtension"/>: a file's name, picked up to its
     /// extension. <paramref name="focusAfter"/> takes the focus back from the box (Enter, Esc). <paramref name="name"/>:
     /// the name to edit when the label shows more (a folder row "src/app" folded into one: app). Null when the label isn't
     /// in a panel.
@@ -110,14 +110,14 @@ internal sealed class InlineRename
             HideOwnClear(_box);
             if (_focused) return;
             _focused = true;
-            // A click anywhere else keeps the name, also on something that takes no focus (a row, the page).
+            // A click anywhere else ends it too, also on something that takes no focus (a row, the page).
             _window = _box.XamlRoot?.Content;
             _window?.AddHandler(UIElement.PointerPressedEvent, _pressedAnywhere, true);
         };
         // After the event that closes the box: taking the box (and with it a list's rows) off the page while WinUI still
         // routes a press or a key through them crashes inside WinUI.
-        _box.LostFocus += (_, _) => { if (_focused) AfterPointerEvent(() => { if (_box.FocusState == FocusState.Unfocused) _ = Commit(); }); };
-        _pressedAnywhere = (_, e) => { if (!In(e.OriginalSource as DependencyObject)) AfterPointerEvent(() => _ = Commit()); };
+        _box.LostFocus += (_, _) => { if (_focused) AfterPointerEvent(() => { if (_box.FocusState == FocusState.Unfocused) _ = Commit(byKey: false); }); };
+        _pressedAnywhere = (_, e) => { if (!In(e.OriginalSource as DependencyObject)) AfterPointerEvent(() => _ = Commit(byKey: false)); };
 
         _opacity = label.Opacity;
         label.Opacity = 0; // keeps its place: the row doesn't change height or width
@@ -132,7 +132,7 @@ internal sealed class InlineRename
     {
         switch (e.Key)
         {
-            case VirtualKey.Enter: AfterPointerEvent(() => _ = Commit()); break;
+            case VirtualKey.Enter: AfterPointerEvent(() => _ = Commit(byKey: true)); break;
             case VirtualKey.Escape: AfterPointerEvent(() => { if (!_busy) Close(); }); break;
             case VirtualKey.Tab: return; // on to the next control: a click away
         }
@@ -147,16 +147,16 @@ internal sealed class InlineRename
         _edge.Color = Theme.B(bad ? Theme.Current.Critical : Theme.Current.Accent).Color;
     }
 
-    private async Task Commit()
+    /// <param name="byKey">Enter: a name that won't do keeps the box open. Else a click away (it also moves the focus,
+    /// which comes here a second time and finds the box closed: one toast): the old name comes back.</param>
+    private async Task Commit(bool byKey)
     {
         if (_over || _busy) return;
         if (InPlaceName.Typed(_was, _box.Text) is not { } name) { Close(); return; }
         if (_problem?.Invoke(name) is { } why)
         {
-            // A click away both presses and moves the focus: one toast for the two.
-            if (_toasted.Name != name || DateTime.UtcNow - _toasted.At > TimeSpan.FromSeconds(1)) Toast(_label, why, error: true);
-            _toasted = (name, DateTime.UtcNow);
-            FocusSoon();
+            Toast(_label, why, error: true);
+            if (!byKey) Close();
             return;
         }
         _busy = true;
@@ -164,7 +164,12 @@ internal sealed class InlineRename
         try { done = await _commit(name); }
         finally { _busy = false; }
         if (_over) return; // closed meanwhile: its row went
-        if (!done) { FocusSoon(); return; }
+        if (!done)
+        {
+            // The commit said why. Kept open only for Enter with the focus still in the box (not clicked away meanwhile).
+            if (!byKey || _box.FocusState == FocusState.Unfocused) Close();
+            return;
+        }
         // Shown at once (a folded folder row keeps the folders before it); the list's next read gives the row its new path.
         _label.Text = _label.Text.EndsWith(_was, StringComparison.Ordinal) ? _label.Text[..^_was.Length] + name : name;
         Close();
@@ -185,7 +190,7 @@ internal sealed class InlineRename
     }
 
     /// <summary>
-    /// Focuses the box with the name's part picked, once it's on the page and a menu that started the rename has closed
+    /// Focuses the box with the name's part picked, once it's on the page and the menu that started the rename has closed
     /// (a closing menu gives the focus back to where it was, which would close the box at once).
     /// </summary>
     private void FocusSoon()

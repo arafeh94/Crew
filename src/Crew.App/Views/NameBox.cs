@@ -10,10 +10,11 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The small box that asks for a name: a title, the name (typed, or given to edit with part of it picked), a line under
-/// it (a note, or why the name won't do), and one button; Enter does the same. The one name box everywhere: New branch,
-/// and the Git tab's Files (New file, New folder, Rename). It opens at the button or row that asked, or in the middle of
-/// the page when a key did (Ctrl+N in Files). With <see cref="Blank"/> nothing typed is fine too: the name it then takes
-/// shows as the placeholder.
+/// it (a note, or why the name won't do), and one button; Enter does the same. The one box that asks for a name where no
+/// row shows it yet: New branch, the Git tab's Files (New file, New folder; Rename only when the file's row can't show),
+/// Pull Requests' Save view. Renaming something a list or tree shows is done in its row (<see cref="InlineRename"/>).
+/// It opens at the button or row that asked, or in the middle of the page when a key did (Ctrl+N in Files). With
+/// <see cref="Blank"/> nothing typed is fine too: the name it then takes shows as the placeholder.
 /// </summary>
 internal sealed class NameBox
 {
