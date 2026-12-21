@@ -130,6 +130,59 @@ public class SqlRunnerTests
     }
 
     [Fact]
+    public async Task A_statement_that_ends_the_run_s_transaction_stops_it_and_it_doesn_t_say_rolled_back()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "crew-sqlite-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        var db = Path.Combine(folder, "app.db");
+        try
+        {
+            using (var make = new SqliteConnection($"Data Source={db};Pooling=False")) make.Open();
+            Assert.Null((await Run("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);", db: db)).Error);
+            var info = new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = db };
+            // One statement with a COMMIT inside it (as a SQL Server batch has, or a procedure that commits): the
+            // splitter's skip can't see it, so the runner checks the transaction after each statement.
+            SqlStatement[] statements = [new("INSERT INTO t VALUES (2); COMMIT", 0, 1), new("INSERT INTO t VALUES (3)", 40, 2)];
+
+            var r = await Task.Run(() => SqlRunner.RunAsync(() => SqlEngines.Create(info, null, folder, false), SqlEngine.Sqlite, statements, new SqlRunOptions(Rollback: true), default));
+
+            Assert.False(r.RolledBack);
+            Assert.NotNull(r.NotRolledBack);
+            Assert.Equal((1, 0), (r.Error!.Line, r.Error.Statement));
+            Assert.StartsWith("The run's transaction ended in this statement", r.Error.Message);
+            Assert.Equal(1, r.Ran); // the second never ran
+            Assert.Contains(r.Messages, m => m.Kind == SqlMessageKind.Error && m.Text.StartsWith("Not rolled back") && m.Text.EndsWith("changes may have been kept"));
+            Assert.Equal("2", (await Run("SELECT count(*) FROM t", db: db)).Results.Single().Rows[0][0]); // 2 was kept, 3 never ran
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_refused_run_runs_nothing_and_doesn_t_connect()
+    {
+        var connected = false;
+        var statements = SqlScript.Split("DELETE FROM orders WHERE id = 1;\nCREATE INDEX i ON t(x);", SqlEngine.MySql);
+
+        var r = await SqlRunner.RunAsync(() => { connected = true; throw new InvalidOperationException("no server here"); }, SqlEngine.MySql, statements, new SqlRunOptions(Rollback: true), default);
+
+        Assert.False(connected);
+        Assert.Equal(0, r.Ran);
+        Assert.False(r.RolledBack);
+        Assert.Null(r.NotRolledBack); // nothing ran: nothing to roll back
+        Assert.Equal((2, 1), (r.Error!.Line, r.Error.Statement));
+        Assert.Contains("implicit commit", r.Error.Message);
+
+        // Committed runs aren't guarded: each statement commits anyway.
+        var commit = await SqlRunner.RunAsync(() => { connected = true; throw new InvalidOperationException("no server here"); }, SqlEngine.MySql, statements, new SqlRunOptions(), default);
+        Assert.True(connected);
+        Assert.Equal("no server here", commit.Error!.Message);
+    }
+
+    [Fact]
     public async Task A_missing_database_file_is_an_error_not_a_new_file()
     {
         var missing = Path.Combine(Path.GetTempPath(), "crew-none-" + Guid.NewGuid().ToString("N")[..8] + ".db");
@@ -168,7 +221,8 @@ public class SqlRunnerTests
         var ms = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.SqlServer, Host = "sql01", Port = 1444, Database = "Sales" }, null, @"C:\r", readOnly: true);
         Assert.Contains("Data Source=sql01,1444", ms);
         Assert.Contains("Integrated Security=True", ms);
-        Assert.Contains("Application Intent=ReadOnly", ms);
+        Assert.DoesNotContain("Application Intent", ms); // SQL Server has no read-only session: routing to a replica isn't one
+        Assert.Contains("Trust Server Certificate=True", ms); // a dev server's own certificate
 
         var lite = SqlEngines.ConnectionString(new SqlConnectionInfo { Engine = SqlEngine.Sqlite, Database = "data/app.db" }, null, @"C:\r", readOnly: true);
         Assert.Contains(@"C:\r\data\app.db", lite);

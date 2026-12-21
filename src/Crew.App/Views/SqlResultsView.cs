@@ -82,11 +82,10 @@ internal sealed partial class SqlResultsView
     public Action<SqlJob, int>? JumpTo { get; set; }
 
     /// <summary>
-    /// Whether a run asks first: a script that can change a Prod database (not when it's read only or rolled back at
-    /// the end, which change nothing).
+    /// Whether a run asks first: a script that can change a Prod database, unless it's rolled back at the end or read
+    /// only where the engine has a read-only session (SQL Server's Read only still asks: <see cref="SqlGuard.AsksOnProd"/>).
     /// </summary>
-    private static bool MustAsk(SqlJob job) =>
-        job.Connection.IsProd && job.Writes && !job.Connection.ReadOnly && !job.Options.ReadOnly && !job.Options.Rollback;
+    private static bool MustAsk(SqlJob job) => SqlGuard.AsksOnProd(job.Connection, job.Options, job.Writes);
 
     public SqlResultsView()
     {
@@ -286,10 +285,11 @@ internal sealed partial class SqlResultsView
 
         var parts = new List<string> { job.What, $"{result.Ran} of {Count(result.Total, "statement")}", Ms(result.Elapsed) };
         if (result.RolledBack) parts.Add("rolled back");
+        else if (result.NotRolledBack is not null) parts.Add("not rolled back");
         _status.Text = result.Cancelled ? "Stopped · " + string.Join(" · ", parts)
             : result.Error is { } e ? (e.Line > 0 ? $"Failed at line {e.Line} · " : "Failed · ") + string.Join(" · ", parts)
             : string.Join(" · ", parts);
-        _status.Foreground = Theme.B(result.Error is not null ? p.CriticalText : result.Cancelled ? p.WarningText : p.Text2);
+        _status.Foreground = Theme.B(result.Error is not null || result.NotRolledBack is not null ? p.CriticalText : result.Cancelled ? p.WarningText : p.Text2);
     }
 
     private void ShowPage(int index)

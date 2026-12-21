@@ -246,8 +246,11 @@ public static class SqlScript
     /// <summary>Whether the piece has anything but comments and blanks.</summary>
     private static bool HasCode(string text, SqlEngine engine) => Words(text, engine).Any() || text.Any(c => !char.IsWhiteSpace(c)) && Strip(text, engine).Trim().Length > 0;
 
+    /// <summary>A SQL Server batch's statements (others: the statement itself), as the statement at the cursor tells them apart.</summary>
+    internal static IEnumerable<string> Pieces(string statement, SqlEngine engine) => Scan(statement, engine, fine: true).Select(x => x.Text);
+
     /// <summary>The text without comments (strings kept).</summary>
-    private static string Strip(string s, SqlEngine engine)
+    internal static string Strip(string s, SqlEngine engine)
     {
         var sb = new System.Text.StringBuilder();
         var i = 0;

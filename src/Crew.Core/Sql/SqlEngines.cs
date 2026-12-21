@@ -25,9 +25,10 @@ public static class SqlEngines
     }
 
     /// <summary>
-    /// The connection string for <paramref name="c"/>. Read only: SQLite opens the file read-only, SQL Server says so
-    /// (ApplicationIntent); PostgreSQL and MySQL are set read-only once connected (<see cref="ReadOnlyAsync"/>).
-    /// A SQLite file that isn't there is an error, not a new empty database.
+    /// The connection string for <paramref name="c"/>. Read only: SQLite opens the file read-only; PostgreSQL and MySQL
+    /// are set read-only once connected (<see cref="ReadOnlyAsync"/>, <see cref="BeginAsync"/>). SQL Server has no
+    /// read-only session: its Read only is the run's transaction, rolled back (<see cref="SqlGuard"/>). A SQLite file
+    /// that isn't there is an error, not a new empty database.
     /// </summary>
     public static string ConnectionString(SqlConnectionInfo c, string? password, string repo, bool readOnly)
     {
@@ -98,7 +99,6 @@ public static class SqlEngines
                     if (!string.IsNullOrEmpty(password)) ms.Password = password;
                 }
                 else ms.IntegratedSecurity = true; // no user: Windows sign-in
-                if (readOnly) ms.ApplicationIntent = ApplicationIntent.ReadOnly;
                 return ms.ConnectionString;
             default:
                 var file = SqliteFile(c, repo);
@@ -123,7 +123,73 @@ public static class SqlEngines
         _ => new SqliteConnection(connectionString),
     };
 
-    /// <summary>The session can't write from here on (PostgreSQL, MySQL; the others at connect).</summary>
+    /// <summary>
+    /// The run's transaction (Roll back, Read only). Read only: MySQL's is START TRANSACTION READ ONLY; PostgreSQL's
+    /// runs SET TRANSACTION READ ONLY first, then a query, which takes the transaction's snapshot: from then on
+    /// PostgreSQL refuses SET TRANSACTION READ WRITE ("must be set before any query").
+    /// </summary>
+    public static async Task<DbTransaction> BeginAsync(DbConnection connection, SqlEngine engine, bool readOnly, CancellationToken ct)
+    {
+        if (readOnly && connection is MySqlConnection my) return await my.BeginTransactionAsync(System.Data.IsolationLevel.Unspecified, isReadOnly: true, ct);
+        var tx = await connection.BeginTransactionAsync(ct);
+        if (readOnly && engine == SqlEngine.PostgreSql)
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "SET TRANSACTION READ ONLY";
+            await cmd.ExecuteNonQueryAsync(ct);
+            cmd.CommandText = "SELECT 1";
+            await cmd.ExecuteScalarAsync(ct);
+        }
+        return tx;
+    }
+
+    /// <summary>
+    /// Whether the run's transaction is still open after a statement (false: the script ended it, by a COMMIT or
+    /// ROLLBACK the guard couldn't see, in a procedure or dynamic SQL); null: this engine can't tell. SQL Server:
+    /// @@TRANCOUNT; MySQL (MariaDB): @@in_transaction; SQLite: its autocommit flag. PostgreSQL can't end it from a
+    /// procedure inside a transaction block, and its own COMMIT, END … are skipped.
+    /// </summary>
+    public static async Task<bool?> InTransactionAsync(DbConnection connection, DbTransaction tx, SqlEngine engine, CancellationToken ct)
+    {
+        if (tx.Connection is null) return false; // the driver saw it end (SqlClient)
+        if (connection is SqliteConnection lite) return lite.Handle is { } handle ? SQLitePCL.raw.sqlite3_get_autocommit(handle) == 0 : null;
+        var sql = engine switch
+        {
+            SqlEngine.SqlServer => "SELECT @@TRANCOUNT",
+            SqlEngine.MySql => "SELECT @@in_transaction",
+            _ => null,
+        };
+        if (sql is null) return null;
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) > 0;
+        }
+        catch (DbException) when (engine == SqlEngine.MySql) { return null; } // MySQL itself has no @@in_transaction (MariaDB has)
+    }
+
+    /// <summary>
+    /// After a rollback that failed because the script ended the transaction: SQLite's driver still holds it and
+    /// won't close the connection (the file stays open), so it's given an empty one to roll back.
+    /// </summary>
+    public static void Release(DbConnection connection, DbTransaction tx)
+    {
+        if (connection is not SqliteConnection { Handle: { } handle } || SQLitePCL.raw.sqlite3_get_autocommit(handle) == 0) return;
+        try
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = (SqliteTransaction)tx;
+            cmd.CommandText = "BEGIN";
+            cmd.ExecuteNonQuery();
+            tx.Rollback();
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException) { /* closed already */ }
+    }
+
+    /// <summary>The session can't write from here on (PostgreSQL, MySQL; SQLite at connect; SQL Server has no such mode).</summary>
     public static async Task ReadOnlyAsync(DbConnection connection, SqlEngine engine, CancellationToken ct)
     {
         var sql = engine switch

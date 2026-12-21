@@ -865,9 +865,12 @@ internal sealed class RunConfigView : ITabPage
         var userRow = RowOf("User", user);
         var passwordRow = RowOf("Password", password);
         var sslRow = RowOf("SSL", ssl.Root);
+        var readOnlyRow = RowOf("Read only", readOnly);
         void ShowEngine(SqlEngine e)
         {
             var file = e == SqlEngine.Sqlite;
+            // SQL Server has no read-only session: its Read only is a run rolled back at the end (and Prod still asks).
+            Hint(readOnlyRow.Root, SqlGuard.HasReadOnlySession(e) ? "Can't write, and rolled back at the end" : "SQL Server has no read-only session: only rolled back at the end");
             foreach (var r in new[] { hostRow, userRow, passwordRow, sslRow }) ((FrameworkElement)r.Root.Parent).Visibility = file ? Visibility.Collapsed : Visibility.Visible;
             databaseRow.Label.Text = file ? "File" : "Database";
             database.PlaceholderText = file ? "app.db" : "Database";
@@ -889,7 +892,7 @@ internal sealed class RunConfigView : ITabPage
             passwordRow.Root,
             sslRow.Root,
             RowOf("Environment", env).Root,
-            RowOf("Read only", readOnly).Root);
+            readOnlyRow.Root);
         holder.Children.Add(SettingsKit.SectionLabel("Connection"));
         holder.Children.Add(group);
         holder.Children.Add(new StackPanel

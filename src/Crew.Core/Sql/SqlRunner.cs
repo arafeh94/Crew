@@ -45,8 +45,10 @@ public sealed class SqlRunResult
     public List<SqlMessage> Messages { get; } = [];
     public SqlFailure? Error { get; set; }
     public bool Cancelled { get; set; }
-    /// <summary>The run's transaction was rolled back at the end (Roll back, read only, or an error in it).</summary>
+    /// <summary>The run's transaction was rolled back at the end (Roll back, read only, or an error in it): only when the rollback worked.</summary>
     public bool RolledBack { get; set; }
+    /// <summary>A Roll back or Read only run whose rollback didn't happen (the script ended the transaction, the rollback failed): why. Changes may have been kept.</summary>
+    public string? NotRolledBack { get; set; }
     public int Ran { get; set; }
     public int Total { get; set; }
     public TimeSpan Elapsed { get; set; }
@@ -56,8 +58,10 @@ public sealed class SqlRunResult
 /// Runs a script's statements in order on one connection: each result set (columns with their types, rows up to the
 /// limit), each statement's rows affected and time, the server's messages. An error stops the run and names the
 /// statement's line in the file (the server's own line when it says). Cancellable, with a time limit per statement.
-/// Read only and Roll back run in one transaction that's always rolled back; a statement that would end it
-/// (COMMIT, BEGIN …) is skipped then, so nothing stays.
+/// Read only and Roll back run in one transaction that's always rolled back: a statement of its own that would end it
+/// (COMMIT, BEGIN …) is skipped, one that would still escape it is refused before anything runs
+/// (<see cref="SqlGuard"/>), and after each statement the transaction is checked to be still open; a run whose
+/// rollback didn't happen says so (<see cref="SqlRunResult.NotRolledBack"/>).
 /// </summary>
 public static class SqlRunner
 {
@@ -66,9 +70,18 @@ public static class SqlRunner
         var result = new SqlRunResult { Total = statements.Count };
         var watch = Stopwatch.StartNew();
         var rollback = o.Rollback || o.ReadOnly;
+        if (rollback && SqlGuard.Refusals(statements, engine, o.ReadOnly) is { Count: > 0 } refused)
+        {
+            // Nothing runs: not even the statements before it (they'd run in a transaction that can't stay rolled back).
+            foreach (var r in refused) Add(result, new SqlMessage(SqlMessageKind.Error, r.Reason, r.Line));
+            result.Error = new SqlFailure(refused[0].Reason, refused[0].Line, refused[0].Statement);
+            result.Elapsed = watch.Elapsed;
+            return result;
+        }
         DbConnection? conn = null;
         DbTransaction? tx = null;
         var current = -1;
+        var lost = false; // the script ended the run's transaction
         try
         {
             conn = connect();
@@ -76,14 +89,15 @@ public static class SqlRunner
             SqlEngines.Listen(conn, text => { lock (result.Messages) result.Messages.Add(new SqlMessage(SqlMessageKind.Notice, text.Trim(), line)); });
             await conn.OpenAsync(ct);
             if (o.ReadOnly) await SqlEngines.ReadOnlyAsync(conn, engine, ct);
-            if (rollback) tx = await conn.BeginTransactionAsync(ct);
+            if (rollback) tx = await SqlEngines.BeginAsync(conn, engine, o.ReadOnly, ct);
+            var check = tx is not null;
             for (var k = 0; k < statements.Count; k++)
             {
                 ct.ThrowIfCancellationRequested();
                 current = k;
                 var st = statements[k];
                 line = st.Line;
-                if (rollback && EndsTransaction(st, engine))
+                if (rollback && SqlGuard.Skipped(st, engine))
                 {
                     Add(result, new SqlMessage(SqlMessageKind.Skipped, $"Skipped {st.Summary(40)}: this run is rolled back at the end", st.Line));
                     continue;
@@ -99,6 +113,19 @@ public static class SqlRunner
                     throw new TimeoutException($"Stopped after {o.TimeoutSeconds} s (the time limit)");
                 }
                 result.Ran++;
+                if (check && tx is not null)
+                {
+                    var open = await SqlEngines.InTransactionAsync(conn, tx, engine, ct);
+                    check = open is not null; // this engine can't tell: not asked again
+                    if (open == false)
+                    {
+                        lost = true;
+                        var text = "The run's transaction ended in this statement (a COMMIT or ROLLBACK in it, or in what it calls): stopped. What ran may have been kept";
+                        result.Error = new SqlFailure(text, st.Line, k);
+                        Add(result, new SqlMessage(SqlMessageKind.Error, text, st.Line));
+                        break;
+                    }
+                }
             }
         }
         catch (Exception e) when (ct.IsCancellationRequested && Stopped(e))
@@ -122,12 +149,24 @@ public static class SqlRunner
                 try
                 {
                     await tx.RollbackAsync(CancellationToken.None);
-                    result.RolledBack = true;
+                    if (lost) result.NotRolledBack = "the script ended the transaction";
+                    else result.RolledBack = true;
                 }
-                catch (Exception e) when (Failure(e)) { /* the connection broke: the server rolls back */ result.RolledBack = true; }
-                await tx.DisposeAsync();
+                catch (Exception e) when (Failure(e))
+                {
+                    result.NotRolledBack = lost ? "the script ended the transaction" : SqlEngines.Describe(e);
+                    if (conn is not null) SqlEngines.Release(conn, tx);
+                }
+                if (result.NotRolledBack is { } why)
+                    Add(result, new SqlMessage(SqlMessageKind.Error, $"Not rolled back ({why}): changes may have been kept", 0));
+                try { await tx.DisposeAsync(); }
+                catch (Exception e) when (Failure(e)) { /* it ended already */ }
             }
-            if (conn is not null) await conn.DisposeAsync();
+            if (conn is not null)
+            {
+                try { await conn.DisposeAsync(); }
+                catch (Exception e) when (Failure(e)) { /* a connection that broke */ }
+            }
             result.Elapsed = watch.Elapsed;
         }
         return result;
@@ -143,22 +182,6 @@ public static class SqlRunner
     private static bool Failure(Exception e) =>
         e is DbException or InvalidOperationException or IOException or TimeoutException or ArgumentException or NotSupportedException
             or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException or InvalidCastException or FormatException;
-
-    /// <summary>A statement that would end the run's own transaction (COMMIT, ROLLBACK, BEGIN, START TRANSACTION, PostgreSQL's END).</summary>
-    private static bool EndsTransaction(SqlStatement st, SqlEngine engine)
-    {
-        if (engine == SqlEngine.SqlServer) return false; // T-SQL's BEGIN TRAN / COMMIT nest inside it
-        var words = SqlScript.Words(st.Text, engine).Take(2).ToList();
-        if (words.Count == 0) return false;
-        return words[0] switch
-        {
-            "COMMIT" or "BEGIN" => true,
-            "ROLLBACK" => !(words.Count > 1 && words[1] == "TO"), // ROLLBACK TO a savepoint stays inside
-            "END" => engine != SqlEngine.MySql, // PostgreSQL's and SQLite's COMMIT
-            "START" => words.Count > 1 && words[1] == "TRANSACTION",
-            _ => false,
-        };
-    }
 
     private static async Task RunOneAsync(DbConnection conn, DbTransaction? tx, SqlStatement st, int index, SqlRunOptions o, SqlRunResult result, CancellationToken ct)
     {
