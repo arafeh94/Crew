@@ -288,6 +288,9 @@ function oneEditor() {
   one.onDidChangeModelContent(shiftBlame);
   one.onMouseDown(blameClick);
   one.onDidScrollChange(closeBlameCard);
+  one.onDidScrollChange(() => closeFixes());
+  one.onDidChangeModel(() => closeFixes());
+  one.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Enter, () => codeFixes(one)); // what can be done here (PyCharm's key)
   addFileActions(one);
   return one;
 }
@@ -1694,6 +1697,9 @@ function composeBox({ key, placeholder, label, primary, hint, initial, onSend, o
     } else if (e.key === 'Enter' && e.ctrlKey) {
       post(); // Ctrl+Enter sends, as on GitHub
       e.preventDefault();
+    } else if (e.key === 'Enter' && e.altKey) {
+      textFixes(box); // Alt+Enter: spelling fixes for the word at the caret
+      e.preventDefault();
     }
   };
   box.onblur = () => setTimeout(() => { picks = []; showPeople(); }, 150);
@@ -2063,6 +2069,145 @@ function shareThemeColours(t) {
   root.setProperty('--modern-ui-glass-menu-background', t.card2);
 }
 
+// ---------------------------------------------------------------- Alt+Enter: what can be done at the caret
+
+/*
+ * Alt+Enter in a comment box, or in a file being edited in the Git tab's Files, opens a small menu at the caret with
+ * what can be done there, as in PyCharm. Crew answers (MonacoDiffView.AnswerFixes): in code, the imports that bring in
+ * the name under the caret from where the repo defines it; for a word people write (not code), Windows' spelling
+ * fixes and Add to dictionary. ↑ ↓ choose, Enter or a click applies, Escape or typing on closes it.
+ */
+const fixWaiting = new Map();
+let fixReq = 0;
+let fixMenu = null;
+
+function askFixes(question) {
+  return new Promise((resolve) => {
+    const req = ++fixReq;
+    fixWaiting.set(req, resolve);
+    send({ type: 'fixes', req, ...question });
+    setTimeout(() => { if (fixWaiting.delete(req)) resolve(null); }, 10000);
+  });
+}
+
+function closeFixes() {
+  if (!fixMenu) return;
+  fixMenu.el.remove();
+  window.removeEventListener('keydown', fixMenu.keys, true);
+  window.removeEventListener('mousedown', fixMenu.away, true);
+  fixMenu = null;
+}
+
+/** Crew's answer as menu rows: <c>replace</c> puts a word in place of the one at the caret, <c>addImport</c> adds an import. */
+function fixRows(found, replace, addImport) {
+  const w = found.word;
+  return (found.items ?? []).flatMap((it) => {
+    if (it.kind === 'import' && addImport) return [{ label: it.label, icon: 'package', apply: () => addImport(it) }];
+    if (it.kind === 'spell' && w) return [{ label: it.label, icon: 'whole-word', apply: () => replace(w.start, w.length, it.with) }];
+    if (it.kind === 'learn') return [{ label: it.label, icon: 'book', apply: () => send({ type: 'learn', word: it.word }) }];
+    return [];
+  });
+}
+
+/** The menu under the caret's line, at (x, y) on the page; above it when there's no room below. */
+function showFixes(rows, x, y, lineHeight) {
+  closeFixes();
+  const menu = el('div', 'fixes');
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', 'Fixes');
+  let on = 0;
+  const items = rows.map((r, i) => {
+    const item = el('div', 'fix');
+    item.setAttribute('role', 'option');
+    item.append(el('span', 'codicon codicon-' + r.icon), el('span', 'fix-label', r.label));
+    item.onmousedown = (e) => { e.preventDefault(); pick(i); };
+    item.onmousemove = () => { if (on !== i) { on = i; mark(); } };
+    return item;
+  });
+  if (items.length) menu.append(...items);
+  else menu.appendChild(el('div', 'fix none', 'Nothing to fix here'));
+  const mark = () => items.forEach((item, i) => { item.classList.toggle('on', i === on); item.setAttribute('aria-selected', String(i === on)); });
+  const pick = (i) => { closeFixes(); rows[i]?.apply(); };
+  const keys = (e) => {
+    if (e.key === 'Escape') closeFixes();
+    else if (items.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { on = (on + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; mark(); }
+    else if (items.length && (e.key === 'Enter' || e.key === 'Tab')) pick(on);
+    else { if (!['Alt', 'Shift', 'Control'].includes(e.key)) closeFixes(); return; } // typing on: the menu goes, the key types
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const away = (e) => { if (!menu.contains(e.target)) closeFixes(); };
+  window.addEventListener('keydown', keys, true);
+  window.addEventListener('mousedown', away, true);
+  document.body.appendChild(menu);
+  mark();
+  const r = menu.getBoundingClientRect();
+  const below = y + lineHeight + 2;
+  menu.style.top = (below + r.height > innerHeight - 4 ? Math.max(4, y - r.height - 2) : below) + 'px';
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
+  fixMenu = { el: menu, keys, away };
+}
+
+/** Where a text box's caret is on the page: its line's top-left and the line's height (a hidden copy of the box measures it). */
+function caretPoint(box) {
+  const s = getComputedStyle(box);
+  const copy = el('div');
+  for (const p of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth',
+    'borderBottomWidth', 'borderLeftWidth', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'wordSpacing', 'tabSize'])
+    copy.style[p] = s[p];
+  Object.assign(copy.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', top: '0', left: '-9999px' });
+  copy.textContent = box.value.slice(0, box.selectionStart);
+  const mark = el('span', null, '\u200b');
+  copy.appendChild(mark);
+  document.body.appendChild(copy);
+  const r = box.getBoundingClientRect();
+  const point = { x: r.left + mark.offsetLeft - box.scrollLeft, y: r.top + mark.offsetTop - box.scrollTop, h: mark.offsetHeight || parseFloat(s.lineHeight) || 18 };
+  copy.remove();
+  return point;
+}
+
+/** Alt+Enter in a comment box: spelling fixes for the word at the caret. */
+async function textFixes(box) {
+  const value = box.value;
+  const found = await askFixes({ line: value, caret: box.selectionStart });
+  if (!found || box.value !== value || document.activeElement !== box) return; // typed on, or left, meanwhile
+  const p = caretPoint(box);
+  showFixes(fixRows(found, (start, length, text) => {
+    box.setRangeText(text, start, start + length, 'end');
+    box.dispatchEvent(new Event('input'));
+    box.focus();
+  }, null), p.x, p.y, p.h);
+}
+
+/** Alt+Enter in a file being edited: imports for the name under the cursor, spelling fixes for the word. */
+async function codeFixes(ed) {
+  const model = ed.getModel();
+  const pos = ed.getPosition();
+  const d = model && docOf(model);
+  if (!model || !pos || !d || d.readOnly) return;
+  const version = model.getAlternativeVersionId();
+  const w = model.getWordAtPosition(pos);
+  // A name this file doesn't define: Crew looks for where the repo does.
+  const name = w && NAME.test(w.word) && !NOT_NAMES.has(w.word) && !localDefinition(model, w.word) ? w.word : '';
+  const found = await askFixes({
+    line: model.getLineContent(pos.lineNumber), caret: pos.column - 1,
+    name, left: false, from: d.file?.path ?? d.path, text: name ? model.getValue() : '',
+  });
+  if (!found || ed.getModel() !== model || model.getAlternativeVersionId() !== version) return;
+  const at = ed.getScrolledVisiblePosition(pos);
+  const box = ed.getDomNode().getBoundingClientRect();
+  const edit = (edits) => { ed.pushUndoStop(); ed.executeEdits('crew-fix', edits); ed.pushUndoStop(); ed.focus(); };
+  showFixes(fixRows(found,
+    (start, length, text) => edit([{ range: new monaco.Range(pos.lineNumber, start + 1, pos.lineNumber, start + length + 1), text, forceMoveMarkers: true }]),
+    (fix) => {
+      const n = model.getLineCount();
+      const eol = model.getEOL();
+      if (fix.replace) edit([{ range: new monaco.Range(fix.line, 1, fix.line, model.getLineMaxColumn(fix.line)), text: fix.text }]);
+      else if (fix.line > n) edit([{ range: new monaco.Range(n, model.getLineMaxColumn(n), n, model.getLineMaxColumn(n)), text: eol + fix.text }]);
+      else edit([{ range: new monaco.Range(fix.line, 1, fix.line, 1), text: fix.text + eol }]);
+    }), box.left + at.left, box.top + at.top, at.height);
+}
+
 // ---------------------------------------------------------------- Crew's messages and keys
 
 host?.addEventListener('message', (e) => {
@@ -2094,6 +2239,7 @@ host?.addEventListener('message', (e) => {
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
+    case 'fixes': fixWaiting.get(m.req)?.(m); fixWaiting.delete(m.req); break;
   }
 });
 

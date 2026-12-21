@@ -229,6 +229,27 @@ body { display: flex; flex-direction: column; }
 }
 .person { padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
 .person.on, .person:hover { background: var(--info-soft); }
+
+/* Alt+Enter's menu at the caret: the @ list's look, floating above the page, an icon by each fix. */
+.fixes {
+  position: fixed;
+  z-index: 50;
+  min-width: 200px;
+  max-width: 460px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card2);
+  padding: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  font: 13px/18px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  color: var(--text1);
+}
+.fix { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
+.fix.on { background: var(--info-soft); }
+.fix > .codicon { flex: none; font-size: 14px; color: var(--text2); }
+.fix.on > .codicon { color: var(--info); }
+.fix-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fix.none { cursor: default; color: var(--text3); }
 .reply .hint { align-self: center; margin-left: auto; font-size: 12px; color: var(--text3); }
 
 /* Claude answering (Discuss): its note as a skeleton until the answer is in. */

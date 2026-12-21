@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -328,6 +329,40 @@ internal sealed class MonacoDiffView
         };
     }
 
+    /// <summary>
+    /// Alt+Enter: what can be done at the caret. In code being edited, the imports that bring in <paramref name="name"/>
+    /// from where the repo defines it (the page sends it only when this file doesn't define it); for the word the caret
+    /// is on in <paramref name="line"/>, Windows' spelling fixes and Add to dictionary (words people write only, not
+    /// code: <see cref="Words.IsProse"/>).
+    /// </summary>
+    private async void AnswerFixes(int req, string line, int caret, string name, bool left, string from, string text)
+    {
+        var items = new List<object>();
+        object? word = null;
+        try
+        {
+            if (text.Length > 0 && CodeLookup.IsName(name) && ImportFix.Handles(from) && Place is { } ask && await ask(left) is { } place)
+            {
+                var hits = await Task.Run(() => Lookup.FindAsync(place.Repo, place.Commit, name, from, text, CancellationToken.None));
+                foreach (var hit in hits.Where(h => h.Path != from).DistinctBy(h => h.Path).Take(3))
+                    if (ImportFix.For(name, hit.Path, hit.Text, from, text) is { } fix)
+                        items.Add(new { kind = "import", label = fix.Label, line = fix.Line, text = fix.Text, replace = fix.Replace });
+            }
+            if (Words.At(line, caret) is { } span && Words.IsProse(line, span))
+            {
+                var spelled = span.Of(line);
+                word = new { start = span.Start, length = span.Length };
+                if (await Spelling.SuggestAsync(spelled) is { } fixes)
+                {
+                    items.AddRange(fixes.Select(f => (object)new { kind = "spell", label = f, with = f }));
+                    items.Add(new { kind = "learn", label = $"Add \u201C{spelled}\u201D to dictionary", word = spelled });
+                }
+            }
+        }
+        catch (Exception ex) { Log.Write($"diff view: fixes at {from}: {ex.Message}"); }
+        Post(Json(new { type = "fixes", req, word, items }));
+    }
+
     private async void AnswerNames(int req, string prefix)
     {
         IReadOnlyList<object> list = [];
@@ -481,6 +516,8 @@ internal sealed class MonacoDiffView
                     Answer(I("req"), "usages", name, B("left"), p => UsagesAsync(p, name, from, owner));
                     break;
                 }
+                case "fixes": AnswerFixes(I("req"), S("line"), I("caret"), S("name"), B("left"), S("from"), S("text")); break;
+                case "learn": _ = Spelling.AddAsync(S("word")); break;
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case "key": Key?.Invoke(S("key")); break;

@@ -66,7 +66,11 @@ public sealed partial class MainWindow : Window
         _deadlines.Open = (key, preview) => ShowTaskPanel(key, preview);
         Content = Tabs(Layout());
         WheelPassThrough((UIElement)Content);
-        if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
+        if (Content is FrameworkElement root)
+        {
+            root.RequestedTheme = Theme.ElementTheme;
+            TextFixes.Attach(root); // Alt+Enter in a text box: spelling fixes for the word at the caret
+        }
         ThemeCaptionButtons(this);
         _host.Polled += OnPolled;
         _host.Issues.Changed += OnIssuePatched;
