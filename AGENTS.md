@@ -103,6 +103,9 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Log:** `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
 - **Tests:** `dotnet test tests\Crew.Core.Tests` passes before every commit. A change to Crew.Core logic comes with a test.
   Gallery widgets keep their logic in plain .js files tested with `node --test tests/widgets/*.test.js`.
+  The Teams chat relay server (`server/ChatRelay`, its own deployable, sharing `ChatRelayWire.cs` with Crew) has
+  `dotnet test server\ChatRelay.Tests`: run it too after changing either. The relay server deploys from a pinned,
+  reviewed commit or tag (published on a trusted machine and copied over), never from a working branch.
 - **Widget versions:** a change to a gallery widget's files bumps the `version` in its `meta.json` (1.0 → 1.1; 2.0
   for a big change). Each widget shows it beside its name, and the gallery card shows it. When Crew starts, an
   installed widget nobody changed takes the new gallery files by itself; one with edits shows **Update** on its card.
@@ -129,8 +132,10 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Messages are toasts** (`WindowHelpers.Toast`, `error: true` for failures), never a status line left on the page.
 - **One palette.** Every colour comes from the theme chosen in Settings: `Theme.Current.*`, `Theme.B(...)`,
   `Theme.Soft(...)`. No hard-coded hex, and no WinUI text-colour resources such as `TextFillColorPrimaryBrush` (in a
-  tab they came out grey, as if disabled). The exceptions: the diff view's code colours (`Syntax.cs`) and the
-  languages' own marks on file icons (`FileIcons.Mark`: Python's snakes, the TS square, React's atom…).
+  tab they came out grey, as if disabled). The exceptions: the diff view's code colours (`Syntax.cs`, dark and
+  `Syntax.Light`), the languages' own marks on file icons (`FileIcons.Mark`: Python's snakes, the TS square, React's
+  atom…) and the logo's gradient (`BuildingAnimation.Logo`). A colour that isn't the UI's (a picture's own pixels) ends
+  its line with `// not a theme colour: <why>`. `ThemeColoursTests` checks this.
 - **Short buttons** through `CrewButton` (one or two words). No status text left behind after a click.
 - **Hints on a long hover, never on the page.** An icon-only button shows its name when the pointer rests on it
   (`IconButton` does it, following the name when it changes); a block or button whose label doesn't say enough gets a
@@ -176,6 +181,14 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   `ChangedFileRow`
 - folding long text with Show more / Show less (Ask Claude's questions, an issue's description, Home's deadlines):
   `ShowMore`
+- confirming an action started in a popup, flyout or row (Drop, Rollback, Delete): `InlineConfirm` (`InPlaceAsync` in
+  the row itself, `AtAsync` a light flyout at the row when it came from a menu); never a dialog. A page's own button
+  may keep `ConfirmAsync`. A menu item that loses work is `Danger(...)`; a button, `CrewButton(..., danger: true)`.
+- a Microsoft feature's first use, or why it can't work (Connect / Settings / Retry): `ConnectCard`
+- Join for a Teams meeting (chats and calendar): `ChatSession.JoinButton` / `PaintJoin` (green while live, accent
+  when soon)
+- a meeting's details (the calendar's dropdown row and tab): `MeetingDetails`
+- a title-bar button's mark: `TitleBarPanelButton.SetBadge` (a count) / `SetMark` (a dot with words)
 
 Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
 thing and change them too.
@@ -216,7 +229,9 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
 - Git: Crew reads the configured repos and only ever runs `fetch` (plus merges the user starts in the UI). Don't add
   anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask Claude in
   Auto commits the change it was asked for on the branch on screen (one commit per request; never a push, never over
-  uncommitted changes). Read only, and models without an auto mode, change nothing.
+  uncommitted changes). Read only, and models without an auto mode, change nothing. Rollback (the changes' menu,
+  Ctrl+Alt+Z) restores files to HEAD only after its confirm; it keeps them first in `LocalState\rollback` (two weeks)
+  and the toast's Undo brings them back.
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 
