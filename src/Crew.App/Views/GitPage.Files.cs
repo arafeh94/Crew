@@ -135,13 +135,24 @@ internal sealed partial class GitPage
             else Toast(_root, "Open a file to run it.", error: true);
         };
         var runs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Children = { run, runFile } };
-        Tool("\uE710", "New file", () => NewItem(NewTarget(), folder: false, _dirHead)); // Ctrl+N too, in the middle of the page
-        Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
-        Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
-        Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
-        Tool("\uE73F", "Collapse all", CollapseAll);
-        Tool("\uE740", "Expand all", ExpandAll);
-        Tool("\uE721", "Search", () => OpenFind());
+        // The tools, and the order they move into ⋯ when the row is too narrow (least used first; Run, Run file and ⋯ stay).
+        var newFile = Tool("\uE710", "New file", () => NewItem(NewTarget(), folder: false, _dirHead)); // Ctrl+N too, in the middle of the page
+        var newFolder = Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
+        var refresh = Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
+        var locate = Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
+        var collapse = Tool("\uE73F", "Collapse all", CollapseAll);
+        var expand = Tool("\uE740", "Expand all", ExpandAll);
+        var search = Tool("\uE721", "Search", () => OpenFind());
+        _toolsByNeed =
+        [
+            (expand, "Expand all", "\uE740", ExpandAll),
+            (collapse, "Collapse all", "\uE73F", CollapseAll),
+            (locate, "Locate", "\uE81D", () => Locate(_activeTab?.Path, focus: true)),
+            (refresh, "Refresh", "\uE72C", () => _ = LoadDirAsync()),
+            (newFolder, "New folder", "\uE8F4", () => NewItem(NewTarget(), folder: true, _dirHead)),
+            (search, "Search", "\uE721", () => OpenFind()),
+            (newFile, "New file", "\uE710", () => NewItem(NewTarget(), folder: false, _dirHead)),
+        ];
         var more = Tool("\uE712", "More", () => { });
         var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         moreMenu.Opening += (_, _) => FillMoreMenu(moreMenu);
@@ -154,7 +165,16 @@ internal sealed partial class GitPage
             if (e.Key == VirtualKey.Down) { e.Handled = true; FocusTree(); MoveSel(+1, extend: false); }
             else if (e.Key == VirtualKey.Escape && _dirFilter.Text.Length > 0) { e.Handled = true; _dirFilter.Text = ""; }
         };
-        _dirHead.Children.Add(new Grid { Children = { runs, tools } });
+        // Run and Run file in their own column; the tools take what's left and give ⋯ the ones that don't fit (they
+        // were drawn over Run and Run file in a narrow pane).
+        var toolRow = new Grid { ColumnSpacing = 4 };
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(tools, 1);
+        toolRow.Children.Add(runs);
+        toolRow.Children.Add(tools);
+        toolRow.SizeChanged += (_, e) => FitTools(e.NewSize.Width - 2 * ToolSize - 4);
+        _dirHead.Children.Add(toolRow);
         _dirHead.Children.Add(_dirFilterBox);
 
         _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };
@@ -607,9 +627,28 @@ internal sealed partial class GitPage
         if (focus) FocusTree();
     }
 
+    /// <summary>The toolbar's tools, least needed first: the ones a narrow pane moves into ⋯.</summary>
+    private (Button Button, string Name, string Glyph, Action Run)[] _toolsByNeed = [];
+
+    /// <summary>Shows as many tools as <paramref name="room"/> holds beside ⋯; the rest go into ⋯, least needed first.</summary>
+    private void FitTools(double room)
+    {
+        var fits = Math.Max(0, (int)Math.Floor(room / ToolSize) - 1); // ⋯ always shows
+        var hide = Math.Max(0, _toolsByNeed.Length - fits);
+        for (var i = 0; i < _toolsByNeed.Length; i++)
+        {
+            var v = i < hide ? Visibility.Collapsed : Visibility.Visible;
+            if (_toolsByNeed[i].Button.Visibility != v) _toolsByNeed[i].Button.Visibility = v;
+        }
+    }
+
     private void FillMoreMenu(MenuFlyout menu)
     {
         menu.Items.Clear();
+        // The tools a narrow pane hid, at the top, in the toolbar's order.
+        var hidden = _toolsByNeed.Where(t => t.Button.Visibility != Visibility.Visible).Reverse().ToList();
+        foreach (var t in hidden) menu.Items.Add(MenuItem(t.Name, t.Glyph, t.Run));
+        if (hidden.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem("Open in Explorer", "\uE838", () => Reveal(_repo, select: false)));
         menu.Items.Add(MenuItem("Open in terminal", "\uE756", () => OpenTerminalAt(_repo)));
         if (AgentApps.CodeExe() is not null) menu.Items.Add(MenuItem("Open in VS Code", "\uE943", () => OpenInCode(_repo)));

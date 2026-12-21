@@ -716,12 +716,22 @@ internal sealed partial class GitPage
         void Once(object? s, object e)
         {
             page.LayoutUpdated -= Once;
-            var line = new List<string>();
+            Write("first");
+            var later = page.DispatcherQueue.CreateTimer();
+            later.Interval = TimeSpan.FromSeconds(2);
+            later.IsRepeating = false;
+            later.Tick += (_, _) => { later.Stop(); if (page.XamlRoot is not null) Write("later"); };
+            later.Start();
+        }
+        void Write(string when)
+        {
+            var line = new List<string> { when };
             for (DependencyObject? d = body; d is FrameworkElement f && line.Count < 6; d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d))
                 line.Insert(0, $"{f.GetType().Name} {f.ActualWidth:0}/{f.DesiredSize.Width:0}");
             void Down(FrameworkElement f, int depth)
             {
-                line.Add($"{new string('>', depth)}{f.GetType().Name} {f.ActualWidth:0}/{f.DesiredSize.Width:0}");
+                var x = f.TransformToVisual(page).TransformPoint(default).X;
+                line.Add($"{new string('>', depth)}{f.GetType().Name} {f.ActualWidth:0}/{f.DesiredSize.Width:0}@{x:0}");
                 if (depth >= 9) return;
                 var n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(f);
                 for (var i = 0; i < n; i++)
