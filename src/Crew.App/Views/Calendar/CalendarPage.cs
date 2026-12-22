@@ -528,7 +528,7 @@ internal sealed class CalendarPage : ICalendarView
             var on = h >= from && h <= to;
             _hourLines[h].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             if (on) _hourLines[h].Margin = new Thickness(0, Y(h * 60), 0, 0);
-            if (_hourLabels[h] is not { } label) continue;
+            if (h >= _hourLabels.Length || _hourLabels[h] is not { } label) continue;
             label.Visibility = h > from && h < to ? Visibility.Visible : Visibility.Collapsed;
             label.Margin = new Thickness(0, Y(h * 60) - 8, 10, 0);
         }
