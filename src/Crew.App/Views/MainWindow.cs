@@ -257,6 +257,9 @@ public sealed partial class MainWindow : Window
         _titleButtons.Children.Add(_aiButton);
         _gitBadge = new TitleBadge(_gitButton, "Git");
         _titleButtons.Children.Add(_gitBadge.Root);
+        // Pull Requests, beside Git: opens its tab (shown while a project folder is a git repo).
+        _prButton.Click += (_, _) => OpenPullRequestsTab();
+        _titleButtons.Children.Add(_prButton);
         _titleButtons.Children.Add(_launcherButton);
         AddTitlePanel(drag, SetupChats()); // Teams chats, before the Inbox bell
         AddTitlePanel(drag, SetupCalendar()); // Teams meetings, beside the chats
@@ -481,13 +484,15 @@ public sealed partial class MainWindow : Window
     private readonly Button _gitButton = CaptionButton(GitIcon(), "Git");
     /// <summary>The Git button's mark: how many Ask Claude threads are at work, or a dot while some wait for you.</summary>
     private TitleBadge? _gitBadge;
+    private readonly Button _prButton = CaptionButton(BranchIcon(), "Pull Requests");
     private readonly Button _launcherButton = CaptionButton(new FontIcon { Glyph = "\uE71D", FontSize = 15 }, "Widgets");
 
-    /// <summary>The title bar's drag room: the same however many widget buttons (and the Git button) sit there.</summary>
+    /// <summary>The title bar's drag room: the same however many widget buttons (and Git, Pull Requests) sit there.</summary>
     private void SizeTitleDrag()
     {
         if (_tabs.TabStripFooter is not FrameworkElement drag) return;
         drag.MinWidth = TitleDragMin + 46 * (_titleWidgets?.Root.Children.Count ?? 0) + (_gitButton.Visibility == Visibility.Visible ? 46 : 0)
+            + (_prButton.Visibility == Visibility.Visible ? 46 : 0)
             + 46 * _titlePanels.Count(p => p.Root.Visibility == Visibility.Visible); // a hidden one keeps no room
         SizeTabs();
     }
@@ -516,7 +521,7 @@ public sealed partial class MainWindow : Window
             row.Margin = new Thickness(0, 0, right, 0);
             if (height > 0)
             {
-                _aiButton.Height = _launcherButton.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
+                _aiButton.Height = _prButton.Height = _launcherButton.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
                 foreach (var p in _titlePanels) p.Button.Height = height;
                 foreach (var w in _titleWidgets.Root.Children.OfType<Button>()) w.Height = height;
             }
@@ -1821,10 +1826,13 @@ public sealed partial class MainWindow : Window
         modelIssues.Click += (_, _) => OpenNotificationsTab();
         var reports = IconButton("\uE9D2", "Reports");
         reports.Click += (_, _) => OpenReportsTab();
-        var prs = IconButton(BranchIcon(), "Pull Requests");
-        prs.Click += (_, _) => OpenPullRequestsTab();
-        // Pull requests come from the project folders that are git repos (Settings → Projects).
-        void ShowPrs() => prs.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Pull requests (their button is in the title bar) come from the project folders that are git repos
+        // (Settings → Projects).
+        void ShowPrs()
+        {
+            _prButton.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SizeTitleDrag();
+        }
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
         Hook(() => _host.SettingsReloaded += showPrs, () => _host.SettingsReloaded -= showPrs);
@@ -1936,7 +1944,6 @@ public sealed partial class MainWindow : Window
         header.Children.Add(title);
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
-        buttons.Children.Insert(buttons.Children.IndexOf(reports) + 1, prs);
         buttons.Children.Insert(buttons.Children.IndexOf(_refresh), UpdateButton());
 
         var boardHeader = new Grid { ColumnSpacing = 8 };
