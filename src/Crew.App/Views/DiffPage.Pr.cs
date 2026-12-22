@@ -191,9 +191,10 @@ public sealed partial class DiffPage
     private sealed record PrDiff(PrRange Range, IReadOnlyList<DiffFile> Files);
 
     /// <summary>
-    /// PR mode, in two calls that start together: one fetch (the PR and its base) and one query (the PR as it is now, its
-    /// conversations, Claude's verdict). When this PC has the PR's newest commit already, its diff shows without waiting
-    /// for either, and the fetch redraws it only if it brings something new.
+    /// PR mode: one query (the PR as it is now, its conversations, Claude's verdict) and, when needed, one fetch (the PR
+    /// and its base). When this PC has the PR's newest commit already, its diff shows at once and the fetch waits for
+    /// the query: it runs only when GitHub has newer commits or a conflict (<see cref="GitDiffService.NeedsFetch"/>), so
+    /// opening a PR again asks git nothing. Otherwise both start together.
     /// </summary>
     private async Task LoadPrAsync(PrDetails pr, CancellationToken ct)
     {
@@ -201,7 +202,8 @@ public sealed partial class DiffPage
         _conflicts = [];
         _conflictsLoaded = false;
         var onScreen = new TaskCompletionSource();
-        _prsLoaded = LoadPrReviewAsync(pr, onScreen.Task, ct);
+        var review = LoadPrReviewAsync(pr, onScreen.Task, ct);
+        _prsLoaded = review;
         PrDiff? shown = null;
         var opened = Task.CompletedTask;
         Task Show(PrDiff diff, string from)
@@ -221,11 +223,14 @@ public sealed partial class DiffPage
             if (ct.IsCancellationRequested) return;
             if (here is not null) opened = Show(here, "on this PC");
 
-            var newer = await Task.Run(async () =>
-            {
-                var r = await _host.Diff.PrRangeAsync(pr.Repo, pr.Pr.Number, pr.Pr.Base, ct);
-                return r == here?.Range ? null : new PrDiff(r, await _host.Diff.FilesAsync(r.Range, ct));
-            }, ct);
+            PrDiff? newer = null;
+            if (GitDiffService.NeedsFetch(here?.Range.Head, here is null ? null : await review))
+                newer = await Task.Run(async () =>
+                {
+                    var r = await _host.Diff.PrRangeAsync(pr.Repo, pr.Pr.Number, pr.Pr.Base, ct);
+                    return r == here?.Range ? null : new PrDiff(r, await _host.Diff.FilesAsync(r.Range, ct));
+                }, ct);
+            else Log.Write($"timing: diff of #{pr.Pr.Number}: no fetch, GitHub has nothing newer");
             await opened;
             if (ct.IsCancellationRequested) return;
             if (newer is not null) await Show(newer, "fetched");
@@ -246,18 +251,19 @@ public sealed partial class DiffPage
     }
 
     /// <summary>PR mode: the query of <see cref="LoadPrAsync"/>, shown once the files are on screen.</summary>
-    private async Task LoadPrReviewAsync(PrDetails pr, Task onScreen, CancellationToken ct)
+    private async Task<PrDetails?> LoadPrReviewAsync(PrDetails pr, Task onScreen, CancellationToken ct)
     {
         PrReview? read = null;
         try { read = await Task.Run(() => Gh.ReviewAsync(pr.Repo, pr.Pr.Number, CancellationToken.None)); }
         catch (Exception ex) { Log.Write($"diff {_key}: review of #{pr.Pr.Number}: {ex.Message}"); } // no gh, or not GitHub
         await onScreen;
-        if (ct.IsCancellationRequested) return;
+        if (ct.IsCancellationRequested) return null;
         var repo = Repo(pr.Repo);
         repo.Pr = pr.Pr;
         if (read is not null) TakeReview(repo, read);
         if (read?.Details is { } fresh && _pr is { } had && !PullRequestBoard.SameContent(fresh, had)) ShowPr(fresh);
         ReviewLoaded();
+        return read?.Details;
     }
 
     /// <summary>PR mode: the compare failed (gh/git error, offline): a toast, and a note where the diff would be unless one shows already (<paramref name="keep"/>).</summary>

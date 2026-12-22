@@ -170,6 +170,15 @@ public sealed class GitDiffService(IGitRunner git)
         catch (InvalidOperationException) { return null; } // never fetched here
     }
 
+    /// <summary>
+    /// Whether opening a pull request must fetch, once this PC's copy (<paramref name="onDiskHead"/>, null when it has
+    /// none) and GitHub's answer (<paramref name="now"/>, null when it couldn't be asked) are known: not here yet, a
+    /// newer head on GitHub, or a conflict (its check needs the base as it is now). Otherwise the diff here is GitHub's:
+    /// the merge-base moves only with the head.
+    /// </summary>
+    public static bool NeedsFetch(string? onDiskHead, PrDetails? now) =>
+        onDiskHead is null || now is null || now.HeadSha.Length == 0 || now.HeadSha != onDiskHead || now.Mergeable == "CONFLICTING";
+
     private static string PrRef(int number) => $"refs/crew/pr/{number}";
 
     private async Task<PrRange> PrRangeHereAsync(string repoPath, int number, string baseBranch, CancellationToken ct)

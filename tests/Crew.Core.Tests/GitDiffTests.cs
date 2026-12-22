@@ -253,3 +253,20 @@ public class GitDiffPrRangeTests
         Assert.DoesNotContain(git.Calls, c => c[0] is "checkout" or "reset" or "merge" or "pull" or "branch" or "switch");
     }
 }
+
+public class PrFetchTests
+{
+    private static PrDetails Pr(string head, string mergeable = "MERGEABLE") => new(new PullRequest(7, "t", "h", "dev", "u", "ann", false), "C:/r",
+        [], [], [], "", mergeable, 0, 1, 1, DateTimeOffset.Now, "OPEN", head);
+
+    [Fact]
+    public void A_pull_request_is_fetched_only_when_github_has_something_this_pc_lacks()
+    {
+        Assert.False(GitDiffService.NeedsFetch("abc", Pr("abc"))); // the same head: the diff here is GitHub's
+        Assert.True(GitDiffService.NeedsFetch(null, Pr("abc"))); // never fetched here
+        Assert.True(GitDiffService.NeedsFetch("abc", Pr("def"))); // new commits
+        Assert.True(GitDiffService.NeedsFetch("abc", null)); // GitHub couldn't be asked: fetch, as before
+        Assert.True(GitDiffService.NeedsFetch("abc", Pr(""))); // no head in the answer
+        Assert.True(GitDiffService.NeedsFetch("abc", Pr("abc", "CONFLICTING"))); // the conflict check needs the base now
+    }
+}
