@@ -232,7 +232,7 @@ internal sealed partial class GitPage
                 CreatePr(at, thread.Branch);
                 break;
             case IssueStep.Jira:
-                UpdateJira(at, s.Repo, s.Id, s.Key);
+                ShareThread(at, s.Repo, s.Id, s.Key);
                 break;
         }
     }
@@ -294,10 +294,11 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Update Jira: a comment for the issue, written by the thread's model from the conversation and editable here, and
-    /// the status to move it to (its own moves, as the issue's page offers them; none keeps it). Post sends both.
+    /// Update Jira and Share (spec 8): a summary of the thread and its changes, written by the thread's model and
+    /// editable here. With an issue: a comment for it and the status to move it to (its own moves, as the issue's page
+    /// offers them; none keeps it), Post sends both. Copy puts it on the clipboard as Markdown, issue or not.
     /// </summary>
-    private void UpdateJira(FrameworkElement at, string repo, string id, string key)
+    private void ShareThread(FrameworkElement at, string repo, string id, string? key)
     {
         var p = P;
         var slot = (repo, id);
@@ -331,7 +332,9 @@ internal sealed partial class GitPage
             Children = { new TextBlock { Text = "MOVE TO", FontSize = 10, FontWeight = FontWeights.SemiBold, CharacterSpacing = 100, Foreground = Theme.B(p.Text3) }, moveHolder },
         };
         var post = CrewButton("\uE724", "Post", primary: true);
+        var copy = CrewButton("\uE8C8", "Copy", primary: key is null);
         var cancel = CrewButton("", "Cancel");
+        if (key is null) post.Visibility = move.Visibility = Visibility.Collapsed;
         var flyout = new Flyout
         {
             Content = new StackPanel
@@ -340,10 +343,10 @@ internal sealed partial class GitPage
                 Spacing = 12,
                 Children =
                 {
-                    new TextBlock { Text = $"Comment on {key}", FontSize = 16, FontWeight = FontWeights.SemiBold },
+                    new TextBlock { Text = key is null ? "Share this thread" : $"Comment on {key}", FontSize = 16, FontWeight = FontWeights.SemiBold },
                     write,
                     move,
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { post, cancel } },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { post, copy, cancel } },
                 },
             },
         };
@@ -353,14 +356,24 @@ internal sealed partial class GitPage
             bones.Visibility = writing ? Visibility.Visible : Visibility.Collapsed;
             box.IsReadOnly = writing;
             box.Opacity = writing ? 0 : 1;
-            post.IsEnabled = !writing;
+            post.IsEnabled = copy.IsEnabled = !writing;
         }
         cancel.Click += (_, _) => flyout.Hide();
+        copy.Click += (_, _) =>
+        {
+            var text = box.Text.Trim();
+            if (text.Length == 0) { Toast(_root, "Nothing to copy yet."); return; }
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(IssueFlow.Markdown(Thread(repo, id)?.Title ?? "Ask Claude", text));
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            flyout.Hide();
+            Toast(_root, "Copied as Markdown");
+        };
 
         GridPicker? picker = null;
         IReadOnlyList<Crew.Core.Jira.Transition>? moves = null;
-        _ = LoadMovesAsync();
-        async Task LoadMovesAsync()
+        if (key is not null) _ = LoadMovesAsync(key);
+        async Task LoadMovesAsync(string key)
         {
             try
             {
@@ -378,6 +391,7 @@ internal sealed partial class GitPage
 
         post.Click += async (_, _) =>
         {
+            if (key is null) return;
             var text = box.Text.Trim();
             if (text.Length == 0) { Toast(_root, "Write the comment first."); return; }
             var pick = picker?.Selected is { Length: > 0 } tag ? tag : null;
@@ -407,7 +421,7 @@ internal sealed partial class GitPage
     /// <summary>The open Update Jira box shows Claude's comment when it lands (null while it's closed).</summary>
     private Action? _reportDone;
 
-    private async Task WriteReportAsync(string repo, string id, string key)
+    private async Task WriteReportAsync(string repo, string id, string? key)
     {
         var slot = (repo, id);
         _reportsWriting.Add(slot);
@@ -416,16 +430,17 @@ internal sealed partial class GitPage
             if (Thread(repo, id) is not { } thread) return;
             var history = thread.Turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
             var pr = thread.PrNumber is { } n ? _prLists.GetValueOrDefault("open")?.FirstOrDefault(x => x.Pr.Number == n)?.Pr : null;
-            var prLine = thread.PrNumber is { } number ? IssueFlow.PrLine(number, pr?.Title ?? IssueFlow.Topic(key, thread.Title), pr?.Url) : null;
+            var prLine = thread.PrNumber is { } number ? IssueFlow.PrLine(number, pr?.Title ?? (key is null ? thread.Title : IssueFlow.Topic(key, thread.Title)), pr?.Url) : null;
+            var commits = LandedIn(repo, id).Select(c => $"{c.Commit!.Short} {c.Commit.Subject}").ToList();
             var state = State();
-            var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, IssueFlow.ReportQuestion(key, prLine), _host.Settings,
+            var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, IssueFlow.ReportQuestion(key, prLine, commits), _host.Settings,
                 CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q)));
-            if (answer is null) Toast(_root, $"Claude couldn't write the comment for {key}: {error ?? "no answer"}", error: true);
+            if (answer is null) Toast(_root, $"Claude couldn't write the {(key is null ? "summary" : "comment for " + key)}: {error ?? "no answer"}", error: true);
             else _reports[slot] = answer.Text.Trim();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Toast(_root, $"Claude couldn't write the comment for {key}: {First(ex.Message)}", error: true);
+            Toast(_root, $"Claude couldn't write the {(key is null ? "summary" : "comment for " + key)}: {First(ex.Message)}", error: true);
         }
         finally
         {

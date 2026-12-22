@@ -1280,6 +1280,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// <summary>Ask Claude's Compare: each repo's models and how often each was picked.</summary>
     public Crew.Core.Git.CompareStore GitCompare { get; } = new(System.IO.Path.Combine(Paths.LocalState, "git-compare.json"));
 
+    /// <summary>What the developer taught Ask Claude in each repo (spec 8), sent with every thread there.</summary>
+    public Crew.Core.Git.RepoNotes RepoNotes { get; } = new(System.IO.Path.Combine(Paths.LocalState, "repo-notes.json"));
+
     /// <summary>The saved in-progress board gained or lost an issue (the board places its rows again, building none it has).</summary>
     public event Action<string>? BoardIssueChanged;
 

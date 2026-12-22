@@ -81,11 +81,20 @@ public static class IssueFlow
     /// What the thread's model is asked for Update Jira: a short comment for the issue from the conversation (what
     /// changed, how it was checked, the pull request), plain text, to edit before it posts.
     /// </summary>
-    public static string ReportQuestion(string key, string? prLine) =>
-        $"Write a short comment for Jira issue {key} saying what was done in this conversation: one line on the change, then " +
+    public static string ReportQuestion(string? key, string? prLine, IReadOnlyList<string>? commits = null) =>
+        (key is null ? "Write a short summary of what was done in this conversation, to share with the team: one line on the change, then "
+            : $"Write a short comment for Jira issue {key} saying what was done in this conversation: one line on the change, then ") +
         "two to four short bullet points (\"· \") on what changed and how it was checked (tests)." +
+        (commits is { Count: > 0 } ? " Then these commit lines as they are:\n" + string.Join("\n", commits) + "\n" : "") +
         (prLine is null ? "" : $" End with this line as it is: {prLine}") +
         " Plain text, no Markdown headings, no greeting, nothing but the comment.";
+
+    /// <summary>Share's Copy (spec 8): the thread's summary as Markdown, under its title, its "· " points as a list.</summary>
+    public static string Markdown(string title, string summary)
+    {
+        var lines = summary.Replace("\r\n", "\n").Split('\n').Select(l => l.TrimStart().StartsWith("\u00B7 ", StringComparison.Ordinal) ? "- " + l.TrimStart()[2..] : l);
+        return $"### {title.Trim()}\n\n{string.Join("\n", lines).Trim()}\n";
+    }
 
     /// <summary>The pull request's line for the Jira comment: "PR #891: title" and its link.</summary>
     public static string PrLine(int number, string title, string? url) =>

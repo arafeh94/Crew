@@ -93,7 +93,7 @@ internal sealed partial class GitPage
         _modelName.Foreground = Theme.B(p.Text3);
 
         var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10) };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Threads");
         _listButton.Click += (_, _) => ShowList(true);
@@ -138,7 +138,7 @@ internal sealed partial class GitPage
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
         var fold = FoldButton(toLeft: false, "Fold Ask Claude", () => { FoldAssistant(true); AiFolded.Save(1); });
         var column = 0;
-        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, _newThread, wide, fold })
+        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, NotesButton(), ShareButton(), _newThread, wide, fold })
         {
             Grid.SetColumn(e, column++);
             head.Children.Add(e);
@@ -389,7 +389,7 @@ internal sealed partial class GitPage
             ? () => { if (repo == _repo) ShowCode(rel, at.Line, at.Col); }
             : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
-        conv.UnderAnswer = turn => DoItButton(repo, id, turn);
+        conv.UnderAnswer = turn => UnderAnswer(repo, id, turn);
         return _convs[key] = conv;
     }
 
@@ -557,7 +557,7 @@ internal sealed partial class GitPage
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
     private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, AskCommit,
-        AskCommit is null ? null : _commitFiles);
+        AskCommit is null ? null : _commitFiles, Notes: _repo.Length > 0 ? _host.RepoNotes.All(_repo) : null);
 
     /// <summary>
     /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain, an issue's Start plan). The box and
@@ -684,7 +684,7 @@ internal sealed partial class GitPage
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
             _steps.Remove(id);
-            var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly)
+            var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly) { Usage = answer.Usage, Fallback = answer.Fallback }
                 : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
             var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan && compare is { Count: > 0 }) cards.AddRange(CompareCards(repo, id, plan, request, compare)); // a card a model

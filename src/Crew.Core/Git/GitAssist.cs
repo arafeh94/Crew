@@ -12,7 +12,7 @@ namespace Crew.Core.Git;
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
-    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null);
+    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null, IReadOnlyList<string>? Notes = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -104,6 +104,12 @@ public static class GitAssist
         }
         else if (s.OpenFile is { Length: > 0 } looking) // opened from the Files tab: the file in the folder, not a diff
             b.AppendLine($"Open on screen: {looking}{(s.OpenLine > 0 ? $", the cursor on line {s.OpenLine}" : "")}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
+        // What the developer taught Claude in this repo (RepoNotes): rules for every thread here.
+        if (s.Notes is { Count: > 0 } notes)
+        {
+            b.AppendLine("The developer's notes for this repo (follow them):");
+            foreach (var note in notes) b.AppendLine("- " + note);
+        }
         // What the developer attached from where they were (a selection, a commit from blame or the log): AskFrom.
         if (s.Context is { Length: > 0 } attached)
         {
@@ -211,7 +217,34 @@ public static class GitAssist
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);
-        return ok is { } r ? (changes ? r.Parsed : r.Parsed with { Plan = null }, By(r.Result), null) : (null, null, error);
+        return ok is { } r
+            ? ((changes ? r.Parsed : r.Parsed with { Plan = null }) with { Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result) }, By(r.Result), null)
+            : (null, null, error);
+    }
+
+    /// <summary>An answer's time and tokens: "14 s · 3.2k in · 640 out"; null when Relay said none of them.</summary>
+    public static string? Usage(AskResult r)
+    {
+        static string Tokens(long n) => n < 1000 ? n.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : (n / 1000.0).ToString(n < 100_000 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture) + "k";
+        var parts = new List<string>();
+        if (r.DurationMs > 0) parts.Add(r.DurationMs < 60_000 ? $"{Math.Max(1, (r.DurationMs + 500) / 1000)} s" : $"{r.DurationMs / 60_000} min {r.DurationMs / 1000 % 60} s");
+        if (r.TokensIn > 0) parts.Add(Tokens(r.TokensIn) + " in");
+        if (r.TokensOut > 0) parts.Add(Tokens(r.TokensOut) + " out");
+        return parts.Count > 0 ? string.Join(" \u00B7 ", parts) : null;
+    }
+
+    /// <summary>
+    /// The line when the chain moved on: another model answered than <paramref name="asked"/> (it hit its limit or
+    /// failed). Null when it's the same one, or when either side didn't say (a name in the other counts as the same:
+    /// "opus" and "claude-opus-5-6").
+    /// </summary>
+    public static string? Fallback(ModelRef asked, AskResult r)
+    {
+        static bool Same(string? a, string? b) => string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)
+            || a.Contains(b.Trim(), StringComparison.OrdinalIgnoreCase) || b.Contains(a.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(r.Provider) || Same(asked.Provider, r.Provider) && Same(asked.Model, r.Model)) return null;
+        return $"{GitCompare.Label(asked)} didn't answer, so {By(r)} did.";
     }
 
     /// <summary>Who answered, as Relay names it: "claude · opus" (provider, then model; null when Relay didn't say).</summary>

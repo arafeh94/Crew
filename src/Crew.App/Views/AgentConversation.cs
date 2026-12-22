@@ -297,11 +297,19 @@ internal sealed class AgentConversation
         var p = Theme.Current;
         var said = new Border();
         var (who, showWho) = Who();
-        var column = new StackPanel { Spacing = 8, Children = { who, said } };
+        // Spec 8: the answer's time and tokens beside who gave it, and a line when another model than the one asked did.
+        var usage = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        var fallback = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { who, usage } };
+        var column = new StackPanel { Spacing = 8, Children = { head, fallback, said } };
         var asked = false;
         return (column, turn =>
         {
             showWho(turn.By);
+            usage.Text = turn.Usage ?? "";
+            usage.Visibility = turn.Usage is null ? Visibility.Collapsed : Visibility.Visible;
+            fallback.Text = turn.Fallback ?? "";
+            fallback.Visibility = turn.Fallback is null ? Visibility.Collapsed : Visibility.Visible;
             said.Child = turn.Error is { } error ? Plain("Couldn't answer: " + error, Theme.TextOn(p.Critical)) : Answer(turn.Text);
             if (asked) return;
             asked = true;

@@ -863,6 +863,27 @@ public sealed class GitWorkbench(IGitRunner git)
         await CommitTreeAsync(repo, branch, tip, tree, $"Revert \"{commit.Subject}\"", $"This reverts commit {commit.Hash}.", "It's undone already.", ct);
     }
 
+    /// <summary>
+    /// Back to here (spec 8): every commit in <paramref name="later"/> (newest first: the changes made after
+    /// <paramref name="to"/>) taken back with one new commit on <paramref name="branch"/>, made in git's objects like
+    /// <see cref="UndoAsync"/>: commits of others in between stay, and nothing is rewritten. Returns the new commit.
+    /// Later commits on the same lines: a conflict, and nothing changes.
+    /// </summary>
+    public async Task<string> BackToAsync(string repo, string branch, LogCommit to, IReadOnlyList<LogCommit> later, CancellationToken ct)
+    {
+        var tip = await Rev(repo, "refs/heads/" + branch, ct);
+        var at = tip;
+        foreach (var c in later)
+        {
+            string tree;
+            try { tree = (await git.RunAsync(repo, ["merge-tree", "--write-tree", "--no-messages", "--merge-base=" + c.Hash, at, c.Hash + "^1"], ct)).Split('\n')[0].Trim(); }
+            catch (GitException ex) when (ex.ExitCode == 1) { throw new GitConflictException($"Later commits changed the same lines as {c.Short}; nothing changed."); }
+            at = (await git.RunAsync(repo, ["commit-tree", tree, "-p", at, "-m", "Back to: step"], ct)).Trim(); // a step only: no ref points at it
+        }
+        var body = $"This reverts {later.Count} commit{(later.Count == 1 ? "" : "s")} made after {to.Hash}:\n" + string.Join("\n", later.Select(c => $"{c.Hash} {c.Subject}"));
+        return await CommitTreeAsync(repo, branch, tip, await TreeAsync(repo, at, ct), $"Back to \"{to.Subject}\"", body, "They're undone already.", ct);
+    }
+
     /// <summary>Brings every file back to how it was at a commit, with a new commit on <paramref name="branch"/>: the later ones stay in the history.</summary>
     public async Task RestoreAsync(string repo, string branch, LogCommit commit, CancellationToken ct)
     {

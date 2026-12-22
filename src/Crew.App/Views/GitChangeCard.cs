@@ -31,6 +31,9 @@ internal sealed class GitChangeCard
     /// <summary>The buttons; the page runs them. Pick and Diff: a compare's change, made but not landed.</summary>
     public event Action? Review, Undo, Retry, Discard, Pick, Diff;
 
+    /// <summary>Back to here (spec 8): the changes landed after this one, taken back.</summary>
+    public event Action? BackTo;
+
     /// <summary>A compare's change made and committed in its worktree, not on the branch yet: that commit (Pick lands it).</summary>
     public string? ReadyHash { get; private set; }
 
@@ -61,6 +64,7 @@ internal sealed class GitChangeCard
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly Button _review = CrewButton("\uE8A5", "Review", primary: true);
     private readonly Button _undo = CrewButton("\uE7A7", "Undo");
+    private readonly Button _backTo = CrewButton("\uE81C", "Go back", text: true);
     private readonly Button _retry = CrewButton("\uE72C", "Try again", primary: true);
     private readonly Button _discard = CrewButton("\uE74D", "Discard", text: true);
     private readonly Button _pick = CrewButton("\uE73E", "Pick", primary: true);
@@ -98,6 +102,8 @@ internal sealed class GitChangeCard
 
         _review.Click += (_, _) => Review?.Invoke();
         _undo.Click += (_, _) => Undo?.Invoke();
+        _backTo.Click += (_, _) => BackTo?.Invoke();
+        Hint(_backTo, "Undo later changes");
         _retry.Click += (_, _) => Retry?.Invoke();
         _pick.Click += (_, _) => Pick?.Invoke();
         _diff.Click += (_, _) => Diff?.Invoke();
@@ -111,7 +117,7 @@ internal sealed class GitChangeCard
         // Asked in the buttons' row itself (InlineConfirm), not a dialog: what Claude did is deleted.
         var buttonsRow = new Border { Child = _buttons };
         _discard.Click += async (_, _) => { if (await InlineConfirm.InPlaceAsync(buttonsRow, "Discard this change?", "Discard")) Discard?.Invoke(); };
-        foreach (var b in new[] { _pick, _review, _undo, _retry, _diff, _discard }) _buttons.Children.Add(b);
+        foreach (var b in new[] { _pick, _review, _undo, _backTo, _retry, _diff, _discard }) _buttons.Children.Add(b);
 
         Root = new Border
         {
@@ -230,6 +236,19 @@ internal sealed class GitChangeCard
         (_files, _tests, _hunks) = (files, tests, 0);
         if (InCompare) Root.BorderBrush = Theme.B(Theme.Current.Accent); // the picked one keeps the accent
         ShowMeta();
+    }
+
+    /// <summary>A checkpoint (spec 8): Back to here shows on a landed change while later ones landed after it.</summary>
+    public void ShowBackTo(bool on)
+    {
+        if (Outcome != "committed") on = false;
+        _backTo.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Back again after Back to here was undone: landed, as it was.</summary>
+    public void Redone()
+    {
+        if (Commit is { } c) Committed(c, _files, _tests);
     }
 
     /// <summary>How many hunks it has, once they're counted: Review keeps or drops each.</summary>

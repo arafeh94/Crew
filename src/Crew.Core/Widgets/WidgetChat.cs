@@ -17,6 +17,12 @@ namespace Crew.Core.Widgets;
 public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IReadOnlyList<string>? Plan = null, string? Error = null, bool Done = true,
     string? By = null, bool ReadOnly = false)
 {
+    /// <summary>An answer's time and tokens, shown beside who answered (<see cref="Crew.Core.Git.GitAnswer.Usage"/>).</summary>
+    public string? Usage { get; init; }
+
+    /// <summary>An answer from another model than the one asked: the line that says so (<see cref="Crew.Core.Git.GitAnswer.Fallback"/>).</summary>
+    public string? Fallback { get; init; }
+
     public const string User = "user", Claude = "claude", Build = "build";
 
     public bool IsUser => Role == User;

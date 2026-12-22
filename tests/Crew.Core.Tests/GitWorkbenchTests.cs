@@ -520,6 +520,33 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task Back_to_here_takes_the_later_changes_back_in_one_commit_and_undo_brings_them_back()
+    {
+        var repo = await TwoBranches(); // main: a.txt "one", b.txt
+        var ct = CancellationToken.None;
+        await Commit(repo, "a.txt", "two", "Claude: a is two");
+        var to = (await Bench.LogAsync(repo, ["main"], 1, ct))[0];
+        await Commit(repo, "c.txt", "c", "Claude: add c");
+        await Commit(repo, "d.txt", "mine", "someone else's commit in between");
+        await Commit(repo, "a.txt", "three", "Claude: a is three");
+        var log = await Bench.LogAsync(repo, ["main"], 4, ct); // newest first
+        var later = new[] { log[0], log[2] }; // Claude's two later changes, not the commit in between
+        var commits = (await Bench.LogAsync(repo, ["main"], 50, ct)).Count;
+
+        var back = await Bench.BackToAsync(repo, "main", to, later, ct);
+
+        Assert.Equal(commits + 1, (await Bench.LogAsync(repo, ["main"], 50, ct)).Count);
+        Assert.Equal("two", (await Git(repo, "show", "main:a.txt")).Trim());
+        Assert.Equal("mine", (await Git(repo, "show", "main:d.txt")).Trim());
+        await Assert.ThrowsAnyAsync<Exception>(() => Git(repo, "show", "main:c.txt"));
+        Assert.StartsWith("Back to \"Claude: a is two\"", (await Bench.LogAsync(repo, ["main"], 1, ct))[0].Subject);
+
+        await Bench.UndoAsync(repo, "main", (await Bench.LogAsync(repo, [back], 1, ct))[0], ct);
+        Assert.Equal("three", (await Git(repo, "show", "main:a.txt")).Trim());
+        Assert.Equal("c", (await Git(repo, "show", "main:c.txt")).Trim());
+    }
+
+    [Fact]
     public async Task A_commits_whole_message_is_read()
     {
         var repo = await TwoBranches();

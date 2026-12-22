@@ -284,6 +284,7 @@ internal sealed partial class GitPage
         var card = new GitChangeCard(repo, plan, request, id);
         card.Review += () => _ = ReviewAsync(card);
         card.Undo += () => _ = UndoChangeAsync(card);
+        card.BackTo += () => _ = BackToAsync(card);
         // Made but not on the branch yet: only that step again (a compare's: held again until Pick). Else the whole change.
         card.Retry += () => _ = !_runs.TryGetValue(card, out var run) ? RunChangeAsync(card)
             : _cardMember.ContainsKey(card.Id) && card.ReadyHash is null ? HoldAsync(card, run)
@@ -307,6 +308,7 @@ internal sealed partial class GitPage
     /// <summary>A change ended (or was undone, discarded): its turn keeps what became of it, and its thread says so.</summary>
     private void ChangeEnded(string repo, string threadId, GitChangeCard card)
     {
+        ShowCheckpoints(repo, threadId);
         if (_restoring.Contains(card.Id)) return;
         var member = _cardMember.GetValueOrDefault(card.Id);
         // A compare's card waits for Pick; the others still working keep the thread working.

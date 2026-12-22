@@ -66,6 +66,11 @@ public class IssueFlowTests : IDisposable
         Assert.Equal("Something else", IssueFlow.Topic("INSTRUCT-1261", "Something else"));
         Assert.Equal("PR #891: Route files https://github.com/o/r/pull/891", IssueFlow.PrLine(891, "Route files ", "https://github.com/o/r/pull/891"));
         Assert.Contains("End with this line as it is: PR #891: Route files", IssueFlow.ReportQuestion("INSTRUCT-1261", IssueFlow.PrLine(891, "Route files", null)));
+        // Share without an issue: a summary for the team, with the thread's commits as they are.
+        var share = IssueFlow.ReportQuestion(null, null, ["a1b2c3d Route files"]);
+        Assert.StartsWith("Write a short summary of what was done in this conversation, to share", share);
+        Assert.Contains("Then these commit lines as they are:\na1b2c3d Route files\n", share);
+        Assert.Equal("### Route files\n\nRoutes moved.\n- tests pass\n- docs\n", IssueFlow.Markdown(" Route files ", "Routes moved.\r\n\u00B7 tests pass\n  \u00B7 docs\n"));
         Assert.StartsWith("Plan (from Crew's Ask Claude):\n\n1.", IssueFlow.PlanComment(" 1. Pick it "));
     }
 

@@ -19,7 +19,14 @@ public sealed record GitReport(string Text, string? Tests);
 /// the work that can run beside it, and the follow-ups it offers.
 /// </summary>
 public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgentTask>? Agents = null, IReadOnlyList<string>? Next = null,
-    IReadOnlyList<CodeRef>? Open = null);
+    IReadOnlyList<CodeRef>? Open = null)
+{
+    /// <summary>How long it took and the tokens it used ("14 s · 3.2k in · 640 out"), when Relay said (spec 8).</summary>
+    public string? Usage { get; init; }
+
+    /// <summary>Another model answered than the one asked (it hit its limit or failed): one line saying so.</summary>
+    public string? Fallback { get; init; }
+}
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
