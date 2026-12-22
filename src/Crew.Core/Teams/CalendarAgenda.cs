@@ -56,6 +56,16 @@ public static class CalendarAgenda
         return free;
     }
 
+    /// <summary>The next meeting with <paramref name="email"/> in it (invited or organizing) that hasn't ended, still on and not declined.</summary>
+    public static CalendarEvent? NextWith(IEnumerable<CalendarEvent> events, string? email, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return null;
+        bool Is(string? e) => e is not null && e.Equals(email, StringComparison.OrdinalIgnoreCase);
+        return events.Where(e => !e.IsAllDay && !e.IsCancelled && e.MyResponse != MeetingResponse.Declined && e.End > now
+                && (Is(e.Organizer?.Email) || e.Attendees.Any(a => Is(a.Email))))
+            .OrderBy(e => e.Start).FirstOrDefault();
+    }
+
     /// <summary>"Free now until 12:30", "Free 10:00–12:30 · 2 h 30 m", "Free after 17:00", "Free for the rest of the day".</summary>
     public static string FreeLabel(FreeTime f, TimeZoneInfo zone)
     {

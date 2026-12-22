@@ -10,8 +10,9 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Chats tab's right pane: who the chat is with (their face, clock state, Teams, and Issues: their open issues in a
-/// popup at the button), what they have in progress, and the issues named in this chat; for a group, its members with their clock state,
+/// The Chats tab's right pane: who the chat is with (their face, clock state, Call, Video, Teams, and Issues: their open
+/// issues in a popup at the button), the next meeting you're both in (with Join), what they have in progress, their open
+/// pull requests, and the issues named in this chat; for a group, its members with their clock state,
 /// Add and Rename. Its cards and rows are kept by key: a new message, a change to an issue or someone's clock changes
 /// only what it touches.
 /// </summary>
@@ -27,7 +28,15 @@ internal sealed class ChatDetails
     private readonly StackPanel _lineRow;
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Button _teams;
+    private readonly Button _call;
+    private readonly Button _video;
     private readonly Button _issues;
+    private readonly StackPanel _nextBlock;
+    private readonly Border _nextHolder = new();
+    private MeetingRow? _nextRow;
+    private readonly StackPanel _prsBlock;
+    private readonly StackPanel _prs = new() { Spacing = 2 };
+    private readonly Dictionary<string, Button> _prRows = [];
     private readonly Button _add;
     private readonly Button _rename;
     private readonly StackPanel _membersBlock;
@@ -66,6 +75,10 @@ internal sealed class ChatDetails
         };
         _line = new TextBlock { FontSize = 12, Foreground = Theme.B(t.Text2), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         _lineRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Children = { _dot, _line } };
+        _call = IconButton(ChatGlyphs.Call, "Call");
+        _call.Click += async (_, _) => await CallAsync(_call, video: false);
+        _video = IconButton(ChatGlyphs.Video, "Video call");
+        _video.Click += async (_, _) => await CallAsync(_video, video: true);
         _teams = CrewButton(Glyphs.OpenOutside, "Teams");
         _teams.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(_teams, _chat?.WebUrl);
         Hint(_teams, "Open this chat in Teams");
@@ -77,15 +90,20 @@ internal sealed class ChatDetails
         Hint(_add, "Add people to this chat");
         _rename = CrewButton(ChatGlyphs.Rename, "Rename");
         _rename.Click += (_, _) => OpenRename();
+        _buttons.Children.Add(_call);
+        _buttons.Children.Add(_video);
         _buttons.Children.Add(_teams);
         _buttons.Children.Add(_issues);
         _buttons.Children.Add(_add);
         _buttons.Children.Add(_rename);
         _membersBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("Members"), _members } };
         _progressBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("In progress"), _progress } };
+        _nextBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("Next together"), _nextHolder }, Visibility = Visibility.Collapsed };
+        _prsBlock = new StackPanel { Spacing = 6, Children = { ChatSession.Caps("Open pull requests"), _prs }, Visibility = Visibility.Collapsed };
+        _buttons.Spacing = 6;
         _inChatBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("In this chat"), _inChat } };
         var top = new StackPanel { Spacing = 8, Children = { _faceHolder, _name, _lineRow } };
-        _body = new StackPanel { Spacing = 20, Padding = new Thickness(16, 20, 16, 20), Children = { top, _buttons, _membersBlock, _progressBlock, _inChatBlock } };
+        _body = new StackPanel { Spacing = 20, Padding = new Thickness(16, 20, 16, 20), Children = { top, _buttons, _membersBlock, _nextBlock, _progressBlock, _prsBlock, _inChatBlock } };
         Root = new ScrollViewer
         {
             Content = _body,
@@ -130,9 +148,90 @@ internal sealed class ChatDetails
         var group = chat.Kind == ChatKind.Group;
         _issues.Visibility = _member is null ? Visibility.Collapsed : Visibility.Visible;
         _teams.Visibility = chat.WebUrl is { Length: > 0 } && !group ? Visibility.Visible : Visibility.Collapsed;
+        _call.Visibility = _video.Visibility = !group && chat.With?.Email is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         _add.Visibility = _rename.Visibility = _membersBlock.Visibility = group ? Visibility.Visible : Visibility.Collapsed;
         ShowPresence();
         ShowInProgress();
+        ShowNext(DateTimeOffset.Now);
+        ShowPrs();
+    }
+
+    /// <summary>Call or Video: Teams starts a call with the person.</summary>
+    private async Task CallAsync(Button at, bool video)
+    {
+        if (_chat?.With?.Email is not { Length: > 0 } email) return;
+        await ChatSession.OpenInTeamsAsync(at, ChatView.CallLink(email, video), "Teams has no address for them.");
+    }
+
+    /// <summary>
+    /// The next meeting the person and the user are both in, from the meetings Crew has read (the next hours, this week):
+    /// the calendar's own row, with Join. Hidden in a group or when there's none.
+    /// </summary>
+    public void ShowNext(DateTimeOffset now)
+    {
+        var email = _chat?.Kind == ChatKind.Group ? null : _chat?.With?.Email;
+        var zone = TeamsCalendar.Zone;
+        var known = TeamsCalendar.Instance.Upcoming
+            .Concat(TeamsCalendar.Instance.Cached(CalendarRange.Week(CalendarRange.Today(now, zone), zone))?.Events ?? [])
+            .Concat(TeamsCalendar.Instance.Cached(CalendarRange.Week(CalendarRange.Today(now, zone).AddDays(7), zone))?.Events ?? [])
+            .DistinctBy(e => e.Id);
+        var next = CalendarAgenda.NextWith(known, email, now);
+        _nextBlock.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
+        if (next is null) return;
+        if (_nextRow is null)
+        {
+            _nextRow = new MeetingRow(next, row => row.ShowDetails(!row.Open));
+            _nextHolder.Child = _nextRow.Root;
+        }
+        else if (!_nextRow.Event.SameAs(next)) _nextRow.Update(next, now);
+        else _nextRow.Tick(now);
+    }
+
+    /// <summary>
+    /// Their open pull requests, from the lists the Pull Requests page keeps (no call to GitHub): the ones whose
+    /// author's login holds their first and last names (<see cref="ChatView.IsLoginOf"/>). A row opens it beside the list.
+    /// </summary>
+    public void ShowPrs()
+    {
+        var name = _chat?.Kind == ChatKind.Group ? null : _chat?.With?.Name;
+        var theirs = name is null ? [] : PullRequestsPage.KeptOpen().Where(p => ChatView.IsLoginOf(p.Pr.Author, name)).Take(5).ToList();
+        var seq = new List<UIElement>(theirs.Count);
+        foreach (var pr in theirs)
+        {
+            var key = pr.Repo.ToLowerInvariant() + "#" + pr.Pr.Number;
+            if (!_prRows.TryGetValue(key, out var row)) _prRows[key] = row = PrRow(pr);
+            ((TextBlock)((StackPanel)row.Content).Children[1]).Text = $"#{pr.Pr.Number} {pr.Pr.Title}";
+            seq.Add(row);
+        }
+        ChatThreadView.Arrange(_prs, seq);
+        _prsBlock.Visibility = theirs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static Button PrRow(Crew.Core.Git.PrDetails pr)
+    {
+        var t = Theme.Current;
+        var row = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(6, 5, 6, 5),
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(6),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8AB", FontSize = 13, Foreground = Theme.B(Theme.TextOn(t.Success)) },
+                    new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230 },
+                },
+            },
+        };
+        Paint(row, Theme.B(t.Card, 0), Theme.B(t.Card2), Theme.B(t.Card2), Theme.B(t.Text1), Theme.B(t.Text1), Theme.B(t.Card, 0), Theme.B(t.Card, 0));
+        row.Click += (_, _) => App.OpenPrInPanel(pr.Repo, pr.Pr.Number);
+        Hint(row, "Open pull request");
+        return row;
     }
 
     /// <summary>The clock changed: the state line and the dot.</summary>

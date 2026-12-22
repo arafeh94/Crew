@@ -100,3 +100,21 @@ public class PrListCacheTests
         finally { File.Delete(file); }
     }
 }
+
+public class PrListCacheOpenTests
+{
+    private static PrDetails Pr(int n, string repo, string state, DateTimeOffset at, string title = "t") => new(new PullRequest(n, title, "h", "dev", "u", "ann", false), repo,
+        [], [], [], "", "MERGEABLE", 1, 2, 3, at, state);
+
+    [Fact]
+    public void Open_lists_each_open_pull_request_once_from_the_newest_fetch()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"prcache-{Guid.NewGuid():N}.json");
+        var t = new DateTimeOffset(2026, 12, 22, 9, 0, 0, TimeSpan.Zero);
+        var cache = new PrListCache(file);
+        cache.Keep([new("old", [Pr(1, "C:/a", "OPEN", t, "old title"), Pr(2, "C:/a", "MERGED", t)])], t);
+        cache.Keep([new("new", [Pr(1, "c:/A", "OPEN", t.AddMinutes(5), "new title"), Pr(3, "C:/b", "OPEN", t.AddMinutes(1)), Pr(1, "C:/b", "OPEN", t)])], t.AddHours(1));
+        var open = cache.Open();
+        Assert.Equal([(1, "new title"), (3, "t"), (1, "t")], open.Select(p => (p.Pr.Number, p.Pr.Title)));
+    }
+}

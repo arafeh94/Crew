@@ -41,6 +41,15 @@ public sealed class PrListCache(string path, int keep = 24)
         }
     }
 
+    /// <summary>Every open pull request in the kept lists, once each (the most recently fetched copy), newest update first: no call to GitHub.</summary>
+    public IReadOnlyList<PrDetails> Open()
+    {
+        lock (_gate)
+            return Load().Values.OrderByDescending(e => e.FetchedAt).SelectMany(e => e.Prs)
+                .Where(p => p.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
+                .DistinctBy(p => (p.Repo.ToLowerInvariant(), p.Pr.Number)).OrderByDescending(p => p.UpdatedAt).ToList();
+    }
+
     /// <summary>Takes an open pull request out of every list (it was merged or closed), in memory only.</summary>
     public void Remove(string repo, int number)
     {

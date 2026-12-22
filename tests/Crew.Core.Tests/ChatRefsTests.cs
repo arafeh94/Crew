@@ -86,3 +86,53 @@ public class ChatRefsTests
         Assert.Equal(new ChatCodeRef("Crew", "dev", "src/App.cs", 42), spans[1].Code);
     }
 }
+
+public class ChatContextTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 22, 10, 0, 0, TimeSpan.Zero);
+
+    private static CalendarEvent Meeting(string id, double fromHours, string? organizer, string[] attendees, bool cancelled = false,
+        MeetingResponse response = MeetingResponse.Accepted, double hours = 0.5) =>
+        new(id, id, Now.AddHours(fromHours), Now.AddHours(fromHours + hours), false, "", organizer is null ? null : new CalendarPerson("O", organizer),
+            attendees.Select(a => new CalendarAttendee(a, a, "required", MeetingResponse.Accepted)).ToList(), true, null, response, false, true, "busy",
+            cancelled, "", null, null, "singleInstance");
+
+    [Fact]
+    public void The_next_meeting_together_is_the_first_still_on_with_them_in_it()
+    {
+        var events = new[]
+        {
+            Meeting("ended", -2, "me@x", ["layla@x"]),
+            Meeting("cancelled", 1, "me@x", ["layla@x"], cancelled: true),
+            Meeting("declined", 2, "me@x", ["layla@x"], response: MeetingResponse.Declined),
+            Meeting("without", 0.5, "me@x", ["omar@x"]),
+            Meeting("standup", 20, "me@x", ["LAYLA@x", "omar@x"]),
+            Meeting("hers", 3, "layla@x", []),
+            Meeting("going", -0.25, "me@x", ["omar@x"]),
+        };
+        Assert.Equal("hers", CalendarAgenda.NextWith(events, "layla@x", Now)?.Id);
+        Assert.Equal("going", CalendarAgenda.NextWith(events, "omar@x", Now)?.Id);
+        Assert.Null(CalendarAgenda.NextWith(events, null, Now));
+        Assert.Null(CalendarAgenda.NextWith(events, "nobody@x", Now));
+    }
+
+    [Fact]
+    public void A_call_link_names_the_person_and_passes_the_join_check()
+    {
+        Assert.Equal("https://teams.microsoft.com/l/call/0/0?users=layla%40corp.com", ChatView.CallLink("layla@corp.com", false));
+        Assert.EndsWith("&withVideo=true", ChatView.CallLink("layla@corp.com", true));
+        Assert.NotEqual("", ChatText.SafeJoinLink(ChatView.CallLink("layla@corp.com", true)));
+    }
+
+    [Fact]
+    public void A_github_login_is_someones_when_it_holds_their_first_and_last_names()
+    {
+        Assert.True(ChatView.IsLoginOf("aya-shabal", "Aya Shabal"));
+        Assert.True(ChatView.IsLoginOf("mohammad-md-ahmad", "Mohammad Ahmad"));
+        Assert.True(ChatView.IsLoginOf("Tarek_Saleh", "Tarek Saleh"));
+        Assert.False(ChatView.IsLoginOf("mohammad-yehya", "Mohammad Ahmad"));
+        Assert.False(ChatView.IsLoginOf("aya", "Aya"));
+        Assert.False(ChatView.IsLoginOf("ayashabal", "Aya Shabal"));
+        Assert.False(ChatView.IsLoginOf("", "Aya Shabal"));
+    }
+}

@@ -206,6 +206,24 @@ public static partial class ChatView
     /// A person's state in words: "Online · Office since 9:12", "Online since 9:12" (no place), "On break since 10:40",
     /// "Offline"; "" when the clock doesn't have them.
     /// </summary>
+    /// <summary>
+    /// Whether a GitHub <paramref name="login"/> is <paramref name="name"/>'s: it holds their first and last names as
+    /// words ("aya-shabal", "mohammad-md-ahmad" for Mohammad Ahmad). Crew has no link from a person to their login, so a
+    /// single name never counts.
+    /// </summary>
+    public static bool IsLoginOf(string login, string? name)
+    {
+        var names = (name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Length < 2 || login.Length == 0) return false;
+        var words = login.Split(['-', '_', '.'], StringSplitOptions.RemoveEmptyEntries);
+        bool Has(string n) => words.Any(w => w.Equals(n, StringComparison.OrdinalIgnoreCase));
+        return Has(names[0]) && Has(names[^1]);
+    }
+
+    /// <summary>Teams' link that starts a call with <paramref name="email"/> (a video call with <paramref name="video"/>).</summary>
+    public static string CallLink(string email, bool video) =>
+        "https://teams.microsoft.com/l/call/0/0?users=" + Uri.EscapeDataString(email) + (video ? "&withVideo=true" : "");
+
     public static string PresenceLine(TeamClock? clock, TimeZoneInfo? zone = null)
     {
         if (clock is null) return "";

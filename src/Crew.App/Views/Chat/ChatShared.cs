@@ -54,6 +54,7 @@ internal static class ChatGlyphs
     public const string Add = "\uE710";
     public const string Rename = "\uE8AC";
     public const string Video = "\uE714";
+    public const string Call = "\uE717";
     public const string File = "\uE8A5";
     public const string Issues = "\uE80A"; // tiles: the board
 }

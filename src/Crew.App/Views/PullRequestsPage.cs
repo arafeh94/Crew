@@ -25,6 +25,9 @@ public sealed partial class PullRequestsPage
     private static readonly PullRequestBoard Board = new(new PullRequests(new LimitedRunner(new ProcessGitRunner("gh"), 3)));
     private static readonly PrListCache Cache = new(System.IO.Path.Combine(Paths.LocalState, "pr-cache.json"));
 
+    /// <summary>Every open pull request the page's kept lists hold (no call to GitHub): a chat's side pane shows the person's.</summary>
+    internal static IReadOnlyList<PrDetails> KeptOpen() => Cache.Open();
+
     /// <summary>Below this page width the Diff column goes and the labels shorten; below <see cref="SideWidth"/> the sidebar goes.</summary>
     private const double WideWidth = 1180, SideWidth = 960;
 
