@@ -16,7 +16,7 @@ public static class TeamsNames
 {
     /// <summary>
     /// "Layla Ham.": the first name, then the last name's first three letters and a dot (a last name of three letters
-    /// or fewer stays whole). From the display name when the directory has no first and last name: its first word,
+    /// or fewer stays whole; a cut that spells a rude word takes a fourth letter: "Assad" → "Assa."). From the display name when the directory has no first and last name: its first word,
     /// then its last word.
     /// </summary>
     public static string Label(TeamsPerson p)
@@ -41,8 +41,19 @@ public static class TeamsNames
         return given.Length == 0 ? surname : $"{given} {Short(surname)}";
     }
 
-    /// <summary>"Hammoud" → "Ham."; "Ali" stays "Ali".</summary>
-    private static string Short(string surname) => surname.Length <= 3 ? surname : surname[..3].TrimEnd() + ".";
+    /// <summary>"Hammoud" → "Ham."; "Ali" stays "Ali"; "Assad" → "Assa.", not a rude word.</summary>
+    private static string Short(string surname)
+    {
+        if (surname.Length <= 3) return surname;
+        var cut = surname[..3].TrimEnd();
+        if (Rude.Contains(cut) && surname.Length > 4) cut = surname[..4].TrimEnd();
+        else if (Rude.Contains(cut)) return surname; // four letters: whole
+        return cut + ".";
+    }
+
+    /// <summary>Three-letter cuts that read as insults, in English and in Arabic as the team writes it.</summary>
+    private static readonly HashSet<string> Rude = new(StringComparer.OrdinalIgnoreCase)
+        { "ass", "cum", "fag", "fuk", "gay", "nig", "sex", "tit", "kos", "zeb" };
 
     /// <summary>
     /// Each Jira person's Teams label, by account id. A Jira email (<paramref name="jiraEmails"/>, when Jira shows it)

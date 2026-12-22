@@ -14,6 +14,11 @@ public class TeamsNamesTests
         Assert.Equal("Layla Ham.", TeamsNames.Label(P("1", "Layla Hammoud", "l@x.com", "Layla", "Hammoud")));
         Assert.Equal("Mohamad Ali", TeamsNames.Label(P("1", "x", "m@x.com", "Mohamad", "Ali"))); // three letters: whole
         Assert.Equal("Tarek Al.", TeamsNames.Label(P("1", "Tarek Al Saleh", "t@x.com", "Tarek", "Al Saleh")));
+        // A cut that spells a rude word takes a fourth letter, or the whole name when it has only four.
+        Assert.Equal("Mostafa Assa.", TeamsNames.Label(P("1", "Mostafa Assad", "m@x.com", "Mostafa", "Assad")));
+        Assert.Equal("Mostafa Assa.", TeamsNames.Label(P("1", "Mostafa Assad", "m@x.com")));
+        Assert.Equal("Rami Assi", TeamsNames.Label(P("1", "Rami Assi", "r@x.com", "Rami", "Assi")));
+        Assert.Equal("Nour Zebi.", TeamsNames.Label(P("1", "Nour Zebian", "n@x.com", "Nour", "Zebian")));
     }
 
     [Fact]
