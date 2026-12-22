@@ -251,6 +251,7 @@ function showFile(m) {
 
 /** What fills the page: the diff (with its sides' names), one open file's code, or a viewer. */
 function showPane(which) {
+  if (which !== 'diff' && review) setReview(null); // a file of Files in front: no hunks to drop (the diff comes back with its own)
   $('sides').style.display = $('editor').style.display = which === 'diff' ? '' : 'none';
   $('one').style.display = which === 'one' ? '' : 'none';
   $('frames').style.display = which === 'frame' ? '' : 'none';
@@ -1161,6 +1162,7 @@ function jump(by) {
 }
 
 diff.onDidUpdateDiff(() => {
+  drawHunks(); // a change under review: Keep · Drop over each hunk
   if (firstJump) {
     firstJump = false;
     if (pendingReveal) { const r = pendingReveal; pendingReveal = null; reveal(r.line, r.left); position(); return; }
@@ -2630,10 +2632,10 @@ function newComment(ed, start, end) {
     el('span', 'when', start === end ? `on line ${end}` : `on lines ${start}\u2013${end}`));
   const c = composeBox({
     key,
-    placeholder: 'Comment on the pull request',
+    placeholder: toThread ? 'What should Claude change here?' : 'Comment on the pull request',
     label: 'Comment',
-    primary: button('Comment', 'send', true),
-    hint: 'Posts on the pull request \u00b7 @ to mention \u00b7 Ctrl+Enter',
+    primary: toThread ? button('Comment', 'sparkle', true) : button('Comment', 'send', true),
+    hint: toThread ? 'Waits in the thread until you send it \u00b7 Ctrl+Enter' : 'Posts on the pull request \u00b7 @ to mention \u00b7 Ctrl+Enter',
     onSend: (text) => send({ type: 'comment', key, left, start, line: end, text }),
     onClose: () => removeDraft(key),
   });
@@ -2664,6 +2666,115 @@ function removeDraft(key) {
 
 /** A reply or resolve that GitHub refused: its buttons work again (Crew shows the error). */
 const failed = new Map();
+
+// ---------------------------------------------------------------- reviewing Claude's change: Keep or Drop each hunk
+
+/**
+ * A change Ask Claude made, shown for review (Crew's message), or null: the hunks of this file marked to drop (their
+ * keys), and how many are marked in all the change's files. Each hunk gets a bar over it, Keep · Drop; nothing changes
+ * until Drop N hunks at the foot, which Crew makes into one new commit taking those back.
+ */
+let review = null;
+/** Comments here go to Ask Claude's thread (the Git tab), not to a pull request. */
+let toThread = false;
+const hunkZones = []; // { id, node }
+let hunkDim = null; // the dropped hunks' lines, dimmed
+const hunkKey = (c) => [c.originalStartLineNumber, c.originalEndLineNumber, c.modifiedStartLineNumber, c.modifiedEndLineNumber].join(',');
+
+function setReview(r) {
+  review = r ? { dropped: new Set(r.dropped ?? []), count: r.count | 0 } : null;
+  clearHunks();
+  showDropBar();
+}
+
+function clearHunks() {
+  const ed = diff.getModifiedEditor();
+  if (hunkZones.length) ed.changeViewZones((a) => { for (const z of hunkZones) a.removeZone(z.id); });
+  hunkZones.length = 0;
+  hunkDim?.clear();
+}
+
+/** A bar over each change of the file, once Monaco has worked the changes out (and again when it does it over). */
+function drawHunks() {
+  clearHunks();
+  if (!review) return;
+  const ed = diff.getModifiedEditor();
+  const all = changes();
+  ed.changeViewZones((a) => {
+    all.forEach((c, i) => {
+      const node = hunkBar(c, i, all.length);
+      // Over the hunk's first line; lines that went have none on this side: over the line after where they were.
+      const after = c.modifiedEndLineNumber === 0 ? c.modifiedStartLineNumber : c.modifiedStartLineNumber - 1;
+      hunkZones.push({ id: a.addZone({ afterLineNumber: after, heightInPx: 34, domNode: node, suppressMouseDown: true }), node });
+    });
+  });
+  for (const z of hunkZones) pin(ed, z.node);
+  dimDropped();
+}
+
+function dimDropped() {
+  const ed = diff.getModifiedEditor();
+  hunkDim ??= ed.createDecorationsCollection();
+  hunkDim.set(changes().filter((c) => c.modifiedEndLineNumber > 0 && review?.dropped.has(hunkKey(c))).map((c) => ({
+    range: new monaco.Range(c.modifiedStartLineNumber, 1, c.modifiedEndLineNumber, 1),
+    options: { isWholeLine: true, inlineClassName: 'hunk-dropped' },
+  })));
+}
+
+function hunkBar(c, i, n) {
+  const key = hunkKey(c);
+  const node = el('div', 'zone hunk-zone');
+  for (const type of ['pointerdown', 'mousedown', 'contextmenu']) node.addEventListener(type, (e) => e.stopPropagation());
+  const bar = el('div', 'hunk-bar');
+  const [a, b] = [c.modifiedStartLineNumber, c.modifiedEndLineNumber];
+  const lines = b === 0 ? `Lines removed after ${a}` : a === b ? `Line ${a}` : `Lines ${a}\u2013${b}`;
+  const state = el('span', 'hunk-state', 'To drop');
+  bar.append(el('span', 'hunk-count', `${i + 1} of ${n}`), el('span', 'hunk-lines', lines), state);
+  const seg = el('div', 'seg');
+  seg.setAttribute('role', 'radiogroup');
+  seg.setAttribute('aria-label', `Hunk ${i + 1}, ${lines}`);
+  const keep = el('button', 'seg-b', 'Keep');
+  const drop = el('button', 'seg-b', 'Drop');
+  for (const x of [keep, drop]) x.setAttribute('role', 'radio');
+  const paint = () => {
+    const d = review?.dropped.has(key) ?? false;
+    bar.classList.toggle('dropped', d);
+    state.hidden = !d;
+    keep.classList.toggle('on', !d);
+    drop.classList.toggle('on', d);
+    keep.setAttribute('aria-checked', String(!d));
+    drop.setAttribute('aria-checked', String(d));
+  };
+  const pick = (d) => {
+    if (!review || review.dropped.has(key) === d) return;
+    if (d) review.dropped.add(key); else review.dropped.delete(key);
+    paint();
+    dimDropped();
+    send({ type: 'hunk', path: currentPath, hunk: [c.originalStartLineNumber, c.originalEndLineNumber, a, b], drop: d });
+  };
+  keep.onclick = () => pick(false);
+  drop.onclick = () => pick(true);
+  seg.append(keep, drop);
+  bar.appendChild(seg);
+  node.appendChild(bar);
+  paint();
+  return node;
+}
+
+/** The foot of the diff while hunks are marked: how many, and Drop, which Crew turns into one commit. */
+function showDropBar() {
+  const n = review?.count ?? 0;
+  $('dropBar').hidden = n === 0;
+  if (n === 0) return;
+  const s = n === 1 ? '' : 's';
+  $('dropText').textContent = `${n} hunk${s} to drop \u00b7 lands as one revert commit`;
+  $('dropGo').lastChild.textContent = `Drop ${n} hunk${s}`;
+  $('dropGo').disabled = false;
+}
+$('dropGo').onclick = () => {
+  $('dropGo').disabled = true; // until Crew answers: done (the file again) or failed (the count again)
+  send({ type: 'dropHunks' });
+};
 
 // ---------------------------------------------------------------- a pull request's conflicts: the lines before
 
@@ -2797,6 +2908,7 @@ function setTheme(t) {
   for (const [k, v] of Object.entries(t)) if (typeof v === 'string') css.setProperty('--' + k, v);
   css.setProperty('--info-soft', tint(t.info));
   css.setProperty('--critical-soft', tint(t.critical));
+  css.setProperty('--warning-soft', tint(t.warning));
   css.setProperty('--occ', t.accent + (t.dark ? '55' : '40'));
   css.setProperty('--occ-on', t.accent + (t.dark ? '99' : '73'));
   // The item under the pointer (or the arrow keys) in every menu and list here: Monaco's right-click menu, its lists
@@ -3118,7 +3230,8 @@ host?.addEventListener('message', (e) => {
   const m = e.data;
   switch (m.type) {
     case 'theme': setTheme(m.theme); break;
-    case 'file': setCommentable(m.commentable); showFile(m); break;
+    case 'file': setCommentable(m.commentable); toThread = !!m.toThread; showFile(m); setReview(m.review ?? null); break;
+    case 'reviewCount': if (review) { review.count = m.count | 0; showDropBar(); } break;
     case 'threads': setCommentable(m.commentable); pendingThreads = m.threads; setThreads(m.threads); break;
     case 'posted': removeDraft(m.key); break;
     case 'jump': jump(m.by); break;

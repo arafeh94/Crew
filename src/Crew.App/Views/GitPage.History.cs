@@ -129,6 +129,7 @@ internal sealed partial class GitPage
         metaRow.Children.Add(_commitMeta);
         metaRow.Children.Add(commitButtons);
         _diff.OpenFile += OpenInDiff;
+        WireReview();
         _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); })
         {
             // Right-click a file: View in Files (the branch on screen's, else the one checked out), Copy path.
@@ -524,7 +525,10 @@ internal sealed partial class GitPage
             _diff.Place = left => Task.FromResult(!left ? new CodePlace(repo, c.Hash, c.Short, InCommit)
                 : c.Parents.Count > 0 ? new CodePlace(repo, c.Parents[0], parent, InCommit) : null);
             _openInDiff = path => files.FirstOrDefault(x => x.Path == path) is { } other ? ShowFileAsync(c, other) : Task.CompletedTask;
-            _diff.Show(f.Path, parent, c.Short, oldText, newText, DiffPage.WholeFile, []);
+            _shownDiff = (c, f, oldText, newText);
+            // A comment on a line waits in Ask Claude's thread; a change Claude made is a review, Keep · Drop per hunk.
+            _diff.Show(f.Path, parent, c.Short, oldText, newText, DiffPage.WholeFile, CommentDrafts(c.Hash, f.Path), commentable: true, toThread: true,
+                review: ReviewCard(c.Hash) is null ? null : ReviewOf(c.Hash, f.Path));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -546,6 +550,7 @@ internal sealed partial class GitPage
 
     private void ShowDiffNote(string text)
     {
+        _shownDiff = null;
         _diffNote.Text = text;
         _diffNote.Visibility = Visibility.Visible;
         _diff.Root.Visibility = Visibility.Collapsed;

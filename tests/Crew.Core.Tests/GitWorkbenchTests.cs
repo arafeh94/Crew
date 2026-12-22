@@ -479,6 +479,42 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task Dropping_hunks_takes_only_those_back_with_a_new_commit()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        await Commit(repo, "x.txt", "1\n2\n3\n4\n5\n6\n7\n8\n", "Add x");
+        await Commit(repo, "x.txt", "1\nTWO\n3\n4\n5\n6\n7\nEIGHT\n", "Claude's change");
+        await Commit(repo, "new.txt", "made\n", "Add new");
+        await Commit(repo, "x.txt", "1\nTWO\n3\nfour\n5\n6\n7\nEIGHT\n", "Mine, later"); // other lines of the same file
+        var log = await Bench.LogAsync(repo, ["main"], 4, ct);
+        var change = log[2];
+        Assert.Equal(2, await Bench.HunkCountAsync(repo, change.Hash, ct)); // lines 2 and 8
+        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "mine, not committed");
+
+        var made = await Bench.DropHunksAsync(repo, "main", change, [new FileDrop("x.txt", null, [new Hunk(8, 8, 8, 8)])], ct);
+
+        // The later change stays, line 2 stays; checked in the commit itself (the checkout may turn \n into \r\n).
+        Assert.Equal("1\nTWO\n3\nfour\n5\n6\n7\n8\n", await Git(repo, "cat-file", "blob", "HEAD:x.txt"));
+        Assert.Equal("1\nTWO\n3\nfour\n5\n6\n7\n8", (await Read(repo, "x.txt")).Replace("\r\n", "\n"));
+        var top = (await Bench.LogAsync(repo, ["main"], 1, ct))[0];
+        Assert.Equal((made, "Drop 1 hunk of \"Claude's change\""), (top.Hash, top.Subject));
+        Assert.Equal(change.Hash, (await Bench.LogAsync(repo, ["main"], 4, ct))[3].Hash); // never rewritten
+        Assert.Equal("mine, not committed", await Read(repo, "b.txt"));
+
+        // A hunk a later commit changed again: a conflict, and nothing moves.
+        await Commit(repo, "x.txt", "1\nTWO-AGAIN\n3\nfour\n5\n6\n7\n8\n", "Mine again");
+        await Assert.ThrowsAsync<GitConflictException>(() => Bench.DropHunksAsync(repo, "main", change, [new FileDrop("x.txt", null, [new Hunk(2, 2, 2, 2)])], ct));
+        Assert.Equal("Mine again", (await Bench.LogAsync(repo, ["main"], 1, ct))[0].Subject);
+
+        // A file the change added, every line dropped: the file goes.
+        var add = (await Bench.LogAsync(repo, ["main"], 4, ct))[3]; // Mine again, Drop…, Mine later, Add new
+        Assert.Equal("Add new", add.Subject);
+        await Bench.DropHunksAsync(repo, "main", add, [new FileDrop("new.txt", null, [new Hunk(0, 0, 1, 1)])], ct);
+        Assert.False(File.Exists(Path.Combine(repo, "new.txt")));
+    }
+
+    [Fact]
     public async Task Discard_removes_the_worktree_and_its_branch()
     {
         var repo = await TwoBranches();

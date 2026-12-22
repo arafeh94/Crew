@@ -61,6 +61,12 @@ internal sealed class MonacoDiffView
     public event Action<string, string>? Discuss;
     /// <summary>A comment of your own (its box's key, base side?, first line, last line, text).</summary>
     public event Action<string, bool, int, int, string>? Comment;
+
+    /// <summary>A hunk of a change under review marked to drop (true) or kept again: the file, and the hunk's lines.</summary>
+    public event Action<string, Hunk, bool>? HunkMarked;
+
+    /// <summary>Drop N hunks at the diff's foot: the marked hunks are to be taken back.</summary>
+    public event Action? DropHunks;
     /// <summary>The code a side shows (left: the base's), which Ctrl+click looks names up in; null: it looks nowhere.</summary>
     public Func<bool, Task<CodePlace?>>? Place { get; set; }
     /// <summary>Ctrl+click led to another file of this diff: open it at this line (of the branch's version).</summary>
@@ -102,10 +108,16 @@ internal sealed class MonacoDiffView
     /// <summary>Shows a file side by side: the base's version on the left, the branch's on the right.</summary>
     /// <param name="commentable">A pull request's diff: a + on a line's gutter writes a comment on it (design C1-C3).</param>
     /// <param name="conflict">A pull request's conflicts (DiffPage.ConflictView): the lines before at each one.</param>
-    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false, object? conflict = null)
+    /// <param name="toThread">The Git tab's commits: a comment goes to Ask Claude's thread, not to a pull request.</param>
+    /// <param name="review">
+    /// A change Ask Claude made, under review: Keep · Drop over each hunk (<see cref="HunkMarked"/>, <see cref="DropHunks"/>).
+    /// <c>{ dropped: ["oldStart,oldEnd,newStart,newEnd", …], count }</c>: this file's hunks marked, and how many in all.
+    /// </param>
+    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false,
+        object? conflict = null, bool toThread = false, object? review = null)
     {
         (_whole, _font, _wrapLines, _threads) = (whole, DiffText.Px, DiffText.Wrap, null);
-        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, wrap = _wrapLines, fontSize = _font, threads, commentable, conflict });
+        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, wrap = _wrapLines, fontSize = _font, threads, commentable, conflict, toThread, review });
         Post(_file);
     }
 
@@ -362,6 +374,9 @@ internal sealed class MonacoDiffView
 
     /// <summary>A comment of your own went up: its box closes (the thread comes with the next threads).</summary>
     public void Posted(string key) => Post(Json(new { type = "posted", key }));
+
+    /// <summary>How many hunks of the change under review are marked to drop, in all its files (0 hides the foot).</summary>
+    public void ReviewCount(int count) => Post(Json(new { type = "reviewCount", count }));
 
     public void SetWhole(bool on)
     {
@@ -669,6 +684,10 @@ internal sealed class MonacoDiffView
                 case "mention": Mention?.Invoke(S("thread"), S("partial"), I("req")); break;
                 case "discuss": Discuss?.Invoke(S("thread"), S("text")); break;
                 case "comment": Comment?.Invoke(S("key"), B("left"), I("start"), I("line"), S("text")); break;
+                case "hunk" when m.TryGetProperty("hunk", out var h) && h.ValueKind == JsonValueKind.Array && h.GetArrayLength() == 4:
+                    HunkMarked?.Invoke(S("path"), new Hunk(h[0].GetInt32(), h[1].GetInt32(), h[2].GetInt32(), h[3].GetInt32()), B("drop"));
+                    break;
+                case "dropHunks": DropHunks?.Invoke(); break;
                 case "define":
                 {
                     var (name, from, imports, before) = (S("name"), S("from"), S("imports"), S("before"));

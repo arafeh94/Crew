@@ -81,6 +81,7 @@ internal sealed partial class GitPage
             var files = await _git.FilesAsync(card.Repo, hash, CancellationToken.None);
             card.Committed(commits[0], files, null);
             if (undone) card.Undone();
+            else _ = CountHunksAsync(card, hash);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -388,6 +389,7 @@ internal sealed partial class GitPage
             SayOn(card, run.Report.Text);
             var files = await _git.FilesAsync(repo, hash, CancellationToken.None);
             card.Committed(commit, files, run.Report.Tests);
+            _ = CountHunksAsync(card, hash);
             Log.Write($"git: Claude committed {commit.Short} on {plan.From}");
             // The files it made open in Files, when they're in the folder (its branch is the one checked out).
             if (repo == _repo && files.Where(f => f.Status.StartsWith('A')).Take(GitAgent.MaxOpen).Select(f => new CodeRef(f.Path, 0, 0)).ToList() is { Count: > 0 } made
@@ -405,6 +407,13 @@ internal sealed partial class GitPage
         _runs.Remove(card);
         await DropWorktreeAsync(card, run);
         if (repo == _repo) await RefreshAsync();
+    }
+
+    /// <summary>The card says how many hunks its commit has (Review keeps or drops each); a count that fails is left out.</summary>
+    private async Task CountHunksAsync(GitChangeCard card, string hash)
+    {
+        try { card.Hunks(await Task.Run(() => _git.HunkCountAsync(card.Repo, hash, CancellationToken.None))); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: couldn't count the hunks of {hash[..Math.Min(8, hash.Length)]}: {First(ex.Message)}"); }
     }
 
     private async Task DropWorktreeAsync(GitChangeCard card, ChangeRun run)

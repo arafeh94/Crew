@@ -156,11 +156,31 @@ internal sealed class GitChangeCard
         Commit = commit;
         Outcome = "committed";
         Note = $"(That change is commit {commit.Short} on {Plan.From}: {commit.Subject})";
-        var p = Theme.Current;
-        End("\uE73E", p.Accent, commit.Subject, "", _review, _undo);
+        End("\uE73E", Theme.Current.Accent, commit.Subject, "", _review, _undo);
+        (_files, _tests, _hunks) = (files, tests, 0);
+        ShowMeta();
+    }
+
+    /// <summary>How many hunks it has, once they're counted: Review keeps or drops each.</summary>
+    public void Hunks(int count)
+    {
+        if (Outcome != "committed" || Commit is null) return;
+        _hunks = count;
+        ShowMeta();
+    }
+
+    private IReadOnlyList<CommitFile> _files = [];
+    private string? _tests;
+    private int _hunks;
+
+    private void ShowMeta()
+    {
+        if (Commit is not { } commit) return;
+        var (p, files, tests) = (Theme.Current, _files, _tests);
         _meta.Inlines.Clear();
         _meta.Inlines.Add(new Run { Text = commit.Short, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) });
-        _meta.Inlines.Add(new Run { Text = $"   {files.Count} file{(files.Count == 1 ? "" : "s")} · " });
+        var hunks = _hunks > 0 ? $"{_hunks} hunk{(_hunks == 1 ? "" : "s")} · " : "";
+        _meta.Inlines.Add(new Run { Text = $"   {hunks}{files.Count} file{(files.Count == 1 ? "" : "s")} · " });
         _meta.Inlines.Add(new Run { Text = $"+{files.Sum(f => f.Added)}", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.SuccessText) });
         _meta.Inlines.Add(new Run { Text = $" −{files.Sum(f => f.Removed)}", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.CriticalText) });
         if (tests is null) return;

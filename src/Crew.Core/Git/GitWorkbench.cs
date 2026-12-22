@@ -337,6 +337,11 @@ public sealed class GitWorkbench(IGitRunner git)
         return diff;
     }
 
+    /// <summary>How many hunks a commit has (its changes with no lines around them, as the review draws them), for its card.</summary>
+    public async Task<int> HunkCountAsync(string repo, string commit, CancellationToken ct) =>
+        (await git.RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=0", "--no-commit-id", commit], ct))
+            .Split('\n').Count(l => l.StartsWith("@@ ", StringComparison.Ordinal));
+
     public async Task<IReadOnlyList<StashEntry>> StashesAsync(string repo, CancellationToken ct)
     {
         var output = await git.RunAsync(repo, ["stash", "list", "--format=%gd%x1f%gs%x1f%cI"], ct);
@@ -775,14 +780,74 @@ public sealed class GitWorkbench(IGitRunner git)
             "The files are already as they were then.", ct);
     }
 
+    /// <summary>
+    /// Takes some hunks of <paramref name="commit"/> back with a new commit on <paramref name="branch"/>, the rest of it
+    /// kept. Made in git's objects like <see cref="UndoAsync"/>: the commit's files with those hunks put back are merged
+    /// onto the branch's tip, so later commits stay, and the commit itself is never rewritten (a pushed branch stays safe).
+    /// Returns the new commit. Later commits on the same lines: a conflict, and nothing changes.
+    /// </summary>
+    public async Task<string> DropHunksAsync(string repo, string branch, LogCommit commit, IReadOnlyList<FileDrop> files, CancellationToken ct)
+    {
+        var count = files.Sum(f => f.Hunks.Count);
+        if (count == 0) throw new InvalidOperationException("No hunk is marked to drop.");
+        var tip = await Rev(repo, "refs/heads/" + branch, ct);
+        var parent = commit.Parents.Count > 0 ? commit.Parents[0] : null;
+        var index = Path.Combine(Path.GetTempPath(), "crew-drop-" + Guid.NewGuid().ToString("N")[..8]);
+        var blob = index + ".blob";
+        var env = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = index };
+        try
+        {
+            await git.RunAsync(repo, ["read-tree", commit.Hash], env, ct);
+            foreach (var f in files.Where(f => f.Hunks.Count > 0))
+            {
+                var (after, bom, mode) = await BlobAsync(repo, commit.Hash, f.Path, ct);
+                var (before, oldBom, oldMode) = parent is null ? ("", false, (string?)null) : await BlobAsync(repo, parent, f.OldPath ?? f.Path, ct);
+                var text = HunkDrop.Apply(before, after, f.Hunks);
+                if (text.Length == 0 && oldMode is null) // a file the change added, all of it dropped: it goes
+                {
+                    await git.RunAsync(repo, ["update-index", "--force-remove", "--", f.Path], env, ct);
+                    continue;
+                }
+                await File.WriteAllBytesAsync(blob, [.. (bom || (mode is null && oldBom) ? new byte[] { 0xEF, 0xBB, 0xBF } : []), .. System.Text.Encoding.UTF8.GetBytes(text)], ct);
+                var hash = (await git.RunAsync(repo, ["hash-object", "-w", "--no-filters", blob], ct)).Trim();
+                await git.RunAsync(repo, ["update-index", "--add", "--cacheinfo", $"{mode ?? oldMode ?? "100644"},{hash},{f.Path}"], env, ct);
+            }
+            var kept = (await git.RunAsync(repo, ["write-tree"], env, ct)).Trim();
+            var partial = (await git.RunAsync(repo, ["commit-tree", kept, "-p", commit.Hash, "-m", "crew: hunks dropped"], ct)).Trim();
+            string tree;
+            try { tree = (await git.RunAsync(repo, ["merge-tree", "--write-tree", "--no-messages", "--merge-base=" + commit.Hash, tip, partial], ct)).Split('\n')[0].Trim(); }
+            catch (GitException ex) when (ex.ExitCode == 1) { throw new GitConflictException($"Later commits changed the same lines as those hunks of {commit.Short}; nothing changed."); }
+            var where = string.Join(", ", files.Where(f => f.Hunks.Count > 0).Select(f => $"{f.Path} ({string.Join(", ", f.Hunks.Select(h => h.Lines))})"));
+            return await CommitTreeAsync(repo, branch, tip, tree, HunkDrop.Subject(count, commit.Subject), $"Takes back part of commit {commit.Hash}: {where}.",
+                "Those lines are already as they were.", ct);
+        }
+        finally
+        {
+            foreach (var temp in new[] { index, blob }) try { File.Delete(temp); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>A file at a commit: its text, whether it starts with a UTF-8 byte order mark, and its mode (null: not there).</summary>
+    private async Task<(string Text, bool Bom, string? Mode)> BlobAsync(string repo, string commit, string path, CancellationToken ct)
+    {
+        var entry = (await git.RunAsync(repo, ["ls-tree", commit, "--", path], ct)).Trim();
+        if (entry.Length == 0) return ("", false, null);
+        var mode = entry[..entry.IndexOf(' ')];
+        var text = await git.RunAsync(repo, ["cat-file", "blob", $"{commit}:{path}"], ct);
+        // The reader takes a byte order mark off; the blob's size says it was there.
+        var size = long.Parse((await git.RunAsync(repo, ["cat-file", "-s", $"{commit}:{path}"], ct)).Trim(), CultureInfo.InvariantCulture);
+        return (text, size == System.Text.Encoding.UTF8.GetByteCount(text) + 3, mode);
+    }
+
     private async Task<string> TreeAsync(string repo, string commit, CancellationToken ct) =>
         (await git.RunAsync(repo, ["rev-parse", "--verify", commit + "^{tree}"], ct)).Trim();
 
-    private async Task CommitTreeAsync(string repo, string branch, string tip, string tree, string subject, string body, string same, CancellationToken ct)
+    private async Task<string> CommitTreeAsync(string repo, string branch, string tip, string tree, string subject, string body, string same, CancellationToken ct)
     {
         if (tree == await TreeAsync(repo, tip, ct)) throw new InvalidOperationException(same);
         var commit = (await git.RunAsync(repo, ["commit-tree", tree, "-p", tip, "-m", subject, "-m", body], ct)).Trim();
         await MoveAsync(repo, branch, tip, commit, ct);
+        return commit;
     }
 
     /// <summary>Throws the worktree away with its changes, and its branch when <paramref name="branch"/> is given.</summary>

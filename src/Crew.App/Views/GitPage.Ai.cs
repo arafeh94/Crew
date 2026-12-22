@@ -771,13 +771,17 @@ internal sealed partial class GitPage
 
     // ---- Queued messages (design Q3-Q4) ------------------------------------------------------------------------------
 
-    private sealed record Queued(string Id, string Text);
+    /// <summary>A message waiting in a thread; one with a <paramref name="Note"/> is a comment on lines, held until sent.</summary>
+    private sealed record Queued(string Id, string Text, LineComment? Note = null);
 
     /// <summary>Messages typed while Claude worked, by repo|thread, sent in order once it's done.</summary>
     private readonly Dictionary<string, List<Queued>> _queued = [];
     private readonly Border _queueView = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(10, 4, 10, 0) };
     private readonly StackPanel _queueRows = new() { Spacing = 2 };
     private readonly TextBlock _queueCount = new() { FontSize = 10, FontWeight = FontWeights.SemiBold, CharacterSpacing = 100 };
+    private readonly TextBlock _queueWhen = new() { Text = "sent in order when Claude finishes", FontSize = 11 };
+    /// <summary>Comments on lines wait for this (they aren't sent when Claude finishes): all of them as one follow-up.</summary>
+    private readonly Button _sendComments = CrewButton("\uE724", "Send", primary: true);
     /// <summary>One row per queued message, by its id, built once and kept; and the number on it.</summary>
     private readonly Dictionary<string, (FrameworkElement Row, TextBlock Number)> _queueRowViews = [];
 
@@ -788,10 +792,14 @@ internal sealed partial class GitPage
         var head = new Grid { Padding = new Thickness(6, 2, 6, 4) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var when = new TextBlock { Text = "sent in order when Claude finishes", FontSize = 11, Foreground = Theme.B(p.Text3) };
-        Grid.SetColumn(when, 1);
+        _queueWhen.Foreground = Theme.B(p.Text3);
+        Grid.SetColumn(_queueWhen, 1);
+        Grid.SetColumn(_sendComments, 1);
+        _sendComments.VerticalAlignment = VerticalAlignment.Center;
+        _sendComments.Click += (_, _) => SendComments(_repo, _threadId, QueueOf(_repo, _threadId).Where(q => q.Note is not null).ToList());
         head.Children.Add(_queueCount);
-        head.Children.Add(when);
+        head.Children.Add(_queueWhen);
+        head.Children.Add(_sendComments);
         _queueView.Background = Theme.B(p.Card2);
         _queueView.BorderBrush = Theme.B(p.Border);
         _queueView.BorderThickness = new Thickness(1);
@@ -822,6 +830,7 @@ internal sealed partial class GitPage
     /// <summary>Stops what runs in the thread; once it's settled, the first queued message (this one) goes.</summary>
     private void SendNow(string repo, string id, Queued item)
     {
+        if (item.Note is not null) { SendComments(repo, id, [item]); return; } // that comment alone
         var list = QueueOf(repo, id);
         list.Remove(item);
         list.Insert(0, item);
@@ -833,9 +842,10 @@ internal sealed partial class GitPage
     /// <summary>The thread is done: its next queued message is asked there (once, on the page's next turn).</summary>
     private void SendQueued(string repo, string id)
     {
-        if (repo != _repo || Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list) || list.Count == 0) return;
-        var next = list[0];
-        list.RemoveAt(0);
+        if (repo != _repo || Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list)) return;
+        // Comments on lines are held: they go with Send, not by themselves.
+        if (list.FirstOrDefault(q => q.Note is null) is not { } next) return;
+        list.Remove(next);
         ShowQueue();
         _root.DispatcherQueue.TryEnqueue(() => Ask(next.Text, followUp: true, into: id));
     }
@@ -859,8 +869,13 @@ internal sealed partial class GitPage
             if (at >= 0) _queueRows.Children.RemoveAt(at);
             _queueRows.Children.Insert(i, view.Row);
         }
-        _queueCount.Text = $"QUEUED \u00B7 {list.Count}";
+        var held = list.Count(q => q.Note is not null);
+        _queueCount.Text = held == list.Count ? $"COMMENTS TO SEND \u00B7 {held}" : $"QUEUED \u00B7 {list.Count}";
+        _queueWhen.Visibility = held > 0 ? Visibility.Collapsed : Visibility.Visible;
+        _sendComments.Visibility = held > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (held > 0) Relabel(_sendComments, "\uE724", held == 1 ? "Send comment" : $"Send {held} comments");
         _queueView.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowDrafts();
     }
 
     /// <summary>A queued message: its number and words (a click puts them back in the box), then Send now and × on hover.</summary>
@@ -868,7 +883,8 @@ internal sealed partial class GitPage
     {
         var p = P;
         var number = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var words = new TextBlock { Text = item.Text.ReplaceLineEndings(" "), FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var shown = item.Note is { } note ? $"{note.Where} \u00B7 {note.Text}" : item.Text;
+        var words = new TextBlock { Text = shown.ReplaceLineEndings(" "), FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var now = CrewButton("\uE724", "Send now", text: true);
         now.Click += (_, _) => SendNow(repo, id, item);
         var drop = IconButton("\uE711", "Remove from the queue");
@@ -881,7 +897,8 @@ internal sealed partial class GitPage
         {
             // Back in the box to change it; what was typed there stays after it.
             QueueOf(repo, id).Remove(item);
-            _ask.Input.Text = _ask.Input.Text.Trim().Length == 0 ? item.Text : item.Text + "\n" + _ask.Input.Text;
+            var back = item.Note is { } held ? LineComments.Prompt([held]) : item.Text; // a comment keeps its file, lines and code
+            _ask.Input.Text = _ask.Input.Text.Trim().Length == 0 ? back : back + "\n" + _ask.Input.Text;
             _ask.Focus();
             ShowQueue();
         });
@@ -891,7 +908,7 @@ internal sealed partial class GitPage
         row.Children.Add(edit);
         row.Children.Add(actions);
         Hover(row, () => { actions.Opacity = 1; row.Background = Theme.Soft(p.Text3); }, () => { actions.Opacity = 0; row.Background = Theme.B(p.Card2, 0); });
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, "Queued: " + item.Text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, (item.Note is null ? "Queued: " : "Comment to send: ") + shown);
         return (row, number);
     }
 
