@@ -7,7 +7,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Inbox, Settings and Git have no tab: they open from their title-bar buttons, which already sit in the bar like pinned
+/// Inbox, Settings, Git and Pull Requests have no tab: they open from their title-bar buttons, which already sit in the bar like pinned
 /// tabs. While one is showing, its button takes the selected tab's shape (page colour, rounded top corners, a border,
 /// the icon in the accent), reaching down to the page it shows. Behind the scenes each is a hidden tab, so pages,
 /// selection and closing work as for any tab.
@@ -19,6 +19,7 @@ public sealed partial class MainWindow
         Guard(_bellButton, _inboxTab is not null && ReferenceEquals(_tabs.SelectedItem, _inboxTab));
         Guard(_settingsButton, _settingsTab is not null && ReferenceEquals(_tabs.SelectedItem, _settingsTab));
         Guard(_gitButton, _gitTab is not null && ReferenceEquals(_tabs.SelectedItem, _gitTab));
+        Guard(_prButton, _prTab is not null && ReferenceEquals(_tabs.SelectedItem, _prTab));
     }
 
     private void Guard(Button b, bool on)

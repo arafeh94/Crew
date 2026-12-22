@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     /// <summary>How an open tab is kept: its pin id, or compare:…, prdiff:…, pull_requests, widget:ID. Null: not kept.</summary>
     private string? TabId(TabViewItem t)
     {
+        if (ReferenceEquals(t, _prTab)) return "pull_requests"; // reopened hidden, as it was
         if (_widgetPages.TryGetValue(t, out var widget)) return IsPinned(widget) || !widget.Saved ? null : WidgetTag + widget.Id;
         if (t.Tag is string tag && (tag.StartsWith("compare:", StringComparison.Ordinal) || tag.StartsWith("prdiff:", StringComparison.Ordinal))) return tag;
         return PinId(t);

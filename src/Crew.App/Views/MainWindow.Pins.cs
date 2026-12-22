@@ -23,8 +23,7 @@ public sealed partial class MainWindow
     /// <summary>How a pinned tab is saved: "issue:KEY", "diff:KEY", "reports", "notifications", "discord:URL"; null if it can't be pinned.</summary>
     private string? PinId(TabViewItem t)
     {
-        if (ReferenceEquals(t, _home) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _gitTab) || _widgetPages.ContainsKey(t)) return null;
-        if (ReferenceEquals(t, _prTab)) return "pull_requests";
+        if (ReferenceEquals(t, _home) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _gitTab) || ReferenceEquals(t, _prTab) || _widgetPages.ContainsKey(t)) return null;
         if (ReferenceEquals(t, _chatsTab)) return ChatsTabId;
         if (ReferenceEquals(t, _calendarTab)) return CalendarTabId;
         if (ReferenceEquals(t, _reportsTab)) return "reports";
@@ -41,7 +40,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void AddTabMenu(TabViewItem t)
     {
-        if (t.ContextFlyout is not null || ReferenceEquals(t, _home) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _gitTab)) return;
+        if (t.ContextFlyout is not null || ReferenceEquals(t, _home) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _gitTab) || ReferenceEquals(t, _prTab)) return;
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {

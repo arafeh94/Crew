@@ -200,7 +200,7 @@ public sealed partial class MainWindow : Window
         _tabs.TabCloseRequested += async (_, e) =>
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
-            if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab) || ReferenceEquals(e.Tab, _gitTab)) return; // hidden tabs never close here
+            if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab) || ReferenceEquals(e.Tab, _gitTab) || ReferenceEquals(e.Tab, _prTab)) return; // hidden tabs never close here
             if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab) && CloseSqlTab(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
@@ -775,10 +775,12 @@ public sealed partial class MainWindow : Window
             _prTab = new TabViewItem
             {
                 Header = TabTitle("Pull Requests"),
+                IsClosable = false, // hidden: its title-bar button shows it's open (UpdateGuards)
                 // A font icon like every other tab: a PathIconSource hands its one geometry to each icon the tab
                 // makes, and WinUI refuses a geometry used twice (the app crashed opening this tab).
                 IconSource = new FontIconSource { Glyph = "\uE8AB" },
                 Content = Opening(_prHolder),
+                Visibility = Visibility.Collapsed, // no tab: Pull Requests opens in place from the title bar, as Git
             };
             _tabs.TabItems.Add(_prTab);
         }
