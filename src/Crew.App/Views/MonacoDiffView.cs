@@ -734,6 +734,7 @@ internal sealed class MonacoDiffView
                     ask.TrySetResult(B("found") ? new DocSelection(S("text"), I("start"), I("end"), I("cursor")) : null);
                     break;
                 case "scrollTiming": LogScroll(m); break;
+                case "docTiming": Log.Write("timing: editor " + S("text")); break;
             }
         }
         catch (Exception ex) { Log.Write("diff view: message: " + ex.Message); }

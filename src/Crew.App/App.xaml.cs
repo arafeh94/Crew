@@ -90,6 +90,7 @@ public partial class App : Application
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         Updates.Start(); // says how the last update went; looks for new commits now and then
+        UiStalls.Start(ui); // a "timing: ui thread busy" line when the UI thread keeps the window waiting
         Requirements.CheckAtStart(); // Claude Code or GitHub's CLI missing: a notification offers to install them; Windows asked about the Teams app
         BackgroundReviews.Resume(); // reviews that kept going while Crew was closed: notified when they finish
         AppChanges.Start(); // Self heal / Idea! rounds left running carry on; after a Restart, its tab asks whether it works

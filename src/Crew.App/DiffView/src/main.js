@@ -563,6 +563,8 @@ function blankIndent(model, line, typed) {
 
 /** A file opened (or read again from the folder): its text, viewer and how to show it. */
 function openDoc(m) {
+  const t0 = performance.now();
+  let modelMs = 0;
   let d = docs.get(m.path);
   if (!d) {
     d = { path: m.path, model: null, view: null, saved: 0, dirty: false, saving: null, hold: false, autoTimer: null };
@@ -575,6 +577,7 @@ function openDoc(m) {
   if (typeof m.text === 'string') {
     if (!d.model) {
       d.model = monaco.editor.createModel(m.text, languageOf(m.path));
+      modelMs = performance.now() - t0;
       d.saved = d.model.getAlternativeVersionId();
       d.sentBooks = (m.bookmarks ?? []).slice();
       setBookmarks(d, d.sentBooks);
@@ -593,6 +596,14 @@ function openDoc(m) {
   }
   if (m.fontSize && m.fontSize !== fontSize) setFont(m.fontSize);
   showDoc(m.path, m.view, m.reveal);
+  // The page's side of a file showing, for crew.log: building its model, and until its first frame is on screen.
+  const shownMs = performance.now() - t0;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const frame = performance.now() - t0;
+    if (frame < 50) return;
+    const lines = d.model?.getLineCount() ?? 0;
+    send({ type: 'docTiming', text: `${m.path.slice(m.path.lastIndexOf('/') + 1)} ${lines} lines: model ${modelMs.toFixed(0)} ms, shown ${shownMs.toFixed(0)} ms, first frame ${frame.toFixed(0)} ms` });
+  }));
 }
 
 function showDoc(path, view, at) {

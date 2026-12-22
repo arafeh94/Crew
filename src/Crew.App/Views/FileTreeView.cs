@@ -339,6 +339,7 @@ internal sealed class FileTreeView<T> where T : class
         var look = Look(r);
         if (!_rows.TryGetValue(path, out var row) || _shows.GetValueOrDefault(path) != look)
         {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             row = r switch
             {
                 // The click finds the folder and the file in the list as it is then: the row may outlive this one.
@@ -351,11 +352,37 @@ internal sealed class FileTreeView<T> where T : class
             _rows[path] = row;
             _shows[path] = look;
             Built?.Invoke(row.Root, path, r is FileTree<T>.FolderRow);
+            Count(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
         row.Selected = _selected.Contains(path);
         row.Dim = _dimmed.Contains(path);
         row.Target = _target == path;
         return row.Root;
+    }
+
+    // Rows built while scrolling or opening a folder, summed and logged once things settle: a scroll that builds many
+    // rows at once is the one that stutters.
+    private int _builtRows;
+    private double _builtMs;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _builtLog;
+
+    private void Count(double ms)
+    {
+        _builtRows++;
+        _builtMs += ms;
+        if (_builtLog is null)
+        {
+            _builtLog = Root.DispatcherQueue.CreateTimer();
+            _builtLog.Interval = TimeSpan.FromMilliseconds(400);
+            _builtLog.IsRepeating = false;
+            _builtLog.Tick += (_, _) =>
+            {
+                if (_builtMs >= 30) Log.Write($"timing: file tree built {_builtRows} rows in {_builtMs:0} ms ({_builtMs / _builtRows:0.0} ms each)");
+                (_builtRows, _builtMs) = (0, 0);
+            };
+        }
+        _builtLog.Stop();
+        _builtLog.Start();
     }
 
     /// <summary>A folder's row clicked: folded, or opened again (unless the page took the click).</summary>

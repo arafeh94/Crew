@@ -513,6 +513,8 @@ internal sealed partial class GitPage
     /// <summary>Picks a tab: the cover shows, and its file is read again if it changed in the folder since.</summary>
     private async Task ShowTabAsync(FileTab t, (int Line, int Col, int Len)? at)
     {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using var doing = UiStalls.Doing("file open " + RepoFileOps.NameOf(t.Path));
         var was = _tabsHere.Active;
         _tabsHere.Active = t;
         PlaceChanged();
@@ -547,23 +549,33 @@ internal sealed partial class GitPage
             ShowFoot();
             return;
         }
-        await LoadTabAsync(t, at);
+        var before = watch.Elapsed.TotalMilliseconds;
+        var read = await LoadTabAsync(t, at);
+        // Crew's side of a file showing: the UI work before the read, the read (off the UI thread), and after it.
+        var total = watch.Elapsed.TotalMilliseconds;
+        if (total >= 50)
+            Log.Write($"timing: file open {RepoFileOps.NameOf(t.Path)} ({SizeText(t.Size)}): ui {before:0} ms, read {read:0} ms, "
+                + $"ui after {total - before - read:0} ms");
     }
 
     /// <summary>
     /// Reads the tab's file (unless it's unchanged in the folder since it was read) and shows it: in the code view, its
     /// viewer, or a note with what can be done (install a viewer, open it in its app).
     /// </summary>
-    private async Task LoadTabAsync(FileTab t, (int Line, int Col, int Len)? at)
+    /// <returns>How long the read took (0 when the file was already read).</returns>
+    private async Task<double> LoadTabAsync(FileTab t, (int Line, int Col, int Len)? at)
     {
+        var readMs = 0d;
         var full = RepoFileOps.Full(t.Repo, t.Path);
         var stamp = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : default;
         if (!t.Loaded || (stamp != t.Stamp && !t.Dirty))
         {
             FileText read;
+            var readWatch = System.Diagnostics.Stopwatch.StartNew();
             try { read = await Task.Run(() => RepoFiles.Read(full)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { read = new FileText(null, "Couldn't read this file: " + First(ex.Message), null, false, 0); }
-            if (_tabsHere.Active != t) { t.Loaded = false; return; } // another tab was picked meanwhile: read again when it shows
+            readMs = readWatch.Elapsed.TotalMilliseconds;
+            if (_tabsHere.Active != t) { t.Loaded = false; return readMs; } // another tab was picked meanwhile: read again when it shows
             var first = !t.Loaded;
             t.Viewer = FileHandlerHost.ViewerFor(t.Path);
             (t.Text, t.Note, t.Size, t.Stamp, t.Loaded) = (read.Text, read.Note, read.Size, stamp, true);
@@ -590,6 +602,7 @@ internal sealed partial class GitPage
         ShowOffer(t);
         ShowActions();
         ShowFoot();
+        return readMs;
     }
 
     // ---- A viewer offered ---------------------------------------------------------------------------------------------
