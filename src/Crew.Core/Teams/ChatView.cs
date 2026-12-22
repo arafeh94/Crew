@@ -5,13 +5,14 @@ using Crew.Core.Settings;
 namespace Crew.Core.Teams;
 
 /// <summary>What a piece of a message is, as the chat view draws it.</summary>
-public enum ChatSpanKind { Text, Mention, Issue, Link }
+public enum ChatSpanKind { Text, Mention, Issue, Link, Code }
 
 /// <summary>
 /// A piece of a message's text: plain words, an @mention (drawn bold), an issue key or a Jira link to one (opens the
-/// issue in Crew; <see cref="Value"/> is the key), or a web address (<see cref="Value"/> is the address).
+/// issue in Crew; <see cref="Value"/> is the key), a web address (<see cref="Value"/> is the address), or a place in
+/// code, "@repo.branch.path:line" (<see cref="Code"/>).
 /// </summary>
-public record ChatSpan(ChatSpanKind Kind, string Text, string? Value = null);
+public record ChatSpan(ChatSpanKind Kind, string Text, string? Value = null, ChatCodeRef? Code = null);
 
 /// <summary>
 /// The words and order of Crew's chat view (the title bar's chats and the Chats tab), apart from drawing them: times
@@ -378,9 +379,11 @@ public static partial class ChatView
     /// A message's text in pieces for drawing: @mentions of <paramref name="mentions"/> (by the words shown for them),
     /// web addresses (a Jira link to an issue counts as that issue), issue keys of <paramref name="projects"/>
     /// (any project's when none are given), and the words between. A link written "text (url)" whose text is the issue
-    /// key keeps one piece: the key.
+    /// key keeps one piece: the key. With <paramref name="repos"/>, "@repo.branch.path:line" is a place in code
+    /// (<see cref="ChatRefs.Spots"/>).
     /// </summary>
-    public static IReadOnlyList<ChatSpan> Spans(string? text, IReadOnlyList<ChatMention>? mentions = null, IEnumerable<string>? projects = null)
+    public static IReadOnlyList<ChatSpan> Spans(string? text, IReadOnlyList<ChatMention>? mentions = null, IEnumerable<string>? projects = null,
+        IReadOnlyList<string>? repos = null, Func<string, IReadOnlyList<string>?>? branchesOf = null)
     {
         if (string.IsNullOrEmpty(text)) return [];
         var projectList = projects?.ToList();
@@ -425,6 +428,11 @@ public static partial class ChatView
                 from = at + 1;
             }
         }
+
+        // Places in code, before the keys a path may hold.
+        if (repos is { Count: > 0 })
+            foreach (var (start, length, code) in ChatRefs.Spots(text, repos, branchesOf ?? (_ => null)))
+                if (Free(start, length)) marks.Add((start, length, new ChatSpan(ChatSpanKind.Code, text.Substring(start, length), null, code)));
 
         // Issue keys in the words.
         foreach (var (start, length, key) in ChatText.IssueKeySpots(text, projectList))

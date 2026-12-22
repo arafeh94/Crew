@@ -799,10 +799,10 @@ public sealed partial class MainWindow : Window
         _gitPage?.OpenSwitcher();
     }
 
-    public void ViewInFiles(string repo, string rel, string? branch)
+    public void ViewInFiles(string repo, string rel, string? branch, int line = 0)
     {
         OpenGitTab();
-        if (_gitPage is { } git) _ = git.ViewInFilesAsync(repo, rel, branch);
+        if (_gitPage is { } git) _ = git.ViewInFilesAsync(repo, rel, branch, line);
     }
 
     /// <summary>Threads at work: their count on the Git button; none at work and some waiting for you: a dot that says so.</summary>

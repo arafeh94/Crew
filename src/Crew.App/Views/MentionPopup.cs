@@ -11,7 +11,8 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Crew's one "suggest while typing" popup under a TextBox: people, Discord channels and branches while an @word is
-/// typed (comments, quick issues), and placeholders while a {word is typed (Settings: commands, the report prompt).
+/// typed (comments, quick issues), tasks while a #word is typed (chats), and placeholders while a {word is typed
+/// (Settings: commands, the report prompt).
 /// Up/Down move, Enter or Tab inserts, Esc closes. The popup never takes focus, so typing carries on in the box.
 /// </summary>
 public static class MentionPopup
@@ -38,12 +39,14 @@ public static class MentionPopup
             .Select(p => new MentionSuggestion(p.Name, p.Description, false)).ToList(), '{');
 
     /// <summary>
-    /// The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@, { or /).
+    /// The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@, #, { or /).
     /// Returns whether it's open now, for a box whose Enter does something else (an agent's box sends with it).
     /// "/" counts only at the very start of the box (a command, design S1). <paramref name="picked"/>: a pick it
-    /// handles itself (a command run at once) returns true, and nothing is put in the box.
+    /// handles itself (a command run at once) returns true, and nothing is put in the box. A "#" pick goes in without
+    /// the "#" (an issue key). <paramref name="refresh"/> gets the popup's update, for suggestions that arrive later.
     /// </summary>
-    public static Func<bool> Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@', Func<MentionSuggestion, bool>? picked = null)
+    public static Func<bool> Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@', Func<MentionSuggestion, bool>? picked = null,
+        Action<Action>? refresh = null)
     {
         var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260, MinWidth = 240 };
         var flyout = new Flyout
@@ -83,7 +86,7 @@ public static class MentionPopup
             var end = text.IndexOfAny(Space, caret);
             if (end < 0) end = text.Length;
             var token = text[start..caret];
-            return token.StartsWith('@') ? (start, end, token) : null;
+            return token.StartsWith(trigger) ? (start, end, token) : null;
         }
 
         void Close()
@@ -109,9 +112,10 @@ public static class MentionPopup
                 return;
             }
             var after = text[at.End..];
-            var insert = (trigger == '/' ? "/" : "@") + s.Handle + (after.StartsWith(' ') ? "" : " ");
+            var space = s.Continue || after.StartsWith(' ') ? "" : " ";
+            var insert = trigger switch { '/' => "/", '#' => "", _ => "@" } + s.Handle + space;
             box.Text = text[..at.Start] + insert + after;
-            box.SelectionStart = at.Start + insert.Length + (after.StartsWith(' ') ? 1 : 0);
+            box.SelectionStart = at.Start + insert.Length + (!s.Continue && after.StartsWith(' ') ? 1 : 0);
             Close();
             box.Focus(FocusState.Programmatic);
         }
@@ -137,6 +141,7 @@ public static class MentionPopup
         }
 
         box.TextChanged += (_, _) => Update();
+        refresh?.Invoke(() => { if (open || Token() is not null) Update(); });
         box.PreviewKeyDown += (_, e) =>
         {
             if (e.Handled || !open || shown.Count == 0) return; // e.g. Ctrl+Enter already sent the comment
@@ -179,7 +184,7 @@ public static class MentionPopup
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var icon = new FontIcon { Glyph = glyph, FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
-        var name = new TextBlock { Text = s.Handle, FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = s.Label, FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var detail = new TextBlock { Text = s.Detail ?? "", FontSize = 11.5, Foreground = Crew.App.Services.Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(name, 1);
         Grid.SetColumn(detail, 2);

@@ -1,0 +1,88 @@
+using Crew.Core.Teams;
+
+namespace Crew.Core.Tests;
+
+public class ChatRefsTests
+{
+    private static readonly string[] Repos = ["Crew", "relay", "crew-site"];
+
+    private static IReadOnlyList<string>? Branches(string repo) => repo == "Crew" ? ["main", "dev", "release/1.2", "release"] : null;
+
+    private static IReadOnlyList<string>? Files(string repo, string branch) =>
+        repo == "Crew" && branch == "dev" ? ["README.md", "src/App.cs", "src/Views/ChatView.cs", "tests/ChatViewTests.cs"] : null;
+
+    private static readonly (string, string, string?, string?)[] Issues =
+    [
+        ("CREW-12", "Chat shows tasks", "task", "In Progress"),
+        ("CREW-120", "Login fails on VPN", "bug", "To Do"),
+        ("OPS-7", "Chat relay deploy", "task", "Done"),
+    ];
+
+    [Fact]
+    public void Hash_suggests_tasks_by_key_number_or_summary()
+    {
+        Assert.Equal(["CREW-12", "CREW-120", "OPS-7"], ChatRefs.Tasks("", Issues).Select(s => s.Insert));
+        Assert.Equal(["CREW-12", "CREW-120"], ChatRefs.Tasks("crew-12", Issues).Select(s => s.Insert));
+        Assert.Equal(["CREW-12", "CREW-120"], ChatRefs.Tasks("12", Issues).Select(s => s.Insert)); // the key's number
+        Assert.Equal(["CREW-12", "OPS-7"], ChatRefs.Tasks("chat", Issues).Select(s => s.Insert));
+        Assert.Equal(["CREW-120"], ChatRefs.Tasks("vpn", Issues).Select(s => s.Insert));
+        var first = ChatRefs.Tasks("12", Issues)[0];
+        Assert.Equal(("Chat shows tasks", "In Progress", RefKind.Task, false, "task"), (first.Name, first.Detail, first.Kind, first.Continue, first.IssueType));
+    }
+
+    [Fact]
+    public void At_walks_from_repo_to_branch_to_file()
+    {
+        var repos = ChatRefs.Code("cr", Repos, Branches, Files);
+        Assert.Equal(["Crew.", "crew-site."], repos.Select(s => s.Insert));
+        Assert.All(repos, s => Assert.True(s.Continue));
+
+        Assert.Equal(["Crew.release.", "Crew.release/1.2."], ChatRefs.Code("Crew.rel", Repos, Branches, Files).Select(s => s.Insert));
+        Assert.Equal(["Crew.dev."], ChatRefs.Code("crew.de", Repos, Branches, Files).Select(s => s.Insert));
+
+        // Nothing typed after the branch: top folders, then top files.
+        Assert.Equal(["src/", "tests/", "README.md"], ChatRefs.Code("Crew.dev.", Repos, Branches, Files).Select(s => s.Name));
+        var chat = ChatRefs.Code("Crew.dev.chatv", Repos, Branches, Files);
+        Assert.Equal(["Crew.dev.src/Views/ChatView.cs", "Crew.dev.tests/ChatViewTests.cs"], chat.Select(s => s.Insert));
+        Assert.Equal(RefKind.File, chat[0].Kind);
+
+        // A whole file, or its line being typed: nothing more to offer (Enter sends).
+        Assert.Empty(ChatRefs.Code("Crew.dev.src/App.cs", Repos, Branches, Files));
+        Assert.Empty(ChatRefs.Code("Crew.dev.src/App.cs:4", Repos, Branches, Files));
+        // Branches or files still being read: nothing yet.
+        Assert.Empty(ChatRefs.Code("relay.", Repos, Branches, Files));
+        Assert.Empty(ChatRefs.Code("Crew.main.", Repos, Branches, Files));
+    }
+
+    [Fact]
+    public void A_place_in_code_is_read_back_with_its_branch_path_and_line()
+    {
+        Assert.Equal(new ChatCodeRef("Crew", "dev", "src/App.cs", 42), ChatRefs.Parse("crew.dev.src/App.cs:42", Repos, Branches));
+        Assert.Equal(new ChatCodeRef("Crew", "release/1.2", "notes.v2.md", 0), ChatRefs.Parse("Crew.release/1.2.notes.v2.md", Repos, Branches));
+        // Branches unknown here: the branch runs to the first dot.
+        Assert.Equal(new ChatCodeRef("relay", "main", "src/a.rs", 3), ChatRefs.Parse("relay.main.src/a.rs:3", Repos, Branches));
+        Assert.Null(ChatRefs.Parse("Crew.dev.", Repos, Branches));
+        Assert.Null(ChatRefs.Parse("Crew.dev.src/", Repos, Branches));
+        Assert.Null(ChatRefs.Parse("nobody.main.a.cs", Repos, Branches));
+        Assert.Equal("@Crew.dev.src/App.cs:42", new ChatCodeRef("Crew", "dev", "src/App.cs", 42).Text);
+    }
+
+    [Fact]
+    public void A_message_names_places_in_code_at_word_starts_without_their_punctuation()
+    {
+        const string text = "look at @Crew.dev.src/App.cs:42, and (@relay.main.a.rs). mail a@Crew.dev.x.cs @Layla";
+        var spots = ChatRefs.Spots(text, Repos, Branches);
+        Assert.Equal(2, spots.Count);
+        Assert.Equal("@Crew.dev.src/App.cs:42", text.Substring(spots[0].Start, spots[0].Length));
+        Assert.Equal(42, spots[0].Ref.Line);
+        Assert.Equal("@relay.main.a.rs", text.Substring(spots[1].Start, spots[1].Length));
+    }
+
+    [Fact]
+    public void A_message_draws_a_place_in_code_as_one_piece()
+    {
+        var spans = ChatView.Spans("see @Crew.dev.src/App.cs:42 for CREW-12", null, ["CREW"], Repos, Branches);
+        Assert.Equal([ChatSpanKind.Text, ChatSpanKind.Code, ChatSpanKind.Text, ChatSpanKind.Issue], spans.Select(s => s.Kind));
+        Assert.Equal(new ChatCodeRef("Crew", "dev", "src/App.cs", 42), spans[1].Code);
+    }
+}

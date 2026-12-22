@@ -167,7 +167,7 @@ internal sealed class ChatMessageView
             return;
         }
         var link = Theme.B(mine ? t.OnAccent : t.AccentText);
-        foreach (var span in ChatView.Spans(post.Text, post.Mentions, AppHost.Instance.Settings.ProjectKeys))
+        foreach (var span in ChatView.Spans(post.Text, post.Mentions, AppHost.Instance.Settings.ProjectKeys, ChatCode.RepoNames(), ChatCode.Branches))
         {
             switch (span.Kind)
             {
@@ -181,6 +181,13 @@ internal sealed class ChatMessageView
                     issue.Inlines.Add(new Run { Text = span.Text, FontWeight = FontWeights.SemiBold });
                     issue.Click += (_, _) => IssueDialog.Show(_text, key); // its popup, as the card's
                     _text.Inlines.Add(issue);
+                    break;
+                case ChatSpanKind.Code when span.Code is { } code:
+                    // A place in code: its words in the code font, opening Files at the line.
+                    var place = new Hyperlink { Foreground = link, UnderlineStyle = UnderlineStyle.None };
+                    place.Inlines.Add(new Run { Text = span.Text, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), FontWeight = FontWeights.SemiBold });
+                    place.Click += (_, _) => ChatCode.Open(_text, code);
+                    _text.Inlines.Add(place);
                     break;
                 case ChatSpanKind.Link when span.Value is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri):
                     var web = new Hyperlink { Foreground = link };

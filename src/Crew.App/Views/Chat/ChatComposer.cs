@@ -12,8 +12,9 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The message box at the bottom of a conversation, the same wherever a message is written (a chat, New chat): # (an
-/// issue), the box (Enter sends, Shift+Enter a new line, @ mentions a member, # puts in an issue) and Send. What a
-/// send does is its host's (<see cref="Send"/>): the box empties when the host says it went.
+/// issue), the box (Enter sends, Shift+Enter a new line, @ a member or a place in code, "@repo.branch.file:line",
+/// # a task, both suggested while typing) and Send. What a send does is its host's (<see cref="Send"/>): the box
+/// empties when the host says it went.
 /// </summary>
 internal sealed class ChatComposer
 {
@@ -68,7 +69,12 @@ internal sealed class ChatComposer
         root.Children.Add(_send);
         Root = root;
 
-        MentionPopup.Attach(_box, Suggest); // first: its Enter picks a person before ours sends
+        // First: their Enter picks a person, a place in code or a task before ours sends.
+        MentionPopup.Attach(_box, Suggest, refresh: update => _refreshAt = update);
+        MentionPopup.Attach(_box, Tasks, '#', refresh: update => _refreshTasks = update);
+        void Refresh() => _box.DispatcherQueue.TryEnqueue(() => _refreshAt?.Invoke());
+        _box.Loaded += (_, _) => ChatCode.Read += Refresh;
+        _box.Unloaded += (_, _) => ChatCode.Read -= Refresh;
         _box.PreviewKeyDown += (_, e) =>
         {
             if (e.Handled || e.Key != VirtualKey.Enter) return;
@@ -76,16 +82,7 @@ internal sealed class ChatComposer
             e.Handled = true;
             _ = SendAsync();
         };
-        _box.TextChanged += (_, _) =>
-        {
-            ShowSend();
-            var caret = _box.SelectionStart;
-            if (ChatView.HashTyped(_box.Text, caret))
-            {
-                _hashAt = caret - 1;
-                _ = OpenIssuesAsync(_box);
-            }
-        };
+        _box.TextChanged += (_, _) => ShowSend();
         _issuePicker.Changed += key =>
         {
             var (text, caret) = ChatView.PutKey(_box.Text, _box.SelectionStart, key, _hashAt);
@@ -174,8 +171,47 @@ internal sealed class ChatComposer
     /// <summary>No second message until the first is sent (the first makes the chat).</summary>
     public bool OneAtATime { get; init; }
 
-    /// <summary>@ in the box: the members, by the word that mentions them.</summary>
+    private Action? _refreshAt, _refreshTasks;
+    private bool _readingTasks;
+
+    /// <summary>@ in the box: the members, by the word that mentions them, then places in code (repo, branch, file).</summary>
     private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Suggest(string partial)
+    {
+        var code = ChatRefs.Code(partial, ChatCode.RepoNames(), ChatCode.Branches, ChatCode.Files)
+            .Select(s => new Crew.Core.Issues.MentionSuggestion(s.Insert, s.Name, false, CodeGlyph(s.Kind), s.Detail, s.Continue)).ToList();
+        if (partial.Contains('.')) return code; // past the repo: a person's word has no dot
+        return [.. People(partial), .. code];
+    }
+
+    private static string CodeGlyph(RefKind kind) => kind switch { RefKind.File => "\uE8A5", RefKind.Branch => "\uE8AB", _ => "\uE8B7" };
+
+    /// <summary># in the box: open tasks of the projects by key, number or summary (read once if Crew hasn't yet).</summary>
+    private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Tasks(string partial)
+    {
+        var open = AppHost.Instance.OpenIssues.Kept;
+        if (open is null)
+        {
+            if (!_readingTasks)
+            {
+                _readingTasks = true;
+                _ = ReadTasksAsync();
+            }
+            return [];
+        }
+        return ChatRefs.Tasks(partial, open.Select(i => (i.Key, i.Summary, i.Type, (string?)i.Status)))
+            .Select(s => new Crew.Core.Issues.MentionSuggestion(s.Insert, $"{s.Insert}  {s.Name}", false, Glyphs.Type(s.IssueType ?? "task"), s.Detail))
+            .ToList();
+    }
+
+    private async Task ReadTasksAsync()
+    {
+        try { await AppHost.Instance.OpenIssues.ListAsync(); }
+        catch (Exception ex) { Toast(Root, "Couldn't read the issues: " + ex.Message, error: true); }
+        finally { _readingTasks = false; }
+        _refreshTasks?.Invoke();
+    }
+
+    private IEnumerable<Crew.Core.Issues.MentionSuggestion> People(string partial)
     {
         var members = Members?.Invoke() ?? [];
         if (members.Count == 0) return [];

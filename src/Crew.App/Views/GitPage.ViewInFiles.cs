@@ -14,7 +14,7 @@ internal sealed partial class GitPage
     /// <paramref name="branch"/> isn't the one checked out it opens on that one, and a toast says so: nothing is checked
     /// out for it.
     /// </summary>
-    public async Task ViewInFilesAsync(string repo, string rel, string? branch)
+    public async Task ViewInFilesAsync(string repo, string rel, string? branch, int line = 0)
     {
         if (repo != _repo) await OpenRepoLoggedAsync(repo);
         if (repo != _repo) return;
@@ -23,8 +23,8 @@ internal sealed partial class GitPage
             Toast(_root, $"{RepoFileOps.NameOf(rel)} isn't in {Name(repo)} on {_current}", error: true);
             return;
         }
-        ShowCode(rel);
-        Log.Write($"git: view {rel} in Files ({branch ?? _current}, on {_current})");
+        ShowCode(rel, line);
+        Log.Write($"git: view {rel}{(line > 0 ? ":" + line : "")} in Files ({branch ?? _current}, on {_current})");
         if (branch is { Length: > 0 } b && b != _current) Toast(_root, $"Opened on {_current}: {b} isn't checked out");
     }
 
