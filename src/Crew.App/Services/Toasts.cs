@@ -30,6 +30,7 @@ public static class Toasts
     private const string SendAction = "send"; // Send replies with what was typed in ReplyBox, Crew staying where it is
     private const string ReplyBox = "reply"; // a chat notification's Reply box
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
+    private const string ThreadArg = "thread"; // an Ask Claude thread (InboxTarget.Thread): a click opens it in the Git tab
 
     /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
     private static readonly AwayDigest Away = new();
@@ -253,6 +254,17 @@ public static class Toasts
     public static void ShowWidget(string title, string body, string widgetId) =>
         Show(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body).BuildNotification());
 
+    /// <summary>
+    /// An Ask Claude thread ended while Crew was behind (spec 7); a click opens it in the Git tab. One that finished is
+    /// a passing note (<see cref="ShowPassing"/>); one that waits for a decision or failed is kept for the Inbox too.
+    /// </summary>
+    public static void ShowThread(string repo, string id, string title, string body, bool keep)
+    {
+        var target = Crew.Core.Changes.InboxTarget.Thread(repo, id);
+        if (keep) Deliver(title, body, target, Ruled(title, body), b => b.AddArgument(ThreadArg, target));
+        else ShowPassing(new AppNotificationBuilder().AddArgument(ThreadArg, target).AddText(title).AddText(body).BuildNotification());
+    }
+
     /// <summary>A Self heal or Idea! round finished (or stopped), or its install failed; a click opens its tab.</summary>
     public static void ShowChange(string title, string body, string changeId) =>
         Show(new AppNotificationBuilder().AddArgument(ChangeArg, changeId).AddText(title).AddText(body).BuildNotification());
@@ -349,6 +361,11 @@ public static class Toasts
                 Kept?.Invoke();
             }
             catch (Exception ex) { Log.Write("inbox: mark read: " + ex.Message); }
+        }
+        if (args.TryGetValue(ThreadArg, out var threadKey) && Crew.Core.Changes.InboxTarget.ParseThread(threadKey) is { } thread)
+        {
+            App.RunOnUi(() => App.OpenGitThread(thread.Repo, thread.Id));
+            return;
         }
         if (args.TryGetValue(WidgetArg, out var widget) && widget.Length > 0)
         {

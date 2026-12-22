@@ -396,15 +396,17 @@ internal sealed partial class GitPage
     /// <summary>The thread changed (a turn, its state): saved, and shown where it shows (its conversation, its row, its card).</summary>
     private GitThread? Change(string repo, string id, Func<GitThread, GitThread> change)
     {
-        GitThread? changed;
+        GitThread? changed, before = null;
         if (repo == _repo && _draft is { } d && d.Id == id)
         {
+            before = d;
             changed = change(d) with { Updated = DateTimeOffset.Now };
             if (changed.Turns.Count > 0) { _draft = null; _host.GitThreads.Put(repo, changed); }
             else _draft = changed;
         }
-        else changed = _host.GitThreads.Change(repo, id, t => change(t) with { Updated = DateTimeOffset.Now });
+        else changed = _host.GitThreads.Change(repo, id, t => change(before = t) with { Updated = DateTimeOffset.Now });
         if (changed is null) return null;
+        if (before?.State != changed.State) ThreadStateChanged(repo, before, changed);
         if (_convs.TryGetValue(repo + "|" + id, out var conv))
         {
             conv.Show(changed.Turns, thinking: _asks.ContainsKey(id));

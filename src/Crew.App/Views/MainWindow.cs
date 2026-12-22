@@ -255,7 +255,8 @@ public sealed partial class MainWindow : Window
         _gitButton.Click += (_, _) => OpenGitTab();
         _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_aiButton);
-        _titleButtons.Children.Add(_gitButton);
+        _gitBadge = new TitleBadge(_gitButton, "Git");
+        _titleButtons.Children.Add(_gitBadge.Root);
         _titleButtons.Children.Add(_launcherButton);
         AddTitlePanel(drag, SetupChats()); // Teams chats, before the Inbox bell
         AddTitlePanel(drag, SetupCalendar()); // Teams meetings, beside the chats
@@ -478,6 +479,8 @@ public sealed partial class MainWindow : Window
         _tabs.SelectedItem = _aiLogTab;
     }
     private readonly Button _gitButton = CaptionButton(GitIcon(), "Git");
+    /// <summary>The Git button's mark: how many Ask Claude threads are at work, or a dot while some wait for you.</summary>
+    private TitleBadge? _gitBadge;
     private readonly Button _launcherButton = CaptionButton(new FontIcon { Glyph = "\uE71D", FontSize = 15 }, "Widgets");
 
     /// <summary>The title bar's drag room: the same however many widget buttons (and the Git button) sit there.</summary>
@@ -797,6 +800,15 @@ public sealed partial class MainWindow : Window
         if (_gitPage is { } git) _ = git.ViewInFilesAsync(repo, rel, branch);
     }
 
+    /// <summary>Threads at work: their count on the Git button; none at work and some waiting for you: a dot that says so.</summary>
+    private void ShowGitThreads(int working, int waiting)
+    {
+        if (_gitBadge is not { } badge) return;
+        badge.SetMark(null);
+        badge.SetBadge(working, "at work");
+        if (working == 0 && waiting > 0) badge.SetMark($"{waiting} waiting");
+    }
+
     public void OpenGitTab(bool select = true)
     {
         if (!_host.Settings.GitUi) return;
@@ -805,6 +817,7 @@ public sealed partial class MainWindow : Window
             // One page for the window's life, in a kept holder (as the Pull Requests tab: re-parenting threw).
             var fresh = _gitPage is null;
             _gitPage ??= new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
+            if (fresh) _gitPage.ThreadsAtWork += ShowGitThreads;
             _gitHolder ??= Page(_gitPage.Root);
             if (!fresh) _gitPage.Reopened();
             _gitTab = new TabViewItem
@@ -1821,6 +1834,7 @@ public sealed partial class MainWindow : Window
         {
             var on = _host.Settings.GitUi && _host.Settings.GitRepos().Count > 0;
             _gitButton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (_gitBadge is not null) _gitBadge.Root.Visibility = _gitButton.Visibility;
             SizeTitleDrag();
             if (!on && _gitTab is not null && _tabs.TabItems.Contains(_gitTab))
             {

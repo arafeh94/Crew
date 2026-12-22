@@ -461,8 +461,9 @@ public sealed class InboxPage
         var pr = Crew.Core.Git.ReviewNotice.ParsePr(t.IssueKey);
         var section = Crew.Core.Changes.InboxTarget.SettingsSection(t.IssueKey);
         var brief = t.IssueKey == Crew.Core.Changes.InboxTarget.Actions; // the daily brief: Home's Actions panel
-        var issueKey = pr is null && section is null && !brief ? t.IssueKey : null;
-        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : brief ? "Actions" : issueKey) is { } key)
+        var thread = Crew.Core.Changes.InboxTarget.ParseThread(t.IssueKey); // an Ask Claude thread: the Git tab
+        var issueKey = pr is null && section is null && !brief && thread is null ? t.IssueKey : null;
+        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : brief ? "Actions" : thread is not null ? "Ask Claude" : issueKey) is { } key)
         {
             var k = Text(key, "CaptionTextBlockStyle");
             k.Foreground = Theme.B(Theme.Current.AccentText);
@@ -529,9 +530,10 @@ public sealed class InboxPage
             if (pr is { } openPr) App.OpenPrInPanel(openPr.Repo, openPr.Number);
             else if (section is { } go) App.ShowSettings(go);
             else if (brief) App.ShowActions();
+            else if (thread is { } th) App.OpenGitThread(th.Repo, th.Id);
             else if (issueKey is { } open) OpenIssue(open, card); // in the side panel, not a new tab
         }, read, widgets);
-        if (issueKey is not null && pr is null && section is null && !brief) _issueCards.Add(card);
+        if (issueKey is not null) _issueCards.Add(card);
         // Right-click: a rule for notifications like this one: a new rule in Settings → Notifications with its words
         // filled in from it; picking what it does there saves it.
         var menu = new MenuFlyout();
