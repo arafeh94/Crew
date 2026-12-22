@@ -24,6 +24,50 @@ public static class CalendarAgenda
     /// <summary>Crew in front but nobody has touched the PC this long: a reminder goes to Windows (<see cref="ReminderWay"/>).</summary>
     public static readonly TimeSpan ReminderIdle = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// The free time between a day's meetings and after the last, at least <paramref name="minMinutes"/> long (timed
+    /// events that aren't cancelled or declined count as busy). On today only what's left of it: from now, and the time
+    /// before the first meeting when it's still to come. None on a day with nothing planned.
+    /// </summary>
+    public static IReadOnlyList<FreeTime> FreeTimes(IEnumerable<CalendarEvent> events, DateOnly day, TimeZoneInfo zone, DateTimeOffset now, int minMinutes = 30)
+    {
+        var dayStart = CalendarRange.Midnight(day, zone);
+        var dayEnd = CalendarRange.Midnight(day.AddDays(1), zone);
+        var busy = new List<(DateTimeOffset From, DateTimeOffset To)>();
+        foreach (var e in events.Where(e => !e.IsAllDay && !e.IsCancelled && e.MyResponse != MeetingResponse.Declined && e.Start < dayEnd && e.End > dayStart).OrderBy(e => e.Start))
+        {
+            var (from, to) = (e.Start < dayStart ? dayStart : e.Start, e.End > dayEnd ? dayEnd : e.End);
+            if (busy.Count > 0 && from <= busy[^1].To) busy[^1] = (busy[^1].From, to > busy[^1].To ? to : busy[^1].To);
+            else busy.Add((from, to));
+        }
+        if (busy.Count == 0) return [];
+        var today = CalendarRange.Today(now, zone) == day;
+        var gaps = new List<(DateTimeOffset From, DateTimeOffset To, bool Last)>();
+        if (today && now < busy[0].From) gaps.Add((now, busy[0].From, false));
+        for (var i = 1; i < busy.Count; i++) gaps.Add((busy[i - 1].To, busy[i].From, false));
+        if (busy[^1].To < dayEnd) gaps.Add((busy[^1].To, dayEnd, true));
+        var free = new List<FreeTime>();
+        foreach (var (from, to, last) in gaps)
+        {
+            var start = today && from < now ? now : from;
+            if (to <= start || (to - start).TotalMinutes < minMinutes) continue;
+            free.Add(new FreeTime(start, to, last, today && from <= now));
+        }
+        return free;
+    }
+
+    /// <summary>"Free now until 12:30", "Free 10:00–12:30 · 2 h 30 m", "Free after 17:00", "Free for the rest of the day".</summary>
+    public static string FreeLabel(FreeTime f, TimeZoneInfo zone)
+    {
+        string At(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (f.Last) return f.Now ? "Free for the rest of the day" : $"Free after {At(f.From)}";
+        if (f.Now) return $"Free now until {At(f.To)}";
+        var length = f.To - f.From;
+        var size = length.TotalMinutes < 60 ? $"{(int)length.TotalMinutes} m"
+            : length.Minutes == 0 ? $"{(int)length.TotalHours} h" : $"{(int)length.TotalHours} h {length.Minutes} m";
+        return $"Free {At(f.From)}–{At(f.To)} · {size}";
+    }
+
     /// <summary>All-day events first, then by start, then the shorter first, then by subject (a stable order).</summary>
     public static IReadOnlyList<CalendarEvent> Ordered(IEnumerable<CalendarEvent> events) =>
         events.OrderByDescending(e => e.IsAllDay).ThenBy(e => e.Start).ThenBy(e => e.End).ThenBy(e => e.Subject, StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
@@ -177,6 +221,9 @@ public static class CalendarAgenda
 }
 
 /// <summary>A read's changes against what a view shows.</summary>
+/// <summary>Free time on a day's agenda: <see cref="To"/> is the next midnight for the time after the last meeting; <see cref="Now"/>: it's going on.</summary>
+public sealed record FreeTime(DateTimeOffset From, DateTimeOffset To, bool Last, bool Now);
+
 public sealed record CalendarChanges(IReadOnlyList<CalendarEvent> Added, IReadOnlyList<CalendarEvent> Changed, IReadOnlyList<string> Removed)
 {
     public bool Any => Added.Count + Changed.Count + Removed.Count > 0;

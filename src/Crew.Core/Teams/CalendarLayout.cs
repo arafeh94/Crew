@@ -96,6 +96,32 @@ public static class CalendarLayout
         return result;
     }
 
+    /// <summary>
+    /// The hours a week's grid shows, the rest folded: from an hour before the first meeting to an hour after the last
+    /// (on any of <paramref name="days"/>), always holding the working day (<paramref name="dayFrom"/> to
+    /// <paramref name="dayTo"/>) and now when today is shown.
+    /// </summary>
+    public static (int From, int To) Hours(IEnumerable<CalendarEvent> events, IReadOnlyList<DateOnly> days, TimeZoneInfo zone, DateTimeOffset now,
+        int dayFrom = 9, int dayTo = 17)
+    {
+        double first = dayFrom * 60, last = dayTo * 60;
+        var list = events as IReadOnlyCollection<CalendarEvent> ?? events.ToList();
+        foreach (var day in days)
+            foreach (var b in Blocks(list, day, zone))
+            {
+                first = Math.Min(first, b.From);
+                last = Math.Max(last, b.To);
+            }
+        var today = CalendarRange.Today(now, zone);
+        if (days.Contains(today))
+        {
+            var m = Minutes(now, today, zone);
+            first = Math.Min(first, m);
+            last = Math.Max(last, m);
+        }
+        return (Math.Max(0, (int)Math.Floor(first / 60) - 1), Math.Min(24, (int)Math.Ceiling(last / 60) + 1));
+    }
+
     /// <summary>Minutes from <paramref name="day"/>'s midnight on the wall clock in <paramref name="zone"/> (a 25-hour day's last hour past 1440 is cut by the caller).</summary>
     public static double Minutes(DateTimeOffset t, DateOnly day, TimeZoneInfo zone)
     {

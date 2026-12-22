@@ -773,3 +773,45 @@ public class CalendarPaceTests
         Assert.Equal(1, pace.Slow(T));
     }
 }
+
+public class CalendarFoldAndFreeTests
+{
+    private static readonly TimeZoneInfo Zone = CalendarClientTests.Zone;
+    private static readonly DateOnly Day = new(2026, 12, 21);
+    private static readonly DateTimeOffset Midnight = new(2026, 12, 21, 0, 0, 0, TimeSpan.FromHours(2));
+
+    private static CalendarEvent At(string id, double fromHours, double hours, bool cancelled = false, bool allDay = false,
+        MeetingResponse response = MeetingResponse.Accepted) =>
+        new(id, id, Midnight.AddHours(fromHours), Midnight.AddHours(fromHours + hours), allDay, "", null, [], false, null,
+            response, true, false, "busy", cancelled, "", null, null, "singleInstance");
+
+    [Fact]
+    public void The_week_shows_its_meetings_hours_the_working_day_and_now_with_an_hour_around()
+    {
+        var week = Enumerable.Range(0, 7).Select(i => Day.AddDays(i)).ToList();
+        var lastWeek = Midnight.AddDays(-7);
+        Assert.Equal((8, 18), CalendarLayout.Hours([], week, Zone, lastWeek));
+        Assert.Equal((1, 18), CalendarLayout.Hours([At("early", 2, 1), At("mid", 9, 1)], week, Zone, lastWeek));
+        Assert.Equal((8, 22), CalendarLayout.Hours([At("late", 19, 1.5)], week, Zone, lastWeek));
+        // Today shown and it's 06:10: from 05:00.
+        Assert.Equal((5, 18), CalendarLayout.Hours([], week, Zone, Midnight.AddHours(6).AddMinutes(10)));
+        Assert.Equal((0, 24), CalendarLayout.Hours([At("night", 0.5, 23)], week, Zone, lastWeek));
+    }
+
+    [Fact]
+    public void A_day_has_free_time_between_its_meetings_and_after_the_last()
+    {
+        var events = new[] { At("a", 9, 1), At("b", 9.5, 1), At("c", 11, 0.25), At("gone", 12, 2, cancelled: true), At("no", 13, 1, response: MeetingResponse.Declined),
+            At("d", 15, 1), At("allday", 0, 24, allDay: true) };
+        var yesterday = Midnight.AddDays(-1);
+        var free = CalendarAgenda.FreeTimes(events, Day, Zone, yesterday);
+        Assert.Equal(["Free 10:30–11:00 · 30 m", "Free 11:15–15:00 · 3 h 45 m", "Free after 16:00"], free.Select(f => CalendarAgenda.FreeLabel(f, Zone)));
+
+        // Today at 08:00: the time before the first meeting too; at 12:00 only what's left, from now.
+        Assert.Equal("Free now until 09:00", CalendarAgenda.FreeLabel(CalendarAgenda.FreeTimes(events, Day, Zone, Midnight.AddHours(8))[0], Zone));
+        Assert.Equal(["Free now until 15:00", "Free after 16:00"], CalendarAgenda.FreeTimes(events, Day, Zone, Midnight.AddHours(12)).Select(f => CalendarAgenda.FreeLabel(f, Zone)));
+        Assert.Equal(["Free for the rest of the day"], CalendarAgenda.FreeTimes(events, Day, Zone, Midnight.AddHours(17)).Select(f => CalendarAgenda.FreeLabel(f, Zone)));
+        Assert.Empty(CalendarAgenda.FreeTimes([At("allday", 0, 24, allDay: true)], Day, Zone, yesterday));
+        Assert.Equal("Free 10:00–12:00 · 2 h", CalendarAgenda.FreeLabel(new FreeTime(Midnight.AddHours(10), Midnight.AddHours(12), false, false), Zone));
+    }
+}

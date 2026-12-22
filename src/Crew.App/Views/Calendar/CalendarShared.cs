@@ -40,6 +40,7 @@ internal static class CalendarGlyphs
     public const string Close = "\uE711";
     public const string Failed = "\uE783";
     public const string Retry = "\uE72C";
+    public const string Free = "\uE823";
 }
 
 /// <summary>
@@ -500,6 +501,8 @@ internal sealed class MeetingRow
         _card = new Border
         {
             Background = Theme.B(t.Card),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.B(t.Card),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 8, 10, 8),
             Child = grid,
@@ -532,6 +535,9 @@ internal sealed class MeetingRow
         _detailsHolder.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(_card, Event.Title + (on ? ", details open" : ""));
     }
+
+    /// <summary>The next meeting of the day: outlined in the accent (the Calendar tab's agenda).</summary>
+    public void Mark(bool next) => _card.BorderBrush = Theme.B(next ? Theme.Current.Accent : Theme.Current.Card);
 
     /// <summary>The meeting changed (a read, an answer): its texts in place.</summary>
     public void Update(CalendarEvent e, DateTimeOffset now)

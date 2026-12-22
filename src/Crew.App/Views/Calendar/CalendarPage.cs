@@ -11,16 +11,19 @@ using TextDecorations = Windows.UI.Text.TextDecorations;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Calendar tab: a day or a week as a time grid (an hour per 48 px, an all-day row, a now-line on today), each
-/// meeting a block sized by its length and set side by side with the ones it overlaps; Today, previous / next and a
-/// date picker to move; a meeting's details in a side panel (<see cref="MeetingDetails"/>, with Join); "Couldn't read"
-/// with Retry when a read failed and Crew has no copy. Each block is built once, kept by its meeting and day, and moved
-/// or changed in place on a refresh. Reads Outlook when it comes to the front (unless read in the last minute) and at
-/// most every 5 minutes while it's in front.
+/// The Calendar tab. Week: a time grid (an hour per 48 px) folded to the hours with meetings (a bar above and below
+/// unfolds the rest), an all-day row, slim weekends when they're empty, cancelled meetings dashed, a now-line across
+/// the week with the time in the hours' column, each meeting a block sized by its length and set side by side with
+/// the ones it overlaps; beside it Today's agenda, or the meeting picked (<see cref="MeetingDetails"/>, with Join).
+/// Day: a small month to pick from and the day's agenda (<see cref="DayAgenda"/>: rows, free time, the next meeting).
+/// Today, previous / next to move; "Couldn't read" with Retry when a read failed and Crew has no copy. Each block is
+/// built once, kept by its meeting and day, and moved or changed in place on a refresh. Reads Outlook when it comes
+/// to the front (unless read in the last minute) and at most every 5 minutes while it's in front.
 /// </summary>
 internal sealed class CalendarPage : ICalendarView
 {
     private const double HourHeight = 48;
+    private const double FoldHeight = 28;
     private const double Gutter = 56;
     private const int Days = CalendarRange.WeekDays;
 
@@ -40,6 +43,24 @@ internal sealed class CalendarPage : ICalendarView
     private readonly Dictionary<string, Block> _blocks = [];
     private readonly Dictionary<string, Button> _chips = [];
     private readonly FrameworkElement _nowLine;
+    private readonly Border _weekNow;
+    private readonly Border _nowPill;
+    private readonly TextBlock _nowPillText = new() { FontSize = 10.5, FontWeight = FontWeights.SemiBold };
+    private readonly Border[] _hourLines = new Border[25];
+    private readonly TextBlock?[] _hourLabels = new TextBlock?[24];
+    private readonly Button _foldTop;
+    private readonly Button _foldBottom;
+    private (int From, int To) _hours = (0, 24);
+    private bool _unfolded;
+    private readonly Border _todayColumn;
+    private readonly TextBlock _todayDate;
+    private readonly DayAgenda _todayAgenda = new();
+    private bool _readingToday;
+    private readonly Grid _dayView = new() { ColumnSpacing = 24, Visibility = Visibility.Collapsed };
+    private readonly DayAgenda _dayAgenda = new();
+    private readonly MiniMonth _month = new();
+    private readonly TextBlock _daySummaryHead;
+    private readonly TextBlock _daySummary;
     private readonly Border _detailsColumn;
     private readonly Border _detailsRule;
     private readonly TextBlock _detailsTitle;
@@ -103,21 +124,25 @@ internal sealed class CalendarPage : ICalendarView
         }
         _heads.Margin = new Thickness(0, 0, 0, 4);
         _allDay.Children.Add(new TextBlock { Text = "All day", FontSize = 11, Foreground = Theme.B(t.Text3), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 8, 0), HorizontalAlignment = HorizontalAlignment.Right });
-        _grid.Height = 24 * HourHeight;
+        // An hour's line and its time, placed by Relayout (folded hours hide theirs).
         var lines = new Grid();
-        for (var h = 0; h < 24; h++)
+        for (var h = 0; h <= 24; h++)
         {
-            lines.Children.Add(new Border { Height = 1, Background = Theme.B(t.Border), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, h * HourHeight, 0, 0) });
-            if (h > 0)
-                _grid.Children.Add(new TextBlock
+            _hourLines[h] = new Border { Height = 1, Background = Theme.B(t.Border), VerticalAlignment = VerticalAlignment.Top };
+            lines.Children.Add(_hourLines[h]);
+            if (h is > 0 and < 24)
+            {
+                var label = new TextBlock
                 {
                     Text = $"{h:00}:00",
                     FontSize = 11,
                     Foreground = Theme.B(t.Text3),
                     VerticalAlignment = VerticalAlignment.Top,
                     HorizontalAlignment = HorizontalAlignment.Right,
-                    Margin = new Thickness(0, h * HourHeight - 8, 10, 0),
-                });
+                };
+                _hourLabels[h] = label;
+                _grid.Children.Add(label);
+            }
         }
         Grid.SetColumn(lines, 1);
         Grid.SetColumnSpan(lines, Days);
@@ -137,6 +162,28 @@ internal sealed class CalendarPage : ICalendarView
         _nowLine.Margin = new Thickness(-4, 0, 0, 0);
         _nowLine.IsHitTestVisible = false;
         Canvas.SetZIndex(_nowLine, 10);
+        // The time now across the week (fainter than today's line) and in the hours' column.
+        _weekNow = new Border { Height = 1, Background = Theme.B(t.Accent, 0x80), VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        Grid.SetColumn(_weekNow, 1);
+        Grid.SetColumnSpan(_weekNow, Days);
+        _grid.Children.Add(_weekNow);
+        _nowPillText.Foreground = Theme.B(t.OnAccent);
+        _nowPill = new Border
+        {
+            Background = Theme.B(t.Accent),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(6, 1, 6, 2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = _nowPillText,
+        };
+        _grid.Children.Add(_nowPill);
+        // The folded hours: a bar above and below the ones shown; a click shows them all.
+        _foldTop = FoldBar();
+        _foldBottom = FoldBar();
+        Relayout();
         _scroll = new ScrollViewer
         {
             Content = _grid,
@@ -153,6 +200,31 @@ internal sealed class CalendarPage : ICalendarView
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        // The day view: a small month and the day's numbers, then its agenda.
+        _month.Picked += d => Go(d);
+        _daySummaryHead = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.Text1) };
+        _daySummary = new TextBlock { FontSize = 12, Foreground = Theme.B(t.Text3), TextWrapping = TextWrapping.Wrap };
+        var summary = new Border
+        {
+            Background = Theme.B(t.Card),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 12, 14, 12),
+            Child = new StackPanel { Spacing = 3, Children = { _daySummaryHead, _daySummary } },
+        };
+        var left = new StackPanel { Width = 250, Spacing = 20, Children = { _month.Root, summary } };
+        var agenda = new ScrollViewer
+        {
+            Content = new Border { MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 0, 12, 16), Child = _dayAgenda.Root },
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        _dayView.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _dayView.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Put(_dayView, left, 0);
+        Put(_dayView, agenda, 1);
+        Grid.SetRow(_dayView, 1);
+        Grid.SetRowSpan(_dayView, 3);
+
         Grid.SetRow(_heads, 1);
         Grid.SetRow(_allDay, 2);
         Grid.SetRow(_scroll, 3);
@@ -162,6 +234,7 @@ internal sealed class CalendarPage : ICalendarView
         main.Children.Add(_heads);
         main.Children.Add(_allDay);
         main.Children.Add(_scroll);
+        main.Children.Add(_dayView);
         main.Children.Add(_skeleton);
         main.Children.Add(_failed.Root);
 
@@ -189,12 +262,28 @@ internal sealed class CalendarPage : ICalendarView
         };
         _detailsRule = new Border { Width = 1, Background = Theme.B(t.Border), Visibility = Visibility.Collapsed };
 
+        // Beside the week while no meeting is picked: today's agenda.
+        _todayDate = new TextBlock { FontSize = 12, Foreground = Theme.B(t.Text3) };
+        var todayHead = new StackPanel { Spacing = 2, Children = { new TextBlock { Text = "Today", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.Text1) }, _todayDate } };
+        _todayColumn = new Border
+        {
+            Width = 320,
+            Child = new ScrollViewer
+            {
+                Content = new StackPanel { Spacing = 14, Padding = new Thickness(16, 16, 16, 16), Children = { todayHead, _todayAgenda.Root } },
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+            Visibility = Visibility.Collapsed,
+        };
+
         _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Put(_columns, main, 0);
         Put(_columns, _detailsRule, 1);
         Put(_columns, _detailsColumn, 2);
+        Put(_columns, _todayColumn, 2);
         _root.Children.Add(_columns);
         _root.Children.Add(_connect.Root);
         Header = new TextBlock { Text = "Calendar" };
@@ -249,7 +338,14 @@ internal sealed class CalendarPage : ICalendarView
     private void Frame()
     {
         var zone = TeamsCalendar.Zone;
-        _range = Week ? CalendarRange.Week(_day, zone) : CalendarRange.Day(_day, zone);
+        var range = Week ? CalendarRange.Week(_day, zone) : CalendarRange.Day(_day, zone);
+        if (_range?.Key != range.Key) _unfolded = false; // another week starts folded again
+        _range = range;
+        var week = Week ? Visibility.Visible : Visibility.Collapsed;
+        _heads.Visibility = _scroll.Visibility = _pick.Visibility = week;
+        _dayView.Visibility = Week ? Visibility.Collapsed : Visibility.Visible;
+        if (!Week) _allDay.Visibility = Visibility.Collapsed;
+        ShowSide();
         var days = _range.Days;
         var first = days[0];
         var last = days[^1];
@@ -298,7 +394,7 @@ internal sealed class CalendarPage : ICalendarView
     private void Loading(bool on)
     {
         _skeleton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        _scroll.Opacity = on ? 0 : 1;
+        _scroll.Opacity = _dayView.Opacity = on ? 0 : 1;
         if (on) _failed.On = false;
     }
 
@@ -306,7 +402,7 @@ internal sealed class CalendarPage : ICalendarView
     private void Failed(bool on)
     {
         _failed.On = on;
-        _scroll.Opacity = on ? 0 : 1;
+        _scroll.Opacity = _dayView.Opacity = on ? 0 : 1;
     }
 
     private void Take(IReadOnlyList<CalendarEvent> events)
@@ -326,6 +422,11 @@ internal sealed class CalendarPage : ICalendarView
         var watch = Stopwatch.StartNew();
         var now = DateTimeOffset.Now;
         var zone = TeamsCalendar.Zone;
+        if (!Week)
+        {
+            DrawDay(now);
+            return;
+        }
         var built = 0;
         var anyAllDay = false;
         var days = range.Days;
@@ -359,9 +460,19 @@ internal sealed class CalendarPage : ICalendarView
             }
             anyAllDay |= chips.Count > 0;
             _days[i].Place(blocks, chips);
+            // An empty weekend day takes less room.
+            var slim = day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday && blocks.Count == 0 && chips.Count == 0;
+            foreach (var g in new[] { _heads, _allDay, _grid }) g.ColumnDefinitions[i + 1].Width = new GridLength(slim ? 0.45 : 1, GridUnitType.Star);
         }
         _allDay.Visibility = anyAllDay ? Visibility.Visible : Visibility.Collapsed;
+        var hours = _unfolded ? (0, 24) : CalendarLayout.Hours(_events, days, zone, now);
+        if (hours != _hours)
+        {
+            _hours = hours;
+            Relayout();
+        }
         PlaceNow(now);
+        ShowToday(now);
         // Blocks of the weeks gone through stay for the way back; past a few weeks' worth, only the ones on show.
         if (_blocks.Count + _chips.Count > KeepElements)
         {
@@ -382,7 +493,7 @@ internal sealed class CalendarPage : ICalendarView
         var zone = TeamsCalendar.Zone;
         var today = CalendarRange.Today(now, zone);
         var hour = range.Days.Contains(today) ? Math.Max(0, CalendarLayout.Minutes(now, today, zone) / 60 - 1) : 8;
-        _scrolled = _scroll.ChangeView(null, hour * HourHeight, null, true) || _scroll.ScrollableHeight > 0;
+        _scrolled = _scroll.ChangeView(null, Math.Max(0, Y(hour * 60) - (_hours.From > 0 ? FoldHeight : 0)), null, true) || _scroll.ScrollableHeight > 0;
     }
 
     /// <summary>The now-line in today's column, at the time now; nowhere when today isn't shown.</summary>
@@ -390,12 +501,134 @@ internal sealed class CalendarPage : ICalendarView
     {
         var zone = TeamsCalendar.Zone;
         var today = CalendarRange.Today(now, zone);
-        var column = _days.FirstOrDefault(d => d.Day == today);
+        var column = Week ? _days.FirstOrDefault(d => d.Day == today) : null;
         if (_nowLine.Parent is Canvas was && (column is null || was != column.Canvas)) was.Children.Remove(_nowLine);
+        _weekNow.Visibility = _nowPill.Visibility = column is null ? Visibility.Collapsed : Visibility.Visible;
         if (column is null) return;
         if (_nowLine.Parent is null) column.Canvas.Children.Add(_nowLine);
-        Canvas.SetTop(_nowLine, CalendarLayout.Minutes(now, today, zone) / 60 * HourHeight - 5);
+        var y = Y(CalendarLayout.Minutes(now, today, zone));
+        Canvas.SetTop(_nowLine, y - 5);
         _nowLine.Width = column.Canvas.ActualWidth + 4;
+        _weekNow.Margin = new Thickness(0, y, 0, 0);
+        _nowPill.Margin = new Thickness(0, y - 9, 4, 0);
+        _nowPillText.Text = TimeZoneInfo.ConvertTime(now, zone).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Where <paramref name="minutes"/> of a day sit on the folded grid: after the top fold bar, from the first hour shown.</summary>
+    private double Y(double minutes) =>
+        (_hours.From > 0 ? FoldHeight : 0) + (Math.Clamp(minutes, _hours.From * 60, _hours.To * 60) - _hours.From * 60) / 60 * HourHeight;
+
+    /// <summary>The grid for the hours shown: its height, the hours' lines and times, the fold bars, then the blocks and the now marks.</summary>
+    private void Relayout()
+    {
+        var (from, to) = _hours;
+        _grid.Height = Y(to * 60) + (to < 24 ? FoldHeight : 0);
+        for (var h = 0; h <= 24; h++)
+        {
+            var on = h >= from && h <= to;
+            _hourLines[h].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (on) _hourLines[h].Margin = new Thickness(0, Y(h * 60), 0, 0);
+            if (_hourLabels[h] is not { } label) continue;
+            label.Visibility = h > from && h < to ? Visibility.Visible : Visibility.Collapsed;
+            label.Margin = new Thickness(0, Y(h * 60) - 8, 10, 0);
+        }
+        Fold(_foldTop, from > 0, $"00:00 – {from:00}:00", 2);
+        Fold(_foldBottom, to < 24, $"{to:00}:00 – 24:00", Y(to * 60) + 3);
+        foreach (var day in _days) day.Relayout();
+        PlaceNow(DateTimeOffset.Now);
+
+        static void Fold(Button bar, bool on, string hours, double top)
+        {
+            bar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            bar.Margin = new Thickness(4, top, 4, 0);
+            ((TextBlock)bar.Content).Text = hours + " · nothing this week";
+            AutomationProperties.SetName(bar, $"Show {hours}");
+        }
+    }
+
+    /// <summary>A bar standing for folded hours, across the week; a click shows every hour until the week changes.</summary>
+    private Button FoldBar()
+    {
+        var t = Theme.Current;
+        var bar = new Button
+        {
+            Height = FoldHeight - 5,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top,
+            CornerRadius = new CornerRadius(4),
+            Content = new TextBlock { FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center },
+        };
+        Paint(bar, Theme.B(t.Card), Theme.B(t.Card2), Theme.B(t.Card2), Theme.B(t.Text3), Theme.B(t.Text2), Theme.B(t.Border), Theme.B(t.Border));
+        bar.BorderThickness = new Thickness(1);
+        Hint(bar, "Show all hours");
+        bar.Click += (_, _) =>
+        {
+            _unfolded = true;
+            _hours = (0, 24);
+            Relayout();
+        };
+        Grid.SetColumn(bar, 1);
+        Grid.SetColumnSpan(bar, Days);
+        Canvas.SetZIndex(bar, 5);
+        _grid.Children.Add(bar);
+        return bar;
+    }
+
+    /// <summary>Beside the week: the meeting picked, else today's agenda; nothing beside the day view.</summary>
+    private void ShowSide()
+    {
+        var details = Week && Find(_selected) is not null;
+        var today = Week && !details;
+        _detailsColumn.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
+        _todayColumn.Visibility = today ? Visibility.Visible : Visibility.Collapsed;
+        _detailsRule.Visibility = details || today ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Today's agenda beside the week: from the week on show when it holds today, else from Crew's copy of today (read once when there's none).</summary>
+    private void ShowToday(DateTimeOffset now)
+    {
+        if (!Week) return;
+        var zone = TeamsCalendar.Zone;
+        var today = CalendarRange.Today(now, zone);
+        _todayDate.Text = today.ToString("dddd d MMMM");
+        var events = _range?.Days.Contains(today) == true ? _events
+            : TeamsCalendar.Instance.Cached(CalendarRange.Day(today, zone))?.Events ?? TeamsCalendar.Instance.Cached(CalendarRange.Week(today, zone))?.Events;
+        if (events is null)
+        {
+            if (!_readingToday)
+            {
+                _readingToday = true;
+                _ = ReadTodayAsync(today);
+            }
+            events = [];
+        }
+        _todayAgenda.Show(today, events, now);
+    }
+
+    private async Task ReadTodayAsync(DateOnly today)
+    {
+        try { await TeamsCalendar.Instance.ReadAsync(CalendarRange.Day(today, TeamsCalendar.Zone), false); }
+        finally { _readingToday = false; }
+        ShowToday(DateTimeOffset.Now);
+    }
+
+    /// <summary>The day view: the month at the day, the day's numbers and its agenda.</summary>
+    private void DrawDay(DateTimeOffset now)
+    {
+        var zone = TeamsCalendar.Zone;
+        var today = CalendarRange.Today(now, zone);
+        _month.Show(_day, today);
+        _dayAgenda.Show(_day, _events, now);
+        var timed = CalendarLayout.Blocks(_events, _day, zone).Select(b => b.Event).ToList();
+        var counted = timed.Where(CalendarAgenda.Counts).ToList();
+        var minutes = (int)counted.Sum(e => (e.End - e.Start).TotalMinutes);
+        var cancelled = timed.Count(e => e.IsCancelled);
+        _daySummaryHead.Text = _day == today ? "Today" : _day.ToString("dddd");
+        _daySummary.Text = counted.Count == 0 && cancelled == 0 ? "No meetings"
+            : $"{counted.Count} meeting{(counted.Count == 1 ? "" : "s")} · {(minutes < 60 ? $"{minutes} m" : minutes % 60 == 0 ? $"{minutes / 60} h" : $"{minutes / 60} h {minutes % 60} m")}"
+              + (cancelled > 0 ? $" · {cancelled} cancelled" : "");
     }
 
     private CalendarEvent? Find(string? id) => id is null ? null : _events.FirstOrDefault(e => e.Id == id);
@@ -404,8 +637,7 @@ internal sealed class CalendarPage : ICalendarView
     private void Select(string? id)
     {
         _selected = id;
-        var on = Find(id) is not null;
-        _detailsColumn.Visibility = _detailsRule.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        ShowSide();
         Draw(scroll: false);
     }
 
@@ -432,6 +664,9 @@ internal sealed class CalendarPage : ICalendarView
         if (TeamsCalendar.Instance.Due(range)) _ = ShowAsync(opening: false);
         foreach (var b in _blocks.Values) b.Tick(now);
         PlaceNow(now);
+        // The agendas' free time and next meeting move with the clock.
+        if (Week) ShowToday(now);
+        else DrawDay(now);
         if (Find(_selected) is { } e) MeetingText.ShowJoin(_detailsJoin, e, now);
     }
 
@@ -554,6 +789,9 @@ internal sealed class CalendarPage : ICalendarView
             Layout();
         }
 
+        /// <summary>The hours shown changed: the blocks move.</summary>
+        public void Relayout() => Layout();
+
         /// <summary>Each block's place from its times and its column among the ones it overlaps.</summary>
         private void Layout()
         {
@@ -567,25 +805,39 @@ internal sealed class CalendarPage : ICalendarView
     /// <summary>A meeting's block on a day: its title (struck through when cancelled), time and place; a click shows its details.</summary>
     private sealed class Block
     {
+        private readonly CalendarPage _page;
         private readonly TextBlock _title;
         private readonly TextBlock _when;
+        private readonly Microsoft.UI.Xaml.Shapes.Rectangle _dashes;
         private DayBlock? _shape;
 
         public Block(CalendarPage page)
         {
+            _page = page;
             var t = Theme.Current;
+            // A cancelled meeting: an outline of dashes in place of the fill.
+            _dashes = new Microsoft.UI.Xaml.Shapes.Rectangle
+            {
+                Stroke = Theme.B(t.Text3),
+                StrokeThickness = 1,
+                StrokeDashArray = [4, 3],
+                RadiusX = 4,
+                RadiusY = 4,
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+            };
             _title = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.Text1), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis };
             _when = new TextBlock { FontSize = 11, Foreground = Theme.B(t.Text2), TextTrimming = TextTrimming.CharacterEllipsis };
             Root = new Button
             {
-                Padding = new Thickness(6, 3, 4, 3),
+                Padding = new Thickness(0),
                 MinHeight = 0,
                 MinWidth = 0,
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(3, 0, 0, 0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Top,
-                Content = new StackPanel { Spacing = 1, Children = { _title, _when } },
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                Content = new Grid { Children = { _dashes, new StackPanel { Spacing = 1, Margin = new Thickness(6, 3, 4, 3), Children = { _title, _when } } } },
             };
             Root.Click += (_, _) => page.Select(Event?.Id);
         }
@@ -602,8 +854,8 @@ internal sealed class CalendarPage : ICalendarView
             var e = b.Event;
             if (was is null || !was.Event.SameAs(e))
             {
-                _title.Text = e.Title;
-                _title.TextDecorations = e.IsCancelled ? TextDecorations.Strikethrough : TextDecorations.None;
+                _title.Text = e.IsCancelled ? "Canceled · " + e.Title : e.Title;
+                _title.Foreground = Theme.B(e.IsCancelled ? Theme.Current.Text3 : Theme.Current.Text1);
                 var where = e.Where;
                 _when.Text = CalendarAgenda.TimeRange(e, TeamsCalendar.Zone) + (where.Length > 0 ? " · " + where : "");
                 AutomationProperties.SetName(Root, $"{e.Title}, {CalendarAgenda.TimeRange(e, TeamsCalendar.Zone)}");
@@ -615,16 +867,26 @@ internal sealed class CalendarPage : ICalendarView
 
         public void Tick(DateTimeOffset now)
         {
-            if (Event is { } e) Root.Opacity = Look(e, now, false).Opacity;
+            if (Event is { } e) Root.Opacity = e.IsCancelled ? 1 : Look(e, now, false).Opacity;
         }
 
         private void Paint(DateTimeOffset now, bool selected)
         {
             if (Event is not { } e) return;
             var t = Theme.Current;
+            _dashes.Visibility = e.IsCancelled ? Visibility.Visible : Visibility.Collapsed;
+            if (e.IsCancelled)
+            {
+                // Dashed and clear: still there to see, plainly not on.
+                WindowHelpers.Paint(Root, Theme.B(t.Card, selected ? (byte)0xFF : (byte)0), Theme.B(t.Card2), Theme.B(t.Card2), Theme.B(t.Text3), Theme.B(t.Text2), Theme.B(t.Card, 0), Theme.B(t.Card, 0));
+                Root.BorderThickness = new Thickness(0);
+                Root.Opacity = 1;
+                return;
+            }
             var (back, alpha, edge, opacity) = Look(e, now, selected);
             WindowHelpers.Paint(Root, Theme.B(back, alpha), Theme.B(back, (byte)Math.Min(255, alpha + 0x22)), Theme.B(back, (byte)Math.Min(255, alpha + 0x22)),
                 Theme.B(t.Text1), Theme.B(t.Text1), Theme.B(edge), Theme.B(edge));
+            Root.BorderThickness = new Thickness(3, 0, 0, 0);
             Root.Opacity = opacity;
         }
 
@@ -632,7 +894,7 @@ internal sealed class CalendarPage : ICalendarView
         public void Place(double width)
         {
             if (_shape is not { } b) return;
-            var top = b.From / 60 * HourHeight;
+            var top = _page.Y(b.From);
             var height = Math.Max((b.To - b.From) / 60 * HourHeight, CalendarLayout.MinMinutes / 60 * HourHeight) - 2;
             var lane = width / b.Columns;
             Canvas.SetTop(Root, top + 1);
