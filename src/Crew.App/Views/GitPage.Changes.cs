@@ -57,6 +57,7 @@ internal sealed partial class GitPage
         TaskRole => TaskCard(turn),
         FailedRole => FailedTestsCard(repo, threadId, turn),
         TodoRole => TodoCard(repo, threadId, turn),
+        ResolveRole => ResolveCard(repo, threadId, turn),
         _ => null,
     };
 

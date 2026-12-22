@@ -337,6 +337,91 @@ public sealed class GitWorkbench(IGitRunner git)
         return diff;
     }
 
+    /// <summary>
+    /// Resolve (spec 6): the operation that conflicted, started again in a new worktree on <paramref name="tempBranch"/>
+    /// from the branch's tip (the user's checkout isn't touched), its conflicts left there with the ancestor's lines
+    /// (zdiff3, as the pull requests' conflicts). The conflicted files; none when it went through this time (committed there).
+    /// </summary>
+    public async Task<IReadOnlyList<string>> StartResolveAsync(string repo, ResolveOp op, string folder, string tempBranch, CancellationToken ct)
+    {
+        // A pull merges the upstream as it is now: its commit, since the worktree's branch has no upstream of its own.
+        if (op.Kind == ResolveOp.Pull) op = op with { Ref = await Rev(repo, op.Branch + "@{u}", ct) };
+        await git.RunAsync(repo, ["worktree", "add", "--quiet", "-b", tempBranch, folder, op.Branch], ct);
+        try
+        {
+            await git.RunAsync(folder, ["-c", "merge.conflictStyle=zdiff3", "-c", "core.editor=true", .. op.Args], ct);
+            return [];
+        }
+        catch (GitException)
+        {
+            var files = await ConflictedAsync(folder, ct);
+            if (files.Count == 0) throw;
+            return files;
+        }
+    }
+
+    /// <summary>A resolve's worktree as it is (before Claude works there), to keep out of the commit anything else it changes.</summary>
+    public async Task<ResolveSnapshot> SnapshotAsync(string folder, CancellationToken ct) =>
+        new(await Rev(folder, "HEAD", ct), await IndexAsync(folder, ct));
+
+    private async Task<Dictionary<string, string>> IndexAsync(string folder, CancellationToken ct)
+    {
+        var index = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in (await git.RunAsync(folder, ["ls-files", "-s", "-z"], ct)).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = entry.IndexOf('\t');
+            if (tab < 0) continue;
+            var path = entry[(tab + 1)..];
+            index[path] = index.TryGetValue(path, out var had) ? had + " " + entry[..tab] : entry[..tab]; // a conflict's stages, together
+        }
+        return index;
+    }
+
+    /// <summary>The files with conflicts in a checkout (a resolve's worktree).</summary>
+    public async Task<IReadOnlyList<string>> ConflictedAsync(string folder, CancellationToken ct) =>
+        (await git.RunAsync(folder, ["diff", "--name-only", "--diff-filter=U", "-z"], ct)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// Every conflict decided: the files written as decided and marked resolved, then the operation's commit (the merge
+    /// commit, or the picked or reverted one). What else Claude staged is put back as it was in <paramref name="before"/>
+    /// and named in Strays: only the decisions go in. Refused when Claude committed on its own.
+    /// </summary>
+    public async Task<(string Hash, IReadOnlyList<string> Strays)> FinishResolveAsync(string folder, ResolveSnapshot before,
+        IReadOnlyList<(string Path, string Text)> files, CancellationToken ct)
+    {
+        if (await Rev(folder, "HEAD", ct) != before.Head)
+            throw new GitConflictException("Claude made a commit of its own in the resolve: discard it and resolve again.");
+        var mine = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+        var strays = new List<string>();
+        foreach (var (path, entry) in await IndexAsync(folder, ct))
+        {
+            if (mine.Contains(path) || before.Index.TryGetValue(path, out var was) && was == entry) continue;
+            strays.Add(path);
+            if (before.Index.TryGetValue(path, out was) && was.Split(' ') is [var mode, var hash, "0"])
+                await git.RunAsync(folder, ["update-index", "--cacheinfo", $"{mode},{hash},{path}"], ct);
+            else await git.RunAsync(folder, ["rm", "--cached", "-q", "--", path], ct);
+        }
+        foreach (var (path, text) in files)
+            await File.WriteAllTextAsync(Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)), text, new System.Text.UTF8Encoding(false), ct);
+        await git.RunAsync(folder, ["add", "--", .. mine], ct);
+        await git.RunAsync(folder, ["-c", "core.editor=true", "commit", "--no-edit"], ct);
+        return (await Rev(folder, "HEAD", ct), strays);
+    }
+
+    /// <summary>
+    /// The resolved operation's commit onto its branch as it is: when the branch got other commits meanwhile, nothing moves
+    /// (a merge commit can't be replayed over them) and it says so.
+    /// </summary>
+    public async Task<string> LandResolvedAsync(string repo, string folder, string branch, CancellationToken ct)
+    {
+        var tip = await Rev(repo, "refs/heads/" + branch, ct);
+        var head = await Rev(folder, "HEAD", ct);
+        if ((await git.RunAsync(folder, ["merge-base", head, tip], ct)).Trim() != tip)
+            throw new GitConflictException($"{branch} got other commits meanwhile: discard this and resolve again from where it is now.");
+        await MoveAsync(repo, branch, tip, head, ct);
+        return head;
+    }
+
     /// <summary>A commit's whole message: its subject and body (Why this change?).</summary>
     public async Task<string> MessageAsync(string repo, string commit, CancellationToken ct) =>
         (await git.RunAsync(repo, ["log", "-1", "--format=%B", commit, "--"], ct)).TrimEnd();

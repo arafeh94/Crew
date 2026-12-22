@@ -2841,28 +2841,16 @@ function setConflict(c) {
   if (was !== (c !== null) && themeData) setTheme(themeData);
   if (!c) return;
   const [o, m] = sides();
-  for (const spot of c.spots) {
-    const pair = [
-      beforeZone(o, spot.left, c.leftName, spot.before, c),
-      beforeZone(m, spot.right, c.rightName, spot.before, c),
-    ].filter(Boolean);
-    // Both blocks as tall as the taller (a narrower side wraps more), so the two sides stay level.
-    const level = () => {
-      const h = Math.max(...pair.map((z) => z.card.offsetHeight));
-      if (h === 0) return;
-      for (const z of pair) {
-        if (Math.abs(z.zone.heightInPx - (h + BEFORE_PAD)) < 0.5) continue;
-        z.zone.heightInPx = h + BEFORE_PAD;
-        z.ed.changeViewZones((a) => a.layoutZone(z.id));
-      }
-    };
-    level();
-    for (const z of pair) {
-      z.observer = new ResizeObserver(level);
-      z.observer.observe(z.card);
-      beforeZones.push(z);
+  c.spots.forEach((spot, i) => {
+    if (spot.hasBefore !== false) {
+      levelled([
+        beforeZone(o, spot.left, c.leftName, spot.before, c),
+        beforeZone(m, spot.right, c.rightName, spot.before, c),
+      ]);
     }
-  }
+    // A local resolve: under the conflict, Claude's resolution and the decision; a spacer keeps the other side level.
+    if (spot.decide) levelled([decideZone(m, spot, i, c.spots.length), spacerZone(o, spot.left)]);
+  });
   for (const [ed, side] of [[o, 'left'], [m, 'right']]) {
     const lines = ed.getModel()?.getLineCount() ?? 0;
     const marks = c.spots.flatMap((s) => s[side].added)
@@ -2873,7 +2861,132 @@ function setConflict(c) {
   }
 }
 
+/** Blocks on both sides as tall as the tallest (a narrower side wraps more), so the two sides stay level. */
+function levelled(pair) {
+  pair = pair.filter(Boolean);
+  const level = () => {
+    const h = Math.max(...pair.map((z) => z.card.offsetHeight));
+    if (h === 0) return;
+    for (const z of pair) {
+      if (Math.abs(z.zone.heightInPx - (h + BEFORE_PAD)) < 0.5) continue;
+      z.zone.heightInPx = h + BEFORE_PAD;
+      z.ed.changeViewZones((a) => a.layoutZone(z.id));
+    }
+  };
+  level();
+  for (const z of pair) {
+    z.observer = new ResizeObserver(level);
+    z.observer.observe(z.card);
+    beforeZones.push(z);
+  }
+}
+
 const BEFORE_PAD = 8; // a block's room above and below (see .before-zone in diff.css)
+
+/** A zone of <node> under line <after> of <ed>, measured at the text's width before it goes in. */
+function measuredZone(ed, node, card, after, ordinal = 0) {
+  const lines = ed.getModel()?.getLineCount() ?? 0;
+  if (lines === 0) return null;
+  const probe = $('probe');
+  const info = ed.getLayoutInfo();
+  probe.style.width = Math.max(200, info.contentWidth - info.verticalScrollbarWidth) + 'px';
+  probe.appendChild(node);
+  const zone = { afterLineNumber: Math.min(Math.max(0, after), lines), ordinal, heightInPx: card.offsetHeight + BEFORE_PAD, domNode: node, suppressMouseDown: true };
+  probe.removeChild(node);
+  const z = { ed, zone, card, id: null, observer: null };
+  ed.changeViewZones((a) => { z.id = a.addZone(zone); });
+  pin(ed, node);
+  return z;
+}
+
+/** The other side's room under a conflict, as tall as the decision bar beside it. */
+function spacerZone(ed, side) {
+  const node = el('div', 'before-zone');
+  const card = el('div', 'decide-spacer');
+  node.appendChild(card);
+  return measuredZone(ed, node, card, side.line - 1 + side.count, 1);
+}
+
+const DECIDE = [['claude', 'Accept'], ['ours', 'Ours'], ['theirs', 'Theirs'], ['edit', 'Edit']];
+
+/**
+ * Under a local conflict (Resolve): what Claude made of it and why, then Accept · Ours · Theirs · Edit. The chosen text
+ * shows under the bar; Edit turns it into a box with Save. Each decision goes to Crew, which counts them for Finish.
+ */
+function decideZone(ed, spot, i, n) {
+  const d = spot.decide;
+  const node = el('div', 'before-zone decide-zone');
+  for (const type of ['pointerdown', 'mousedown', 'contextmenu', 'keydown']) node.addEventListener(type, (e) => e.stopPropagation());
+  const card = el('div', 'decide');
+  const bar = el('div', 'hunk-bar decide-bar');
+  const state = el('span', 'hunk-state');
+  const why = d.claude == null ? 'Claude left this one to you' : d.why ? `Claude: ${d.why}` : "Claude's resolution";
+  const whyEl = el('span', 'hunk-lines', why);
+  whyEl.title = why;
+  bar.append(el('span', 'hunk-count', `${i + 1} of ${n}`), whyEl, state);
+  const seg = el('div', 'seg');
+  seg.setAttribute('role', 'radiogroup');
+  seg.setAttribute('aria-label', `Conflict ${i + 1}`);
+  const buttons = {};
+  for (const [key, label] of DECIDE) {
+    const b = el('button', 'seg-b', label);
+    b.setAttribute('role', 'radio');
+    if (key === 'claude' && d.claude == null) b.disabled = true;
+    b.onclick = () => pick(key);
+    buttons[key] = b;
+    seg.appendChild(b);
+  }
+  bar.appendChild(seg);
+  const code = el('div', 'before-lines decide-code');
+  code.style.fontSize = fontSize + 'px';
+  const box = el('textarea', 'decide-edit');
+  box.spellcheck = false;
+  box.style.fontSize = fontSize + 'px';
+  const save = el('button', 'btn', 'Save');
+  const editRow = el('div', 'decide-edit-row');
+  editRow.append(box, save);
+  card.append(bar, code, editRow);
+  node.appendChild(card);
+  let editing = false;
+  const textOf = (key) => key === 'claude' ? d.claude ?? '' : key === 'ours' ? d.ours : key === 'theirs' ? d.theirs : d.text ?? '';
+  const paint = () => {
+    for (const [key, b] of Object.entries(buttons)) {
+      const on = editing ? key === 'edit' : d.choice === key;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+    bar.classList.toggle('decided', !!d.choice && !editing);
+    state.hidden = !d.choice || editing;
+    state.textContent = 'Decided';
+    const shown = editing ? null : textOf(d.choice ?? (d.claude != null ? 'claude' : 'ours'));
+    code.hidden = editing;
+    code.textContent = shown === '' ? '(no lines)' : shown;
+    code.classList.toggle('pending', !d.choice);
+    editRow.hidden = !editing;
+  };
+  function pick(key) {
+    if (key === 'edit') {
+      editing = true;
+      box.value = textOf(d.choice ?? (d.claude != null ? 'claude' : 'ours'));
+      paint();
+      box.focus();
+      return;
+    }
+    editing = false;
+    d.choice = key;
+    paint();
+    send({ type: 'conflictDecide', path: currentPath, spot: i, choice: key });
+  }
+  save.onclick = () => {
+    editing = false;
+    d.choice = 'edit';
+    d.text = box.value;
+    paint();
+    send({ type: 'conflictDecide', path: currentPath, spot: i, choice: 'edit', text: box.value });
+  };
+  paint();
+  return measuredZone(ed, node, card, spot.right.line - 1 + spot.right.count, 1);
+}
 
 /** What a side did to the lines before: "dev added 2 lines", "this pull request removed 1 line". */
 function didText(name, added, removed) {

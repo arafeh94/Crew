@@ -272,6 +272,9 @@ internal sealed class MonacoDiffView
 
     public sealed record SelectionAsk(string Action, string Path, bool File, int From, int To, string Text, string Language);
 
+    /// <summary>A local conflict decided (spec 6): the diff's path, the conflict (from 0), claude/ours/theirs/edit and an edit's text.</summary>
+    public event Action<string, int, string, string>? ConflictDecided;
+
     /// <summary>The file's blame, beside its line numbers (null: none).</summary>
     public void ShowBlame(string path, object? blame) => Post(Json(new { type = "docBlame", path, blame }));
 
@@ -649,6 +652,7 @@ internal sealed class MonacoDiffView
                 case "blameOff": BlameOff?.Invoke(S("path")); break;
                 case "blameCommit" when S("action") == "why": WhyLine?.Invoke(S("path"), S("hash"), I("line")); break;
                 case "blameCommit": BlameCommit?.Invoke(S("path"), S("hash"), S("action")); break;
+                case "conflictDecide": ConflictDecided?.Invoke(S("path"), I("spot"), S("choice"), S("text")); break;
                 case "askSelection": AskSelection?.Invoke(new SelectionAsk(S("action"), S("path"), B("file"), I("from"), I("to"), S("text"), S("language"))); break;
                 case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;

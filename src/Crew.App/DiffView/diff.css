@@ -331,6 +331,21 @@ body { display: flex; flex-direction: column; }
 .hunk-bar.dropped .seg-b.on { background: var(--warning); color: var(--page); }
 .seg-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hunk-dropped { opacity: 0.45; }
+
+/* A local conflict being resolved (the Git tab's Resolve): under it, Claude's resolution and the decision. */
+.decide { box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; cursor: auto; }
+.decide-bar .hunk-lines { font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.decide-bar.decided { border-color: var(--success); }
+.decide-bar.decided .hunk-state { color: var(--success); }
+.decide-bar .seg-b:disabled { opacity: 0.4; cursor: default; }
+.decide-code { background: var(--card2); border-left: 3px solid var(--success); border-radius: 0 6px 6px 0; padding: 4px 12px 6px 10px; user-select: text; }
+.decide-code.pending { border-left-color: var(--accent); }
+.decide-edit-row { display: flex; gap: 8px; align-items: flex-start; }
+.decide-edit {
+  flex: 1; min-height: 72px; box-sizing: border-box; resize: vertical; padding: 6px 10px; border-radius: 6px;
+  border: 1px solid var(--accent); background: var(--page); color: var(--text1); font-family: var(--code-font);
+}
+.decide-spacer { height: 30px; }
 #dropBar {
   display: flex; align-items: center; gap: 12px; flex: none; padding: 8px 12px 8px 16px;
   border-top: 1px solid var(--border); background: var(--card);

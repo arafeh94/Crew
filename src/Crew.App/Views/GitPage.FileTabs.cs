@@ -80,6 +80,8 @@ internal sealed partial class GitPage
         /// <summary>A diff's key and sides (null: a file).</summary>
         public string? DiffKey { get; init; }
         public (string Left, string Right, string Old, string New)? Sides { get; set; }
+        /// <summary>A local conflict's view over the diff (Resolve's decision bars), read each time it shows.</summary>
+        public Func<object?>? Conflict { get; set; }
         public string? Title { get; init; }
         public bool Diff => DiffKey is not null;
         /// <summary>The file's run configurations, for a Run configuration tab (null: a file or a diff).</summary>
@@ -540,7 +542,7 @@ internal sealed partial class GitPage
         {
             _fileNote.Visibility = Visibility.Collapsed;
             _fileCode.Root.Visibility = Visibility.Visible;
-            if (t.Sides is { } s) _fileCode.Show(t.Path, s.Left, s.Right, s.Old, s.New, whole: false, []);
+            if (t.Sides is { } s) _fileCode.Show(t.Conflict is null ? t.Path : t.Key, s.Left, s.Right, s.Old, s.New, whole: false, [], conflict: t.Conflict?.Invoke());
             ShowActions();
             ShowFoot();
             return;
@@ -1196,7 +1198,7 @@ internal sealed partial class GitPage
         OpenDiff($"compare:{left}|{right}", right, $"{RepoFileOps.NameOf(left)} ↔ {RepoFileOps.NameOf(right)}", (left, right, a.Text, b.Text));
     }
 
-    private void OpenDiff(string key, string rel, string title, (string Left, string Right, string Old, string New) sides)
+    private void OpenDiff(string key, string rel, string title, (string Left, string Right, string Old, string New) sides, Func<object?>? conflict = null)
     {
         var t = _tabsHere.Tabs.FirstOrDefault(o => o.DiffKey == key);
         if (t is null)
@@ -1205,6 +1207,7 @@ internal sealed partial class GitPage
             AddTab(t);
         }
         t.Sides = sides;
+        t.Conflict = conflict;
         _ = ShowTabAsync(t, null);
     }
 

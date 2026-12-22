@@ -132,6 +132,7 @@ internal sealed partial class GitPage
         WireReview();
         WireCompare();
         WireAskFrom();
+        WireResolve();
         _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); })
         {
             // Right-click a file: View in Files (the branch on screen's, else the one checked out), Copy path.
@@ -565,7 +566,8 @@ internal sealed partial class GitPage
         if (_selCommit is not { } c) return;
         if (!await ConfirmAsync(_root.XamlRoot, $"Cherry-pick {c.Short} onto {_current}?", $"\"{c.Subject}\" becomes a new commit on {_current}. If it would conflict, nothing changes.", "Cherry-pick", "Cancel")) return;
         await RunAsync($"Cherry-picked {c.Short} onto {_current}", ct => _git.CherryPickAsync(_repo, c, ct),
-            $"Cherry-picking {c.Short} \"{c.Subject}\" onto {_current} conflicts. Which files clash, and how do I resolve it?");
+            $"Cherry-picking {c.Short} \"{c.Subject}\" onto {_current} conflicts. Which files clash, and how do I resolve it?",
+            new ResolveOp(ResolveOp.CherryPick, _current, c.Hash, $"Cherry-picking {c.Short} onto {_current}", c.Parents.Count > 1));
     }
 
     private async Task RevertAsync()
@@ -573,7 +575,8 @@ internal sealed partial class GitPage
         if (_selCommit is not { } c) return;
         if (!await ConfirmAsync(_root.XamlRoot, $"Revert {c.Short}?", $"A new commit on {_current} undoes \"{c.Subject}\". If it would conflict, nothing changes.", "Revert", "Cancel")) return;
         await RunAsync($"Reverted {c.Short}", ct => _git.RevertAsync(_repo, c, ct),
-            $"Reverting {c.Short} \"{c.Subject}\" conflicts. What would I have to resolve?");
+            $"Reverting {c.Short} \"{c.Subject}\" conflicts. What would I have to resolve?",
+            new ResolveOp(ResolveOp.Revert, _current, c.Hash, $"Reverting {c.Short} on {_current}", c.Parents.Count > 1));
     }
 
     private void ShowRestore() =>

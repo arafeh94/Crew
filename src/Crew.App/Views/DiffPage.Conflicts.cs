@@ -148,20 +148,7 @@ public sealed partial class DiffPage
     /// What the diff page shows above each conflict: the lines when the branch left the base branch, and what each side
     /// did to them (its new lines, the ones it took out). Null when git gave no ancestor's lines.
     /// </summary>
-    private object? ConflictView(ConflictFile c)
-    {
-        var changes = c.Changes();
-        if (changes.Count == 0) return null;
-        static object Side(ConflictSide s) => new { line = s.Line, added = s.Added, removed = s.Removed };
-        return new
-        {
-            baseName = ConflictBase,
-            leftName = ConflictBase,
-            rightName = "this pull request",
-            ancestor = c.Ancestor,
-            spots = changes.Select(x => new { before = x.Spot.Before, left = Side(x.Ours), right = Side(x.Theirs) }).ToList(),
-        };
-    }
+    private object? ConflictView(ConflictFile c) => ConflictViews.Of(c, ConflictBase, ConflictBase, "this pull request");
 
     /// <summary>The conflict's bar: its path and a Conflict chip, ↑ ↓ through its conflicts, and what to do about them.</summary>
     private Grid ConflictToolbar(ConflictFile c)

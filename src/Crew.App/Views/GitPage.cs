@@ -1107,10 +1107,11 @@ internal sealed partial class GitPage
     // ---- Actions ------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Runs an action (one at a time), then reads the repo again. A conflict toast offers to ask the assistant;
-    /// other failures say git's own words.
+    /// Runs an action (one at a time), then reads the repo again. A conflict toast offers Resolve with Claude when the
+    /// operation can start again in a worktree (<paramref name="resolve"/>), else to ask the assistant; other failures
+    /// say git's own words.
     /// </summary>
-    private async Task RunAsync(string done, Func<CancellationToken, Task> action, string? askOnConflict = null)
+    private async Task RunAsync(string done, Func<CancellationToken, Task> action, string? askOnConflict = null, ResolveOp? resolve = null)
     {
         if (_busy || _repo.Length == 0) return;
         _busy = true;
@@ -1122,7 +1123,8 @@ internal sealed partial class GitPage
         catch (GitConflictException ex)
         {
             var question = askOnConflict ?? ex.Message + " Why, and what should I do?";
-            Toast(_root, ex.Message, error: true, ("Ask Claude", () => Ask(question)));
+            if (resolve is not null) Toast(_root, ex.Message, error: true, ("Resolve", () => _ = ResolveAsync(resolve)));
+            else Toast(_root, ex.Message, error: true, ("Ask Claude", () => Ask(question)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1143,7 +1145,7 @@ internal sealed partial class GitPage
             var n = await _git.PullAsync(_repo, ct, progress);
             ShowPull(new GitProgress("Done", 1));
             Toast(_root, n == 0 ? $"{_current} is already up to date" : $"Pulled {n} commit{(n == 1 ? "" : "s")} into {_current}");
-        }, $"Pulling {_current} conflicts. Which files clash, and how do I resolve it?");
+        }, $"Pulling {_current} conflicts. Which files clash, and how do I resolve it?", new ResolveOp(ResolveOp.Pull, _current, "", $"Pulling into {_current}"));
         ShowPulling(false);
     }
 
@@ -1258,7 +1260,8 @@ internal sealed partial class GitPage
     private async Task MergeAsync(string branch, FrameworkElement at)
     {
         if (!await InlineConfirm.AtAsync(at, $"Merge {branch} into {_current}?", "Merge", $"{branch}'s commits join {_current} (a merge commit when they went both ways). If it would conflict, nothing changes.", glyph: "\uE8C8", danger: false)) return;
-        await RunAsync($"Merged {branch} into {_current}", ct => _git.MergeAsync(_repo, branch, ct), $"Merging {branch} into {_current} conflicts. Which files clash, and how do I resolve it?");
+        await RunAsync($"Merged {branch} into {_current}", ct => _git.MergeAsync(_repo, branch, ct), $"Merging {branch} into {_current} conflicts. Which files clash, and how do I resolve it?",
+            new ResolveOp(ResolveOp.Merge, _current, branch, $"Merging {branch} into {_current}"));
     }
 
     private async Task PullAllAsync()

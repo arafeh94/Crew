@@ -764,6 +764,7 @@ internal sealed partial class GitPage
         TaskRole => "",
         FailedRole => t.Plan is { Count: > 4 } failed ? $"({t.Text} failed: {string.Join(", ", failed.Skip(4))})" : "",
         TodoRole => $"(The open review comments on pull request #{t.Text}, as a list.)",
+        ResolveRole => $"({t.Text}: its conflicts, resolved with Claude one by one.)",
         _ => t.Text,
     };
 

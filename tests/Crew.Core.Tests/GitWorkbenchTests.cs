@@ -479,6 +479,47 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_conflict_is_resolved_in_a_worktree_and_lands_as_the_merge_commit()
+    {
+        var repo = await TwoBranches(); // a.txt: "one" on main, "two" on other
+        await Commit(repo, "a.txt", "three", "main changes a");
+        var ct = CancellationToken.None;
+        var folder = Path.Combine(_root, "resolve");
+        var op = new ResolveOp(ResolveOp.Merge, "main", "other", "Merging other into main");
+
+        var files = await Bench.StartResolveAsync(repo, op, folder, "crew/resolve-1", ct);
+
+        Assert.Equal(["a.txt"], files);
+        Assert.Equal("three", await Read(repo, "a.txt")); // the checkout isn't touched
+        var marked = LocalResolve.Parse(await Read(folder, "a.txt"));
+        Assert.Equal(["three"], marked.Parts[0].Ours);
+        Assert.Equal(["one"], marked.Parts[0].Base!);
+        Assert.Equal(["two"], marked.Parts[0].Theirs);
+
+        var before = await Bench.SnapshotAsync(folder, ct);
+        // Claude changed another file and a new one as well, and staged them: they stay out of the commit.
+        await File.WriteAllTextAsync(Path.Combine(folder, "b.txt"), "b by Claude");
+        await File.WriteAllTextAsync(Path.Combine(folder, "new.txt"), "new");
+        await Git(folder, "add", "-A");
+        var (merge, strays) = await Bench.FinishResolveAsync(folder, before, [("a.txt", LocalResolve.Compose(marked, ["two and three"]))], ct);
+        var landed = await Bench.LandResolvedAsync(repo, folder, "main", ct);
+
+        Assert.Equal(["b.txt", "new.txt"], strays.Order());
+        Assert.Equal(merge, landed);
+        Assert.Equal("b", await Read(repo, "b.txt"));
+        Assert.False(File.Exists(Path.Combine(repo, "new.txt")));
+        Assert.Equal(2, (await Bench.LogAsync(repo, ["main"], 1, ct))[0].Parents.Count);
+        Assert.Equal("two and three", (await Read(repo, "a.txt")).TrimEnd());
+        await Bench.DiscardWorktreeAsync(repo, folder, "crew/resolve-1", ct);
+
+        // The branch moved on meanwhile: nothing lands.
+        await Commit(repo, "a.txt", "four", "main again");
+        await Bench.StartResolveAsync(repo, new ResolveOp(ResolveOp.Revert, "main", merge, "Reverting it", OfMerge: true), Path.Combine(_root, "r2"), "crew/resolve-2", ct);
+        await Commit(repo, "c.txt", "c", "and again");
+        await Assert.ThrowsAsync<GitConflictException>(() => Bench.LandResolvedAsync(repo, Path.Combine(_root, "r2"), "main", ct));
+    }
+
+    [Fact]
     public async Task A_commits_whole_message_is_read()
     {
         var repo = await TwoBranches();
