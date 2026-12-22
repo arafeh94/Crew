@@ -364,6 +364,9 @@ public partial class App : Application
         return _main!.PlanInGit(repo, branch, question, title, issueKey);
     }
 
+    /// <summary>The Git tab in front (a failed run's Fix asks there).</summary>
+    public static void ShowGit() => _main?.OpenGitTab();
+
     /// <summary>An issue's thread in the Git tab (see <see cref="Views.MainWindow.OpenGitThread"/>).</summary>
     public static bool OpenGitThread(string repo, string id)
     {

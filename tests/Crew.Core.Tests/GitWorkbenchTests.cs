@@ -479,6 +479,15 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_commits_whole_message_is_read()
+    {
+        var repo = await TwoBranches();
+        await Commit(repo, "m.txt", "x\n", "SHOP-12: tax\n\nThe tax was charged twice.");
+        var top = (await Bench.LogAsync(repo, ["main"], 1, CancellationToken.None))[0];
+        Assert.Equal("SHOP-12: tax\n\nThe tax was charged twice.", (await Bench.MessageAsync(repo, top.Hash, CancellationToken.None)).Replace("\r\n", "\n"));
+    }
+
+    [Fact]
     public async Task Dropping_hunks_takes_only_those_back_with_a_new_commit()
     {
         var repo = await TwoBranches();

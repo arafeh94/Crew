@@ -281,7 +281,10 @@ public sealed partial class MainWindow
         var title = TabTitle(TabText(t));
         var proxy = new TabViewItem
         {
-            Header = title,
+            // A terminal's copy keeps its Fix (a failed run of Crew's).
+            Header = _terminals.TryGetValue(t, out var term)
+                ? new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { title, FixButton(term.Session) } }
+                : title,
             IconSource = t.IconSource,
             IsClosable = t.IsClosable,
             Tag = t,

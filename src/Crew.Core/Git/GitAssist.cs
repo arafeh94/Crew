@@ -12,7 +12,7 @@ namespace Crew.Core.Git;
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
-    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null);
+    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -104,6 +104,12 @@ public static class GitAssist
         }
         else if (s.OpenFile is { Length: > 0 } looking) // opened from the Files tab: the file in the folder, not a diff
             b.AppendLine($"Open on screen: {looking}{(s.OpenLine > 0 ? $", the cursor on line {s.OpenLine}" : "")}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
+        // What the developer attached from where they were (a selection, a commit from blame or the log): AskFrom.
+        if (s.Context is { Length: > 0 } attached)
+        {
+            b.AppendLine("Attached to the question:");
+            b.AppendLine(attached);
+        }
         if (s.OpenTabs is { Count: > 0 } tabs)
             b.AppendLine("Open in Files' tabs: " + string.Join(", ", tabs.Take(20)) + (tabs.Count > 20 ? $", and {tabs.Count - 20} more" : ""));
         if (s.Database is { Length: > 0 } database)

@@ -337,6 +337,10 @@ public sealed class GitWorkbench(IGitRunner git)
         return diff;
     }
 
+    /// <summary>A commit's whole message: its subject and body (Why this change?).</summary>
+    public async Task<string> MessageAsync(string repo, string commit, CancellationToken ct) =>
+        (await git.RunAsync(repo, ["log", "-1", "--format=%B", commit, "--"], ct)).TrimEnd();
+
     /// <summary>How many hunks a commit has (its changes with no lines around them, as the review draws them), for its card.</summary>
     public async Task<int> HunkCountAsync(string repo, string commit, CancellationToken ct) =>
         (await git.RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=0", "--no-commit-id", commit], ct))

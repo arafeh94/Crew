@@ -101,7 +101,11 @@ internal sealed partial class GitPage
         var terminal = Terminals.NewId();
         MainWindow.OpenDocked(terminal);
         if (CommandRunner.Run(run, _host.Settings, terminal, ProjectEnv(repo)) is { } error) Toast(_root, error, error: true);
-        else Log.Write($"git files: ran tests in {Name(repo)}");
+        else
+        {
+            Log.Write($"git files: ran tests in {Name(repo)}");
+            OfferFix(terminal, repo, run.Title, command);
+        }
     }
 
     /// <summary>The top bar's repository: a right-click offers its Project settings.</summary>

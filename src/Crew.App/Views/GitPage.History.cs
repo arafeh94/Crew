@@ -131,6 +131,7 @@ internal sealed partial class GitPage
         _diff.OpenFile += OpenInDiff;
         WireReview();
         WireCompare();
+        WireAskFrom();
         _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); })
         {
             // Right-click a file: View in Files (the branch on screen's, else the one checked out), Copy path.
@@ -445,6 +446,7 @@ internal sealed partial class GitPage
         var mark = new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
         var root = Pressable(card, () => _ = SelectCommitAsync(c));
+        root.RightTapped += (_, e) => { e.Handled = true; CommitMenu(root, e.GetPosition(root), c); };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, $"Commit {c.Short} {c.Subject}");
         return new GraphCell(root, mark, dot, LaneColor(r.Color), $"Commit {c.Short} {c.Subject}");
     }

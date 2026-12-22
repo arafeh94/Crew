@@ -431,10 +431,10 @@ function blameClick(e) {
   if (!d?.blame || e.target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS) { closeBlameCard(); return; }
   const line = e.target.position?.lineNumber ?? 0;
   const c = d.blame.commits[d.blame.lines[line - 1]];
-  showBlameCard(d, c, e.event.browserEvent.clientX, e.event.browserEvent.clientY);
+  showBlameCard(d, c, e.event.browserEvent.clientX, e.event.browserEvent.clientY, line);
 }
 
-function showBlameCard(d, c, x, y) {
+function showBlameCard(d, c, x, y, line) {
   closeBlameCard();
   const card = el('div', 'blame-card');
   card.id = 'blameCard';
@@ -449,7 +449,10 @@ function showBlameCard(d, c, x, y) {
     show.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'show' }); };
     const copy = el('button', 'btn', 'Copy hash');
     copy.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'copy' }); };
-    acts.append(show, copy);
+    // To Ask Claude's thread: the commit, its message and issue, and this line.
+    const why = el('button', 'btn', 'Why this change?');
+    why.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'why', line }); };
+    acts.append(why, show, copy);
     card.append(who, what, acts);
   }
   for (const type of ['pointerdown', 'mousedown']) card.addEventListener(type, (ev) => ev.stopPropagation());
@@ -1937,6 +1940,13 @@ const ASSIST = [
   { id: 'validate', label: 'Validate', prose: false, replaces: false },
   { id: 'explain', label: 'Explain', prose: false, replaces: false },
 ];
+// Above them, the ones that go to Ask Claude's thread (spec 4): the selection as a chip in its box. Ask Claude leaves
+// the box to finish; Fix this and Write a test send at once. Named apart from the inline ones (Explain answers here).
+const TO_THREAD = [
+  { id: 'ask', label: 'Ask Claude' },
+  { id: 'fix', label: 'Fix this' },
+  { id: 'test', label: 'Write a test' },
+];
 let assistReq = 0;
 const assisting = new Map(); // req → { ed, model, range, text }: where a new text goes
 
@@ -1946,11 +1956,19 @@ function addAssist(ed) {
   set();
   ed.onDidChangeModel(set);
   ed.onDidChangeModelLanguage(set);
+  TO_THREAD.forEach((a, i) => ed.addAction({
+    id: `crew.thread.${a.id}`,
+    label: a.label,
+    contextMenuGroupId: '0_ai',
+    contextMenuOrder: i,
+    precondition: 'editorHasSelection',
+    run: () => askSelection(ed, a.id),
+  }));
   ASSIST.forEach((a, i) => ed.addAction({
     id: `crew.assist.${a.id}`,
     label: a.label,
     contextMenuGroupId: '0_ai', // its own section, after Go to Definition, above Git Blame and Cut/Copy
-    contextMenuOrder: i,
+    contextMenuOrder: TO_THREAD.length + i,
     precondition: `editorHasSelection && ${a.prose ? '' : '!'}crewProse${a.replaces ? ' && !editorReadonly' : ''}`,
     run: () => assist(ed, a),
   }));
@@ -1969,6 +1987,22 @@ function assist(ed, a) {
   const req = ++assistReq;
   if (a.replaces) assisting.set(req, { ed, model, range, text });
   send({ type: 'assist', req, action: a.id, text, language: model.getLanguageId(), x, y });
+}
+
+/** The selection to Ask Claude's thread: its file (a diff's, or the open file's key), its lines and text. */
+function askSelection(ed, action) {
+  const model = ed.getModel();
+  const range = ed.getSelection();
+  if (!model || !range || range.isEmpty()) return;
+  const own = docOf(model);
+  const path = own ? own.path : currentPath;
+  if (!path) return;
+  // A selection ending at a line's start doesn't take that line.
+  const to = range.endColumn === 1 && range.endLineNumber > range.startLineNumber ? range.endLineNumber - 1 : range.endLineNumber;
+  send({
+    type: 'askSelection', action, path, file: !!own, from: range.startLineNumber, to,
+    text: model.getValueInRange(range), language: model.getLanguageId(),
+  });
 }
 
 function assistPut(m) {

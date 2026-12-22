@@ -20,13 +20,17 @@ public sealed partial class MainWindow
             var view = new TerminalView(session);
             item = new TabViewItem
             {
-                Header = TabTitle(session.Title),
+                Header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { TabTitle(session.Title), FixButton(session) } },
                 Tag = tag,
                 IconSource = TerminalIcon(session),
                 Content = Opening(Page(view.Root)),
             };
             var tab = item;
-            Action changed = () => App.RunOnUi(() => tab.IconSource = TerminalIcon(session));
+            Action changed = () => App.RunOnUi(() =>
+            {
+                tab.IconSource = TerminalIcon(session);
+                ShowFix(session);
+            });
             session.Changed += changed;
             _terminals[tab] = (session, view, changed);
             _tabs.TabItems.Add(tab);
@@ -34,6 +38,32 @@ public sealed partial class MainWindow
             if (DockedTerminals.Contains(session.Id)) DockTab(tab, show: select);
         }
         if (select) _tabs.SelectedItem = item;
+    }
+
+    /// <summary>Each terminal's Fix buttons: its tab's, and the bottom panel's copy of the tab.</summary>
+    private readonly Dictionary<TerminalSession, List<Button>> _fixes = [];
+
+    /// <summary>
+    /// A failed run of Crew's (a run configuration, the tests): Fix beside its name, to Ask Claude's thread. Shown once
+    /// it ends with an exit code other than 0; gone when it runs again.
+    /// </summary>
+    private Button FixButton(TerminalSession session)
+    {
+        var fix = CrewButton(ClaudeIcon(), "Fix");
+        fix.Padding = new Thickness(8, 2, 8, 2);
+        fix.MinHeight = 0;
+        fix.VerticalAlignment = VerticalAlignment.Center;
+        fix.Visibility = session.ShowsFix ? Visibility.Visible : Visibility.Collapsed;
+        fix.Click += (_, _) => session.Fix?.Invoke();
+        Hint(fix, "Ask Claude to fix it");
+        if (!_fixes.TryGetValue(session, out var all)) _fixes[session] = all = [];
+        all.Add(fix);
+        return fix;
+    }
+
+    private void ShowFix(TerminalSession session)
+    {
+        foreach (var b in _fixes.GetValueOrDefault(session) ?? []) b.Visibility = session.ShowsFix ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static IconSource TerminalIcon(TerminalSession s) => new FontIconSource
@@ -46,6 +76,7 @@ public sealed partial class MainWindow
     {
         if (!_terminals.TryGetValue(tab, out var t)) return Task.FromResult(true);
         _terminals.Remove(tab);
+        _fixes.Remove(t.Session);
         t.Session.Changed -= t.Changed;
         t.View.Shut();
         Terminals.Remove(t.Session);
@@ -62,6 +93,7 @@ public sealed partial class MainWindow
             t.View.Shut();
         }
         _terminals.Clear();
+        _fixes.Clear();
     }
 
     /// <summary>The ⌄ beside the tab bar's +: every terminal from Settings → Terminals (+ opens the default one).</summary>

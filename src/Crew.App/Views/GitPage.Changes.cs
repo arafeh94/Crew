@@ -55,6 +55,7 @@ internal sealed partial class GitPage
         AgentRole => AgentCard(repo, turn.Text),
         ReportRole => ReportCard(turn),
         TaskRole => TaskCard(turn),
+        FailedRole => FailedTestsCard(repo, threadId, turn),
         _ => null,
     };
 

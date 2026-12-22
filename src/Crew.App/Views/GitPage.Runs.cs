@@ -196,6 +196,7 @@ internal sealed partial class GitPage
             return;
         }
         Log.Write($"git files: {run.Title} in {Name(repo)}");
+        OfferFix(terminal, repo, run.Title, run.Command);
         if (kept) Runs.Used(repo, c, DateTimeOffset.Now);
     }
 

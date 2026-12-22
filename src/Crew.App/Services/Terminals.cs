@@ -30,6 +30,15 @@ public sealed class TerminalSession
     /// <summary>Running changed (started, ended). On a background thread.</summary>
     public event Action? Changed;
 
+    /// <summary>
+    /// Ask Claude's Fix for a run Crew started (a run configuration, the tests): its tab shows Fix beside its name once
+    /// it ends with an exit code other than 0, until it runs again. Null: no Fix.
+    /// </summary>
+    public Action? Fix { get; set; }
+
+    /// <summary>Whether its tab shows Fix: a run of Crew's that failed.</summary>
+    public bool ShowsFix => Fix is not null && !Running && ExitCode is not (null or 0);
+
     internal TerminalSession(string title, Func<ProcessStartInfo> make, string? id = null)
     {
         Id = id ?? Terminals.NewId();

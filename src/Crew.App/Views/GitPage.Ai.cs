@@ -496,6 +496,7 @@ internal sealed partial class GitPage
         if (_repo.Length > 0 && (_selBranch ?? _current) is { Length: > 0 } branch) items.Add(new("branch", "\uE8AB", branch, null));
         if (AskCommit is { } c) items.Add(new("commit", "\uF003", c.Short, () => { _dropCommit = c.Hash; ShowAskContext(); }));
         if (AskFile is { } file) items.Add(new("file", "\uE8A5", System.IO.Path.GetFileName(file), () => { _dropFile = file; ShowAskContext(); }));
+        if (AttachedChip() is { } attached) items.Add(attached);
         _ask.SetContext(items);
         if (_starters.Visibility == Visibility.Visible) ShowSuggestions();
     }
@@ -570,7 +571,7 @@ internal sealed partial class GitPage
     /// is sent <see cref="GitAssist.CarryOut"/>, the answer whole, after the turns before it.
     /// </param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null)
+        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
@@ -585,8 +586,10 @@ internal sealed partial class GitPage
         var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
             .Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
         var asked = carryOut is { } answered ? GitAssist.CarryOut(answered.Text) : ForSkill(question);
+        // What's attached (a selection, a commit, a failed run's output): the box's chip goes with the box's question.
+        if (fromBox) (attach, _attached) = (attach ?? _attached, null);
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
-        var request = carryOut is null ? question : asked;
+        var request = carryOut is null ? AskFrom.With(question, attach) : asked;
         var run = _asks[id] = new AskRun();
         var model = GitAssist.Model(_host.Settings);
         _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
@@ -602,6 +605,7 @@ internal sealed partial class GitPage
             Next = null,
         });
         if (fromBox) _ask.Clear();
+        if (fromBox && attach is not null) ShowAskContext(); // its chip goes
         ShowWorking();
         var ui = _root.DispatcherQueue;
         try
@@ -611,7 +615,7 @@ internal sealed partial class GitPage
             var (commit, open) = (AskCommit, AskFile); // a chip taken off (×) leaves it out
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
-            state = state with { OpenFile = open, WholeCommit = whole && commit is not null }; // without a commit: a file from Files
+            state = state with { OpenFile = open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
             var tabs = OpenTabs(t => !t.Diff && t.Project is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
             state = state with
@@ -758,6 +762,7 @@ internal sealed partial class GitPage
         AgentRole => Thread(t.Text) is { } child ? $"(You started an agent: {child.Title}. {child.Status})" : "",
         ReportRole => $"(The agent \"{t.By}\" reported back: {t.Text})",
         TaskRole => "",
+        FailedRole => t.Plan is { Count: > 4 } failed ? $"({t.Text} failed: {string.Join(", ", failed.Skip(4))})" : "",
         _ => t.Text,
     };
 
