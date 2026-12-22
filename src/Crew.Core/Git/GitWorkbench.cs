@@ -709,11 +709,13 @@ public sealed class GitWorkbench(IGitRunner git)
     /// in, with <paramref name="trailer"/> (who wrote it) at its end. It's on the worktree's branch only, until
     /// <see cref="LandAsync"/>.
     /// </summary>
-    public async Task CommitWorktreeAsync(string folder, string start, string message, string trailer, CancellationToken ct)
+    /// <returns>The commit made.</returns>
+    public async Task<string> CommitWorktreeAsync(string folder, string start, string message, string trailer, CancellationToken ct)
     {
         await git.RunAsync(folder, ["add", "-A"], ct);
         await git.RunAsync(folder, ["reset", "--quiet", "--soft", start], ct);
         await git.RunAsync(folder, ["commit", "--quiet", "-m", message, "-m", trailer], ct);
+        return (await git.RunAsync(folder, ["rev-parse", "HEAD"], ct)).Trim();
     }
 
     /// <summary>

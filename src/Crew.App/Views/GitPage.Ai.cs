@@ -570,7 +570,7 @@ internal sealed partial class GitPage
     /// is sent <see cref="GitAssist.CarryOut"/>, the answer whole, after the turns before it.
     /// </param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null, ChatTurn? carryOut = null, string? issueKey = null)
+        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
@@ -654,6 +654,25 @@ internal sealed partial class GitPage
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
             var answeredReadOnly = readOnly || !GitAssist.Auto(_host.Settings);
+            // Compare, read only: each model answers alone, their answers together.
+            if (compare is { Count: > 0 } && answeredReadOnly)
+            {
+                var settings = _host.Settings;
+                var compared = await CompareAnswersAsync(compare, m => GitAssist.AskAsync(_host.Relay, state, history, asked, GitCompare.Only(settings, m), run.Stop.Token,
+                    _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), null, images, null, readOnly: true));
+                run.Stop.Token.ThrowIfCancellationRequested();
+                _asks.Remove(id);
+                _steps.Remove(id);
+                var none = compared.All(t => t.Error is not null);
+                Change(repo, id, t => t with
+                {
+                    Turns = [.. t.Turns, .. compared],
+                    State = none ? GitThreadState.Failed : GitThreadState.Done,
+                    Status = none ? "Couldn't answer" : $"Compared {compare.Count} models",
+                    Next = null,
+                });
+                return;
+            }
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly));
             run.Stop.Token.ThrowIfCancellationRequested();
@@ -662,10 +681,11 @@ internal sealed partial class GitPage
             var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly)
                 : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
             var cards = new List<ChatTurn>();
-            if (answer?.Plan is { } plan)
+            if (answer?.Plan is { } plan && compare is { Count: > 0 }) cards.AddRange(CompareCards(repo, id, plan, request, compare)); // a card a model
+            else if (answer?.Plan is { } single)
             {
-                var card = NewCard(repo, id, plan, request);
-                cards.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now, Plan: [plan.Message, ""]));
+                var card = NewCard(repo, id, single, request);
+                cards.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now, Plan: [single.Message, ""]));
             }
             var agents = answer?.Agents ?? [];
             var children = agents.Select(a => GitThread.New(a.Plan.From, DateTimeOffset.Now, parentId: id, task: a.Task, title: a.Title)).ToList();
@@ -678,7 +698,7 @@ internal sealed partial class GitPage
                 Status = answer is null ? "Couldn't answer" : working ? "Working" : answer.Text.TrimEnd().EndsWith('?') ? "Waiting for you · a question" : "Answered",
                 Next = answer?.Next,
             });
-            if (cards.FirstOrDefault(c => c.Role == ChangeRole) is { } first) _ = RunChangeAsync(_cards[first.Text]); // Auto: it starts at once
+            foreach (var change in cards.Where(c => c.Role == ChangeRole)) _ = RunChangeAsync(_cards[change.Text]); // Auto: it starts at once (a compare's all together)
             if (answer?.Open is { Count: > 0 } opens && repo == _repo) OpenAll(repo, opens);
             for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], request);
         }

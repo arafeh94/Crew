@@ -130,6 +130,7 @@ internal sealed partial class GitPage
         metaRow.Children.Add(commitButtons);
         _diff.OpenFile += OpenInDiff;
         WireReview();
+        WireCompare();
         _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); })
         {
             // Right-click a file: View in Files (the branch on screen's, else the one checked out), Copy path.

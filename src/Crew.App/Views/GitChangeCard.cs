@@ -28,8 +28,11 @@ internal sealed class GitChangeCard
     /// <summary>What became of it, for the conversation Claude is sent (null while it works).</summary>
     public string? Note { get; private set; }
 
-    /// <summary>The buttons; the page runs them.</summary>
-    public event Action? Review, Undo, Retry, Discard;
+    /// <summary>The buttons; the page runs them. Pick and Diff: a compare's change, made but not landed.</summary>
+    public event Action? Review, Undo, Retry, Discard, Pick, Diff;
+
+    /// <summary>A compare's change made and committed in its worktree, not on the branch yet: that commit (Pick lands it).</summary>
+    public string? ReadyHash { get; private set; }
 
     /// <summary>What it's on now (a label and its detail: "Running", "pytest tests/…"), for the panel's status line.</summary>
     public event Action<string, string>? Activity;
@@ -60,6 +63,15 @@ internal sealed class GitChangeCard
     private readonly Button _undo = CrewButton("\uE7A7", "Undo");
     private readonly Button _retry = CrewButton("\uE72C", "Try again", primary: true);
     private readonly Button _discard = CrewButton("\uE74D", "Discard", text: true);
+    private readonly Button _pick = CrewButton("\uE73E", "Pick", primary: true);
+    private readonly Button _diff = CrewButton("\uE8A5", "Diff");
+    // A compare's card: its model and how long it has run, on top.
+    private readonly Grid _head = new() { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _modelName = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _time = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private DateTimeOffset _started;
+    private TimeSpan? _took;
+    private DispatcherTimer? _clock;
     private readonly Dictionary<int, (FontIcon Icon, TextBlock Text)> _steps = [];
     private int _count;
     private string? _by;
@@ -87,10 +99,19 @@ internal sealed class GitChangeCard
         _review.Click += (_, _) => Review?.Invoke();
         _undo.Click += (_, _) => Undo?.Invoke();
         _retry.Click += (_, _) => Retry?.Invoke();
+        _pick.Click += (_, _) => Pick?.Invoke();
+        _diff.Click += (_, _) => Diff?.Invoke();
+        _modelName.Foreground = Theme.B(p.Text1);
+        _time.Foreground = Theme.B(p.Text3);
+        _head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_time, 1);
+        _head.Children.Add(_modelName);
+        _head.Children.Add(_time);
         // Asked in the buttons' row itself (InlineConfirm), not a dialog: what Claude did is deleted.
         var buttonsRow = new Border { Child = _buttons };
         _discard.Click += async (_, _) => { if (await InlineConfirm.InPlaceAsync(buttonsRow, "Discard this change?", "Discard")) Discard?.Invoke(); };
-        foreach (var b in new[] { _review, _undo, _retry, _discard }) _buttons.Children.Add(b);
+        foreach (var b in new[] { _pick, _review, _undo, _retry, _diff, _discard }) _buttons.Children.Add(b);
 
         Root = new Border
         {
@@ -99,22 +120,71 @@ internal sealed class GitChangeCard
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12),
-            Child = new StackPanel { Spacing = 10, Children = { _stepsHead, _activity, _result, buttonsRow } },
+            Child = new StackPanel { Spacing = 10, Children = { _head, _stepsHead, _activity, _result, buttonsRow } },
         };
         Buttons();
     }
 
+    /// <summary>One of a compare's cards: its model on top, with how long it has run.</summary>
+    public void ForModel(string label)
+    {
+        _modelName.Text = label;
+        _head.Visibility = Visibility.Visible;
+    }
+
+    private bool InCompare => _head.Visibility == Visibility.Visible;
+
+    private static string Clock(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+
     /// <summary>The copy of the branch is being made, then the agent works.</summary>
     public void Working(string? by)
     {
-        (_by, Note, Outcome) = (by, null, null);
+        (_by, Note, Outcome, ReadyHash, _took) = (by, null, null, null, null);
         IsWorking = true;
+        _started = DateTimeOffset.Now;
+        if (InCompare)
+        {
+            _clock ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _clock.Tick -= Tick;
+            _clock.Tick += Tick;
+            _clock.Start();
+            Tick(null, null);
+        }
         _activity.Children.Clear();
         _steps.Clear();
         _count = 0;
         _result.Visibility = Visibility.Collapsed;
         Buttons();
         Step(new AgentStep(-1, "Making a copy", "of " + Plan.From));
+    }
+
+    private void Tick(object? sender, object? e) => _time.Text = Clock(DateTimeOffset.Now - _started) + " so far";
+
+    /// <summary>
+    /// A compare's change is made and committed in its own worktree: how big it is and how long it took, with Pick (it
+    /// lands, the others go) and Diff (what it changed).
+    /// </summary>
+    public void Ready(string hash, IReadOnlyList<CommitFile> files)
+    {
+        ReadyHash = hash;
+        Outcome = "ready";
+        Note = $"({_modelName.Text} made that change; it waits to be picked.)";
+        if (IsWorking) _took = DateTimeOffset.Now - _started;
+        End("\uE73E", Theme.Current.Info, Plan.Message, "", _pick, _diff);
+        var p = Theme.Current;
+        _meta.Inlines.Clear();
+        _meta.Inlines.Add(new Run { Text = $"{files.Count} file{(files.Count == 1 ? "" : "s")} · " });
+        _meta.Inlines.Add(new Run { Text = $"+{files.Sum(f => f.Added)}", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.SuccessText) });
+        _meta.Inlines.Add(new Run { Text = $" −{files.Sum(f => f.Removed)}", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.CriticalText) });
+    }
+
+    /// <summary>Another model's change was picked: this one went with its worktree, folded to a line.</summary>
+    public void NotPicked()
+    {
+        Outcome = "notpicked";
+        Note = "(Another model's change was picked; this one was thrown away.)";
+        End("\uE711", Theme.Current.Text3, "Not picked", "");
+        Root.Opacity = 0.7;
     }
 
     /// <summary>A step the agent took: the newest is what it's on; the last few show above it, ticked.</summary>
@@ -158,6 +228,7 @@ internal sealed class GitChangeCard
         Note = $"(That change is commit {commit.Short} on {Plan.From}: {commit.Subject})";
         End("\uE73E", Theme.Current.Accent, commit.Subject, "", _review, _undo);
         (_files, _tests, _hunks) = (files, tests, 0);
+        if (InCompare) Root.BorderBrush = Theme.B(Theme.Current.Accent); // the picked one keeps the accent
         ShowMeta();
     }
 
@@ -241,7 +312,10 @@ internal sealed class GitChangeCard
 
     private void End(string glyph, string color, string title, string meta, params Button[] buttons)
     {
+        if (IsWorking && _took is null) _took = DateTimeOffset.Now - _started;
         IsWorking = false;
+        _clock?.Stop();
+        _time.Text = _took is { } took ? Clock(took) : "";
         _activity.Visibility = _stepsHead.Visibility = Visibility.Collapsed;
         _result.Visibility = Visibility.Visible;
         _badge.Background = Theme.B(color);

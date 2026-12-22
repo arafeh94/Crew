@@ -1277,6 +1277,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// <summary>Ask Claude's threads in the Git tab, one file a repo.</summary>
     public Crew.Core.Git.GitThreadStore GitThreads { get; } = new(System.IO.Path.Combine(Paths.LocalState, "git-threads"));
 
+    /// <summary>Ask Claude's Compare: each repo's models and how often each was picked.</summary>
+    public Crew.Core.Git.CompareStore GitCompare { get; } = new(System.IO.Path.Combine(Paths.LocalState, "git-compare.json"));
+
     /// <summary>The saved in-progress board gained or lost an issue (the board places its rows again, building none it has).</summary>
     public event Action<string>? BoardIssueChanged;
 

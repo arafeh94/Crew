@@ -21,8 +21,9 @@ public sealed class SearchPicker : IPicker
     /// <param name="Action">A button shown at the right while the pointer is on the row (Check out); it picks the row, as a click on it does.</param>
     /// <param name="Tint">The icon tile's colour (a project's): its soft tint behind, its text colour on it.</param>
     /// <param name="Initials">Shown in the icon tile in place of an icon (a repository's two letters).</param>
+    /// <param name="Off">Shown but not pickable (a model locked by a limit: its note says why).</param>
     public sealed record Choice(string Tag, string Label, string? Group = null, string? Note = null, string? Sub = null, Func<IconElement>? Icon = null,
-        int Tab = 0, string? Action = null, string? Tint = null, string? Initials = null);
+        int Tab = 0, string? Action = null, string? Tint = null, string? Initials = null, bool Off = false);
 
     private const int MaxShown = 150;
 
@@ -232,6 +233,31 @@ public sealed class SearchPicker : IPicker
     /// <summary>The chosen tag ("" for none).</summary>
     public string Selected { get; private set; } = "";
 
+    /// <summary>
+    /// Several picks (Ask Claude's Compare: two or three models): a click ticks or unticks a row and the list stays open;
+    /// the none choice (no tag) clears them. At most <see cref="MaxPicks"/>.
+    /// </summary>
+    public bool Multiple { get; init; }
+
+    public int MaxPicks { get; init; } = int.MaxValue;
+
+    private readonly List<string> _manyPicked = [];
+
+    /// <summary>The ticked tags, in the order they were ticked (<see cref="Multiple"/>).</summary>
+    public IReadOnlyList<string> Picked => _manyPicked;
+
+    /// <summary>A row was ticked or unticked (<see cref="Multiple"/>; not raised by <see cref="SetPicked"/>).</summary>
+    public event Action<IReadOnlyList<string>>? PickedChanged;
+
+    /// <summary>The ticked tags, kept only if they're among the choices; an open list shows them in place.</summary>
+    public void SetPicked(IEnumerable<string> tags)
+    {
+        _manyPicked.Clear();
+        _manyPicked.AddRange(tags.Where(t => _choices.Any(c => c.Tag == t && !c.Off)).Distinct().Take(MaxPicks));
+        ShowLabel();
+        if (_open) Fill(_search.Text);
+    }
+
     /// <summary>Raised when the user picks a choice (not when <see cref="Set"/> is called).</summary>
     public event Action<string>? Changed;
 
@@ -303,6 +329,17 @@ public sealed class SearchPicker : IPicker
 
     private void ShowLabel()
     {
+        if (Multiple)
+        {
+            _label.Text = _manyPicked.Count switch
+            {
+                0 => Placeholder ?? "",
+                1 => _choices.FirstOrDefault(x => x.Tag == _manyPicked[0])?.Label ?? _manyPicked[0],
+                var n => $"{n} picked",
+            };
+            _label.Foreground = Theme.B(_manyPicked.Count == 0 ? Theme.Current.Text2 : Theme.Current.Text1);
+            return;
+        }
         var c = _choices.FirstOrDefault(x => x.Tag == Selected && Selected.Length > 0);
         _label.Text = c is null ? Placeholder ?? "" : c.Group is null || !GroupInLabel ? c.Label : $"{c.Group} / {c.Label}";
         _label.Foreground = Theme.B(c is null ? Theme.Current.Text2 : Theme.Current.Text1);
@@ -373,6 +410,24 @@ public sealed class SearchPicker : IPicker
 
     private void Pick(string tag)
     {
+        if (Multiple)
+        {
+            if (tag.Length == 0) _manyPicked.Clear();
+            else if (!_manyPicked.Remove(tag))
+            {
+                if (_choices.FirstOrDefault(c => c.Tag == tag) is not { Off: false }) return;
+                if (_manyPicked.Count >= MaxPicks)
+                {
+                    CrewToast.Show(_button, $"At most {MaxPicks}: untick one first.", false, []);
+                    return;
+                }
+                _manyPicked.Add(tag);
+            }
+            ShowLabel();
+            Fill(_search.Text); // the ticks, in place; the list stays open
+            PickedChanged?.Invoke(_manyPicked);
+            return;
+        }
         _flyout.Hide();
         if (tag == Selected && !Command) return;
         if (!Command) Selected = tag;
@@ -429,6 +484,13 @@ public sealed class SearchPicker : IPicker
                 : _mark?.Scores?.TryGetValue(c.Tag, out var score) == true ? AutoUi.Score(score)
                 : c.Note is { Length: > 0 } note ? new TextBlock { Text = note, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center }
                 : null;
+            // Several picks: a tick at the right of each ticked row, after its note.
+            var ticked = Multiple && _manyPicked.Contains(c.Tag);
+            if (Multiple && c.Tag.Length > 0)
+            {
+                var tick = new FontIcon { Glyph = "\uE73E", FontSize = 12, Foreground = Theme.B(Theme.Current.AccentText), VerticalAlignment = VerticalAlignment.Center, Opacity = ticked ? 1 : 0 };
+                right = right is null ? tick : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { right, tick } };
+            }
             Button? action = null;
             if (c.Action is { Length: > 0 } act && right is null)
             {
@@ -438,7 +500,7 @@ public sealed class SearchPicker : IPicker
                 right = action;
             }
             var rich = c.Sub is not null || c.Icon is not null || c.Initials is not null;
-            var row = rich ? RichRow(c, right, c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick);
+            var row = rich ? RichRow(c, right, Multiple ? ticked : c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick || ticked);
             var item = new ListViewItem
             {
                 Tag = c.Tag,
@@ -457,8 +519,9 @@ public sealed class SearchPicker : IPicker
                     item.Resources[key] = key == "ListViewItemBackgroundSelected" ? clear : Theme.B(Theme.Current.Card2);
             }
             if (action is not null) Hover(item, () => action.Visibility = Visibility.Visible, () => action.Visibility = Visibility.Collapsed);
+            if (c.Off) { item.IsEnabled = false; row.Opacity = 0.5; }
             _list.Items.Add(item);
-            if (c.Tag == Selected) _list.SelectedItem = item;
+            if (c.Tag == Selected && !Multiple) _list.SelectedItem = item;
             if (isPick) marked = item;
         }
         AddAuto(); // nothing after the none choice

@@ -50,6 +50,7 @@ internal sealed partial class GitPage
     /// <summary>The element of a turn that isn't words: a change's card, an agent's card, a report, a task.</summary>
     private FrameworkElement? OwnTurn(string repo, string threadId, ChatTurn turn) => turn.Role switch
     {
+        ChangeRole when GitCompare.MemberOf(turn.Plan) is { } member => CompareTurn(repo, threadId, turn, member),
         ChangeRole => _cards.TryGetValue(turn.Text, out var card) ? card.Root : RestoredCard(repo, threadId, turn)?.Root ?? EndedChange(turn),
         AgentRole => AgentCard(repo, turn.Text),
         ReportRole => ReportCard(turn),
@@ -66,7 +67,7 @@ internal sealed partial class GitPage
     /// </summary>
     private GitChangeCard? RestoredCard(string repo, string threadId, ChatTurn turn)
     {
-        if (turn.Plan is not [var message, _, var from, { Length: > 0 } hash, var outcome and ("committed" or "undone")]) return null;
+        if (turn.Plan is not [var message, _, var from, { Length: > 0 } hash, var outcome and ("committed" or "undone"), ..]) return null;
         var card = NewCard(repo, threadId, new GitPlan("", from, [], message), "", turn.Text);
         _ = ShowRestoredAsync(card, hash, outcome == "undone");
         return card;
@@ -280,8 +281,12 @@ internal sealed partial class GitPage
         var card = new GitChangeCard(repo, plan, request, id);
         card.Review += () => _ = ReviewAsync(card);
         card.Undo += () => _ = UndoChangeAsync(card);
-        // Made but not on the branch yet: only that step again. Else the whole change.
-        card.Retry += () => _ = _runs.TryGetValue(card, out var run) ? LandChangeAsync(card, run) : RunChangeAsync(card);
+        // Made but not on the branch yet: only that step again (a compare's: held again until Pick). Else the whole change.
+        card.Retry += () => _ = !_runs.TryGetValue(card, out var run) ? RunChangeAsync(card)
+            : _cardMember.ContainsKey(card.Id) && card.ReadyHash is null ? HoldAsync(card, run)
+            : LandChangeAsync(card, run);
+        card.Pick += () => _ = PickAsync(card);
+        card.Diff += () => DiffOf(card);
         card.Discard += () => _ = DiscardChangeAsync(card);
         card.Activity += (label, detail) =>
         {
@@ -300,8 +305,13 @@ internal sealed partial class GitPage
     private void ChangeEnded(string repo, string threadId, GitChangeCard card)
     {
         if (_restoring.Contains(card.Id)) return;
+        var member = _cardMember.GetValueOrDefault(card.Id);
+        // A compare's card waits for Pick; the others still working keep the thread working.
+        var comparing = member is not null && _cardMember.Any(x => x.Value.Group == member.Group && x.Key != card.Id && _cards.TryGetValue(x.Key, out var c) && c.IsWorking);
         var (state, status) = card.Outcome switch
         {
+            "ready" => comparing ? (GitThreadState.Working, "Comparing") : (GitThreadState.Waiting, "Pick one change"),
+            "notpicked" => (GitThreadState.Done, (string?)null),
             "committed" => (GitThreadState.Done, $"Committed {card.Commit?.Short}"),
             "nochange" => (GitThreadState.Done, "No changes"),
             "undone" => (GitThreadState.Done, "Undone"),
@@ -312,9 +322,11 @@ internal sealed partial class GitPage
         };
         var thread = Change(repo, threadId, t => t with
         {
-            Turns = [.. t.Turns.Select(x => x.Role == ChangeRole && x.Text == card.Id ? x with { Plan = [card.Plan.Message, card.Note ?? "", card.Plan.From, card.Commit?.Hash ?? "", card.Outcome ?? ""] } : x)],
-            State = state,
-            Status = status,
+            Turns = [.. t.Turns.Select(x => x.Role == ChangeRole && x.Text == card.Id
+                ? x with { Plan = GitCompare.PlanOf(card.Plan.Message, card.Note ?? "", card.Plan.From, card.Commit?.Hash ?? card.ReadyHash ?? "", card.Outcome ?? "", member) } : x)],
+            // Not picked: the picked one's end says where the thread is.
+            State = status is null ? t.State : state,
+            Status = status ?? t.Status,
         });
         if (thread is not null) ReportBack(repo, thread, card);
         Settle(repo, threadId);
@@ -333,7 +345,12 @@ internal sealed partial class GitPage
             return;
         }
         var (repo, plan) = (card.Repo, card.Plan);
-        var model = GitAssist.Model(_host.Settings);
+        var model = _cardModel.GetValueOrDefault(card.Id) ?? GitAssist.Model(_host.Settings); // a compare's own model
+        if (GitAssist.ModeFor(model, readOnly: false) != "auto")
+        {
+            card.Failed($"{GitCompare.Label(model)} has no Auto, so it can't make changes.", stopped: false);
+            return;
+        }
         var run = _runs[card] = new ChangeRun(GitAgent.Folder(repo, plan.Branch), model.Provider);
         if (_cardThread.TryGetValue(card.Id, out var at)) Change(at.Repo, at.Id, t => t with { State = GitThreadState.Working, Status = "Working" });
         card.Working(model.Model ?? model.Provider);
@@ -351,7 +368,8 @@ internal sealed partial class GitPage
             run.Report = GitAgent.Report(result.Answer);
             if ((await _git.WorktreeChangesAsync(run.Folder, run.Start, CancellationToken.None)).Count > 0)
             {
-                await LandChangeAsync(card, run);
+                if (_cardMember.ContainsKey(card.Id)) await HoldAsync(card, run); // a compare's: it waits for Pick
+                else await LandChangeAsync(card, run);
                 return;
             }
             SayOn(card, run.Report.Text);
@@ -360,7 +378,8 @@ internal sealed partial class GitPage
         catch (Exception) when (run.Stop.IsCancellationRequested)
         {
             if (taskId is not null) await agent.StopAsync(taskId);
-            card.Failed("", stopped: true);
+            if (_unpicked.Remove(card.Id)) card.NotPicked(); // another model's change was picked meanwhile
+            else card.Failed("", stopped: true);
         }
         catch (Exception ex)
         {

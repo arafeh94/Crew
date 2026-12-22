@@ -63,6 +63,19 @@ internal sealed class AgentBar
     /// <summary>Send now (Ctrl+Enter) while the agent works: the page stops it and sends this at once.</summary>
     public event Action? SendNow;
 
+    /// <summary>
+    /// Compare, beside Send, on a page that handles it (Ask Claude): the request on several models at once. The page
+    /// opens its list of models at the button it's given.
+    /// </summary>
+    public event Action<FrameworkElement>? Compare
+    {
+        add { _onCompare += value; ShowSend(); }
+        remove { _onCompare -= value; ShowSend(); }
+    }
+
+    private Action<FrameworkElement>? _onCompare;
+
+    private readonly Button _compare = IconButton("\uE8A9", "Compare models");
     private readonly Button _queue = CrewButton("", "Queue", primary: true);
     private readonly Button _now = CrewButton("", "Send now");
     private readonly StackPanel _sendHolder = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -112,7 +125,11 @@ internal sealed class AgentBar
         _queue.Click += (_, _) => Queue?.Invoke();
         _now.Click += (_, _) => SendNow?.Invoke();
         _queue.Visibility = _now.Visibility = Visibility.Collapsed;
-        foreach (var b in new[] { _now, _queue, _send, _stopButton }) _sendHolder.Children.Add(b);
+        _compare.Width = _compare.Height = 32;
+        _compare.CornerRadius = new CornerRadius(16);
+        _compare.Visibility = Visibility.Collapsed;
+        _compare.Click += (_, _) => { if (HasRequest && !Working) _onCompare?.Invoke(_compare); };
+        foreach (var b in new[] { _now, _queue, _compare, _send, _stopButton }) _sendHolder.Children.Add(b);
         Input.TextChanged += (_, _) => ShowSend();
         Files.Changed += ShowSend;
 
@@ -266,8 +283,9 @@ internal sealed class AgentBar
         var queueing = Working && HasRequest && Queue is not null;
         _queue.Visibility = _now.Visibility = queueing ? Visibility.Visible : Visibility.Collapsed;
         _send.Visibility = !Working ? Visibility.Visible : Visibility.Collapsed;
+        _compare.Visibility = !Working && _onCompare is not null ? Visibility.Visible : Visibility.Collapsed;
         _stopButton.Visibility = Working && !queueing ? Visibility.Visible : Visibility.Collapsed;
-        _send.IsEnabled = HasRequest;
+        _send.IsEnabled = _compare.IsEnabled = HasRequest;
     }
 
     /// <summary>A control of the page's own beside the paperclip (Ask Claude's mode and model).</summary>
