@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         _calendarButton = new CalendarButton(() => AppWindow.IsVisible);
         Closed += (_, _) => _calendarButton.Unhook();
         var host = _calendarButton.Host;
-        host.OpenTab = OpenCalendarTab;
+        host.OpenTab = () => OpenCalendarTab();
         _calendarButton.Panel.AddAction(host.PopOut());
         _tabs.SelectionChanged += (_, _) => _calendarPage?.Shown(CalendarInFront());
         AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) _calendarPage?.Shown(CalendarInFront()); };
@@ -34,8 +34,11 @@ public sealed partial class MainWindow
     private bool CalendarInFront() =>
         _calendarTab is not null && _tabs.TabItems.Contains(_calendarTab) && ReferenceEquals(_tabs.SelectedItem, _calendarTab) && AppWindow.IsVisible;
 
-    /// <summary>Opens the Calendar tab or switches to it; the dropdown closes.</summary>
-    public void OpenCalendarTab()
+    /// <summary>How a pinned or reopened Calendar tab is saved.</summary>
+    private const string CalendarTabId = "calendar";
+
+    /// <summary>Opens the Calendar tab or switches to it; the dropdown closes. <paramref name="select"/> false: a pin reopening at start, in the background.</summary>
+    public void OpenCalendarTab(bool select = true)
     {
         _calendarButton.Close();
         if (_calendarPage is null)
@@ -55,7 +58,7 @@ public sealed partial class MainWindow
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_calendarTab, "Calendar");
             _tabs.TabItems.Add(_calendarTab);
         }
-        _tabs.SelectedItem = _calendarTab;
+        if (select) _tabs.SelectedItem = _calendarTab;
         _calendarPage.Shown(CalendarInFront());
     }
 }
