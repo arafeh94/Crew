@@ -306,7 +306,10 @@ public static class MergeDialog
         return Pill(repoName, Theme.Soft(hex), Theme.B(Theme.ProjectText(hex)), caps: false);
     }
 
-    /// <summary>"→ dev": red with ⚠ for main/master, amber for staging/uat, neutral otherwise.</summary>
+    /// <summary>
+    /// "→ dev", where a pull request goes: red with ⚠ for main/master, amber for staging/uat, the info colour otherwise,
+    /// in bold and a size larger than other pills: it decides what merging does, so it's read without looking for it.
+    /// </summary>
     public static Border BranchPill(string baseBranch, string? text = null)
     {
         var p = Theme.Current;
@@ -317,9 +320,14 @@ public static class MergeDialog
         {
             BranchKind.Critical => Pill(label, Theme.Soft(p.Critical), Theme.B(Theme.TextOn(p.Critical)), caps: false),
             BranchKind.Warning => Pill(label, Theme.Soft(p.Warning), Theme.B(Theme.TextOn(p.Warning)), caps: false),
-            _ => Pill(label, Theme.B(p.Card2), Theme.B(p.Text2), caps: false),
+            _ => Pill(label, Theme.Soft(p.Info), Theme.B(Theme.TextOn(p.Info)), caps: false),
         };
-        ((TextBlock)pill.Child).FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        var t = (TextBlock)pill.Child;
+        t.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        t.FontSize = 12;
+        t.FontWeight = FontWeights.Bold;
+        t.CharacterSpacing = 0;
+        pill.Padding = new Thickness(8, 2, 8, 3);
         return pill;
     }
 

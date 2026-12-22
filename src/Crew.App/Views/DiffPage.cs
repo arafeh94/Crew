@@ -423,15 +423,17 @@ public sealed partial class DiffPage
         _ => new Border(),
     };
 
-    /// <summary>A branch's head in the list: the repo (in its colour) and its file count, then "branch → base".</summary>
+    /// <summary>A branch's head in the list: the repo (in its colour) and its file count, then the branch and where it goes (<see cref="MergeDialog.BranchPill"/>).</summary>
     private StackPanel GroupHead(GroupItem g)
     {
         var head = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6, g.First ? 2 : 14, 6, 4) };
         head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = g.Range.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Project(g.Range.Repo)) });
         head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {g.Count} file{(g.Count == 1 ? "" : "s")}", Foreground = Theme.B(Theme.Current.Text3), FontSize = 12 });
-        var branch = Text($"{_pr?.Pr.Head ?? g.Range.Branch} → {g.Range.BaseName}", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
-        branch.Margin = new Thickness(6, 0, 6, 6);
-        branch.TextTrimming = TextTrimming.CharacterEllipsis;
+        var name = Text(_pr?.Pr.Head ?? g.Range.Branch, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        name.VerticalAlignment = VerticalAlignment.Center;
+        // The branch's name gives way (ending in "…"); where it goes always shows whole.
+        var branch = new PullRequestsPage.ShrinkRow { Shrink = 0, Spacing = 6, Margin = new Thickness(6, 0, 6, 6), Children = { name, MergeDialog.BranchPill(g.Range.BaseName) } };
         return new StackPanel { Spacing = 2, Children = { head, branch } };
     }
 
