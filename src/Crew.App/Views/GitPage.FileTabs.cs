@@ -1200,6 +1200,12 @@ internal sealed partial class GitPage
 
     private void OpenDiff(string key, string rel, string title, (string Left, string Right, string Old, string New) sides, Func<object?>? conflict = null)
     {
+        // The tab sits beside Files: from Branches or PRs (Resolve's card, a commit's file) Files comes forward too.
+        if (!FilesShown)
+        {
+            _tabs.Select(FilesTab);
+            ShowLeft();
+        }
         var t = _tabsHere.Tabs.FirstOrDefault(o => o.DiffKey == key);
         if (t is null)
         {
