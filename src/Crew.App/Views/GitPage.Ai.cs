@@ -92,7 +92,7 @@ internal sealed partial class GitPage
         _title.Foreground = Theme.B(p.Text1);
         _modelName.Foreground = Theme.B(p.Text3);
 
-        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
+        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10) };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Threads");
@@ -174,7 +174,8 @@ internal sealed partial class GitPage
         Grid.SetRow(body, 1);
         Grid.SetRow(QueueView(), 3);
         Grid.SetRow(_ask.Root, 4);
-        panel.Children.Add(head);
+        // A thread from an issue: its issue, pull request and steps under the title (spec 1).
+        panel.Children.Add(new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1), Child = new StackPanel { Children = { head, IssueBar() } } });
         panel.Children.Add(body);
         panel.Children.Add(_queueView);
         panel.Children.Add(_ask.Root);
@@ -424,6 +425,7 @@ internal sealed partial class GitPage
     private void ShowHeader()
     {
         if (_listButton is null) return; // the column isn't built yet
+        ShowIssueBar();
         var thread = Thread(_threadId);
         var list = _listView.Visibility == Visibility.Visible;
         var agent = !list && thread?.IsAgent == true;
@@ -568,7 +570,7 @@ internal sealed partial class GitPage
     /// is sent <see cref="GitAssist.CarryOut"/>, the answer whole, after the turns before it.
     /// </param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null, ChatTurn? carryOut = null)
+        string? title = null, ChatTurn? carryOut = null, string? issueKey = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
@@ -593,6 +595,7 @@ internal sealed partial class GitPage
         {
             Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
             Branch = t.Turns.Count == 0 ? _selBranch ?? _current : t.Branch,
+            IssueKey = t.IssueKey ?? issueKey,
             Turns = [.. t.Turns, new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now)],
             State = GitThreadState.Working,
             Status = "Thinking",
@@ -704,7 +707,7 @@ internal sealed partial class GitPage
     /// that isn't a local one isn't picked (taking it from origin checks it out, which is the user's click): the toast
     /// says which branch the thread is on instead.
     /// </summary>
-    public async Task PlanAsync(string repo, string branch, string question, string title)
+    public async Task PlanAsync(string repo, string branch, string question, string title, string? issueKey = null)
     {
         try
         {
@@ -725,7 +728,7 @@ internal sealed partial class GitPage
         if (ViewedFile is { } f) _dropFile = f;
         ShowAskContext();
         Toast(_root, local ? "Claude plans read only: nothing changes." : $"{branch} isn't a local branch: Claude plans read only on {_selBranch ?? _current}.");
-        Ask(question, readOnly: true, title: title);
+        Ask(question, readOnly: true, title: title, issueKey: issueKey);
     }
 
     /// <summary>A turn as Claude is sent it in the conversation so far: a change by what became of it, an agent by what it reported.</summary>
@@ -1023,19 +1026,8 @@ internal sealed partial class GitPage
     private void DoIt(string repo, string id, ChatTurn answer)
     {
         if (repo != _repo || Busy(repo, id) || Thread(repo, id) is not { } thread) return;
-        if (!GitAssist.CanAuto(_host.Settings))
-        {
-            Toast(_root, "This model has no Auto: pick another one to make the change.", error: true);
-            ShowDoIts();
-            return;
-        }
         if (!DoItShows(thread, answer.At)) return; // something came after it meanwhile
-        if (!GitAssist.Auto(_host.Settings))
-        {
-            PickMode(readOnly: false);
-            var branch = _selBranch ?? _current;
-            Toast(_root, branch.Length > 0 ? $"Switched to Auto: Claude commits the change on {branch}." : "Switched to Auto.");
-        }
+        if (!ToAuto()) { ShowDoIts(); return; }
         Ask(GitAssist.DoIt, followUp: true, into: id, carryOut: answer);
     }
 

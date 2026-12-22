@@ -119,7 +119,7 @@ internal sealed partial class GitPage
             if (repo != _prsRepo) return;
             _prLists[state] = list;
             Log.Write($"git: {Name(repo)} {list.Count} {state} pull requests read in {started.ElapsedMilliseconds} ms");
-            if (state == "open") ShowBranchPrs();
+            if (state == "open") { ShowBranchPrs(); ShowIssueBar(); } // an issue's thread finds its PR, and its review
             if (state == PrStateNow) ArrangePrs();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

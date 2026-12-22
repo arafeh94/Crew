@@ -358,10 +358,17 @@ public partial class App : Application
     }
 
     /// <summary>An issue's Start plan in the Git tab (see <see cref="Views.MainWindow.PlanInGit"/>); false when the Git tab can't show the repo.</summary>
-    public static bool PlanInGit(string repo, string branch, string question, string title)
+    public static bool PlanInGit(string repo, string branch, string question, string title, string? issueKey = null)
     {
         ShowMain();
-        return _main!.PlanInGit(repo, branch, question, title);
+        return _main!.PlanInGit(repo, branch, question, title, issueKey);
+    }
+
+    /// <summary>An issue's thread in the Git tab (see <see cref="Views.MainWindow.OpenGitThread"/>).</summary>
+    public static bool OpenGitThread(string repo, string id)
+    {
+        ShowMain();
+        return _main!.OpenGitThread(repo, id);
     }
 
     /// <summary>Shows a terminal session in its tab (or switches to it).</summary>

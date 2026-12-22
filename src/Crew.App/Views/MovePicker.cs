@@ -40,8 +40,11 @@ internal static class MovePicker
     public static bool ReadsHistory(string key, string status) =>
         AppHost.Instance.Settings.For(StatusMenus.ProjectOf(key))?.Prefs(status)?.BackFirst == true;
 
-    /// <summary>The picker for a menu from <see cref="MenuAsync"/>; null when there is nowhere to go. Tiles are tagged by move ID.</summary>
-    public static GridPicker? Build(string key, string status, Menu menu)
+    /// <summary>
+    /// The picker for a menu from <see cref="MenuAsync"/>; null when there is nowhere to go. Tiles are tagged by move ID.
+    /// <paramref name="command"/>: a pick moves at once (the issue's status); otherwise it's a choice kept for later (Update Jira).
+    /// </summary>
+    public static GridPicker? Build(string key, string status, Menu menu, bool command = true)
     {
         // Labels from every move at once: two moves to one status are told apart by name, whatever their section.
         var all = menu.Groups.SelectMany(g => g.Moves).ToList();
@@ -62,7 +65,7 @@ internal static class MovePicker
             else sections.Add((section, moves.Count));
         }
         if (tiles.Count == 0) return null;
-        var pick = new GridPicker { Command = true, Sections = sections };
+        var pick = new GridPicker { Command = command, Sections = sections, Placeholder = command ? null : "Move to" };
         pick.Set(tiles, "");
         return pick;
     }

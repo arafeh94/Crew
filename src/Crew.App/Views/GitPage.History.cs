@@ -622,8 +622,10 @@ internal sealed partial class GitPage
         var into = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var name in _branches.Select(x => x.Name).Where(n => n != branch)) into.Items.Add(name);
         into.SelectedItem = d.Into is { } kept && into.Items.Contains(kept) ? kept : MainBranch() is { } main && main != branch ? main : into.Items.FirstOrDefault();
-        var title = new TextBox { Header = "Title", Text = d.Title ?? b?.Subject ?? branch };
-        var body = new TextBox { Header = "Description", Text = d.Body ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150 };
+        // A branch an issue's thread works on: the key leads the title (how Jira links it), the issue's link ends the description.
+        var issue = IssueOfBranch(repo, branch);
+        var title = new TextBox { Header = "Title", Text = d.Title ?? (issue is { } i ? IssueFlow.PrTitle(i.Key, i.Topic) : b?.Subject ?? branch) };
+        var body = new TextBox { Header = "Description", Text = d.Body ?? (issue is { } j ? $"Jira: {_host.Settings.IssueUrl(j.Key)}" : ""), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150 };
         var draft = new CheckBox { Content = "Draft", IsChecked = d.Draft };
         var write = CrewButton(ClaudeIcon(), "Write with Claude");
         var create = CrewButton("", "Create PR", primary: true);
@@ -677,6 +679,7 @@ internal sealed partial class GitPage
                 if (b is null || b.Upstream is null || b.UpstreamGone || b.Ahead > 0) await _git.PushBranchAsync(repo, branch, ct);
                 number = await _prs.CreateAsync(repo, branch, target, title.Text, body.Text, draft.IsChecked == true, ct);
                 if (!d.Writing) _prDrafts.Remove(key); // done with it (a write still running lands nowhere now)
+                if (number > 0) LinkPr(repo, branch, number); // an issue's thread on the branch has its PR
                 if (number > 0) Toast(_root, $"Opened pull request #{number}: {title.Text.Trim()}", action: ("Open", () => _openPr(repo, number)));
                 else Toast(_root, "Opened the pull request");
                 _ = LoadPrsAsync("open", force: true); // its branch gets its line, its list its row
@@ -706,6 +709,11 @@ internal sealed partial class GitPage
                 var lines = answer.Text.Trim().Split('\n');
                 d.Title = lines[0].Trim().TrimStart('#', ' ');
                 d.Body = string.Join("\n", lines.Skip(1)).Trim();
+                if (IssueOfBranch(repo, branch) is { } issue)
+                {
+                    d.Title = IssueFlow.PrTitle(issue.Key, d.Title);
+                    d.Body = $"{d.Body}\n\nJira: {_host.Settings.IssueUrl(issue.Key)}".Trim();
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { failed = First(ex.Message); }

@@ -825,11 +825,20 @@ public sealed partial class MainWindow : Window
     /// An issue's Start plan: the Git tab in front on the repo and branch, its Ask Claude planning read only. False when
     /// the Git tab can't show the repo (Git UI off in Settings, or not one of the project repos).
     /// </summary>
-    public bool PlanInGit(string repo, string branch, string question, string title)
+    public bool PlanInGit(string repo, string branch, string question, string title, string? issueKey = null)
     {
         if (!_host.Settings.GitUi || !_host.Settings.GitRepos().Contains(repo)) return false;
         OpenGitTab();
-        _ = _gitPage!.PlanAsync(repo, branch, question, title);
+        _ = _gitPage!.PlanAsync(repo, branch, question, title, issueKey);
+        return true;
+    }
+
+    /// <summary>An issue's Open thread: the Git tab in front with the issue's thread on screen. False when the Git tab can't show the repo.</summary>
+    public bool OpenGitThread(string repo, string id)
+    {
+        if (!_host.Settings.GitUi || !_host.Settings.GitRepos().Contains(repo)) return false;
+        OpenGitTab();
+        _ = _gitPage!.OpenIssueThreadAsync(repo, id);
         return true;
     }
 

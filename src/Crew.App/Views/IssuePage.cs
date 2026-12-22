@@ -280,7 +280,7 @@ public sealed partial class IssuePage
         var local = await DownloadForClaudeAsync(issue);
         var question = ClaudeTask.PlanQuestion(issue, _host.Settings.IssueUrl(_key), local, _host.Settings.ApiEnabled ? _host.Settings.ApiPort : null);
         // Turned off in Settings while the attachments came: nothing opens, and the toast says so.
-        if (!App.PlanInGit(repo, branch, question, ClaudeTask.PlanTitle(issue)))
+        if (!App.PlanInGit(repo, branch, question, ClaudeTask.PlanTitle(issue), issue.Key))
         {
             Failed($"The Git tab can't show {FolderName(repo)} now: check Settings → Git and Projects.");
             return;

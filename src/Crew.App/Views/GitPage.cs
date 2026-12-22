@@ -1293,7 +1293,10 @@ internal sealed partial class GitPage
 
     /// <summary>New branch: a name, from the branch checked out; creating it switches to it.</summary>
     /// <summary>The New branch box, starting from <paramref name="from"/> (the branch right-clicked).</summary>
-    private Flyout NewBranchFlyout(string from)
+    private Flyout NewBranchFlyout(string from) => NewBranchBox(from).Flyout;
+
+    /// <summary>The New branch box; <paramref name="made"/> hears the branch once it's created (and checked out).</summary>
+    private NameBox NewBranchBox(string from, Action<string>? made = null)
     {
         // Git takes no spaces: a space turns into "-" as it's typed, and what git refuses goes.
         var box = new NameBox("New branch", "feature/my-change", "Create", typed: t => Crew.Core.Git.GitAgent.TypedBranch(t))
@@ -1308,9 +1311,10 @@ internal sealed partial class GitPage
             {
                 await _git.CreateBranchAsync(_repo, n, from, ct);
                 _selBranch = n;
+                made?.Invoke(n);
             });
         };
-        return box.Flyout;
+        return box;
     }
 
     internal static string Ago(DateTimeOffset at, DateTimeOffset now)

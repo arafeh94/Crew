@@ -314,11 +314,25 @@ public sealed partial class IssuePage
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(words, 1);
-        Grid.SetColumn(plan, 2);
+        Grid.SetColumn(plan, 3);
         g.Children.Add(icon);
         g.Children.Add(words);
         g.Children.Add(plan);
+        // A thread already works on the issue (its Start plan, then its steps to a pull request): one click back to it.
+        if (_host.Settings.GitUi && _host.GitThreads.ForIssue(_host.Settings.GitRepos(), _key) is { } linked)
+        {
+            var open = CrewButton("\uE8BD", "Open thread");
+            open.VerticalAlignment = VerticalAlignment.Center;
+            open.Click += (_, _) =>
+            {
+                if (App.OpenGitThread(linked.Repo, linked.Thread.Id)) { if (_panel) _back(); }
+                else WindowHelpers.Toast(open, "The Git tab can't show that repo now: check Settings → Git.", error: true);
+            };
+            Grid.SetColumn(open, 2);
+            g.Children.Add(open);
+        }
         var card = Card(g);
         card.BorderBrush = Theme.B(P.Accent, 0x66);
         card.Padding = new Thickness(12, 8, 10, 8);

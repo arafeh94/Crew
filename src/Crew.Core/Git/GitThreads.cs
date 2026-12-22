@@ -18,12 +18,20 @@ public static class GitThreadState
 /// </summary>
 /// <param name="Status">One short line for the list: what it's doing now, or how it ended ("Running the tests", "Answered").</param>
 /// <param name="Next">Follow-ups Claude offered after its last answer, each a click away.</param>
+/// <param name="IssueKey">The Jira issue the thread works on (an issue's Start plan): its steps run to a pull request.</param>
+/// <param name="PrNumber">The pull request made from the thread's branch, once there is one.</param>
+/// <param name="Marks">What was done outside the turns (<see cref="IssueFlow.PlanPosted"/>, <see cref="IssueFlow.Reported"/>).</param>
 public sealed record GitThread(string Id, string Title, string Branch, DateTimeOffset Created, DateTimeOffset Updated,
     string State, string? Status, IReadOnlyList<ChatTurn> Turns, string? ParentId = null, string? Task = null,
-    IReadOnlyList<string>? Next = null)
+    IReadOnlyList<string>? Next = null, string? IssueKey = null, int? PrNumber = null, IReadOnlyList<string>? Marks = null)
 {
     public bool IsAgent => ParentId is not null;
     public bool IsWorking => State == GitThreadState.Working;
+
+    public bool Marked(string mark) => Marks?.Contains(mark) == true;
+
+    /// <summary>The thread with <paramref name="mark"/> added (once).</summary>
+    public GitThread Mark(string mark) => Marked(mark) ? this : this with { Marks = [.. Marks ?? [], mark] };
 
     /// <summary>A new thread's title: the first line of what was asked, short.</summary>
     public static string TitleOf(string request)
@@ -66,6 +74,20 @@ public sealed class GitThreadStore(string folder)
     public IReadOnlyList<GitThread> All(string repo)
     {
         lock (_gate) return [.. Load(repo).OrderByDescending(t => t.Updated)];
+    }
+
+    /// <summary>
+    /// The thread working on <paramref name="issueKey"/>, out of all <paramref name="repos"/>: the one changed last (an
+    /// agent's never, it belongs to its thread). Null when no thread is about the issue.
+    /// </summary>
+    public (string Repo, GitThread Thread)? ForIssue(IEnumerable<string> repos, string issueKey)
+    {
+        (string Repo, GitThread Thread)? best = null;
+        foreach (var repo in repos)
+            foreach (var t in All(repo))
+                if (!t.IsAgent && string.Equals(t.IssueKey, issueKey.Trim(), StringComparison.OrdinalIgnoreCase) && (best is null || t.Updated > best.Value.Thread.Updated))
+                    best = (repo, t);
+        return best;
     }
 
     public GitThread? Get(string repo, string id)
