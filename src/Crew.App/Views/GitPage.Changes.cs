@@ -56,6 +56,7 @@ internal sealed partial class GitPage
         ReportRole => ReportCard(turn),
         TaskRole => TaskCard(turn),
         FailedRole => FailedTestsCard(repo, threadId, turn),
+        TodoRole => TodoCard(repo, threadId, turn),
         _ => null,
     };
 
@@ -330,6 +331,7 @@ internal sealed partial class GitPage
             Status = status ?? t.Status,
         });
         if (thread is not null) ReportBack(repo, thread, card);
+        TodoChangeEnded(repo, threadId, card);
         Settle(repo, threadId);
     }
 

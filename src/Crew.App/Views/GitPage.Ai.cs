@@ -763,6 +763,7 @@ internal sealed partial class GitPage
         ReportRole => $"(The agent \"{t.By}\" reported back: {t.Text})",
         TaskRole => "",
         FailedRole => t.Plan is { Count: > 4 } failed ? $"({t.Text} failed: {string.Join(", ", failed.Skip(4))})" : "",
+        TodoRole => $"(The open review comments on pull request #{t.Text}, as a list.)",
         _ => t.Text,
     };
 
@@ -792,6 +793,7 @@ internal sealed partial class GitPage
         {
             _activity.Remove(id);
             if (thread.IsWorking) Change(repo, id, t => t with { State = GitThreadState.Done, Status = t.Status is "Working" or "Waiting for agents" or "Thinking" ? "Done" : t.Status });
+            TodoSettled(repo, id);
             SendQueued(repo, id);
         }
         if (repo == _repo && id == _threadId) ShowWorking();
@@ -1189,7 +1191,7 @@ internal sealed partial class GitPage
             Grid.SetColumn(view.Card, i % 2);
         }
 
-        var chores = _repo.Length > 0 ? GitAssist.Suggestions(state, MainBranch(), DateTimeOffset.Now) : [];
+        var chores = _repo.Length > 0 ? GitAssist.Suggestions(state, MainBranch(), DateTimeOffset.Now, PrFeedbackNow()) : [];
         var texts = chores.Select(c => c.Text).ToHashSet();
         foreach (var gone in _choreChips.Keys.Where(k => !texts.Contains(k)).ToList())
         {
@@ -1202,7 +1204,8 @@ internal sealed partial class GitPage
             if (!_choreChips.TryGetValue(c.Text, out var chip))
             {
                 // A question for Claude (why a branch was skipped) carries Claude's mark; a git action its own icon.
-                chip = _choreChips[c.Text] = c.Kind == GitSuggestionKind.Ask ? ComposerKit.Chip(c.Text, Spark(12), small: true) : ComposerKit.Chip(c.Text, glyph: ChoreGlyph(c.Kind), small: true);
+                chip = _choreChips[c.Text] = c.Kind is GitSuggestionKind.Ask or GitSuggestionKind.Comments or GitSuggestionKind.FixCi
+                    ? ComposerKit.Chip(c.Text, Spark(12), small: true) : ComposerKit.Chip(c.Text, glyph: ChoreGlyph(c.Kind), small: true);
                 chip.Click += async (_, _) => await RunSuggestionAsync(c);
             }
             if (_chores.Children.IndexOf(chip) == i) continue;
@@ -1222,6 +1225,8 @@ internal sealed partial class GitPage
             case GitSuggestionKind.CreatePr: CreatePr(_createPr.Visibility == Visibility.Visible ? _createPr : _root, _current); break;
             case GitSuggestionKind.Stashes: ShowStashMenu(); break;
             case GitSuggestionKind.Ask: Ask(s.Text); break;
+            case GitSuggestionKind.Comments: OpenTodo(); break;
+            case GitSuggestionKind.FixCi: await FixCiAsync(); break;
         }
     }
 

@@ -222,7 +222,7 @@ public static class GitAssist
     }
 
     /// <summary>"ship is 36 ahead of origin: push"…: the repo's own nudges, worked out here (no AI call), most useful first.</summary>
-    public static IReadOnlyList<GitSuggestion> Suggestions(GitState s, string? mainBranch, DateTimeOffset now)
+    public static IReadOnlyList<GitSuggestion> Suggestions(GitState s, string? mainBranch, DateTimeOffset now, PrFeedback? pr = null)
     {
         var list = new List<GitSuggestion>();
         var current = s.Branches.FirstOrDefault(b => b.Current);
@@ -239,6 +239,11 @@ public static class GitAssist
         if (old > 0) list.Add(new(GitSuggestionKind.Stashes, $"{old} stash{(old == 1 ? " is" : "es are")} older than a week"));
         if (s.LastPullAll?.FirstOrDefault(p => p.Outcome == PullOutcome.Skipped && p.Reason == "it would conflict") is { } skipped)
             list.Add(new(GitSuggestionKind.Ask, $"Why was {skipped.Branch} skipped?"));
+        // The branch's pull request: its open review comments and failed checks, for Claude to address (spec 5).
+        if (pr is { OpenComments: > 0 } withComments)
+            list.Insert(0, new(GitSuggestionKind.Comments, $"Address {withComments.OpenComments} comment{(withComments.OpenComments == 1 ? "" : "s")} on #{withComments.Number}"));
+        if (pr is { FailedChecks.Count: > 0 } failing)
+            list.Insert(0, new(GitSuggestionKind.FixCi, $"Fix CI: {failing.FailedChecks[0]}{(failing.FailedChecks.Count > 1 ? $" and {failing.FailedChecks.Count - 1} more" : "")} failed on #{failing.Number}"));
         return list;
     }
 
@@ -289,7 +294,10 @@ public static class GitAssist
     private static readonly GitStarter RunTests = new(GitStarterKind.RunTests, "Run the tests", "And fix what fails", "Run the tests and fix what fails");
 }
 
-public enum GitSuggestionKind { Pull, PullAll, Push, CreatePr, Stashes, Ask }
+public enum GitSuggestionKind { Pull, PullAll, Push, CreatePr, Stashes, Ask, Comments, FixCi }
+
+/// <summary>The branch's pull request as its suggestions need it: its open review comments and failed checks.</summary>
+public sealed record PrFeedback(int Number, int OpenComments, IReadOnlyList<string> FailedChecks);
 
 /// <summary>A nudge the Git tab shows under its assistant; a click runs it (Ask sends the text as a question).</summary>
 public sealed record GitSuggestion(GitSuggestionKind Kind, string Text);
