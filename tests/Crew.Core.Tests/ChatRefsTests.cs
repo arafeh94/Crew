@@ -117,6 +117,16 @@ public class ChatContextTests
     }
 
     [Fact]
+    public void A_message_names_the_pull_requests_it_links_to_once_each()
+    {
+        var links = ChatText.PrLinks("here https://github.com/acme/schools_backend/pull/922/files and https://github.com/Acme/Schools_Backend/pull/922 "
+            + "plus https://github.com/acme/web.site/pull/7. not https://github.com/acme/x/issues/3");
+        Assert.Equal([("acme", "schools_backend", 922), ("acme", "web.site", 7)], links.Select(l => (l.Owner, l.Repo, l.Number)));
+        Assert.Equal("https://github.com/acme/schools_backend/pull/922", links[0].Url);
+        Assert.Empty(ChatText.PrLinks(null));
+    }
+
+    [Fact]
     public void A_call_link_names_the_person_and_passes_the_join_check()
     {
         Assert.Equal("https://teams.microsoft.com/l/call/0/0?users=layla%40corp.com", ChatView.CallLink("layla@corp.com", false));
@@ -134,5 +144,41 @@ public class ChatContextTests
         Assert.False(ChatView.IsLoginOf("aya", "Aya"));
         Assert.False(ChatView.IsLoginOf("ayashabal", "Aya Shabal"));
         Assert.False(ChatView.IsLoginOf("", "Aya Shabal"));
+    }
+}
+
+public class ChatPinsTests
+{
+    private static ChatThread Chat(string id, ChatKind kind, bool unread = false) =>
+        new(id, kind, null, [new ChatPerson("u" + id, "Person " + id)], null, unread, null, DateTimeOffset.UnixEpoch);
+
+    [Fact]
+    public void Pins_keep_their_order_survive_a_restart_and_toggle_off()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"chatpins-{Guid.NewGuid():N}.json");
+        try
+        {
+            var pins = new ChatPins(file);
+            Assert.True(pins.Toggle("b"));
+            Assert.True(pins.Toggle("a"));
+            Assert.Equal(["b", "a"], new ChatPins(file).Ids);
+            Assert.False(pins.Toggle("b"));
+            Assert.Equal(["a"], new ChatPins(file).Ids);
+            Assert.True(new ChatPins(file).Has("a"));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public void Chips_filter_and_pinned_chats_lead_in_pin_order()
+    {
+        var chats = new[] { Chat("1", ChatKind.OneOnOne, unread: true), Chat("2", ChatKind.Group), Chat("3", ChatKind.OneOnOne), Chat("4", ChatKind.Group, unread: true) };
+        Assert.Equal(["1", "4"], ChatPins.Filter(chats, ChatFilter.Unread).Select(c => c.Id));
+        Assert.Equal(["1", "3"], ChatPins.Filter(chats, ChatFilter.People).Select(c => c.Id));
+        Assert.Equal(["2", "4"], ChatPins.Filter(chats, ChatFilter.Groups).Select(c => c.Id));
+        Assert.Equal(4, ChatPins.Filter(chats, ChatFilter.All).Count);
+        var (pinned, rest) = ChatPins.Split(chats, ["3", "gone", "1"]);
+        Assert.Equal(["3", "1"], pinned.Select(c => c.Id));
+        Assert.Equal(["2", "4"], rest.Select(c => c.Id));
     }
 }

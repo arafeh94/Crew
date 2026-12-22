@@ -44,7 +44,7 @@ internal sealed class ChatsPage : IChatView
     public ChatsPage()
     {
         var t = Theme.Current;
-        _list = new ChatListView(t.Page);
+        _list = new ChatListView(t.Page, chips: true);
         _list.Opened += chat => _ = OpenAsync(chat);
         _list.PersonPicked += (person, at) => _ = PersonAsync(person, at);
         _thread = new ChatThreadView(t.Page);

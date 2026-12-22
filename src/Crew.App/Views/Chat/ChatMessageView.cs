@@ -207,11 +207,22 @@ internal sealed class ChatMessageView
     {
         var keys = post.Deleted || special ? [] : ChatView.KeysOf(post, AppHost.Instance.Settings.ProjectKeys).Take(MaxCards).ToList();
         var files = post.Deleted ? [] : post.Files;
-        var stamp = string.Join("|", keys) + "#" + string.Join("|", files.Select(f => f.Url));
+        // Pull requests it links to in a repo of this PC: a card each (others stay links in the text).
+        var repos = ChatCode.Repos();
+        var prs = post.Deleted || special ? [] : ChatText.PrLinks(post.Text)
+            .Where(l => repos.ContainsKey(l.Repo)).Take(MaxCards).ToList();
+        var stamp = string.Join("|", keys) + "#" + string.Join("|", files.Select(f => f.Url)) + "#" + string.Join("|", prs.Select(p => p.Url));
         if (stamp == _extrasFor) return;
         _extrasFor = stamp;
         _extras.Children.Clear();
-        foreach (var file in files) _extras.Children.Add(FileChip(file));
+        foreach (var file in files) _extras.Children.Add(ChatFileChip.Make(file, Post.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left));
+        foreach (var link in prs)
+        {
+            var card = ChatPrCard.Make(repos[link.Repo], link.Repo, link.Number, Theme.Current.Page);
+            card.Width = Math.Min(_maxWidth, 300);
+            card.HorizontalAlignment = Post.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            _extras.Children.Add(card);
+        }
         foreach (var key in keys)
         {
             var card = new ChatIssueCard(key, Theme.Current.Page).Root;
@@ -220,36 +231,5 @@ internal sealed class ChatMessageView
             _extras.Children.Add(card);
         }
         _extras.Visibility = _extras.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    /// <summary>A file sent with the message: its name, opened where Teams keeps it (OneDrive or SharePoint).</summary>
-    private FrameworkElement FileChip(ChatFile file)
-    {
-        var t = Theme.Current;
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children =
-            {
-                new FontIcon { Glyph = ChatGlyphs.File, FontSize = 14, Foreground = Theme.B(t.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = file.Name, FontSize = 12.5, Foreground = Theme.B(t.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center },
-            },
-        };
-        var chip = new Border
-        {
-            Background = Theme.B(t.Page),
-            BorderBrush = Theme.B(t.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 7, 12, 7),
-            HorizontalAlignment = Post.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Child = row,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, "Open " + file.Name);
-        return Pressable(chip, () =>
-        {
-            if (Uri.TryCreate(file.Url, UriKind.Absolute, out var uri)) _ = OpenInBrowserAsync(uri);
-        });
     }
 }

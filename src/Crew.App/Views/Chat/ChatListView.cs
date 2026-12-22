@@ -30,6 +30,20 @@ internal sealed class ChatListView
     private readonly ScrollViewer _onlineRow;
     private readonly Border _onlineRule;
     private readonly TextBlock _recent = ChatSession.Caps("Recent");
+    private readonly TextBlock _pinnedHead = ChatSession.Caps("Pinned");
+    /// <summary>The chats pinned to the top, Crew's own (Teams tells no app its pins): shared by every list.</summary>
+    internal static readonly ChatPins Pins = new(System.IO.Path.Combine(Paths.LocalState, "chat-pins.json"));
+    /// <summary>All · Unread · People · Groups (the Chats tab's; none in the title bar's dropdown).</summary>
+    private readonly Segments? _chips;
+    private ChatFilter _filter = ChatFilter.All;
+    /// <summary>A chat was pinned or unpinned: every list puts it in its place.</summary>
+    private static event Action? PinsChanged;
+
+    private static void TogglePin(string chatId)
+    {
+        Pins.Toggle(chatId);
+        PinsChanged?.Invoke();
+    }
     private readonly StackPanel _rows = new() { Spacing = 4 };
     private readonly StackPanel _skeleton = new() { Spacing = 14, Padding = new Thickness(12, 6, 12, 0) };
     private readonly TextBlock _empty;
@@ -44,7 +58,8 @@ internal sealed class ChatListView
     public event Action<ChatPerson, FrameworkElement>? PersonPicked;
 
     /// <param name="background">The colour it sits on (the dropdown's card, the tab's column).</param>
-    public ChatListView(string background)
+    /// <param name="chips">The filter chips over the list (the tab has the room for them).</param>
+    public ChatListView(string background, bool chips = false)
     {
         _background = background;
         var t = Theme.Current;
@@ -54,7 +69,6 @@ internal sealed class ChatListView
         _onlineRule = new Border { Height = 1, Background = Theme.B(t.Border), Margin = new Thickness(0, 4, 0, 4) };
         _onlineRow = SidewaysScroll(_online);
         _onlineHead.Padding = _recentPad;
-        _recent.Margin = _recentPad;
         _empty = new TextBlock
         {
             Text = "No chats yet",
@@ -67,12 +81,19 @@ internal sealed class ChatListView
         _skeleton.Visibility = Visibility.Collapsed;
 
         _search.TextChanged += (_, _) => Render();
+        _pinnedHead.Margin = _recent.Margin = new Thickness(4, 6, 4, 4);
+        PinsChanged += Render;
+        if (chips)
+        {
+            _chips = new Segments([("", "All"), ("", "Unread"), ("", "People"), ("", "Groups")], new Thickness(0));
+            _chips.Picked += i => { _filter = (ChatFilter)i; Render(); };
+        }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search chats");
         var search = SearchField(_search);
         var body = new StackPanel
         {
             Spacing = 10,
-            Children = { _onlineHead, _onlineRow, _onlineRule, _recent, _skeleton, _empty, _rows },
+            Children = { _onlineHead, _onlineRow, _onlineRule, _skeleton, _empty, _rows },
         };
         // No line down the list: the bar (WinUI's thin indicator) shows only while the pointer is over the list; the
         // wheel and touch scroll it either way.
@@ -85,9 +106,15 @@ internal sealed class ChatListView
         Hover(scroll, () => scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             () => scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden);
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(scroll, 2);
         _root.Children.Add(search);
+        if (_chips is not null)
+        {
+            Grid.SetRow(_chips.Root, 1);
+            _root.Children.Add(_chips.Root);
+        }
         _root.Children.Add(scroll);
         ShowOnline();
     }
@@ -120,12 +147,19 @@ internal sealed class ChatListView
     public void Render()
     {
         var watch = Stopwatch.StartNew();
-        var chats = ChatView.Search(ChatView.Ordered(TeamsChat.Instance.Chats), _search.Text);
+        var all = ChatView.Ordered(TeamsChat.Instance.Chats);
+        var chats = ChatView.Search(ChatPins.Filter(all, _filter), _search.Text);
+        _chips?.SetLabel(1, all.Count(c => c.Unread) is var n and > 0 ? $"Unread {n}" : "Unread");
+        var (pinned, others) = ChatPins.Split(chats, Pins.Ids);
         var now = DateTimeOffset.Now;
         var built = 0;
-        var seq = new List<UIElement>(chats.Count);
-        foreach (var chat in chats)
+        var seq = new List<UIElement>(chats.Count + 2);
+        if (pinned.Count > 0) seq.Add(_pinnedHead);
+        var index = 0;
+        foreach (var chat in pinned.Concat(others))
         {
+            // "Recent" only where it separates: under the pinned chats or the faces of who's online.
+            if (index++ == pinned.Count && (pinned.Count > 0 || _onlineRow.Visibility == Visibility.Visible)) seq.Add(_recent);
             if (!_kept.TryGetValue(chat.Id, out var row))
             {
                 row = new Row(chat, _background, this);
@@ -158,7 +192,9 @@ internal sealed class ChatListView
         var team = TeamsClock.Instance.Team;
         var online = team.Where(c => c.State == ClockState.In).Take(20).ToList();
         var show = online.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _onlineHead.Visibility = _onlineRow.Visibility = _onlineRule.Visibility = _recent.Visibility = show;
+        var was = _onlineRow.Visibility;
+        _onlineHead.Visibility = _onlineRow.Visibility = _onlineRule.Visibility = show;
+        if (was != show) Render(); // "Recent" follows whether the faces show
         _onlineCount.Text = $"{team.Count(c => c.State == ClockState.In)} of {team.Count}";
         var seq = new List<UIElement>(online.Count);
         foreach (var clock in online)
@@ -289,6 +325,16 @@ internal sealed class ChatListView
                 Child = grid,
             };
             Pressable(press, () => list.Opened?.Invoke(Chat), _join);
+            // Right-click: Pin or Unpin (Crew's own pins, at the top of the list).
+            var pin = MenuItem("Pin", ChatGlyphs.Pin, () => TogglePin(Chat.Id));
+            var menu = new MenuFlyout { Items = { pin } };
+            menu.Opening += (_, _) =>
+            {
+                var on = Pins.Has(Chat.Id);
+                pin.Text = on ? "Unpin" : "Pin";
+                pin.Icon = new FontIcon { Glyph = on ? ChatGlyphs.Unpin : ChatGlyphs.Pin };
+            };
+            press.ContextFlyout = menu;
             Hover(press, () => { _hovered = true; Ring(); }, () => { _hovered = false; Ring(); });
             _fill = new Border { CornerRadius = new CornerRadius(8), Child = press };
             Root = _fill;

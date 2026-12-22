@@ -37,6 +37,10 @@ internal sealed class ChatDetails
     private readonly StackPanel _prsBlock;
     private readonly StackPanel _prs = new() { Spacing = 2 };
     private readonly Dictionary<string, Button> _prRows = [];
+    private readonly StackPanel _filesBlock;
+    private readonly TextBlock _filesHead = ChatSession.Caps("Shared files");
+    private readonly StackPanel _files = new() { Spacing = 6 };
+    private readonly Dictionary<string, FrameworkElement> _fileChips = [];
     private readonly Button _add;
     private readonly Button _rename;
     private readonly StackPanel _membersBlock;
@@ -100,10 +104,11 @@ internal sealed class ChatDetails
         _progressBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("In progress"), _progress } };
         _nextBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("Next together"), _nextHolder }, Visibility = Visibility.Collapsed };
         _prsBlock = new StackPanel { Spacing = 6, Children = { ChatSession.Caps("Open pull requests"), _prs }, Visibility = Visibility.Collapsed };
+        _filesBlock = new StackPanel { Spacing = 10, Children = { _filesHead, _files }, Visibility = Visibility.Collapsed };
         _buttons.Spacing = 6;
         _inChatBlock = new StackPanel { Spacing = 10, Children = { ChatSession.Caps("In this chat"), _inChat } };
         var top = new StackPanel { Spacing = 8, Children = { _faceHolder, _name, _lineRow } };
-        _body = new StackPanel { Spacing = 20, Padding = new Thickness(16, 20, 16, 20), Children = { top, _buttons, _membersBlock, _nextBlock, _progressBlock, _prsBlock, _inChatBlock } };
+        _body = new StackPanel { Spacing = 20, Padding = new Thickness(16, 20, 16, 20), Children = { top, _buttons, _membersBlock, _nextBlock, _progressBlock, _prsBlock, _inChatBlock, _filesBlock } };
         Root = new ScrollViewer
         {
             Content = _body,
@@ -419,12 +424,30 @@ internal sealed class ChatDetails
         _progressBlock.Visibility = keys.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>The issues the chat's messages name, newest message first.</summary>
+    /// <summary>The issues the chat's messages name, newest message first, and the files sent in it.</summary>
     public void ShowKeys(IReadOnlyList<ChatPost> posts)
     {
+        ShowFiles(posts);
         var keys = ChatView.KeysIn(posts, AppHost.Instance.Settings.ProjectKeys).Take(8).ToList();
         ShowCards(_inChat, _inChatCards, keys);
         _inChatBlock.Visibility = keys.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Shared files: the files sent in the messages read so far, newest first, each chip kept by its link.</summary>
+    private void ShowFiles(IReadOnlyList<ChatPost> posts)
+    {
+        var files = posts.Where(p => !p.Deleted).OrderByDescending(p => p.At).SelectMany(p => p.Files)
+            .DistinctBy(f => f.Url).ToList();
+        var seq = new List<UIElement>(Math.Min(files.Count, 6));
+        foreach (var file in files.Take(6))
+        {
+            if (!_fileChips.TryGetValue(file.Url, out var chip)) _fileChips[file.Url] = chip = ChatFileChip.Make(file, HorizontalAlignment.Stretch);
+            seq.Add(chip);
+        }
+        ChatThreadView.Arrange(_files, seq);
+        var head = $"SHARED FILES · {files.Count}";
+        if (_filesHead.Text != head) _filesHead.Text = head;
+        _filesBlock.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static void ShowCards(StackPanel panel, Dictionary<string, ChatIssueCard> kept, IReadOnlyList<string> keys, bool who = true)

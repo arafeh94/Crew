@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -273,6 +274,24 @@ public static partial class ChatText
         if (uri.Scheme == Uri.UriSchemeHttps) return uri.UserInfo.Length == 0 ? link : "";
         return uri.Scheme == "msteams" && link.StartsWith(TeamsAppPrefix, StringComparison.Ordinal) ? link : "";
     }
+
+    /// <summary>The GitHub pull requests a message links to ("https://github.com/owner/repo/pull/922"), once each, in order.</summary>
+    public static IReadOnlyList<(string Owner, string Repo, int Number, string Url)> PrLinks(string? text)
+    {
+        var found = new List<(string, string, int, string)>();
+        if (string.IsNullOrEmpty(text)) return found;
+        foreach (Match m in PrLink().Matches(text))
+        {
+            if (!int.TryParse(m.Groups["n"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n <= 0) continue;
+            var link = (m.Groups["owner"].Value, m.Groups["repo"].Value, n, m.Value);
+            if (!found.Any(f => f.Item1.Equals(link.Item1, StringComparison.OrdinalIgnoreCase) && f.Item2.Equals(link.Item2, StringComparison.OrdinalIgnoreCase) && f.Item3 == n))
+                found.Add(link);
+        }
+        return found;
+    }
+
+    [GeneratedRegex(@"https://github\.com/(?<owner>[A-Za-z0-9-]+)/(?<repo>[A-Za-z0-9._-]+)/pull/(?<n>\d{1,7})(?![0-9])", RegexOptions.IgnoreCase)]
+    private static partial Regex PrLink();
 
     [GeneratedRegex(@"https://teams\.microsoft\.com/(?:l/meetup-join/[^\s""'<>\\]+|meet/\d+(?:\?p=[A-Za-z0-9]+)?)", RegexOptions.IgnoreCase)]
     private static partial Regex MeetingLink();

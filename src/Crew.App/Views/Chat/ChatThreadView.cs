@@ -357,6 +357,9 @@ internal sealed class ChatThreadView
         }
         else Presence.PaintDot(_dot, null);
         var line = ChatView.Subtitle(chat, TeamsClock.Instance.Team);
+        // A teammate's group (Settings → Team) after their state: "In since 9:02 · Backend".
+        if (chat.With is { } with && ChatView.JiraOf(with, AppHost.Instance.Settings.Team, PeopleNames.EmailOf)?.Group is { Length: > 0 } group)
+            line = line.Length > 0 ? line + " · " + group : group;
         if (_subtitle.Text != line) _subtitle.Text = line;
         _subtitle.Visibility = line.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var view in _views.Values) view.ShowPresence();

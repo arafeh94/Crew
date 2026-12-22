@@ -55,6 +55,9 @@ internal static class ChatGlyphs
     public const string Rename = "\uE8AC";
     public const string Video = "\uE714";
     public const string Call = "\uE717";
+    public const string Pin = "\uE718";
+    public const string Unpin = "\uE77A";
+    public const string PullRequest = "\uE8AB"; // the branch mark, as in the Pull Requests page
     public const string File = "\uE8A5";
     public const string Issues = "\uE80A"; // tiles: the board
 }
@@ -303,6 +306,113 @@ internal static class ChatIssues
         foreach (var card in Alive())
             if (Find(card.Key) is { } i && i != card.Issue) card.Show(i);
     }
+}
+
+internal static class ChatFileChip
+{
+    /// <summary>A file sent in a chat: its name, opened where Teams keeps it (OneDrive or SharePoint). Under its message, and in the side pane's Shared files.</summary>
+    public static FrameworkElement Make(ChatFile file, HorizontalAlignment align)
+    {
+        var t = Theme.Current;
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new FontIcon { Glyph = ChatGlyphs.File, FontSize = 14, Foreground = Theme.B(t.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = file.Name, FontSize = 12.5, Foreground = Theme.B(t.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        var chip = new Border
+        {
+            Background = Theme.B(t.Page),
+            BorderBrush = Theme.B(t.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 12, 7),
+            HorizontalAlignment = align,
+            Child = row,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, "Open " + file.Name);
+        return Pressable(chip, () =>
+        {
+            if (Uri.TryCreate(file.Url, UriKind.Absolute, out var uri)) _ = OpenInBrowserAsync(uri);
+        });
+    }
+}
+
+/// <summary>
+/// A pull request a message links to, as a card beside the issue cards (same look): its number and repo, the review
+/// decision, its title, and who opened it into which branch. What it shows comes from the lists the Pull Requests page
+/// keeps (no call to GitHub); one it hasn't listed shows its number and repo. A click opens it beside the list.
+/// </summary>
+internal static class ChatPrCard
+{
+    public static Border Make(string repoPath, string repoName, int number, string background)
+    {
+        var t = Theme.Current;
+        var pr = PullRequestsPage.KeptOpen().FirstOrDefault(p => p.Pr.Number == number
+            && Path.TrimEndingDirectorySeparator(p.Repo).Equals(Path.TrimEndingDirectorySeparator(repoPath), StringComparison.OrdinalIgnoreCase));
+        var tile = new Border
+        {
+            Width = 20, Height = 20, CornerRadius = new CornerRadius(4), Background = Theme.Soft(t.Success),
+            Child = new FontIcon { Glyph = ChatGlyphs.PullRequest, FontSize = 11, Foreground = Theme.B(Theme.TextOn(t.Success)) },
+        };
+        var key = new TextBlock
+        {
+            Text = $"#{number} · {repoName}", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.AccentText),
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var head = new Grid { ColumnSpacing = 8 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(key, 1);
+        head.Children.Add(tile);
+        head.Children.Add(key);
+        if (Review(pr?.ReviewDecision) is { } state)
+        {
+            var pill = MergeDialog.ReviewPill(state);
+            Grid.SetColumn(pill, 2);
+            head.Children.Add(pill);
+        }
+        var body = new StackPanel { Spacing = 6, Children = { head } };
+        body.Children.Add(new TextBlock
+        {
+            Text = pr?.Pr.Title ?? "Pull request",
+            FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Theme.B(t.Text1),
+            TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (pr is not null)
+            body.Children.Add(new TextBlock
+            {
+                Text = $"{pr.Pr.Author} → {pr.Pr.Base} · +{pr.Additions} −{pr.Deletions}",
+                FontSize = 11.5, Foreground = Theme.B(t.Text2), TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+        var card = new Border
+        {
+            Background = Theme.B(background),
+            BorderBrush = Theme.B(t.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 10, 12, 12),
+            Child = body,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"Open pull request #{number}");
+        var root = Pressable(card, () => App.OpenPrInPanel(repoPath, number));
+        Hint(root, "Open pull request");
+        return root;
+    }
+
+    /// <summary>GitHub's review decision as the reviewers' pill: none while nobody's review is needed.</summary>
+    private static Crew.Core.Git.PrReviewState? Review(string? decision) => decision switch
+    {
+        "APPROVED" => Crew.Core.Git.PrReviewState.Approved,
+        "CHANGES_REQUESTED" => Crew.Core.Git.PrReviewState.ChangesRequested,
+        "REVIEW_REQUIRED" => Crew.Core.Git.PrReviewState.Pending,
+        _ => null,
+    };
 }
 
 /// <summary>
