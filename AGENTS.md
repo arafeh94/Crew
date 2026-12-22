@@ -242,9 +242,11 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
 - Crew works on the real Jira: a click while testing posts a real comment, moves a real issue or assigns a real
   person. Use a test issue.
 - Git: Crew reads the configured repos and only ever runs `fetch` (plus merges the user starts in the UI). Don't add
-  anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask Claude in
-  Auto commits the change it was asked for on the branch on screen (one commit per request; never a push, never over
-  uncommitted changes). Read only, and models without an auto mode, change nothing. Rollback (the changes' menu,
+  anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask Claude makes
+  commits from a click in a thread, never a push. In Auto it commits the change it was asked for on the branch on
+  screen (one commit per request; never over uncommitted changes); a click in the thread can also commit a revert of
+  dropped hunks (Review), the merge commit Resolve made in its own worktree (Finish), or one revert of the later
+  changes (Go back). Read only, and models without an auto mode, change nothing. Rollback (the changes' menu,
   Ctrl+Alt+Z) restores files to HEAD only after its confirm; it keeps them first in `LocalState\rollback` (two weeks)
   and the toast's Undo brings them back.
 - The design viewers (FigCraft, Figma) change a file only when someone comments: FigCraft's `document.json` comments,
