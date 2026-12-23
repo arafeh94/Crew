@@ -12,7 +12,8 @@ namespace Crew.Core.Git;
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
-    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null, IReadOnlyList<string>? Notes = null);
+    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null, IReadOnlyList<string>? Notes = null,
+    IReadOnlyList<Handlers.FileSkill>? Skills = null, Handlers.FileSkill? OpenSkill = null, string? OpenSkillText = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -125,6 +126,7 @@ public static class GitAssist
             b.AppendLine(database);
             b.AppendLine("Write SQL for that engine with those tables, columns and foreign keys.");
         }
+        Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile);
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");

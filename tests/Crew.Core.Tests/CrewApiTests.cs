@@ -293,7 +293,7 @@ public sealed class CrewApiTests : IDisposable
 
     private static readonly string[] McpTools =
     [
-        "open_issue", "open_diff", "open_tab", "current_tab",
+        "open_issue", "open_diff", "open_tab", "get_file_skill", "current_tab",
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
@@ -365,6 +365,22 @@ public sealed class CrewApiTests : IDisposable
         Assert.Contains("Specify a valid value for QA", refused.Body);
         ((Fakes.FakeJira)_host.Jira).RawAnswer = (200, "{}");
 
+        // File skills: from the installed handlers, by file; the list without one; a clear answer for none.
+        var skillDir = Directory.CreateTempSubdirectory("crew-skill-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(skillDir, "skill.md"), "# FigCraft\nA ZIP with document.json.");
+            _host.InstalledHandlers = [new Crew.Core.Handlers.FileHandler("figcraft", "FigCraft", "", "", skillDir, "viewer", [".figcraft"], [], [],
+                Skill: Path.Combine(skillDir, "skill.md"))];
+            var skill = await Post("secret-key", """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_file_skill","arguments":{"file":"designs/des.figcraft"}}}""");
+            Assert.Contains("A ZIP with document.json.", skill.Body);
+            var kinds = await Post("secret-key", """{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_file_skill","arguments":{}}}""");
+            Assert.Contains("FigCraft: .figcraft", kinds.Body);
+            var none = await Post("secret-key", """{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_file_skill","arguments":{"file":"a.fig"}}}""");
+            Assert.Contains("No installed file handler has a skill for a.fig. Kinds with one: FigCraft", none.Body);
+        }
+        finally { Directory.Delete(skillDir, true); }
+
         var projects = await Post("secret-key", """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"projects","arguments":{}}}""");
         Assert.Contains("PROJ", projects.Body); // the Jira projects Crew watches (the fake Jira gives the key as the name)
     }
@@ -392,6 +408,7 @@ public sealed class CrewApiTests : IDisposable
         public bool OpenTab(string name) => name == "inbox";
         public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
         public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");
+        public IReadOnlyList<Crew.Core.Handlers.FileHandler> InstalledHandlers { get; set; } = [];
 
         public CrewSettings Settings { get; } = TestSettings();
         public StateStore State { get; } = state;

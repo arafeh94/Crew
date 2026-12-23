@@ -35,6 +35,10 @@ namespace Crew.Core.Handlers;
 /// A script of the viewer's folder the code view loads for its files' suggestions (meta.json "completion":
 /// "complete.js"), for the code language <paramref name="Language"/> (meta.json "language", Monaco's id: "sql").
 /// </param>
+/// <param name="Skill">
+/// The handler's skill for AI agents: the full path of its folder's skill.md (how to read, create and change its
+/// files), or null. Ask Claude lists every installed one and gives the open file's (<see cref="FileSkills"/>).
+/// </param>
 /// <param name="Formats">
 /// Its <paramref name="Completion"/> script formats its files too (meta.json "format": true, a <c>format(text, engine)</c>):
 /// Format and Ctrl+Alt+L run it in the code page when no formatter tool takes the file.
@@ -44,7 +48,7 @@ public sealed record FileHandler(
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
     bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
     string? Editor = null, string? Writes = null, bool Database = false, IReadOnlyList<HandlerCommand>? Commands = null,
-    string? Completion = null, string? Language = null, bool Formats = false)
+    string? Completion = null, string? Language = null, bool Formats = false, string? Skill = null)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
@@ -109,7 +113,8 @@ public static class HandlerGallery
                 Commands: kind == HandlerKinds.Viewer ? CommandsOf(r) : null,
                 Completion: kind == HandlerKinds.Viewer && !binary ? OwnFile(dir, Str("completion"), ".js") : null,
                 Language: Str("language") is { } lang && System.Text.RegularExpressions.Regex.IsMatch(lang, "^[a-z][a-z0-9-]{0,31}$") ? lang : null,
-                Formats: kind == HandlerKinds.Viewer && !binary && Flag("format") && OwnFile(dir, Str("completion"), ".js") is not null);
+                Formats: kind == HandlerKinds.Viewer && !binary && Flag("format") && OwnFile(dir, Str("completion"), ".js") is not null,
+                Skill: File.Exists(Path.Combine(dir, FileSkills.FileName)) ? Path.Combine(dir, FileSkills.FileName) : null);
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
     }

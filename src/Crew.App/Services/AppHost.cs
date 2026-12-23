@@ -550,6 +550,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         }).ToList();
     }
 
+    public IReadOnlyList<Crew.Core.Handlers.FileHandler> InstalledHandlers => FileHandlerHost.Installed;
+
     public async Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct)
     {
         method = method.Trim().ToLowerInvariant();

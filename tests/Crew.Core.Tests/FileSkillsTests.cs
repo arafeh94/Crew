@@ -1,0 +1,124 @@
+using Crew.Core.Git;
+using Crew.Core.Handlers;
+
+namespace Crew.Core.Tests;
+
+/// <summary>File skills: a handler's skill.md, which one a file gets, and the prompts that carry them.</summary>
+public class FileSkillsTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "crew-skills-" + Guid.NewGuid().ToString("N")[..8]);
+
+    public FileSkillsTests()
+    {
+        Handler("figcraft", "viewer", """{"name":"FigCraft","type":"viewer","extensions":[".figcraft"],"mode":"binary"}""", "# FigCraft\nA ZIP with document.json.");
+        Handler("sql", "viewer", """{"name":"SQL","type":"viewer","extensions":[".sql"],"mode":"text"}""", "# SQL\nRun it from Crew.");
+        Handler("sqllang", "language", """{"name":"SQL colours","type":"language","extensions":[".sql",".psql"]}""", "# SQL colours");
+        Handler("env", "viewer", """{"name":"Env","type":"viewer","prefixes":[".env"],"filenames":[".envrc"],"mode":"text"}""", "# Env");
+        Handler("markdown", "viewer", """{"name":"Markdown","type":"viewer","extensions":[".md"],"mode":"text"}""", skill: null);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch (IOException) { }
+    }
+
+    private void Handler(string slug, string kind, string meta, string? skill)
+    {
+        var dir = Path.Combine(_root, slug);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "meta.json"), meta);
+        File.WriteAllText(Path.Combine(dir, kind == "viewer" ? "index.html" : "language.json"), kind == "viewer" ? "<html></html>" : "{}");
+        if (skill is not null) File.WriteAllText(Path.Combine(dir, FileSkills.FileName), skill);
+    }
+
+    private IReadOnlyList<FileHandler> All => HandlerGallery.List(_root);
+
+    [Fact]
+    public void A_handler_with_a_skill_md_has_a_skill_and_the_list_names_what_each_takes()
+    {
+        Assert.Equal(Path.Combine(_root, "figcraft", "skill.md"), All.Single(h => h.Slug == "figcraft").Skill);
+        Assert.Null(All.Single(h => h.Slug == "markdown").Skill);
+        var list = FileSkills.List(All);
+        Assert.Equal(["Env", "FigCraft", "SQL", "SQL colours"], list.Select(s => s.Name));
+        Assert.Equal([".envrc", ".env…"], list.Single(s => s.Slug == "env").Takes);
+        Assert.Equal([".figcraft"], list.Single(s => s.Slug == "figcraft").Takes);
+    }
+
+    [Fact]
+    public void A_file_gets_its_viewers_skill_then_its_languages_and_none_without_one()
+    {
+        Assert.Equal("figcraft", FileSkills.For(All, @"C:\repo\designs\des.figcraft")?.Slug);
+        Assert.Equal("sql", FileSkills.For(All, "db/dev.sql")?.Slug); // the viewer before the language
+        Assert.Equal("sqllang", FileSkills.For(All, "q.psql")?.Slug);
+        Assert.Equal("env", FileSkills.For(All, ".env.local")?.Slug);
+        Assert.Null(FileSkills.For(All, "README.md")); // its viewer has no skill
+        Assert.Null(FileSkills.For(All, "main.py"));
+    }
+
+    [Fact]
+    public void An_agent_asks_by_file_extension_or_name()
+    {
+        Assert.Equal("figcraft", FileSkills.Find(All, "des.figcraft")?.Slug);
+        Assert.Equal("figcraft", FileSkills.Find(All, ".figcraft")?.Slug);
+        Assert.Equal("figcraft", FileSkills.Find(All, "figcraft")?.Slug);
+        Assert.Equal("figcraft", FileSkills.Find(All, "FigCraft")?.Slug);
+        Assert.Equal("sqllang", FileSkills.Find(All, "sql colours")?.Slug);
+        Assert.Equal("sql", FileSkills.Find(All, "sql")?.Slug);
+        Assert.Null(FileSkills.Find(All, "design.fig"));
+        Assert.Null(FileSkills.Find(All, "  "));
+    }
+
+    [Fact]
+    public void A_long_skill_is_cut_and_a_missing_one_reads_as_null()
+    {
+        var path = Path.Combine(_root, "figcraft", "skill.md");
+        File.WriteAllText(path, new string('x', FileSkills.MaxText + 500));
+        var skill = FileSkills.For(All, "a.figcraft")!;
+        Assert.EndsWith("…(cut)", FileSkills.Text(skill));
+        Assert.True(FileSkills.Text(skill)!.Length < FileSkills.MaxText + 20);
+        File.Delete(path);
+        Assert.Null(FileSkills.Text(skill));
+    }
+
+    [Fact]
+    public void The_skill_md_is_installed_with_its_handler()
+    {
+        var store = new HandlerStore(Path.Combine(_root, "_installed"));
+        store.Install(All.Single(h => h.Slug == "figcraft"));
+        var installed = store.Installed().Single();
+        Assert.StartsWith(store.Root, installed.Skill);
+        Assert.Contains("document.json", FileSkills.Text(FileSkills.For(store.Installed(), "x.figcraft")!));
+    }
+
+    [Fact]
+    public void Ask_Claude_lists_every_skill_and_gives_the_open_files_in_full()
+    {
+        var skills = FileSkills.List(All);
+        var open = FileSkills.For(All, "designs/des.figcraft")!;
+        var state = new GitState("Notes", "master", false, [], [], OpenFile: "designs/des.figcraft",
+            Skills: skills, OpenSkill: open, OpenSkillText: FileSkills.Text(open));
+        var prompt = GitAssist.Prompt(state, [], "make a dropdown design", DateTimeOffset.Now, reads: true);
+        Assert.Contains("File skills", prompt);
+        Assert.Contains($"- FigCraft (.figcraft): {open.Path}", prompt);
+        Assert.Contains($"- SQL (.sql): {Path.Combine(_root, "sql", "skill.md")}", prompt);
+        Assert.Contains("The skill for designs/des.figcraft (FigCraft)", prompt);
+        Assert.Contains("A ZIP with document.json.", prompt);
+        Assert.True(prompt.IndexOf("File skills", StringComparison.Ordinal) < prompt.IndexOf("Question:", StringComparison.Ordinal));
+
+        // No open file with a skill: only the list. No skills at all: nothing.
+        var listOnly = GitAssist.Prompt(state with { OpenFile = null, OpenSkill = null, OpenSkillText = null }, [], "q", DateTimeOffset.Now);
+        Assert.Contains("File skills", listOnly);
+        Assert.DoesNotContain("A ZIP with document.json.", listOnly);
+        Assert.DoesNotContain("File skills", GitAssist.Prompt(new GitState("Notes", "master", false, [], []), [], "q", DateTimeOffset.Now));
+    }
+
+    [Fact]
+    public void The_coding_agents_task_lists_the_skills_too()
+    {
+        var plan = new GitPlan("claude/dropdown", "master", ["Make des.figcraft"], "Dropdown");
+        var task = GitAgent.TaskPrompt("Notes", plan, "make a dropdown design", FileSkills.List(All));
+        Assert.Contains($"- FigCraft (.figcraft): {Path.Combine(_root, "figcraft", "skill.md")}", task);
+        Assert.DoesNotContain("File skills", GitAgent.TaskPrompt("Notes", plan, "x"));
+    }
+}

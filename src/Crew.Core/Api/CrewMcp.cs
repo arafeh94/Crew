@@ -34,6 +34,9 @@ public interface ICrewMcpHost : ICrewApiHost
 
     /// <summary>Merges on GitHub (merge, squash, rebase), then Crew's usual follow-up. What happened, for the agent.</summary>
     Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct);
+
+    /// <summary>The file handlers installed from the Marketplace, for their skills (get_file_skill).</summary>
+    IReadOnlyList<Handlers.FileHandler> InstalledHandlers { get; }
 }
 
 /// <summary>
@@ -44,7 +47,7 @@ public interface ICrewMcpHost : ICrewApiHost
 public sealed record CrewTab(string Kind, string Title, string Place, string? IssueKey = null, string? Text = null, bool Cut = false, object? Details = null);
 
 /// <summary>
-/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 24 tools,
+/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 25 tools,
 /// kept few on purpose (each one's schema costs context in every session; a new need is an option on a tool before it
 /// is a tool): show in Crew, Jira read and write (full rights, as the user Crew signs in as; history, workflow, many
 /// issues at once), what Crew knows, pull requests. A failure answers with its own text (Jira's words), not the SDK's
@@ -145,6 +148,23 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             });
         yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, git, reports or settings.",
             ([Description("inbox, pull_requests, git, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, git, reports or settings.");
+        yield return Tool("get_file_skill", "How to read, create or change a kind of file, from the Crew file handler that " +
+            "takes it (FigCraft designs, the SQL viewer's database …). Read it before making or editing such a file: a format guessed " +
+            "from the name won't open in Crew. With no file: the kinds that have a skill.",
+            ([Description("A file's name or path, an extension (.figcraft) or a handler's name; leave out to list them")] string? file = null) =>
+            {
+                var installed = host.InstalledHandlers;
+                if (file is not { Length: > 0 })
+                {
+                    var all = Handlers.FileSkills.List(installed);
+                    return all.Count == 0 ? "No installed file handler has a skill."
+                        : string.Join("\n", all.Select(s => $"{s.Name}: {string.Join(", ", s.Takes)}"));
+                }
+                if (Handlers.FileSkills.Find(installed, file) is not { } skill)
+                    return $"No installed file handler has a skill for {file}. Kinds with one: " +
+                        (string.Join(", ", Handlers.FileSkills.List(installed).Select(s => s.Name)) is { Length: > 0 } names ? names : "none");
+                return Handlers.FileSkills.Text(skill) is { } text ? $"{skill.Name} ({string.Join(", ", skill.Takes)}):\n\n{text}" : $"{skill.Name}'s skill couldn't be read.";
+            });
         yield return Tool("current_tab", "What the user has open in Crew: the tab in its main area (above the bottom panel; when that is a " +
             "terminal, the tab they had open before it) and what it shows: an issue with its fields and comments, a diff's changed lines, " +
             "a terminal's screen, or the page's text. Read only.",

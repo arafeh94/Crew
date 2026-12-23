@@ -158,6 +158,32 @@ test("a FigCraft file opens as pages, layers, components, styles and variables",
   assert.ok(await model.images(model.imageList[0].key), "pictures read from the archive");
 });
 
+// figcraft/skill.md tells agents how to write a .figcraft: this file was made by its recipe (Python's zipfile, the
+// fields it lists) and FigCraft itself opens it (figcraft-cli info / render).
+test("a design written from the FigCraft skill opens with its layers, colours, text and shadow", async () => {
+  const { model } = await FC.load(u8(fs.readFileSync(path.join(__dirname, "fixtures", "skill-dropdown.figcraft"))));
+  assert.deepEqual(model.warnings, []);
+  assert.equal(model.pages.length, 1);
+  const top = model.nodes.get(model.pages[0].children[0]);
+  assert.equal(top.name, "Dropdown");
+  const trigger = byName(model, "Trigger");
+  assert.deepEqual(trigger.transform, [1, 0, 0, 1, 24, 24]);
+  assert.deepEqual(trigger.radii, [10, 10, 10, 10]);
+  assert.equal(trigger.stroke.align, "inside");
+  const label = model.nodes.get(trigger.children[0]);
+  assert.equal(label.text.characters, "Select an option");
+  assert.equal(label.text.style.styleName, "Semi Bold");
+  near(label.fills[0].color.b, 0x2a / 255);
+  const chevron = byName(model, "Chevron");
+  assert.equal(chevron.shape.kind, "vector");
+  assert.deepEqual(chevron.shape.paths.stroke, [["M", 0, 0], ["L", 5, 5], ["L", 10, 0]], "the chevron draws as its two strokes");
+  const menu = byName(model, "Menu");
+  assert.equal(menu.effects[0].type, "dropShadow");
+  assert.equal(menu.layout.mode, "vertical");
+  assert.equal(byName(model, "Divider").shape.kind, "line");
+  assert.deepEqual(menu.children.map((id) => model.nodes.get(id).name), ["Option 1", "Option 2", "Divider", "Settings"]);
+});
+
 test("FigCraft comments: add, reply (reopens) and resolve change only the comments", async () => {
   const b = u8(FIGCRAFT);
   const docBefore = new TextDecoder().decode(await Zip.read(b, "document.json"));

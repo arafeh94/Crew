@@ -302,7 +302,8 @@ public static partial class GitAgent
     }
 
     /// <summary>The coding agent's task: the request, the plan, where it is, and what it leaves to the developer.</summary>
-    public static string TaskPrompt(string repoName, GitPlan plan, string request)
+    /// <param name="skills">The installed file handlers' skills (<see cref="Handlers.FileSkills"/>): how to make the files they take.</param>
+    public static string TaskPrompt(string repoName, GitPlan plan, string request, IReadOnlyList<Handlers.FileSkill>? skills = null)
     {
         var b = new StringBuilder();
         b.AppendLine($"You are in a git worktree of the {repoName} repository, on the new branch {plan.Branch}, made from {plan.From}.");
@@ -314,6 +315,11 @@ public static partial class GitAgent
         b.AppendLine("The plan you agreed on:");
         for (var i = 0; i < plan.Steps.Count; i++) b.AppendLine($"{i + 1}. {plan.Steps[i]}");
         b.AppendLine();
+        if (skills is { Count: > 0 })
+        {
+            Handlers.FileSkills.Append(b, skills);
+            b.AppendLine();
+        }
         b.AppendLine("Follow the repository's conventions. Run the tests that cover your change if they run quickly.");
         b.AppendLine("End with one or two sentences for the developer: what's different now, in plain words. Then a last line that says");
         b.AppendLine("only \"Tests: passed\", \"Tests: failed\" or \"Tests: not run\".");

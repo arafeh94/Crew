@@ -24,6 +24,19 @@ test("the gallery has the handlers Crew expects", () => {
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
 });
 
+// A handler's skill.md (FileSkills): what an AI agent reads before it reads or makes the handler's files. Crew gives
+// at most 16000 characters of one (FileSkills.MaxText).
+test("every skill.md is a short Markdown guide with a title", () => {
+  const withSkill = slugs.filter((s) => fs.existsSync(path.join(GALLERY, s, "skill.md")));
+  for (const s of ["figcraft", "figma", "sql"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
+  for (const s of withSkill) {
+    const text = read(s, "skill.md");
+    assert.match(text, /^# \S/, `${s}: starts with a title`);
+    assert.ok(text.length > 200 && text.length <= 16000, `${s}: ${text.length} characters`);
+    assert.equal((text.match(/```/g) || []).length % 2, 0, `${s}: every code block is closed`);
+  }
+});
+
 test("every meta.json's writes is self, sidecar or absent; only the design viewers write", () => {
   for (const slug of slugs) assert.ok([undefined, "self", "sidecar"].includes(metas[slug].writes), `${slug}: writes ${JSON.stringify(metas[slug].writes)}`);
   const writers = Object.fromEntries(slugs.filter((s) => metas[s].writes !== undefined).map((s) => [s, metas[s].writes]));

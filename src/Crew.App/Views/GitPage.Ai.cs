@@ -628,6 +628,17 @@ internal sealed partial class GitPage
             // A .sql file: its run configuration's database (Crew keeps it, not the repository), tables and keys.
             if (commit is null && open is { } sqlFile && sqlFile.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
                 state = state with { Database = await SqlContextAsync(repo, sqlFile) };
+            // The installed file handlers' skills (how to read and make their files), the open file's in full.
+            if (Crew.Core.Handlers.FileSkills.List(FileHandlerHost.Installed) is { Count: > 0 } skills)
+            {
+                var openSkill = open is { } of ? Crew.Core.Handlers.FileSkills.For(FileHandlerHost.Installed, of) : null;
+                state = state with
+                {
+                    Skills = skills,
+                    OpenSkill = openSkill,
+                    OpenSkillText = openSkill is null ? null : await Task.Run(() => Crew.Core.Handlers.FileSkills.Text(openSkill)),
+                };
+            }
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
             if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, readOnly || _host.Settings.GitAskReadOnly))
             {
