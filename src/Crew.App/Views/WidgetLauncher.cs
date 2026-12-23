@@ -103,6 +103,8 @@ public sealed class WidgetLauncher
     private (string Id, Point At, Point Grab)? _press;
     private string? _drag;
     private string? _mergeTarget;
+    /// <summary>The name the tile it would go into had, while it says "New folder".</summary>
+    private string? _mergeLabel;
     private string? _dwellOn;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _dwell;
     /// <summary>Resting at an edge: where the others make room (in the order without the dragged tile), after a moment.</summary>
@@ -126,6 +128,8 @@ public sealed class WidgetLauncher
         /// <summary>A folder's tile: its first four widgets' icons, small, two by two.</summary>
         public Grid? Minis { get; } = minis;
         public TranslateTransform Shift { get; } = new();
+        /// <summary>Its pin (a widget's), hidden while it's dragged.</summary>
+        public Button? Pin { get; init; }
         /// <summary>The card's contents: what grows while the tile is dragged. Not the card itself, which follows the
         /// pointer by its RenderTransform (<see cref="Shift"/>), and WinUI refuses Scale's CenterPoint on an element
         /// whose RenderTransform is in use (it crashed the launcher on a drag).</summary>
@@ -183,9 +187,21 @@ public sealed class WidgetLauncher
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search widgets");
         _searchField = SearchField(_search);
         foreach (var icon in _searchField.Children.OfType<FontIcon>()) icon.FontSize = 14; // the box is taller than most
-        _search.CornerRadius = new CornerRadius(20); // a pill, as Ubuntu's
+        // A filled pill with no outline, as Ubuntu's: a little lighter while it has the focus, no accent ring (a 1 px
+        // accent border on a pill showed only at its round ends).
+        _search.CornerRadius = new CornerRadius(20);
         _search.Height = 40;
         _search.FontSize = 15;
+        var fill = Theme.B(p.Card);
+        var focused = Theme.B(p.Card2);
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver" }) _search.Resources[key] = fill;
+        _search.Resources["TextControlBackgroundFocused"] = focused;
+        foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush" }) _search.Resources[key] = fill;
+        foreach (var key in new[] { "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" }) _search.Resources[key] = focused;
+        _search.Resources["TextControlBorderThemeThickness"] = new Thickness(0);
+        _search.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
+        _search.BorderThickness = new Thickness(0);
+        _search.Background = fill;
         _searchField.Width = 360;
         _searchField.HorizontalAlignment = HorizontalAlignment.Center;
         _searchField.Margin = new Thickness(24, 64, 24, 28); // clear of the title bar, which drags the window
@@ -250,7 +266,7 @@ public sealed class WidgetLauncher
         Hint(nameHost, "Rename");
         _folderPanel = new Border
         {
-            Background = Theme.B(p.Card),
+            Background = Theme.B(p.Page), // as the grid's page: the squares (card) and the hover fill (card2) show as there
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(28),
@@ -284,7 +300,7 @@ public sealed class WidgetLauncher
 
         _root = new Grid
         {
-            Background = Theme.B(p.Page, 0xFA), // the page, almost solid: what's behind barely shows
+            Background = Theme.B(p.Page), // solid: the board behind made it look muddy
             Visibility = Visibility.Collapsed,
             Opacity = 0,
             Children = { body, _folderLayer },
@@ -516,9 +532,7 @@ public sealed class WidgetLauncher
                 var app = new Border
                 {
                     CornerRadius = new CornerRadius(9),
-                    Background = Theme.B(p.Card),
-                    BorderBrush = Theme.B(p.Border),
-                    BorderThickness = new Thickness(1),
+                    Background = Theme.B(p.Card2),
                     Child = new FontIcon { FontSize = 17, Foreground = Theme.B(p.Text1) },
                 };
                 Grid.SetRow(app, i / 2);
@@ -530,10 +544,10 @@ public sealed class WidgetLauncher
         {
             Width = IconBox,
             Height = IconBox,
-            CornerRadius = new CornerRadius(24),
-            Background = Theme.B(minis is null ? p.Card : p.Card2),
-            BorderBrush = Theme.B(p.Border),
-            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(26),
+            Background = Theme.B(p.Card),
+            BorderBrush = _clear, // the accent ring while a dragged tile would go into it (MergeReady)
+            BorderThickness = new Thickness(2),
             HorizontalAlignment = HorizontalAlignment.Center,
             Child = minis ?? (UIElement)icon,
         };
@@ -604,7 +618,7 @@ public sealed class WidgetLauncher
         }
         Pressable(card, () => Run(id), pin is null ? [] : new FrameworkElement[] { pin });
         card.Tapped += (_, e) => e.Handled = true; // a tile, not the background
-        var tile = new Tile(card, square, icon, label, picked, lit, minis);
+        var tile = new Tile(card, square, icon, label, picked, lit, minis) { Pin = pin };
         card.RenderTransform = tile.Shift;
         if (!marketplace) Draggable(tile, id);
         return tile;
@@ -788,6 +802,8 @@ public sealed class WidgetLauncher
         Canvas.SetZIndex(tile.Card, 100);
         Grow(tile.Body, 1.08f);
         tile.Name.Opacity = 0;
+        tile.Card.Background = _clear; // only the icon travels: not the pressed tile's grey box
+        if (tile.Pin is { } pin) pin.Opacity = 0;
         tile.Square.Shadow ??= new ThemeShadow();
         tile.Square.Translation = new System.Numerics.Vector3(0, 0, 32);
     }
@@ -932,9 +948,14 @@ public sealed class WidgetLauncher
     {
         if (_drag is null || _dwellOn is not { } target || !_tiles.TryGetValue(target, out var tile)) return;
         _mergeTarget = target;
-        // As Launchpad: the tile it would go into grows, its square lighter; the dragged one shrinks onto it.
-        Grow(tile.Square, 1.18f);
-        tile.Square.Background = Theme.B(Theme.Current.Border);
+        // What a drop now does, said on the tile: it grows, lighter, ringed in the accent, its name "New folder" (or
+        // "Add to Games"); the dragged one shrinks onto it.
+        Grow(tile.Square, 1.15f);
+        tile.Square.Background = Theme.B(Theme.Current.Card2);
+        tile.Square.BorderBrush = Theme.B(Theme.Current.AccentText);
+        _mergeLabel = tile.Name.Text;
+        tile.Name.Text = LauncherLayout.IsFolder(target) ? $"Add to {_mergeLabel}" : "New folder";
+        tile.Name.Foreground = Theme.B(Theme.Current.AccentText);
         if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Body, 0.9f);
     }
 
@@ -943,7 +964,11 @@ public sealed class WidgetLauncher
         if (_mergeTarget is { } was && _tiles.TryGetValue(was, out var tile))
         {
             Grow(tile.Square, 1);
-            tile.Square.Background = Theme.B(tile.Minis is null ? Theme.Current.Card : Theme.Current.Card2);
+            tile.Square.Background = Theme.B(Theme.Current.Card);
+            tile.Square.BorderBrush = _clear;
+            if (_mergeLabel is not null) tile.Name.Text = _mergeLabel;
+            tile.Name.Foreground = Theme.B(Theme.Current.Text1);
+            _mergeLabel = null;
             if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Body, 1.08f);
         }
         _mergeTarget = null;
@@ -988,6 +1013,7 @@ public sealed class WidgetLauncher
         {
             Grow(tile.Body, 1);
             tile.Name.Opacity = 1;
+            if (tile.Pin is { } pin) pin.Opacity = 1;
             tile.Square.Translation = default;
             // Back into its place from where it was dropped, eased (not a jump).
             var settle = new Storyboard();
@@ -1233,6 +1259,12 @@ public sealed class WidgetLauncher
         /// <summary>The columns the width took at the last measure: the arrange keeps them (it can get a hair less).</summary>
         private int _fit = 1;
         private double _left;
+        /// <summary>From one tile to the next across and down: on pages, spread over the page's width as Ubuntu's grid is
+        /// (up to <see cref="Spread"/> between tiles) with room between rows; otherwise the cell and the gap.</summary>
+        private double _pitchX, _pitchY;
+        private const double Spread = 72, RowRoom = 28;
+        private double PitchX => _pitchX > 0 ? _pitchX : CellWidth + Gap;
+        private double PitchY => _pitchY > 0 ? _pitchY : CellHeight + Gap;
 
         /// <summary>
         /// The place in the order under <paramref name="at"/> (the grid's own coordinates; past a row's end, its last;
@@ -1243,11 +1275,11 @@ public sealed class WidgetLauncher
             var cols = Math.Max(1, Columns);
             var page = Paged ? Math.Clamp((int)Math.Floor(at.X / _pageWidth), 0, Pages - 1) : 0;
             var x = at.X - page * _pageWidth - _left;
-            var col = Math.Clamp((int)Math.Floor(x / (CellWidth + Gap)), 0, cols - 1);
-            var row = Math.Max(0, (int)Math.Floor(at.Y / (CellHeight + Gap)));
+            var col = Math.Clamp((int)Math.Floor((x + (PitchX - CellWidth) / 2) / PitchX), 0, cols - 1);
+            var row = Math.Max(0, (int)Math.Floor(at.Y / PitchY));
             if (Paged) row = Math.Min(row, Rows - 1);
-            var dx = x - col * (CellWidth + Gap);
-            var dy = at.Y - row * (CellHeight + Gap);
+            var dx = x - col * PitchX;
+            var dy = at.Y - row * PitchY;
             var middle = dx > CellWidth * 0.22 && dx < CellWidth * 0.78 && dy > CellHeight * 0.08 && dy < CellHeight * 0.66;
             return (Math.Min(page * (Paged ? PerPage : 0) + row * cols + col, _order.Count), middle, dx < CellWidth / 2);
         }
@@ -1265,11 +1297,15 @@ public sealed class WidgetLauncher
             var count = _order.Count;
             if (Paged)
             {
-                _fit = Fit(_pageWidth - 2 * Side);
-                Rows = Math.Max(1, (int)Math.Floor((_pageHeight + Gap) / (CellHeight + Gap)));
+                var room = _pageWidth - 2 * Side;
+                _fit = Fit(room);
+                _pitchX = _fit > 1 ? Math.Clamp((room - CellWidth) / (_fit - 1), CellWidth + Gap, CellWidth + Spread) : CellWidth;
+                _pitchY = CellHeight + RowRoom;
+                Rows = Math.Max(1, (int)Math.Floor((_pageHeight + RowRoom) / _pitchY));
                 Columns = Math.Max(1, Math.Min(_fit, Math.Max(1, count)));
                 return new Size(Pages * _pageWidth, _pageHeight);
             }
+            _pitchX = _pitchY = 0;
             _fit = Fit(available.Width);
             if (count == 0) return new Size(0, 0);
             var columns = Math.Min(_fit, count);
@@ -1283,7 +1319,9 @@ public sealed class WidgetLauncher
             var columns = Math.Max(1, Math.Min(_fit, count));
             Columns = columns;
             var pageWidth = Paged ? _pageWidth : final.Width;
-            var left = _left = Math.Max(0, (pageWidth - WidthOf(columns)) / 2);
+            // Centred on the page as a full row is (a short row, a search's, sits where a full row starts: not jumping about).
+            var rowWidth = (Paged ? Math.Max(1, _fit) - 1 : columns - 1) * PitchX + CellWidth;
+            var left = _left = Math.Max(0, (pageWidth - rowWidth) / 2);
             var perPage = Paged ? columns * Rows : int.MaxValue;
             var placed = new HashSet<UIElement>();
             for (var i = 0; i < count; i++)
@@ -1291,7 +1329,7 @@ public sealed class WidgetLauncher
                 var child = _order[i];
                 placed.Add(child);
                 var (page, j) = Paged ? (i / perPage, i % perPage) : (0, i);
-                child.Arrange(new Rect(page * pageWidth + left + j % columns * (CellWidth + Gap), j / columns * (CellHeight + Gap), CellWidth, CellHeight));
+                child.Arrange(new Rect(page * pageWidth + left + j % columns * PitchX, j / columns * PitchY, CellWidth, CellHeight));
             }
             foreach (var child in Children)
                 if (!placed.Contains(child)) child.Arrange(new Rect(0, 0, 0, 0));
