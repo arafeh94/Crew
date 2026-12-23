@@ -1,0 +1,7 @@
+{
+  "name": "Prayer Time",
+  "version": "1.0",
+  "type": "utility",
+  "icon": "\uE706",
+  "description": "Prayer times for where you are: a countdown to the next prayer, the day on the sun's path, a month table with Hijri dates, every calculation method, Windows reminders before and at each prayer, athkar and a tasbih counter."
+}

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prayer Time</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">Prayer Time<span class="ver" id="crewVer" hidden></span></div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" data-view="today">Today</button>
+      <button role="tab" data-view="month">Month</button>
+      <button role="tab" data-view="athkar">Athkar</button>
+      <button role="tab" data-view="settings">Settings</button>
+    </nav>
+    <button id="place" class="chip place" aria-label="Location and method">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15c-3-3.6-4.6-6-4.6-8.2a4.6 4.6 0 0 1 9.2 0C12.6 9 11 11.4 8 15z"/><circle cx="8" cy="6.6" r="1.6"/></svg>
+      <span id="placeText"></span>
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- ============================== Today -->
+    <section class="view" id="v-today">
+      <div class="dateline"><b id="tGreg"></b><span id="tHijri"></span></div>
+      <div id="noPlace" class="card empty" hidden></div>
+      <div id="todayBody">
+        <div class="card hero">
+          <div class="hero-l">
+            <div class="label">Next prayer</div>
+            <div class="nextline"><span id="nName" class="nname"></span><span id="nTime" class="ntime"></span></div>
+            <div class="count">
+              <div class="blk"><b id="cH">00</b><span>hours</span></div><i>:</i>
+              <div class="blk"><b id="cM">00</b><span>minutes</span></div><i>:</i>
+              <div class="blk"><b id="cS">00</b><span>seconds</span></div>
+            </div>
+            <div class="prog">
+              <div class="prog-l"><span id="pFrom"></span><b id="pPct"></b><span id="pTo"></span></div>
+              <div class="bar"><div id="pFill" class="fill"></div><div id="pKnob" class="knob"></div></div>
+            </div>
+          </div>
+          <div class="hero-r"><svg id="sun" viewBox="0 0 760 300" preserveAspectRatio="xMidYMid meet" aria-label="The day's prayers along the sun's path"></svg></div>
+        </div>
+        <div class="tiles" id="tiles"></div>
+        <div class="card tomorrow"><span class="lab">Tomorrow</span><span id="tmr" class="tmr"></span><span id="tMethod" class="muted"></span></div>
+      </div>
+    </section>
+
+    <!-- ============================== Month -->
+    <section class="view" id="v-month" hidden>
+      <div class="mhead">
+        <button class="sq" id="mPrev" aria-label="Previous month"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+        <h2 id="mTitle"></h2>
+        <button class="sq" id="mNext" aria-label="Next month"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+        <span id="mSub" class="muted"></span>
+        <span class="grow"></span>
+        <button class="btn" id="mToday">Today</button>
+        <div class="seg" id="mCal"><button data-cal="greg">Gregorian</button><button data-cal="hijri">Hijri</button></div>
+      </div>
+      <div class="card table">
+        <div class="trow thead"><span>Day</span><span>Hijri</span><span>Fajr</span><span>Sunrise</span><span>Dhuhr</span><span>Asr</span><span>Maghrib</span><span>Isha</span></div>
+        <div id="mRows" class="trows"></div>
+      </div>
+    </section>
+
+    <!-- ============================== Athkar -->
+    <section class="view" id="v-athkar" hidden>
+      <div class="ath">
+        <aside class="ath-list" id="athList"></aside>
+        <div class="ath-main" id="athMain">
+          <div class="ath-head"><h2 id="aTitle"></h2><div class="ath-prog"><span id="aOf" class="muted"></span><div class="bar sm"><div id="aFill" class="fill"></div></div></div></div>
+          <div class="card ath-card">
+            <div class="ar" id="aAr" dir="rtl" lang="ar"></div>
+            <p class="en" id="aEn"></p>
+            <p class="src" id="aSrc"></p>
+            <div class="ath-nav">
+              <button class="sq" id="aPrev" aria-label="Previous"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+              <button class="countbtn" id="aCount"></button>
+              <button class="sq" id="aNext" aria-label="Next"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+            </div>
+          </div>
+          <p class="hint">Click the count or press Space; it moves on after the last one</p>
+        </div>
+        <div class="card tasbih" id="tasbih">
+          <div class="tb-head"><b>Tasbih</b><button class="link" id="tbReset">Reset</button></div>
+          <div class="tb-phrases" id="tbPhrases"></div>
+          <div class="tb-ar" id="tbAr" dir="rtl" lang="ar"></div>
+          <button class="ring" id="tbRing" aria-label="Count">
+            <svg viewBox="0 0 260 260"><circle cx="130" cy="130" r="112" class="track"/><circle cx="130" cy="130" r="112" class="arc" id="tbArc"/></svg>
+            <span class="ring-n"><b id="tbN">0</b><span id="tbOf"></span></span>
+          </button>
+          <div class="tb-stats muted" id="tbStats"></div>
+          <button class="bigbtn" id="tbCount">Count</button>
+          <p class="hint" id="tbHint">Click to count</p>
+          <div class="tb-target"><span class="muted">Target</span><div id="tbTargets" class="targets"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== Settings -->
+    <section class="view" id="v-settings" hidden>
+      <div class="set">
+        <div class="set-l">
+          <div class="card sec">
+            <h3>Location</h3><p class="sub" id="locHow"></p>
+            <div class="loc">
+              <div><div class="locname" id="locName"></div><div class="muted" id="locFacts"></div></div>
+              <div class="btns"><button class="btn" id="locDetect">Detect</button><button class="btn" id="locChange">Change</button></div>
+            </div>
+            <div class="locsearch" id="locSearch" hidden>
+              <input id="locQ" type="search" placeholder="Search a city" autocomplete="off" spellcheck="false">
+              <div id="locRes" class="locres"></div>
+            </div>
+          </div>
+          <div class="card sec">
+            <h3>Asr time</h3>
+            <div class="opts" id="asrOpts">
+              <button class="opt" data-asr="standard"><i class="radio"></i><span><b>Standard</b><small>Shafi'i, Maliki, Hanbali</small></span></button>
+              <button class="opt" data-asr="hanafi"><i class="radio"></i><span><b>Hanafi</b><small>shadow twice the length</small></span></button>
+            </div>
+          </div>
+          <div class="card sec">
+            <h3>Reminders</h3><p class="sub">Windows notifications, also when this tab is closed</p>
+            <div class="rowx"><span>Remind me before</span>
+              <div class="stepper"><button id="bMinus" aria-label="Less">−</button><b id="bVal"></b><button id="bPlus" aria-label="More">+</button></div>
+            </div>
+            <div class="alerts" id="alerts"><div class="ahead"><span></span><span>Before</span><span>At time</span></div></div>
+            <div class="rowx athrem"><span>Morning athkar reminder after Fajr</span><button class="toggle" id="athRem" role="switch"></button></div>
+          </div>
+        </div>
+        <div class="card sec set-r">
+          <h3>Calculation method</h3><p class="sub">Angles for Fajr and Isha; pick your local authority</p>
+          <div class="search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><input id="mQ" type="search" placeholder="Search methods" autocomplete="off" spellcheck="false"></div>
+          <div class="methods" id="methods"></div>
+          <button class="link" id="adjToggle">Adjust each prayer by minutes</button>
+          <div class="adjust" id="adjust" hidden></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="dev-mock.js"></script>
+<script src="praytimes.js"></script>
+<script src="athkar.js"></script>
+<script src="app.js"></script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
+</script>
+</body>
+</html>
