@@ -64,6 +64,7 @@ public class RelayStreamTests
             var denied = settings.RootElement.GetProperty("permissions").GetProperty("deny").EnumerateArray().Select(d => d.GetString()).ToList();
             Assert.Contains("Bash", denied);
             Assert.Contains("mcp__crew", denied);
+            Assert.Contains("mcp__crew_read", denied); // the read-only modes' own server, ~0.8k tokens a call
             Assert.DoesNotContain("*", denied); // would also block the tool a schema is answered with
             Assert.DoesNotContain("StructuredOutput", denied);
 

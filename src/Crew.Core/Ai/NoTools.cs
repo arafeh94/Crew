@@ -3,7 +3,8 @@ namespace Crew.Core.Ai;
 /// <summary>
 /// One-shot answers: the prompt holds every fact, so the model needs no tools. Relay has no mode for that; Crew asks
 /// from a folder of its own whose Claude Code settings turn every tool off, its own and the MCP servers' (a comment went
-/// from 7.7k tokens to 1.6k). Other CLIs don't read that file and answer as they did.
+/// from 7.7k tokens to 1.6k). Both of Crew's servers are denied: "crew" and the read-only modes' "crew_read" (~0.8k
+/// tokens of tool definitions on every ask). Other CLIs don't read that file and answer as they did.
 /// </summary>
 public static class NoTools
 {
@@ -12,7 +13,7 @@ public static class NoTools
     private static readonly string[] Denied =
     [
         "Bash", "PowerShell", "Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch",
-        "ToolSearch", "Skill", "Task", "Agent", "mcp__crew",
+        "ToolSearch", "Skill", "Task", "Agent", "mcp__crew", "mcp__crew_read",
     ];
 
     public static readonly string Settings = System.Text.Json.JsonSerializer.Serialize(new { permissions = new { deny = Denied } });
