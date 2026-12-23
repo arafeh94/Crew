@@ -1631,6 +1631,7 @@
       commentMode = on;
       btn("comment").setAttribute("aria-pressed", String(on));
       stage.classList.toggle("dv-commenting", on);
+      if (!on) bubble.hidden = true;
       if (on) { setTab("right", "comments"); if (right.hidden) showPanel("right", true); }
       else {
         cancelComposer();
@@ -1776,6 +1777,23 @@
     stage.addEventListener("pointerup", endPress);
     stage.addEventListener("pointercancel", endPress);
     stage.addEventListener("pointerleave", () => { hoverAt = null; if (!press) setHover(null); });
+
+    // Comment mode's cursor: a speech bubble drawn by the page at the pointer. Crew's browser (WebView2 in WinUI)
+    // shows only the system's own cursors, so a CSS image cursor came out as the plain arrow there.
+    const bubble = doc.createElement("div");
+    bubble.className = "dv-bubble";
+    bubble.setAttribute("aria-hidden", "true");
+    bubble.hidden = true;
+    stage.appendChild(bubble);
+    const moveBubble = (e) => {
+      const r = stage.getBoundingClientRect();
+      const onPin = e.target.closest && e.target.closest(".dv-pin, .dv-pop");
+      bubble.hidden = !commentMode || !!onPin || e.pointerType === "touch";
+      if (!bubble.hidden) bubble.style.transform = `translate(${e.clientX - r.left - 2}px,${e.clientY - r.top - 24}px)`;
+    };
+    stage.addEventListener("pointermove", moveBubble);
+    stage.addEventListener("pointerover", moveBubble);
+    stage.addEventListener("pointerleave", () => { bubble.hidden = true; });
 
     stage.addEventListener("dblclick", (e) => {
       if (!model || commentMode || !onCanvas(e.target)) return;
