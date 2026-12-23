@@ -335,6 +335,8 @@ public sealed class TeamsChat
     /// </summary>
     public async Task<ChatPerson?> FindPersonAsync(string jiraAccountId, string jiraName, string? email = null, CancellationToken ct = default)
     {
+        // The person their name came from: the label ("Souheir Jam.") no longer matches their Teams name by itself.
+        if (PeopleNames.TeamsPersonOf(jiraAccountId) is { } known) return new ChatPerson(known.UserId, known.DisplayName, known.Emails.FirstOrDefault());
         email ??= PeopleNames.EmailOf(jiraAccountId);
         try
         {

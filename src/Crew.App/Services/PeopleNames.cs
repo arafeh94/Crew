@@ -11,6 +11,11 @@ public static class PeopleNames
 {
     private static IReadOnlyDictionary<string, string> _labels = new Dictionary<string, string>();
     private static IReadOnlyDictionary<string, string> _emails = new Dictionary<string, string>();
+    private static IReadOnlyDictionary<string, TeamsPerson> _people = new Dictionary<string, TeamsPerson>();
+
+    /// <summary>The Teams person a Jira person's name came from (<see cref="Of(string, string)"/>), or null.</summary>
+    public static TeamsPerson? TeamsPersonOf(string accountId) =>
+        Volatile.Read(ref _people).TryGetValue(accountId, out var p) ? p : null;
     private static Task? _loading;
     private static DateTime _at = DateTime.MinValue;
     private static int _version;
@@ -57,7 +62,9 @@ public static class PeopleNames
                     catch (Exception ex) { Log.Write($"teams names: Jira emails for {project}: {ex.Message}"); }
                 }
             var team = host.Settings.Team;
-            var labels = TeamsNames.Map(team, emails, people);
+            var matched = TeamsNames.People(team, emails, people);
+            var labels = matched.ToDictionary(kv => kv.Key, kv => TeamsNames.Label(kv.Value));
+            Volatile.Write(ref _people, matched);
             Volatile.Write(ref _labels, labels);
             Volatile.Write(ref _emails, emails);
             Interlocked.Increment(ref _version);

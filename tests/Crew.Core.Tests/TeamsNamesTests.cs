@@ -81,4 +81,18 @@ public class TeamsNamesTests
         Assert.Equal("u1", TeamsNames.Find("Layla Hammoud", null, people)?.UserId);
         Assert.Null(TeamsNames.Find("Nobody Here", "nobody@corp.com", people));
     }
+
+    [Fact]
+    public void People_keeps_the_person_each_label_came_from()
+    {
+        // "Souheir Jam." is her label; finding her again by that label failed ("Jam." isn't "Jammal"), so a chat with her
+        // starts from the person the label was made from.
+        var people = new[] { P("u1", "Souheir Al Jammal", "s.jammal@corp.com", "Souheir", "Al Jammal"), P("u2", "Layla Hammoud", "l.h@corp.com") };
+        var team = new[] { new TeamMember("a1", "Souheir Al Jammal"), new TeamMember("a2", "Nobody Here") };
+
+        var matched = TeamsNames.People(team, new Dictionary<string, string>(), people);
+
+        Assert.Equal("u1", Assert.Single(matched).Value.UserId);
+        Assert.Equal(TeamsNames.Map(team, new Dictionary<string, string>(), people)["a1"], TeamsNames.Label(matched["a1"]));
+    }
 }

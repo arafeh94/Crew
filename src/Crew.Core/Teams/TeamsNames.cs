@@ -60,12 +60,20 @@ public static class TeamsNames
     /// matches any of the person's addresses; without one, a Jira name such as "aya.shahal" or "Layla Hammoud" matches
     /// the person whose email or name it is (<see cref="MatchName"/>). Someone not found keeps their Jira name.
     /// </summary>
-    public static Dictionary<string, string> Map(IEnumerable<TeamMember> team, IReadOnlyDictionary<string, string> jiraEmails, IReadOnlyList<TeamsPerson> people)
+    public static Dictionary<string, string> Map(IEnumerable<TeamMember> team, IReadOnlyDictionary<string, string> jiraEmails, IReadOnlyList<TeamsPerson> people) =>
+        People(team, jiraEmails, people).ToDictionary(kv => kv.Key, kv => Label(kv.Value));
+
+    /// <summary>
+    /// Each Jira person's Teams person, by account id, matched as <see cref="Map"/> does. Kept beside the labels, so
+    /// whatever starts from a label ("Souheir Jam.": a chat with them) reaches the person the label came from, not a
+    /// second search by a shortened name that no longer matches theirs.
+    /// </summary>
+    public static Dictionary<string, TeamsPerson> People(IEnumerable<TeamMember> team, IReadOnlyDictionary<string, string> jiraEmails, IReadOnlyList<TeamsPerson> people)
     {
-        var result = new Dictionary<string, string>();
+        var result = new Dictionary<string, TeamsPerson>();
         var byName = ByName(people);
         foreach (var m in team)
-            if (Find(m.DisplayName, jiraEmails.GetValueOrDefault(m.AccountId), people, byName) is { } hit) result[m.AccountId] = Label(hit);
+            if (Find(m.DisplayName, jiraEmails.GetValueOrDefault(m.AccountId), people, byName) is { } hit) result[m.AccountId] = hit;
         return result;
     }
 
