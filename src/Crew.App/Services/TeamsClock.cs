@@ -113,6 +113,8 @@ public sealed class TeamsClock
     // The company's Crew chat relay (server/ChatRelay), Teams chat's default delivery. A temporary address until it
     // moves to a company domain: change it here only. Settings.TeamsChatRelayUrl overrides it; empty means this one.
     public const string DefaultChatRelayUrl = "https://204-216-104-109.sslip.io";
+    /// <summary>The team's key-value store (Crew.Core.Kv.KvClient), on the same server as the chat relay.</summary>
+    public static readonly string DefaultKvUrl = DefaultChatRelayUrl.Replace("https://", "https://kv.");
 
     /// <summary>
     /// The chat relay Crew uses: <paramref name="typed"/> (Settings' box, before Save) or else Settings' address, and the
