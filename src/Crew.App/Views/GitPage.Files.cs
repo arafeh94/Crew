@@ -59,7 +59,6 @@ internal sealed partial class GitPage
     private readonly List<string> _sel = [];
     private string? _anchor;
     /// <summary>The row elements built last, by path: where a rename box or menu opens.</summary>
-    private readonly Dictionary<string, FrameworkElement> _rowEls = new(StringComparer.Ordinal);
     private bool _changedOnly;
     /// <summary>What git ignores is left out of Files (⋯ → Hide ignored); kept between runs.</summary>
     private bool _hideIgnored = LeftAt.HideIgnored;
@@ -76,7 +75,6 @@ internal sealed partial class GitPage
         _dirTree = new FileTreeView<RepoFile>(f => new FileLook(f.Path, f.Status, 0, 0), ClickFile)
         {
             FolderClick = ClickFolder,
-            Built = BuiltRow,
             TintNames = true, // a changed file's name in its status colour, as its tab's
         };
         WireRows();

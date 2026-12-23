@@ -37,9 +37,6 @@ internal sealed partial class GitPage
     private IEnumerable<string> CutRels() =>
         _clip is { Cut: true } c ? c.Full.Select(f => RepoFileOps.Rel(_repo, f)).OfType<string>() : [];
 
-    /// <summary>Each row as it's built: kept by its path (menus and renames open at it). Its pointer is the list's.</summary>
-    private void BuiltRow(FrameworkElement row, string path, bool folder) => _rowEls[path] = row;
-
     /// <summary>Rows that have been dragged once: their drag events are hooked then, not on every row built.</summary>
     private readonly HashSet<FrameworkElement> _dragHooked = [];
 
@@ -255,7 +252,7 @@ internal sealed partial class GitPage
         var name = RepoFileOps.NameOf(path);
         var box = new NameBox("Rename", "New name", "Rename", RenameProblem);
         box.Done = async typed => { if (InPlaceName.Typed(name, typed) is { } to) await RenameAsync(repo, path, to); };
-        box.ShowAt(from ?? (_rowEls.TryGetValue(path, out var row) ? row : _dirScroll), name, InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
+        box.ShowAt(from ?? _dirTree.ElementOf(path) ?? (FrameworkElement)_dirScroll, name, InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
     }
 
     private static string? RenameProblem(string name) => name.Contains('/') ? "No / in a name." : RepoFileOps.NameProblem(name);

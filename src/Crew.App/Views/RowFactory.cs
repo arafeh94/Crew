@@ -20,6 +20,41 @@ internal sealed partial class RowFactory(Func<object, UIElement> build, bool rel
 }
 
 /// <summary>
+/// A list row factory for rows filled again with other items (<see cref="FileTreeView{T}"/>): <paramref name="fill"/>
+/// gives a row for an item coming on screen (a free one filled, or a new one), <paramref name="free"/> takes back one
+/// gone off screen. The list keeps the elements it was given as its children, so a freed row is handed back to it.
+/// </summary>
+internal sealed partial class RecyclingRowFactory(Func<object, UIElement> fill, Action<UIElement> free) : IElementFactory
+{
+    public UIElement GetElement(ElementFactoryGetArgs args) => fill(args.Data);
+
+    public void RecycleElement(ElementFactoryRecycleArgs args) => free(args.Element);
+}
+
+/// <summary>
+/// A list's items changed in place, several at once (one change for a folder's hundreds of lines, not one each):
+/// <see cref="FileTreeView{T}"/>'s lines. <see cref="Quietly"/> swaps an item for one that looks the same, untold.
+/// </summary>
+internal sealed class RowList : System.Collections.ObjectModel.ObservableCollection<object>
+{
+    /// <summary>Takes out <paramref name="count"/> items at <paramref name="at"/> and puts <paramref name="items"/> there.</summary>
+    public void Replace(int at, int count, IEnumerable<object> items)
+    {
+        CheckReentrancy();
+        var gone = new List<object>(count);
+        for (var i = 0; i < count; i++) { gone.Add(Items[at]); Items.RemoveAt(at); }
+        var come = items.ToList();
+        for (var i = 0; i < come.Count; i++) Items.Insert(at + i, come[i]);
+        if (count > 0) OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Remove, gone, at));
+        if (come.Count > 0) OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Add, come, at));
+        if (count != come.Count) OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(Count)));
+    }
+
+    /// <summary>The item at <paramref name="at"/> is now <paramref name="item"/>, without telling the list.</summary>
+    public void Quietly(int at, object item) => Items[at] = item;
+}
+
+/// <summary>
 /// A list row factory for rows that are built once and kept by their page (by the item's id). An
 /// <see cref="ItemsRepeater"/> never lets go of an element it was given, so it gets light holders, which are used again;
 /// the kept row goes into one while it's on screen and out of it after. Showing a list again costs no building.

@@ -33,7 +33,6 @@ internal sealed partial class GitPage
     /// <summary>The rows picked (files and folders, by path), where a Shift+click range starts, and each row's element.</summary>
     private readonly List<string> _workSel = [];
     private string? _workAnchor;
-    private readonly Dictionary<string, FrameworkElement> _workRowEls = new(StringComparer.Ordinal);
 
     // The diff, over the middle.
     private readonly Grid _workView = new() { Visibility = Visibility.Collapsed };
@@ -87,7 +86,6 @@ internal sealed partial class GitPage
         _workTree = new FileTreeView<WorkChange>(c => new FileLook(c.Path, c.Untracked ? "A" : c.Status, 0, 0), ClickWorkFile)
         {
             FolderClick = ClickWorkFolder,
-            Built = (row, path, _) => _workRowEls[path] = row,
             // The right-click is the list's, once for all rows (hooked on each row, it slowed building them).
             RowRightTapped = (row, path, _, at) =>
             {
@@ -101,7 +99,7 @@ internal sealed partial class GitPage
             // Ctrl+Alt+Z: PyCharm's Rollback, for the picked rows (asked at the last one).
             if (e.Key != VirtualKey.Z || !Down(VirtualKey.Control) || !Down(VirtualKey.Menu) || _workSel.Count == 0) return;
             e.Handled = true;
-            _ = RollbackAsync([.. _workSel], _workRowEls.GetValueOrDefault(_workSel[^1]) ?? _workList);
+            _ = RollbackAsync([.. _workSel], _workTree.ElementOf(_workSel[^1]) ?? (FrameworkElement)_workList);
         };
         _workPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _workPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -255,7 +253,6 @@ internal sealed partial class GitPage
         if (!WorkPanelOpen) return;
         _workCount.Text = _changes.Count == 1 ? "1 file" : $"{_changes.Count} files";
         _workTree.Show(_changes);
-        foreach (var gone in _workRowEls.Keys.Where(k => !_changes.Any(c => c.Path == k || RepoFileOps.Within(c.Path, k))).ToList()) _workRowEls.Remove(gone);
         // The picks still there stay picked (Show clears them): a file rolled back or committed leaves them.
         _workSel.RemoveAll(s => !_changes.Any(c => RepoFileOps.Within(c.Path, s)));
         _workTree.Select(_workSel);

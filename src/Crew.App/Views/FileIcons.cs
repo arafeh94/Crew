@@ -27,6 +27,9 @@ internal static class FileIcons
     /// <summary>The width every file icon takes, mark, badge or glyph, so names line up.</summary>
     public const double Width = 20;
 
+    /// <summary>What decides a file's icon: two paths with the same key show the same icon (a row filled again keeps it).</summary>
+    public static string KeyOf(string path) => $"{ExtOf(path)}|{Glyph(path)}|{Tint(path)}|{BadgeOf(path)?.Text}";
+
     public static FrameworkElement Icon(string path, double size = 13)
     {
         var ext = ExtOf(path);
