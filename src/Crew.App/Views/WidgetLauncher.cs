@@ -13,23 +13,25 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The widget launcher, as macOS's Launchpad or Ubuntu's Show Applications: a layer over the whole window right of the
-/// sidebar (the tab strip and the page), on the page colour, with a large search box at the top and every installed
-/// widget as a large tile (its icon in a rounded square, its name under it) in a centred grid whose columns follow the
-/// window's width, the Marketplace last. The sidebar stays usable beside it; its launcher button opens and closes it.
+/// The widget launcher, laid out as Ubuntu's Show Applications: a layer over the whole window right of the sidebar (the
+/// tab strip and the page), with a rounded search box at the top centre and every installed widget as a large icon with
+/// its name under it (no box around the tile: a soft rounded fill under the pointer or the keyboard), in pages of as
+/// many rows and columns as fit, side by side, with a dot per page at the bottom. The Marketplace is last. The sidebar
+/// stays usable beside it; its launcher button opens and closes it.
 /// <para>
-/// Typing searches (<see cref="LauncherTiles"/>: by name, best match first), the arrows move a highlight through the
-/// tiles, Enter opens the highlighted tile (the first match while typing), Esc clears the search and then closes, and a
-/// click on the empty background closes. A tile opens its widget and closes the launcher; its right-click (or the pin on
-/// hover) pins it as a tab pins (<see cref="TilePin"/>). The widget on screen has an accent ring on its square and a
-/// dot under its name (<see cref="Pick"/>).
+/// Typing searches (<see cref="LauncherTiles"/>: by name, best match first), the arrows move the highlight (on to the
+/// next page at an edge), Page Up / Page Down, the wheel and the dots turn pages, Enter opens the highlighted tile (the
+/// first match while typing), Esc clears the search and then closes, and a click on the empty background closes. A tile
+/// opens its widget and closes the launcher; its right-click (or the pin on hover) pins it as a tab pins
+/// (<see cref="TilePin"/>). The widget on screen has a dot under its name (<see cref="Pick"/>). Auto group (top right)
+/// keeps widgets in a folder per kind (<see cref="LauncherLayout.Group"/>).
 /// </para>
 /// One tile per widget, built the first time it shows and kept by id: opening again, a search or a pin only re-arranges
 /// the kept tiles or changes one in place. It fades and grows slightly in (150 ms) and out, on the GPU.
 /// </summary>
 public sealed class WidgetLauncher
 {
-    private const double TileWidth = 132, TileHeight = 150, Gap = 12, IconBox = 80, IconSize = 44;
+    private const double TileWidth = 148, TileHeight = 156, Gap = 6, IconBox = 96, IconSize = 52;
 
     private readonly Action<string> _open;
     private readonly Action _marketplace;
@@ -49,11 +51,28 @@ public sealed class WidgetLauncher
         IsSpellCheckEnabled = false,
     };
     private readonly Grid _searchField;
-    private readonly ScrollViewer _scroll;
-    private readonly TileGrid _grid = new() { CellWidth = TileWidth, CellHeight = TileHeight, Gap = Gap, MaxColumns = 7 };
+    /// <summary>The pages, side by side in <see cref="_grid"/>, seen one at a time: a canvas (it lets the grid be as wide
+    /// as all its pages) clipped to one page, the grid slid along by <see cref="_slide"/>.</summary>
+    private readonly Canvas _pager = new();
+    private readonly TranslateTransform _slide = new();
+    private Storyboard? _sliding;
+    private readonly TileGrid _grid = new() { CellWidth = TileWidth, CellHeight = TileHeight, Gap = Gap, MaxColumns = 8 };
+    /// <summary>A dot per page, the current one bright; a click turns to its page.</summary>
+    private readonly StackPanel _dots = new() { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 28) };
+    private int _page;
+    private DateTime _turned;
+    /// <summary>A dragged tile resting at a page's edge turns the page (again each time it fires while it stays there).</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _edge;
+    private int _edgeTurn;
+
+    // ---- Auto group: a folder per kind of widget (meta.json's "type"), kept so as widgets come and go ----
+    private readonly Func<bool> _autoGroup;
+    private readonly Action<bool> _setAutoGroup;
+    private readonly Func<string, string?> _kindOf;
+    private readonly Button _groupButton;
+    private readonly FontIcon _groupIcon = new() { Glyph = "\uE8B7", FontSize = 16 };
     private readonly TextBlock _noMatch;
     private readonly SolidColorBrush _clear = new(Microsoft.UI.Colors.Transparent);
-    private readonly SolidColorBrush _ring = Theme.B(Theme.Current.Accent);
 
     /// <summary>Every tile built so far, by widget id (and <see cref="LauncherTiles.Marketplace"/>).</summary>
     private readonly Dictionary<string, Tile> _tiles = new(StringComparer.Ordinal);
@@ -75,8 +94,8 @@ public sealed class WidgetLauncher
     private readonly Border _folderPanel;
     private readonly TextBlock _folderName;
     private readonly TileGrid _folderGrid = new() { CellWidth = TileWidth, CellHeight = TileHeight, Gap = FolderGap, MaxColumns = 4 };
-    /// <summary>A folder's mini squares and the room between them (26 + 6 + 26: 11 px all round in the 80 px square).</summary>
-    private const double MiniBox = 26, MiniGap = 6;
+    /// <summary>A folder's mini squares and the room between them (32 + 8 + 32: 12 px all round in the 96 px square).</summary>
+    private const double MiniBox = 32, MiniGap = 8;
     /// <summary>An open folder's tiles: more room between them than the grid's.</summary>
     private const double FolderGap = 24;
     private string? _openFolder;
@@ -93,10 +112,12 @@ public sealed class WidgetLauncher
     private bool _eatClick;
     private Point _pointer;
 
-    /// <summary>One widget's tile: its card (the clickable, highlighted element), icon, name and picked mark.</summary>
-    private sealed class Tile(Border card, Border square, FontIcon icon, TextBlock name, Grid picked, Grid? minis = null)
+    /// <summary>One widget's tile: its card (the clickable element), icon, name, running dot and keyboard highlight.</summary>
+    private sealed class Tile(Border card, Border square, FontIcon icon, TextBlock name, Grid picked, Border lit, Grid? minis = null)
     {
         public Border Card { get; } = card;
+        /// <summary>The keyboard's highlight: the same soft rounded fill the pointer gives (Pressable), under the contents.</summary>
+        public Border Lit { get; } = lit;
         /// <summary>The icon's rounded square: what lifts while dragged and grows when a tile can go into it.</summary>
         public Border Square { get; } = square;
         public FontIcon Icon { get; } = icon;
@@ -140,9 +161,15 @@ public sealed class WidgetLauncher
     /// <param name="pinned">Whether a widget is pinned (asked as its pin or menu shows).</param>
     /// <param name="setPinned">Pins or unpins a widget; the launcher stays open.</param>
     /// <param name="loadLayout">The arrangement Settings kept; <paramref name="saveLayout"/> keeps a new one.</param>
+    /// <param name="autoGroup">Whether Auto group is on (Settings); <paramref name="setAutoGroup"/> keeps a change.</param>
+    /// <param name="kindOf">A widget's kind (meta.json's "type": game, report…), or null.</param>
     public WidgetLauncher(Action<string> open, Action marketplace, Func<string, bool> pinned, Action<string, bool> setPinned,
-        string pinLabel, string unpinLabel, Func<IEnumerable<LauncherEntry>?> loadLayout, Action<List<LauncherEntry>> saveLayout)
+        string pinLabel, string unpinLabel, Func<IEnumerable<LauncherEntry>?> loadLayout, Action<List<LauncherEntry>> saveLayout,
+        Func<bool> autoGroup, Action<bool> setAutoGroup, Func<string, string?> kindOf)
     {
+        _autoGroup = autoGroup;
+        _setAutoGroup = setAutoGroup;
+        _kindOf = kindOf;
         _loadLayout = loadLayout;
         _saveLayout = saveLayout;
         _open = open;
@@ -155,10 +182,21 @@ public sealed class WidgetLauncher
 
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search widgets");
         _searchField = SearchField(_search);
-        foreach (var icon in _searchField.Children.OfType<FontIcon>()) icon.FontSize = 15; // the box is taller than most
-        _searchField.Width = 480;
+        foreach (var icon in _searchField.Children.OfType<FontIcon>()) icon.FontSize = 14; // the box is taller than most
+        _search.CornerRadius = new CornerRadius(20); // a pill, as Ubuntu's
+        _search.Height = 40;
+        _search.FontSize = 15;
+        _searchField.Width = 360;
         _searchField.HorizontalAlignment = HorizontalAlignment.Center;
-        _searchField.Margin = new Thickness(24, 72, 24, 20); // clear of the title bar, which drags the window
+        _searchField.Margin = new Thickness(24, 64, 24, 28); // clear of the title bar, which drags the window
+
+        // Auto group, at the top right: its icon in the accent while it's on.
+        _groupButton = IconButton(_groupIcon, "Auto group");
+        _groupButton.HorizontalAlignment = HorizontalAlignment.Right;
+        _groupButton.VerticalAlignment = VerticalAlignment.Center;
+        _groupButton.Margin = new Thickness(0, 64, 28, 28);
+        _groupButton.Click += (_, _) => ToggleAutoGroup();
+        ShowAutoGroup();
         _noMatch = new TextBlock
         {
             Text = "No match",
@@ -171,32 +209,39 @@ public sealed class WidgetLauncher
         };
         Grid.SetRow(_noMatch, 1);
 
-        _grid.HorizontalAlignment = HorizontalAlignment.Center;
+        _grid.HorizontalAlignment = HorizontalAlignment.Left;
         _grid.VerticalAlignment = VerticalAlignment.Top;
-        _scroll = new ScrollViewer
+        _grid.RenderTransform = _slide;
+        _pager.Children.Add(_grid);
+        Grid.SetRow(_pager, 2);
+        // A page is the room the pages have: as many rows and columns as fit it.
+        _pager.SizeChanged += (_, e) =>
         {
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = new Grid { Padding = new Thickness(40, 4, 40, 48), Children = { _grid } },
+            _pager.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            _grid.PageWidth = e.NewSize.Width;
+            _grid.PageHeight = e.NewSize.Height;
+            _root!.DispatcherQueue.TryEnqueue(() => Turn(_page, animate: false));
         };
-        Grid.SetRow(_scroll, 2);
+        _grid.LayoutUpdated += (_, _) => ShowDots();
+        Grid.SetRow(_dots, 3);
         _search.TextChanged += (_, _) =>
         {
             if (_openFolder is not null && _search.Text.Length > 0) CloseFolder(); // a search looks through every folder
             Arrange();
-            _scroll.ChangeView(null, 0, null, disableAnimation: true); // the best match is at the top
+            Turn(0, animate: false); // the best match is first
         };
 
+        var top = new Grid { Children = { _searchField, _groupButton } };
         var body = new Grid
         {
             RenderTransform = _zoom,
             RenderTransformOrigin = new Point(0.5, 0.3),
-            Children = { _searchField, _noMatch, _scroll },
+            Children = { top, _noMatch, _pager, _dots },
         };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // An open folder: its panel over the grid, dimmed; its name renames in place.
         _folderName = new TextBlock { FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -230,6 +275,10 @@ public sealed class WidgetLauncher
         _place.Interval = TimeSpan.FromMilliseconds(150); // promptly, but not for a pointer just passing over
         _place.IsRepeating = false;
         _place.Tick += (_, _) => PlaceReady();
+        _edge = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _edge.Interval = TimeSpan.FromMilliseconds(600);
+        _edge.IsRepeating = true;
+        _edge.Tick += (_, _) => TurnWhileDragging();
         _grid.LayoutUpdated += (_, _) => Follow();
         _folderGrid.LayoutUpdated += (_, _) => Follow();
 
@@ -241,6 +290,15 @@ public sealed class WidgetLauncher
             Children = { body, _folderLayer },
         };
         _root.PreviewKeyDown += OnKey;
+        // The wheel turns pages (one a notch, not faster than one each 300 ms), even over a tile.
+        _root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!IsOpen || _openFolder is not null || _drag is not null) return;
+            var delta = e.GetCurrentPoint(_root).Properties.MouseWheelDelta;
+            if (delta == 0 || DateTime.UtcNow - _turned < TimeSpan.FromMilliseconds(300)) return;
+            Turn(_page + (delta < 0 ? 1 : -1));
+            e.Handled = true;
+        }), handledEventsToo: true);
         // A click on the empty background (between and around the tiles, beside the search) closes.
         _root.Tapped += (_, e) =>
         {
@@ -268,7 +326,7 @@ public sealed class WidgetLauncher
         Pick(shown);
         _search.Text = "";
         Arrange();
-        _scroll.ChangeView(null, 0, null, disableAnimation: true);
+        Turn(0, animate: false);
         if (built > 0)
         {
             // The first opening builds the tiles; logged once they are laid out, so slowness shows in crew.log.
@@ -395,6 +453,7 @@ public sealed class WidgetLauncher
         // The owner's arrangement follows what's installed; each folder has a tile (its name, four small icons).
         _layout ??= LauncherLayout.From(_loadLayout());
         _layout.Sync(widgets.Select(w => (w.Key, w.Value.Name)));
+        if (_autoGroup() && _drag is null && _layout.Group(Kinds())) SaveLayout(); // a new widget joins its kind's folder
         foreach (var folder in _layout.Top.Where(LauncherLayout.IsFolder))
         {
             if (!_tiles.TryGetValue(folder, out var tile))
@@ -456,11 +515,11 @@ public sealed class WidgetLauncher
             {
                 var app = new Border
                 {
-                    CornerRadius = new CornerRadius(7),
+                    CornerRadius = new CornerRadius(9),
                     Background = Theme.B(p.Card),
                     BorderBrush = Theme.B(p.Border),
                     BorderThickness = new Thickness(1),
-                    Child = new FontIcon { FontSize = 14, Foreground = Theme.B(p.Text1) },
+                    Child = new FontIcon { FontSize = 17, Foreground = Theme.B(p.Text1) },
                 };
                 Grid.SetRow(app, i / 2);
                 Grid.SetColumn(app, i % 2);
@@ -471,7 +530,7 @@ public sealed class WidgetLauncher
         {
             Width = IconBox,
             Height = IconBox,
-            CornerRadius = new CornerRadius(20),
+            CornerRadius = new CornerRadius(24),
             Background = Theme.B(minis is null ? p.Card : p.Card2),
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
@@ -484,8 +543,7 @@ public sealed class WidgetLauncher
             FontSize = 13,
             Foreground = Theme.B(p.Text1),
             TextAlignment = TextAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            MaxLines = 2,
+            TextWrapping = TextWrapping.NoWrap, // one line, as Ubuntu's: the whole name on a long hover when cut
             TextTrimming = TextTrimming.CharacterEllipsis,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
@@ -499,24 +557,26 @@ public sealed class WidgetLauncher
             {
                 new Microsoft.UI.Xaml.Shapes.Ellipse
                 {
-                    Width = 6,
-                    Height = 6,
+                    Width = 5,
+                    Height = 5,
                     Fill = Theme.B(p.AccentText),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Bottom,
-                    Margin = new Thickness(0, 0, 0, 6),
+                    Margin = new Thickness(0, 0, 0, 9),
                 },
             },
         };
+        var lit = new Border { CornerRadius = new CornerRadius(18), Background = Theme.B(p.Card2), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
         var content = new Grid
         {
             Children =
             {
+                lit,
                 picked,
                 new StackPanel
                 {
                     Spacing = 10,
-                    Margin = new Thickness(8, 14, 8, 8),
+                    Margin = new Thickness(8, 12, 8, 8),
                     VerticalAlignment = VerticalAlignment.Top,
                     Children = { square, label },
                 },
@@ -526,9 +586,7 @@ public sealed class WidgetLauncher
         {
             Width = TileWidth,
             Height = TileHeight,
-            CornerRadius = new CornerRadius(14),
-            BorderThickness = new Thickness(2), // the keyboard's highlight, clear until lit
-            BorderBrush = _clear,
+            CornerRadius = new CornerRadius(18),
             Background = _clear,
             Child = content,
         };
@@ -546,7 +604,7 @@ public sealed class WidgetLauncher
         }
         Pressable(card, () => Run(id), pin is null ? [] : new FrameworkElement[] { pin });
         card.Tapped += (_, e) => e.Handled = true; // a tile, not the background
-        var tile = new Tile(card, square, icon, label, picked, minis);
+        var tile = new Tile(card, square, icon, label, picked, lit, minis);
         card.RenderTransform = tile.Shift;
         if (!marketplace) Draggable(tile, id);
         return tile;
@@ -564,25 +622,14 @@ public sealed class WidgetLauncher
         else _open(id);
     }
 
-    /// <summary>The widget on screen gets the picked mark; the tile that had it loses it.</summary>
+    /// <summary>The widget on screen gets the dot under its name, as Ubuntu marks a running app; the tile that had it loses it.</summary>
     private void Pick(string shown)
     {
         var tile = shown.Length > 0 && _tiles.TryGetValue(shown, out var t) ? t : null;
         if (ReferenceEquals(tile, _pickedTile)) return;
-        var p = Theme.Current;
-        if (_pickedTile is not null)
-        {
-            _pickedTile.Picked.Visibility = Visibility.Collapsed;
-            _pickedTile.Square.BorderBrush = Theme.B(p.Border);
-            _pickedTile.Square.BorderThickness = new Thickness(1);
-        }
+        if (_pickedTile is not null) _pickedTile.Picked.Visibility = Visibility.Collapsed;
         _pickedTile = tile;
-        if (tile is not null)
-        {
-            tile.Picked.Visibility = Visibility.Visible;
-            tile.Square.BorderBrush = Theme.B(p.AccentText);
-            tile.Square.BorderThickness = new Thickness(2);
-        }
+        if (tile is not null) tile.Picked.Visibility = Visibility.Visible;
     }
 
     /// <summary>
@@ -804,6 +851,18 @@ public sealed class WidgetLauncher
         // As Launchpad: passing over tiles moves nothing. Resting on a tile's middle puts the dragged one into it (a
         // folder); resting at a tile's edge or in a gap makes room there. The shown order changes only at edges, so
         // the tile under the pointer's middle is always a real one, never the dragged tile's own preview.
+        if (_openFolder is null)
+        {
+            // Held at the page's left or right edge: the page turns (again while it stays there).
+            var onPage = _pointer.X - _page * _grid.PageWidth;
+            var turn = onPage < 56 && _page > 0 ? -1 : onPage > _grid.PageWidth - 56 && _page < _grid.Pages - 1 ? 1 : 0;
+            if (turn != _edgeTurn)
+            {
+                _edgeTurn = turn;
+                _edge.Stop();
+                if (turn != 0) _edge.Start();
+            }
+        }
         var (at, middle, left) = grid.IndexAt(_pointer);
         var over = at >= 0 && at < _order.Count ? _order[at] : null;
         if (_openFolder is null && middle && over is not null && over != drag && over != LauncherTiles.Marketplace && !LauncherLayout.IsFolder(drag))
@@ -944,6 +1003,8 @@ public sealed class WidgetLauncher
         }
         _drag = null;
         _press = null;
+        _edge.Stop();
+        _edgeTurn = 0;
         _dwell.Stop();
         _dwellOn = null;
         Unmerge();
@@ -954,15 +1015,15 @@ public sealed class WidgetLauncher
         _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _eatClick = false);
     }
 
-    /// <summary>Highlights the tile at <paramref name="at"/> in the order shown (-1: none): a ring in the accent.</summary>
+    /// <summary>Highlights the tile at <paramref name="at"/> in the order shown (-1: none): the pointer's soft fill.</summary>
     private void Light(int at)
     {
         var tile = at >= 0 && at < _order.Count && _tiles.TryGetValue(_order[at], out var t) ? t : null;
         _lit = tile is null ? -1 : at;
         if (ReferenceEquals(tile, _litTile)) return;
-        if (_litTile is not null) _litTile.Card.BorderBrush = _clear;
+        if (_litTile is not null) _litTile.Lit.Visibility = Visibility.Collapsed;
         _litTile = tile;
-        if (tile is not null) tile.Card.BorderBrush = _ring;
+        if (tile is not null) tile.Lit.Visibility = Visibility.Visible;
     }
 
     private void OnKey(object sender, KeyRoutedEventArgs e)
@@ -980,6 +1041,8 @@ public sealed class WidgetLauncher
             case VirtualKey.Enter:
                 if (_lit >= 0 && _lit < _order.Count) Run(_order[_lit]);
                 break;
+            case VirtualKey.PageDown when _openFolder is null: Turn(_page + 1); break;
+            case VirtualKey.PageUp when _openFolder is null: Turn(_page - 1); break;
             case VirtualKey.Left: Move(-1, 0); break;
             case VirtualKey.Right: Move(1, 0); break;
             case VirtualKey.Up: Move(0, -1); break;
@@ -993,20 +1056,129 @@ public sealed class WidgetLauncher
     private void Move(int dx, int dy)
     {
         Light(LauncherTiles.Move(_lit, _order.Count, _openFolder is null ? _grid.Columns : _folderGrid.Columns, dx, dy));
-        _litTile?.Card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+        if (_openFolder is null && _lit >= 0) Turn(_grid.PageOf(_lit)); // on to the page the highlight went to
+    }
+
+    // ---- Pages ------------------------------------------------------------------------------------------------------
+
+    /// <summary>Shows page <paramref name="page"/> (kept in range), sliding to it unless <paramref name="animate"/> is false.</summary>
+    private void Turn(int page, bool animate = true)
+    {
+        page = Math.Clamp(page, 0, Math.Max(0, _grid.Pages - 1));
+        if (page != _page) _turned = DateTime.UtcNow;
+        _page = page;
+        var to = -page * _grid.PageWidth;
+        _sliding?.Stop();
+        _sliding = null;
+        if (!animate || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled || Math.Abs(_slide.X - to) < 1)
+            _slide.X = to;
+        else
+        {
+            // Eased across (260 ms), from where it is: a turn during a turn carries on from there.
+            var from = _slide.X;
+            _slide.X = to; // what a Stop goes back to
+            var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            Storyboard.SetTarget(a, _slide);
+            Storyboard.SetTargetProperty(a, "X");
+            var slide = _sliding = new Storyboard { Children = { a } };
+            slide.Completed += (_, _) => { if (ReferenceEquals(_sliding, slide)) _sliding = null; };
+            slide.Begin();
+        }
+        PaintDots();
+    }
+
+    /// <summary>A dot per page (none for a single page), changed only when the count changes.</summary>
+    private void ShowDots()
+    {
+        var pages = _openFolder is null && _grid.Pages > 1 ? _grid.Pages : 0;
+        if (_dots.Children.Count == pages) return;
+        while (_dots.Children.Count > pages) _dots.Children.RemoveAt(_dots.Children.Count - 1);
+        while (_dots.Children.Count < pages)
+        {
+            var index = _dots.Children.Count;
+            var dot = new Border
+            {
+                Width = 22,
+                Height = 22,
+                Background = _clear, // the room around the dot takes the click too
+                Child = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dot, $"Page {index + 1}");
+            dot.Tapped += (_, e) => { e.Handled = true; Turn(index); };
+            _dots.Children.Add(dot);
+        }
+        if (_page >= Math.Max(1, _grid.Pages)) Turn(_grid.Pages - 1, animate: false);
+        PaintDots();
+    }
+
+    private void PaintDots()
+    {
+        var p = Theme.Current;
+        for (var i = 0; i < _dots.Children.Count; i++)
+            if (_dots.Children[i] is Border { Child: Microsoft.UI.Xaml.Shapes.Ellipse e })
+                e.Fill = Theme.B(i == _page ? p.Text1 : p.Text3);
+    }
+
+    /// <summary>A dragged tile held at a page's left or right edge: the page turns, the tile stays on the pointer.</summary>
+    private void TurnWhileDragging()
+    {
+        if (_drag is null || _edgeTurn == 0) { _edge.Stop(); return; }
+        var to = Math.Clamp(_page + _edgeTurn, 0, Math.Max(0, _grid.Pages - 1));
+        if (to == _page) { _edge.Stop(); return; }
+        _pointer.X += (to - _page) * _grid.PageWidth; // the same place on screen, on the next page
+        Turn(to);
+        UpdateDrag();
+    }
+
+    // ---- Auto group ---------------------------------------------------------------------------------------------------
+
+    /// <summary>Auto group on: every widget into its kind's folder. Off: the kinds' folders give their widgets back.</summary>
+    private void ToggleAutoGroup()
+    {
+        var on = !_autoGroup();
+        _setAutoGroup(on);
+        if (_openFolder is not null) CloseFolder();
+        if (_layout is not null)
+        {
+            var changed = on ? _layout.Group(Kinds())
+                : _layout.Ungroup(Kinds().Values.OfType<string>().Concat(["game", "report", "utility", "chat"]).Select(LauncherLayout.KindName));
+            if (changed) SaveLayout();
+        }
+        Log.Write($"widget launcher: auto group {(on ? "on" : "off")}");
+        ShowAutoGroup();
+        Sync();
+        Arrange();
+        Turn(0, animate: false);
+    }
+
+    private void ShowAutoGroup()
+    {
+        var on = _autoGroup();
+        _groupIcon.Foreground = Theme.B(on ? Theme.Current.AccentText : Theme.Current.Text2);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_groupButton, on ? "Auto group: on" : "Auto group: off");
+    }
+
+    /// <summary>Each installed widget's kind.</summary>
+    private Dictionary<string, string?> Kinds()
+    {
+        var kinds = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (id, _, _) in _widgets) kinds.TryAdd(id, _kindOf(id));
+        return kinds;
     }
 
     /// <summary>The click was on the search or the scroll bar, not the background (a tile's click never comes here).</summary>
     private bool Inside(DependencyObject? source)
     {
         for (var n = source; n is not null && !ReferenceEquals(n, _root); n = VisualTreeHelper.GetParent(n))
-            if (ReferenceEquals(n, _searchField) || n is ScrollBar) return true;
+            if (ReferenceEquals(n, _searchField) || ReferenceEquals(n, _groupButton) || ReferenceEquals(n, _dots) || n is ScrollBar) return true;
         return false;
     }
 
     /// <summary>
     /// The tiles in rows of equal cells: as many columns as fit the width (at most <see cref="MaxColumns"/>), the rows
     /// centred, in <see cref="Order"/>; tiles not in it take no room. Few tiles (a search) are a short row, centred too.
+    /// Given a page size (<see cref="PageWidth"/>, <see cref="PageHeight"/>), as Ubuntu's app grid: pages of as many rows
+    /// as fit the height, side by side, each its own centred grid.
     /// </summary>
     private sealed partial class TileGrid : Panel
     {
@@ -1014,6 +1186,25 @@ public sealed class WidgetLauncher
         public double CellHeight { get; init; }
         public double Gap { get; init; }
         public int MaxColumns { get; init; } = 7;
+        /// <summary>Room kept at a page's sides.</summary>
+        private const double Side = 40;
+
+        public double PageWidth
+        {
+            get => _pageWidth;
+            set { if (value == _pageWidth) return; _pageWidth = value; InvalidateMeasure(); }
+        }
+        private double _pageWidth;
+
+        /// <summary>0: one long grid (an open folder's).</summary>
+        public double PageHeight
+        {
+            get => _pageHeight;
+            set { if (value == _pageHeight) return; _pageHeight = value; InvalidateMeasure(); }
+        }
+        private double _pageHeight;
+
+        private bool Paged => _pageWidth > 0 && _pageHeight > 0;
 
         /// <summary>The tiles shown, in order. Set it, and the grid lays them out again.</summary>
         public IReadOnlyList<UIElement> Order
@@ -1031,6 +1222,14 @@ public sealed class WidgetLauncher
         /// <summary>The tiles to a row in the last layout: where Up and Down go.</summary>
         public int Columns { get; private set; } = 1;
 
+        /// <summary>Rows on a page; tiles on a page; pages (1 when not paged).</summary>
+        public int Rows { get; private set; } = 1;
+        public int PerPage => Math.Max(1, Columns * Rows);
+        public int Pages => Paged ? Math.Max(1, (_order.Count + PerPage - 1) / PerPage) : 1;
+
+        /// <summary>The page the tile at <paramref name="index"/> of the order is on.</summary>
+        public int PageOf(int index) => Paged ? index / PerPage : 0;
+
         /// <summary>The columns the width took at the last measure: the arrange keeps them (it can get a hair less).</summary>
         private int _fit = 1;
         private double _left;
@@ -1042,12 +1241,15 @@ public sealed class WidgetLauncher
         public (int Index, bool Middle, bool Left) IndexAt(Point at)
         {
             var cols = Math.Max(1, Columns);
-            var col = Math.Clamp((int)Math.Floor((at.X - _left) / (CellWidth + Gap)), 0, cols - 1);
+            var page = Paged ? Math.Clamp((int)Math.Floor(at.X / _pageWidth), 0, Pages - 1) : 0;
+            var x = at.X - page * _pageWidth - _left;
+            var col = Math.Clamp((int)Math.Floor(x / (CellWidth + Gap)), 0, cols - 1);
             var row = Math.Max(0, (int)Math.Floor(at.Y / (CellHeight + Gap)));
-            var dx = at.X - _left - col * (CellWidth + Gap);
+            if (Paged) row = Math.Min(row, Rows - 1);
+            var dx = x - col * (CellWidth + Gap);
             var dy = at.Y - row * (CellHeight + Gap);
             var middle = dx > CellWidth * 0.22 && dx < CellWidth * 0.78 && dy > CellHeight * 0.08 && dy < CellHeight * 0.66;
-            return (Math.Min(row * cols + col, _order.Count), middle, dx < CellWidth / 2);
+            return (Math.Min(page * (Paged ? PerPage : 0) + row * cols + col, _order.Count), middle, dx < CellWidth / 2);
         }
 
         private int Fit(double width) =>
@@ -1060,8 +1262,15 @@ public sealed class WidgetLauncher
         {
             var cell = new Size(CellWidth, CellHeight);
             foreach (var child in Children) child.Measure(cell);
-            _fit = Fit(available.Width);
             var count = _order.Count;
+            if (Paged)
+            {
+                _fit = Fit(_pageWidth - 2 * Side);
+                Rows = Math.Max(1, (int)Math.Floor((_pageHeight + Gap) / (CellHeight + Gap)));
+                Columns = Math.Max(1, Math.Min(_fit, Math.Max(1, count)));
+                return new Size(Pages * _pageWidth, _pageHeight);
+            }
+            _fit = Fit(available.Width);
             if (count == 0) return new Size(0, 0);
             var columns = Math.Min(_fit, count);
             var rows = (count + columns - 1) / columns;
@@ -1073,13 +1282,16 @@ public sealed class WidgetLauncher
             var count = _order.Count;
             var columns = Math.Max(1, Math.Min(_fit, count));
             Columns = columns;
-            var left = _left = Math.Max(0, (final.Width - WidthOf(columns)) / 2);
+            var pageWidth = Paged ? _pageWidth : final.Width;
+            var left = _left = Math.Max(0, (pageWidth - WidthOf(columns)) / 2);
+            var perPage = Paged ? columns * Rows : int.MaxValue;
             var placed = new HashSet<UIElement>();
             for (var i = 0; i < count; i++)
             {
                 var child = _order[i];
                 placed.Add(child);
-                child.Arrange(new Rect(left + i % columns * (CellWidth + Gap), i / columns * (CellHeight + Gap), CellWidth, CellHeight));
+                var (page, j) = Paged ? (i / perPage, i % perPage) : (0, i);
+                child.Arrange(new Rect(page * pageWidth + left + j % columns * (CellWidth + Gap), j / columns * (CellHeight + Gap), CellWidth, CellHeight));
             }
             foreach (var child in Children)
                 if (!placed.Contains(child)) child.Arrange(new Rect(0, 0, 0, 0));

@@ -107,4 +107,56 @@ public class LauncherLayoutTests
         Assert.Equal(["b", "c"], l.Items(LauncherLayout.FolderPrefix + "1"));
         Assert.Equal(LauncherLayout.DefaultFolderName, l.NameOf(LauncherLayout.FolderPrefix + "1"));
     }
+
+    [Fact]
+    public void Auto_group_files_each_kind_in_its_folder_and_running_it_again_changes_nothing()
+    {
+        // a Backlog (utility), b Bug Hop (game), c Chess (game), d Sahra (no kind), e Quick Notes (utility), f Report (one report)
+        var l = LauncherLayout.From(null);
+        l.Sync([.. Installed, ("e", "Quick Notes"), ("f", "Weekly Standup")]);
+        var kinds = new Dictionary<string, string?> { ["a"] = "utility", ["b"] = "game", ["c"] = "game", ["d"] = null, ["e"] = "utility", ["f"] = "report" };
+
+        Assert.True(l.Group(kinds));
+
+        var games = l.FolderOf("b")!;
+        var tools = l.FolderOf("a")!;
+        Assert.Equal("Games", l.NameOf(games));
+        Assert.Equal(["b", "c"], l.Items(games));
+        Assert.Equal("Utilities", l.NameOf(tools));
+        Assert.Equal(["a", "e"], l.Items(tools));
+        Assert.Equal([tools, games, "d", "f"], l.Top); // each folder where its kind's first widget was; d and the lone report stay
+
+        l.MoveInFolder(games, "c", 0); // the owner's order in a folder holds
+        Assert.False(l.Group(kinds));
+        Assert.Equal(["c", "b"], l.Items(games));
+    }
+
+    [Fact]
+    public void Auto_group_takes_a_widget_from_another_folder_and_ungroup_leaves_the_owners_folders()
+    {
+        var l = Fresh();
+        var mine = l.Merge("d", "c")!; // the owner's folder: Chess and Sahra
+        l.Rename(mine, "Fun");
+        l.Group(new Dictionary<string, string?> { ["b"] = "game", ["c"] = "game" });
+
+        var games = l.FolderOf("b")!;
+        Assert.Equal(["b", "c"], l.Items(games));
+        Assert.Null(l.FolderOf("d")); // its folder kept only Sahra, so it became Sahra again
+
+        Assert.True(l.Ungroup(["Games", "Utilities"]));
+        Assert.Equal(["a", "b", "c", "d"], l.Top);
+
+        var fun = l.Merge("a", "d")!;
+        l.Rename(fun, "Fun");
+        Assert.False(l.Ungroup(["Games"]));
+        Assert.Equal("Fun", l.NameOf(l.FolderOf("a")!));
+    }
+
+    [Fact]
+    public void Kinds_name_their_folders()
+    {
+        Assert.Equal("Games", LauncherLayout.KindName("game"));
+        Assert.Equal("Utilities", LauncherLayout.KindName("utility"));
+        Assert.Equal("Widgets", LauncherLayout.KindName("widget"));
+    }
 }

@@ -31,7 +31,8 @@ public sealed partial class MainWindow
     {
         var launcher = _launcher = new WidgetLauncher(OpenWidget, OpenWidgetStoreTab, id => _widgetPins.IsPinned(id), SetWidgetPinned,
             PinTabText, UnpinTabText, // the same pin as a tab's
-            () => _host.Settings.LauncherLayout, SaveLauncherLayout);
+            () => _host.Settings.LauncherLayout, SaveLauncherLayout,
+            () => _host.Settings.LauncherAutoGroup, SaveLauncherAutoGroup, WidgetKind);
         // Checked once the change settles: a pin from the launcher slides the selection onto the tab it puts in and
         // puts it back (SetWidgetPinned), and that's no reason to close.
         _tabs.SelectionChanged += (_, _) =>
@@ -125,6 +126,25 @@ public sealed partial class MainWindow
             .Select(t => _widgetPages.TryGetValue(t, out var p) ? p.Id : null)
             .OfType<string>();
         if (_widgetPins.Order(order)) SaveWidgetPins();
+    }
+
+    /// <summary>Each widget's kind (its meta.json's "type"), read once per widget.</summary>
+    private readonly Dictionary<string, string?> _widgetKinds = new(StringComparer.Ordinal);
+
+    private string? WidgetKind(string id)
+    {
+        if (_widgetKinds.TryGetValue(id, out var kind)) return kind;
+        try { kind = Crew.Core.Widgets.Gallery.TypeOf(WidgetHost.Instance.Store.CurrentDir(id)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { kind = null; }
+        return _widgetKinds[id] = kind;
+    }
+
+    private void SaveLauncherAutoGroup(bool on)
+    {
+        _host.Settings.LauncherAutoGroup = on;
+        var onDisk = _host.SettingsStore.Load();
+        onDisk.LauncherAutoGroup = on;
+        _host.SettingsStore.Save(onDisk);
     }
 
     /// <summary>The launcher as the owner arranged it (dragged tiles, folders), kept in Settings as the pins are.</summary>

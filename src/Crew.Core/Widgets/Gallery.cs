@@ -12,6 +12,9 @@ public record GalleryItem(string Slug, string Name, string Icon, string Descript
 /// <summary>The ready-made widgets shipped with Crew (WidgetGallery\&lt;slug&gt;\ with index.html and meta.json).</summary>
 public static class Gallery
 {
+    /// <summary>The kind of the widget in <paramref name="dir"/>: its meta.json's "type" (game, report…), or null.</summary>
+    public static string? TypeOf(string dir) => Meta.Type(Path.Combine(dir, "meta.json"));
+
     /// <summary>The gallery's list of featured widgets: a JSON array of folder names, in the order they show.</summary>
     public const string FeaturedFile = "featured.json";
 

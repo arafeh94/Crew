@@ -161,6 +161,83 @@ public sealed class LauncherLayout
         return true;
     }
 
+    /// <summary>The folder auto group files a kind of widget in (meta.json's "type"): Games, Reports, Utilities, Chat;
+    /// another word capitalised, with an s.</summary>
+    public static string KindName(string kind) => kind switch
+    {
+        "game" => "Games",
+        "report" => "Reports",
+        "utility" => "Utilities",
+        "chat" => "Chat",
+        _ => kind.Length == 0 ? DefaultFolderName : char.ToUpperInvariant(kind[0]) + kind[1..] + "s",
+    };
+
+    /// <summary>
+    /// Auto group: each widget of a kind (<paramref name="kindOf"/>; meta.json's "type") that two or more widgets share
+    /// goes into that kind's folder (<see cref="KindName"/>), made where the kind's first widget was. A widget already in
+    /// its folder stays where it is in it, so running it again changes nothing and the owner's order there holds.
+    /// Widgets without a kind, and a kind of one, stay as they are. True when it changed.
+    /// </summary>
+    public bool Group(IReadOnlyDictionary<string, string?> kindOf)
+    {
+        var changed = false;
+        var kinds = Widgets
+            .Select(w => (Widget: w, Kind: kindOf.GetValueOrDefault(w)))
+            .Where(w => !string.IsNullOrEmpty(w.Kind))
+            .GroupBy(w => w.Kind!, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1)
+            .ToList();
+        foreach (var kind in kinds)
+        {
+            var name = KindName(kind.Key);
+            var folder = _folders.Values.FirstOrDefault(f => f.Name == name);
+            foreach (var (widget, _) in kind)
+            {
+                if (folder?.Items.Contains(widget) == true) continue;
+                var at = Remove(widget);
+                if (folder is null)
+                {
+                    folder = new Folder(NewFolderId(), name, [widget]);
+                    _folders[folder.Id] = folder;
+                    _top.Insert(at is { } i ? Math.Min(i, _top.Count) : _top.Count, folder.Id);
+                }
+                else folder.Items.Add(widget);
+                changed = true;
+            }
+        }
+        return Tidy() | changed;
+    }
+
+    /// <summary>Auto group off: the folders named <paramref name="names"/> (the kinds' folders) give their widgets back
+    /// to the top level, in their place and order. Folders with other names stay. True when it changed.</summary>
+    public bool Ungroup(IEnumerable<string> names)
+    {
+        var undo = names.ToHashSet(StringComparer.Ordinal);
+        var changed = false;
+        for (var i = _top.Count - 1; i >= 0; i--)
+        {
+            if (!_folders.TryGetValue(_top[i], out var f) || !undo.Contains(f.Name)) continue;
+            _folders.Remove(f.Id);
+            _top.RemoveAt(i);
+            _top.InsertRange(i, f.Items);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>Takes a widget out of wherever it is; its place on the top level when it was there.</summary>
+    private int? Remove(string widget)
+    {
+        var at = _top.IndexOf(widget);
+        if (at >= 0)
+        {
+            _top.RemoveAt(at);
+            return at;
+        }
+        foreach (var f in _folders.Values) f.Items.Remove(widget);
+        return null;
+    }
+
     /// <summary>Renames a folder (trimmed; empty or the same: nothing).</summary>
     public bool Rename(string folder, string name)
     {

@@ -624,6 +624,9 @@ public class CrewSettings
     /// </summary>
     public List<Widgets.LauncherEntry> LauncherLayout { get; set; } = [];
 
+    /// <summary>The widget launcher's Auto group: widgets kept in a folder per kind (games, reports…).</summary>
+    public bool LauncherAutoGroup { get; set; }
+
     /// <summary>Issues pinned on the Home board (right-click a row → Pin), in pin order: shown at the top whatever the filters.</summary>
     public List<string> PinnedIssues { get; set; } = [];
 
