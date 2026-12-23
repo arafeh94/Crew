@@ -21,8 +21,8 @@ namespace Crew.App.Views;
 /// Typing searches (<see cref="LauncherTiles"/>: by name, best match first), the arrows move a highlight through the
 /// tiles, Enter opens the highlighted tile (the first match while typing), Esc clears the search and then closes, and a
 /// click on the empty background closes. A tile opens its widget and closes the launcher; its right-click (or the pin on
-/// hover) pins it as a tab pins (<see cref="TilePin"/>). The widget on screen is the picked tile
-/// (<see cref="WindowHelpers.PickedMark"/>).
+/// hover) pins it as a tab pins (<see cref="TilePin"/>). The widget on screen has an accent ring on its square and a
+/// dot under its name (<see cref="Pick"/>).
 /// </para>
 /// One tile per widget, built the first time it shows and kept by id: opening again, a search or a pin only re-arranges
 /// the kept tiles or changes one in place. It fades and grows slightly in (150 ms) and out, on the GPU.
@@ -489,7 +489,25 @@ public sealed class WidgetLauncher
             TextTrimming = TextTrimming.CharacterEllipsis,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var picked = PickedMark(radius: 12, inset: 24);
+        // The widget on screen: a dot under its name, as a dock marks a running app (with the accent ring on its
+        // square, see Pick). A list's picked mark (a tinted block and a side bar) read as a broken highlight on a tile.
+        var picked = new Grid
+        {
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    Fill = Theme.B(p.AccentText),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 0, 6),
+                },
+            },
+        };
         var content = new Grid
         {
             Children =
@@ -551,9 +569,20 @@ public sealed class WidgetLauncher
     {
         var tile = shown.Length > 0 && _tiles.TryGetValue(shown, out var t) ? t : null;
         if (ReferenceEquals(tile, _pickedTile)) return;
-        if (_pickedTile is not null) _pickedTile.Picked.Visibility = Visibility.Collapsed;
+        var p = Theme.Current;
+        if (_pickedTile is not null)
+        {
+            _pickedTile.Picked.Visibility = Visibility.Collapsed;
+            _pickedTile.Square.BorderBrush = Theme.B(p.Border);
+            _pickedTile.Square.BorderThickness = new Thickness(1);
+        }
         _pickedTile = tile;
-        if (tile is not null) tile.Picked.Visibility = Visibility.Visible;
+        if (tile is not null)
+        {
+            tile.Picked.Visibility = Visibility.Visible;
+            tile.Square.BorderBrush = Theme.B(p.AccentText);
+            tile.Square.BorderThickness = new Thickness(2);
+        }
     }
 
     /// <summary>
