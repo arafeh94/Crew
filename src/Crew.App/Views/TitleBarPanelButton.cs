@@ -29,12 +29,21 @@ internal sealed class TitleBarPanelButton
     private readonly Flyout _flyout;
     private DateTimeOffset _lastClick;
     private DateTimeOffset _closedAt;
+    private readonly FrameworkElement _content;
+    private readonly string _name;
+    /// <summary>When the last open began (for its timing line), and whether one has finished yet.</summary>
+    private long _openStarted;
+    private bool _openedOnce;
+    /// <summary>The content while it's laid out ahead of the first open (<see cref="Warm"/>); null otherwise.</summary>
+    private Popup? _warming;
 
     /// <param name="glyph">The button's Segoe Fluent glyph.</param>
     /// <param name="name">Its name (the hint and screen readers): "Chats".</param>
     /// <param name="content">What drops down: the feature's own panel, sized by itself (up to 420 × 720).</param>
     public TitleBarPanelButton(string glyph, string name, FrameworkElement content)
     {
+        _content = content;
+        _name = name;
         _button = CaptionButton(new FontIcon { Glyph = glyph, FontSize = 15 }, name);
         _badge = new TitleBadge(_button, name);
         Root = _badge.Root;
@@ -56,7 +65,25 @@ internal sealed class TitleBarPanelButton
             // A second click on the button reaches it through the dropdown's overlay: a double-click opens the tab.
             OverlayInputPassThroughElement = _button,
         };
-        _flyout.Opened += (_, _) => Opened?.Invoke();
+        _flyout.Opened += (_, _) =>
+        {
+            Opened?.Invoke();
+            if (_openStarted != 0)
+                Log.Write($"timing: {_name} dropdown opened in {System.Diagnostics.Stopwatch.GetElapsedTime(_openStarted).TotalMilliseconds:0} ms{(_openedOnce ? "" : " (first)")}");
+            _openStarted = 0;
+            _openedOnce = true;
+        };
+        // A first open used to wait about a second while WinUI applied the content's templates and laid it out: that
+        // is done ahead, a few seconds after the button shows, while Crew is idle.
+        _button.Loaded += (_, _) =>
+        {
+            if (_openedOnce || _warming is not null) return;
+            var wait = _button.DispatcherQueue.CreateTimer();
+            wait.Interval = TimeSpan.FromSeconds(4);
+            wait.IsRepeating = false;
+            wait.Tick += (_, _) => Warm();
+            wait.Start();
+        };
         _flyout.Closed += (_, _) =>
         {
             _closedAt = DateTimeOffset.UtcNow;
@@ -86,7 +113,48 @@ internal sealed class TitleBarPanelButton
     /// <summary>Opens the dropdown (nothing when it is open).</summary>
     public void Open()
     {
-        if (!_flyout.IsOpen) _flyout.ShowAt(_button);
+        if (_flyout.IsOpen) return;
+        Cool();
+        _openStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        _flyout.ShowAt(_button);
+    }
+
+    /// <summary>
+    /// Lays the content out once, unseen, before anyone opens the dropdown: in a popup of its own at the dropdown's
+    /// size, transparent and not taking clicks, for one layout pass, then back to the dropdown.
+    /// </summary>
+    private void Warm()
+    {
+        if (_openedOnce || _flyout.IsOpen || _warming is not null || _button.XamlRoot is null) return;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        _flyout.Content = null;
+        _warming = new Popup
+        {
+            XamlRoot = _button.XamlRoot,
+            Opacity = 0,
+            IsHitTestVisible = false,
+            Child = new Border { Width = 420, MaxHeight = 720, Child = _content },
+        };
+        _warming.IsOpen = true;
+        _content.UpdateLayout();
+        var popup = _warming;
+        _button.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!ReferenceEquals(_warming, popup)) return; // a click got there first
+            Cool();
+            Log.Write($"timing: {_name} dropdown laid out ahead in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms");
+        });
+    }
+
+    /// <summary>Gives the content back to the dropdown after <see cref="Warm"/>.</summary>
+    private void Cool()
+    {
+        if (_warming is not { } popup) return;
+        _warming = null;
+        popup.IsOpen = false;
+        if (popup.Child is Border holder) holder.Child = null;
+        popup.Child = null;
+        _flyout.Content = _content;
     }
 
     /// <summary>Closes the dropdown.</summary>
