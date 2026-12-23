@@ -105,6 +105,10 @@ public sealed class WidgetLauncher
         /// <summary>A folder's tile: its first four widgets' icons, small, two by two.</summary>
         public Grid? Minis { get; } = minis;
         public TranslateTransform Shift { get; } = new();
+        /// <summary>The card's contents: what grows while the tile is dragged. Not the card itself, which follows the
+        /// pointer by its RenderTransform (<see cref="Shift"/>), and WinUI refuses Scale's CenterPoint on an element
+        /// whose RenderTransform is in use (it crashed the launcher on a drag).</summary>
+        public UIElement Body => Card.Child;
 
         /// <summary>A folder's name and its first four widgets' icons, changed in place.</summary>
         public void ShowFolder(string label, IReadOnlyList<string> glyphs)
@@ -706,7 +710,7 @@ public sealed class WidgetLauncher
         // Lifted: over everything, a little bigger, its square raised with a shadow, its name hidden.
         var tile = _tiles[id];
         Canvas.SetZIndex(tile.Card, 100);
-        Grow(tile.Card, 1.08f);
+        Grow(tile.Body, 1.08f);
         tile.Name.Opacity = 0;
         tile.Square.Shadow ??= new ThemeShadow();
         tile.Square.Translation = new System.Numerics.Vector3(0, 0, 32);
@@ -843,7 +847,7 @@ public sealed class WidgetLauncher
         // As Launchpad: the tile it would go into grows, its square lighter; the dragged one shrinks onto it.
         Grow(tile.Square, 1.18f);
         tile.Square.Background = Theme.B(Theme.Current.Border);
-        if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Card, 0.9f);
+        if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Body, 0.9f);
     }
 
     private void Unmerge()
@@ -852,7 +856,7 @@ public sealed class WidgetLauncher
         {
             Grow(tile.Square, 1);
             tile.Square.Background = Theme.B(tile.Minis is null ? Theme.Current.Card : Theme.Current.Card2);
-            if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Card, 1.08f);
+            if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Body, 1.08f);
         }
         _mergeTarget = null;
     }
@@ -894,7 +898,7 @@ public sealed class WidgetLauncher
         Unmerge();
         if (_drag is { } drag && _tiles.TryGetValue(drag, out var tile))
         {
-            Grow(tile.Card, 1);
+            Grow(tile.Body, 1);
             tile.Name.Opacity = 1;
             tile.Square.Translation = default;
             // Back into its place from where it was dropped, eased (not a jump).
