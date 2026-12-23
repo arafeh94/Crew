@@ -539,4 +539,26 @@ public sealed class WidgetStoreTests : IDisposable
         Assert.Null(_store.Find("never-was"));
         Assert.Throws<DirectoryNotFoundException>(() => _store.Get(id)); // Get still says so
     }
+
+    [Fact]
+    public void A_preinstalled_gallery_widget_is_put_in_once_and_a_removed_one_stays_removed()
+    {
+        var root = _root + "-gallery";
+        foreach (var (slug, meta) in new[] { ("form", "{\"name\":\"Form\",\"preinstalled\":true}"), ("game", "{\"name\":\"Game\"}") })
+        {
+            Directory.CreateDirectory(Path.Combine(root, slug));
+            File.WriteAllText(Path.Combine(root, slug, "index.html"), slug);
+            File.WriteAllText(Path.Combine(root, slug, "meta.json"), meta);
+        }
+        var items = Gallery.List(root);
+        Assert.Equal([true, false], items.Select(i => i.Preinstalled));
+
+        var added = _store.InstallPreinstalled(items);
+        var id = Assert.Single(added);
+        Assert.Equal("form", _store.Get(id).Gallery);
+        Assert.Empty(_store.InstallPreinstalled(items)); // once
+
+        _store.Delete(id);
+        Assert.Empty(new WidgetStore(_root).InstallPreinstalled(Gallery.List(root))); // removed: stays removed
+    }
 }

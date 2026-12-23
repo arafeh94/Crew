@@ -1,0 +1,9 @@
+{
+  "name": "Self-evaluation",
+  "version": "1.0",
+  "type": "utility",
+  "icon": "",
+  "color": "review",
+  "preinstalled": true,
+  "description": "Your yearly self-evaluation: tick the skills you show, rate them, give an example, and answer the reflection questions. Save sends your answers privately, on Teams, to Mohamad Arafeh and Ahmad Hammoud only."
+}

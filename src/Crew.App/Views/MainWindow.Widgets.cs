@@ -48,6 +48,13 @@ public sealed partial class MainWindow
             if (updated.Count > 0) Log.Write($"widgets: updated from the gallery: {string.Join(", ", updated)}");
         }
         catch (Exception ex) { Log.Write($"widgets: update from the gallery: {ex.Message}"); }
+        // Gallery widgets marked preinstalled: put in once, the first start that has them (one removed stays removed).
+        try
+        {
+            var added = host.Store.InstallPreinstalled(Crew.Core.Widgets.Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery")));
+            if (added.Count > 0) Log.Write($"widgets: preinstalled: {string.Join(", ", added)}");
+        }
+        catch (Exception ex) { Log.Write($"widgets: preinstall: {ex.Message}"); }
         // The pinned ones first, in the sidebar's order; then the others, running with no tab (in the launcher).
         var saved = host.Store.LoadSaved();
         _widgetPins = new WidgetPins(_host.Settings.PinnedWidgets, saved.Select(i => i.Id));

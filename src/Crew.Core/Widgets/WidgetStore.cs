@@ -225,6 +225,39 @@ public sealed partial class WidgetStore(string root)
         return updated;
     }
 
+    /// <summary>preinstalled.json in the store: the gallery widgets marked preinstalled that were put in once.</summary>
+    public const string PreinstalledFile = "preinstalled.json";
+
+    /// <summary>
+    /// Gallery widgets marked "preinstalled" (meta.json), installed by themselves the first time a Crew has them, once:
+    /// one the user removes stays removed (<see cref="PreinstalledFile"/> keeps the ones put in), and one already
+    /// installed isn't added twice. Run before the widgets load. The ids installed.
+    /// </summary>
+    public IReadOnlyList<string> InstallPreinstalled(IReadOnlyList<GalleryItem> items)
+    {
+        var path = Path.Combine(root, PreinstalledFile);
+        var seeded = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (File.Exists(path) && JsonSerializer.Deserialize<List<string>>(File.ReadAllText(path)) is { } had) seeded.UnionWith(had.Where(s => !string.IsNullOrWhiteSpace(s)));
+        }
+        catch (JsonException) { }
+        var installed = new List<string>();
+        var changed = false;
+        foreach (var item in items.Where(i => i.Preinstalled && !seeded.Contains(i.Slug)))
+        {
+            if (Installed(item) is null) installed.Add(Install(item.Dir).Id);
+            seeded.Add(item.Slug);
+            changed = true;
+        }
+        if (changed)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(path, JsonSerializer.Serialize(seeded));
+        }
+        return installed;
+    }
+
     /// <summary>
     /// The gallery has a newer copy than the one this widget was installed from (one installed before Crew kept the
     /// fingerprint: its saved files differ from the gallery's). The gallery card's Update.

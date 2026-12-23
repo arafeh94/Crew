@@ -8,8 +8,9 @@ namespace Crew.Core.Widgets;
 /// <param name="Type">meta.json's "type" (game, chat, utility, report), lower-case, shown as a tag on its card.</param>
 /// <param name="Featured">Its place in the gallery's featured.json (0 first), or null when it isn't featured.</param>
 /// <param name="Skill">A file handler with a skill.md: it tells Ask Claude how to read and make its files (FileSkills).</param>
+/// <param name="Preinstalled">meta.json's "preinstalled": true: installed by itself once (<see cref="WidgetStore.InstallPreinstalled"/>).</param>
 public record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir, string? Color = null, string? Version = null, string? Type = null, int? Featured = null,
-    bool Skill = false);
+    bool Skill = false, bool Preinstalled = false);
 
 /// <summary>The ready-made widgets shipped with Crew (WidgetGallery\&lt;slug&gt;\ with index.html and meta.json).</summary>
 public static class Gallery
@@ -35,7 +36,8 @@ public static class Gallery
                 var meta = Path.Combine(d, "meta.json");
                 var (name, icon, description) = Meta.Read(meta);
                 var at = featured.IndexOf(slug);
-                return new GalleryItem(slug, name ?? slug, icon ?? WidgetStore.DefaultIcon, description ?? "", d, Meta.Color(meta), Meta.Version(meta), Meta.Type(meta), at >= 0 ? at : null);
+                return new GalleryItem(slug, name ?? slug, icon ?? WidgetStore.DefaultIcon, description ?? "", d, Meta.Color(meta), Meta.Version(meta), Meta.Type(meta), at >= 0 ? at : null,
+                    Preinstalled: Meta.Preinstalled(meta));
             })
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -103,6 +105,18 @@ internal static class Meta
                 && v.ValueKind == JsonValueKind.String && v.GetString()?.Trim().ToLowerInvariant() is { } c && Colors.Contains(c) ? c : null;
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>The meta's "preinstalled": true; anything else is false.</summary>
+    public static bool Preinstalled(string path)
+    {
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("preinstalled", out var v) && v.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException) { return false; }
     }
 
     /// <summary>The meta's "version": digits with up to three dots (1.2, 2.0.1), else null.</summary>
