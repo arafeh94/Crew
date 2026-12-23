@@ -204,6 +204,9 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   `WindowHelpers.CrewInFront`. Never call `AppNotificationManager` anywhere else.
 - what runs code (a run configuration's Python or node runner, Project settings' defaults): `InterpreterPicker`
 - a project's colour (Settings → Projects, Project settings): `ProjectColorPicker`
+- a page of Crew's browser: `BrowserPage`, registered in `BrowserPages` and shown by an `IBrowserHost` (the Browser
+  tabs, or the Git tab's file tabs for a project's run); agents reach every page by its id (t1…) through the `browser`
+  tool.
 
 Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
 thing and change them too.
