@@ -14,7 +14,11 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
 
     /// <summary>Free models can be slow on big prompts; the library default (100 s) is too short.</summary>
     public static readonly TimeSpan CallTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>The most an ask that works may take (<see cref="AskRequest.TimeLimit"/>): an install, a build, the tests.</summary>
+    public static readonly TimeSpan WorkTimeout = TimeSpan.FromMinutes(30);
     public const string TooSlow = "the model took more than 5 minutes; try again or pick a faster model in Settings";
+    public const string TooLong = "the work took more than 30 minutes and was stopped; ask for a smaller part";
     public const string Interrupted = "the call to Relay was interrupted before the model answered; try again";
 
     /// <summary>Where asks without tools run (<see cref="NoTools.Folder"/>); null: in Relay's empty folder, as any other.</summary>
@@ -98,25 +102,26 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (cwd is not null) args["cwd"] = cwd;
         if (r.OnText is not null || r.OnStep is not null) args["stream"] = true; // else Relay sends nothing before the answer
 
+        var limit = r.TimeLimit is { } l && l > TimeSpan.Zero ? (l < WorkTimeout ? l : WorkTimeout) : CallTimeout;
         var sw = Stopwatch.StartNew();
         try
         {
-            var (text, isError) = await CallAsync("ask", args, ct, r.OnText, r.OnStep);
+            var (text, isError) = await CallAsync("ask", args, ct, r.OnText, r.OnStep, limit);
             if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
             return new AskResult(null, null, refused.Provider ?? r.Provider, refused.Model ?? r.Model, refused.Error ?? text, sw.ElapsedMilliseconds,
                 refused.TokensIn, refused.TokensOut);
         }
-        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
             var message = ex switch
             {
                 HttpRequestException => NotRunning,
                 // Only a call that ran the full time limit is "too slow"; one cut short was interrupted (e.g. the
                 // connection closed), which says nothing about the model.
-                TaskCanceledException when sw.Elapsed >= CallTimeout - TimeSpan.FromSeconds(5) => TooSlow,
-                TaskCanceledException => Interrupted,
+                OperationCanceledException when sw.Elapsed >= limit - TimeSpan.FromSeconds(5) => limit > CallTimeout ? TooLong : TooSlow,
+                OperationCanceledException => Interrupted,
                 _ => ex.Message,
             };
             return new AskResult(null, null, r.Provider, r.Model, message, sw.ElapsedMilliseconds);
@@ -210,15 +215,19 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         return new RelayTaskResult(Str(r, "task_id") ?? "", Str(r, "state") ?? "", Str(r, "answer"), Str(r, "error"), List("added"), List("modified"));
     }
 
-    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct, Action<string>? onText = null, Action<string>? onStep = null)
+    /// <param name="limit">How long the call may take: <see cref="CallTimeout"/> unless an ask says longer.</param>
+    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct, Action<string>? onText = null,
+        Action<string>? onStep = null, TimeSpan? limit = null)
     {
+        using var timed = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timed.CancelAfter(limit ?? CallTimeout);
         for (var attempt = 0; ; attempt++)
         {
-            var client = await ConnectAsync(ct);
+            var client = await ConnectAsync(timed.Token);
             try
             {
                 var progress = onText is null && onStep is null ? null : new TextProgress(new StreamedText(onText ?? (_ => { }), onStep));
-                var result = await client.CallToolAsync(tool, args, progress, cancellationToken: ct);
+                var result = await client.CallToolAsync(tool, args, progress, cancellationToken: timed.Token);
                 var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
                 return (text, result.IsError == true);
             }
@@ -248,7 +257,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
                 Name = "crew",
                 TransportMode = HttpTransportMode.StreamableHttp,
                 AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {key}" },
-            }, new HttpClient { Timeout = CallTimeout }, null, true);
+            }, new HttpClient { Timeout = WorkTimeout + TimeSpan.FromMinutes(1) }, null, true); // each call's own limit is in CallAsync
             _client = await McpClient.CreateAsync(transport, new McpClientOptions
             {
                 ClientInfo = new Implementation { Name = "crew", Version = "1.0" },

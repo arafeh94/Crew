@@ -131,8 +131,8 @@ public static class GitAssist
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
-            b.AppendLine("branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches yourself."
-                + (changes ? " A change goes in the plan, a command to run in \"run\"." : ""));
+            b.AppendLine(changes ? "branch -vv, stash list, or the files. For a change or a fix, work here as said above."
+                : "branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches yourself.");
         }
         if (history.Count > 0)
         {
@@ -142,7 +142,7 @@ public static class GitAssist
         }
         b.AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change, and \"agents\" only for work an agent does beside it." : ".")
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for work an agent does beside yours." : ".")
             + " \"answer\" comes first and holds only your words, never this JSON again.");
         return b.ToString();
     }
@@ -207,22 +207,25 @@ public static class GitAssist
         bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
         var now = DateTimeOffset.Now;
         var reading = readOnly || s.GitAskReadOnly;
-        var changes = folder is not null && names.Contains(from) && ModeFor(Model(s), reading) == "auto"; // a change needs a branch to commit on
+        // Auto works in the checkout itself: it edits, installs, builds and runs the tests (GitAgent.PromptGuide).
+        var changes = folder is not null && ModeFor(Model(s), reading) == "auto";
         AskRequest Shape(ModelRef m, AskRequest r)
         {
             var mode = folder is null ? "readonly" : ModeFor(m, reading);
-            var ask = mode == "auto" && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
+            // A question asked read only (cheaper) only when it can't work: in Auto the model may have to.
+            var ask = mode == "auto" && !changes && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
             var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
             return r with
             {
                 Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
+                TimeLimit = ask == "auto" && changes ? RelayClient.WorkTimeout : null,
             };
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);
         return ok is { } r
-            ? ((changes ? r.Parsed : r.Parsed with { Plan = null, Run = null }) with { Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result) }, By(r.Result), null)
+            ? ((changes ? r.Parsed with { Plan = null } : r.Parsed with { Plan = null, Run = null }) with { Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result) }, By(r.Result), null)
             : (null, null, error);
     }
 

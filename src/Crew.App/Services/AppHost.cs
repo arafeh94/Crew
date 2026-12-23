@@ -1508,7 +1508,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         // Close the old connection only after calls already running on it could have finished (a report or brief
         // in progress keeps going); closing it at once cut them off mid-answer.
         if (old is IAsyncDisposable d)
-            _ = Task.Delay(RelayClient.CallTimeout + TimeSpan.FromMinutes(1)).ContinueWith(_ => d.DisposeAsync().AsTask(), TaskScheduler.Default);
+            _ = Task.Delay(RelayClient.WorkTimeout + TimeSpan.FromMinutes(1)).ContinueWith(_ => d.DisposeAsync().AsTask(), TaskScheduler.Default);
         // Warm up the Relay connection in the background so the first AI action doesn't stall.
         if (_relay is RelayClient warm) _ = Task.Run(async () => { try { await warm.ModelsAsync(CancellationToken.None); } catch (Exception) { } });
         SettingsReloaded?.Invoke();

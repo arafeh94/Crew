@@ -304,7 +304,7 @@ internal sealed partial class GitPage
         static Func<IconElement> Glyph(string glyph) => () => new FontIcon { Glyph = glyph, FontSize = 13 };
         var readOnly = new SearchPicker.Choice(ReadOnlyTag, "Read only", Sub: can ? "Answers questions, changes nothing" : $"{model.Provider ?? "Relay's default route"} has no Auto", Icon: Glyph("\uE890"));
         var auto = GitAssist.Auto(_host.Settings);
-        _mode.Set(can ? [new(AutoTag, "Auto", Sub: "Edits the code and commits on this branch", Icon: Glyph("\uE945")), readOnly] : [readOnly], auto ? AutoTag : ReadOnlyTag);
+        _mode.Set(can ? [new(AutoTag, "Auto", Sub: "Edits files and runs commands here", Icon: Glyph("\uE945")), readOnly] : [readOnly], auto ? AutoTag : ReadOnlyTag);
         // The pick's icon on the button: Auto's lightning in the accent, Read only's eye.
         var autoOn = _mode.Selected == AutoTag;
         _mode.ShowGlyph(autoOn ? "\uE945" : "\uE890", autoOn ? Theme.B(P.AccentText) : null);
@@ -691,8 +691,16 @@ internal sealed partial class GitPage
                 });
                 return;
             }
+            // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
+            var before = answeredReadOnly ? null : await Snapshot(repo);
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly));
+            var touched = before is null || await Snapshot(repo) is not { } after ? [] : WorkSnapshot.Changed(before, after);
+            if (touched.Count > 0)
+            {
+                Log.Write($"git ask: {touched.Count} file(s) changed in {Name(repo)}");
+                if (repo == _repo) _ = RefreshAsync();
+            }
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
             _steps.Remove(id);
@@ -714,7 +722,8 @@ internal sealed partial class GitPage
             {
                 Turns = [.. t.Turns, turn, .. cards],
                 State = answer is null ? GitThreadState.Failed : working ? GitThreadState.Working : answer.Text.TrimEnd().EndsWith('?') ? GitThreadState.Waiting : GitThreadState.Done,
-                Status = answer is null ? "Couldn't answer" : working ? "Working" : answer.Text.TrimEnd().EndsWith('?') ? "Waiting for you · a question" : "Answered",
+                Status = answer is null ? (touched.Count > 0 ? $"Stopped · changed {Files(touched.Count)}" : "Couldn't answer") : working ? "Working"
+                    : answer.Text.TrimEnd().EndsWith('?') ? "Waiting for you · a question" : touched.Count > 0 ? $"Changed {Files(touched.Count)}" : "Answered",
                 Next = answer?.Next,
             });
             foreach (var change in cards.Where(c => c.Role == ChangeRole)) _ = RunChangeAsync(_cards[change.Text]); // Auto: it starts at once (a compare's all together)
@@ -739,6 +748,15 @@ internal sealed partial class GitPage
             Settle(repo, id);
         }
     }
+
+    /// <summary>The working tree's changed files now (null when git can't say).</summary>
+    private async Task<WorkSnapshot?> Snapshot(string repo)
+    {
+        try { return await Task.Run(async () => WorkSnapshot.Of(repo, await _git.ChangesAsync(repo, CancellationToken.None))); }
+        catch (Exception ex) { Log.Error("git ask snapshot", ex); return null; }
+    }
+
+    private static string Files(int n) => n == 1 ? "1 file" : $"{n} files";
 
     /// <summary>
     /// An issue's Start plan: <paramref name="repo"/> on screen with <paramref name="branch"/> picked, then Ask Claude asked

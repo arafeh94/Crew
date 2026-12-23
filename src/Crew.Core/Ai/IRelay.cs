@@ -19,9 +19,13 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// <param name="OnStep">Gets each thing the model starts doing ("Reading src/app.rs", "Running git diff"), from a
 /// background thread, while it works.</param>
 /// <param name="Tools">False: a one-shot answer from the prompt alone, with no tools loaded (<see cref="NoTools"/>).</param>
+/// <param name="TimeLimit">
+/// How long the ask may take (default <see cref="RelayClient.CallTimeout"/>): longer for an agent that works (Ask
+/// Claude in Auto installs, builds and runs tests), at most <see cref="RelayClient.WorkTimeout"/>.
+/// </param>
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
     IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null, bool Tools = true,
-    Action<string>? OnStep = null);
+    Action<string>? OnStep = null, TimeSpan? TimeLimit = null);
 
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs,
     long TokensIn = 0, long TokensOut = 0);

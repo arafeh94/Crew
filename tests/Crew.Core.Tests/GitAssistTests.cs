@@ -35,7 +35,7 @@ public class GitAssistTests
         var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
         var auto = GitAssist.Prompt(state, [], "run them", Now, reads: true, changes: true);
         Assert.Contains(GitAgent.RunGuide.Trim(), auto);
-        Assert.Contains("a command to run in \"run\"", auto);
+        Assert.Contains("\"run\" only for a command that keeps running", auto);
         var readOnly = GitAssist.Prompt(state, [], "run them", Now, reads: true, changes: false);
         Assert.DoesNotContain("\"run\"", readOnly);
     }
@@ -115,7 +115,8 @@ public class GitAssistTests
         Assert.Contains("Selected commit: 00be11f", prompt);
         Assert.Contains("Open on screen: crud/offered_course.py, its diff in 00be11f", prompt);
         Assert.Contains("jeff (it would conflict)", prompt); // Crew's own doing: git can't tell it
-        Assert.Contains("Only read", prompt);
+        Assert.Contains("For a change or a fix, work here", prompt); // Auto works in the folder itself
+        Assert.Contains("Only read", GitAssist.Prompt(state, [], "what does this do?", Now, reads: true, changes: false));
         foreach (var sent in new[] { "+subject_id", "Local branches", "WIP", "z.py" }) Assert.DoesNotContain(sent, prompt);
     }
 
@@ -146,16 +147,25 @@ public class GitAssistTests
     }
 
     [Fact]
-    public async Task A_question_is_asked_read_only_where_that_can_run_git_and_may_still_plan_a_change()
+    public async Task In_Auto_the_model_works_in_the_folder_itself_with_time_for_it()
     {
         var relay = new Fakes.FakeRelay();
-        relay.Results.Enqueue(new AskResult("""{"answer":"Sure.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""", null, "claude", "m", null, 0));
+        relay.Results.Enqueue(new AskResult("""{"answer":"Fixed it.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""", null, "claude", "m", null, 0));
         var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "m") };
         var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
-        var (answer, _, _) = await GitAssist.AskAsync(relay, state, [], "edit it", s, CancellationToken.None, folder: "C:/repo", readsGit: p => p == "claude");
-        Assert.Equal("ship", answer?.Plan?.From);
-        Assert.Equal("readonly", relay.Requests[0].Mode);
-        Assert.DoesNotContain("Local branches", relay.Requests[0].Prompt); // it looks for itself, as in Auto
+        var (answer, _, _) = await GitAssist.AskAsync(relay, state, [], "fix the build", s, CancellationToken.None, folder: "C:/repo", readsGit: p => p == "claude");
+        Assert.Null(answer?.Plan); // it did the work: no copy of the branch to carry it out
+        Assert.Equal(("auto", "C:/repo"), (relay.Requests[0].Mode, relay.Requests[0].Cwd)); // not lowered to read only
+        Assert.Equal(RelayClient.WorkTimeout, relay.Requests[0].TimeLimit);
+        Assert.Contains("You have full access to the developer's checkout", relay.Requests[0].Prompt);
+        Assert.DoesNotContain("Local branches", relay.Requests[0].Prompt); // it looks for itself
+
+        var reading = new Fakes.FakeRelay();
+        reading.Results.Enqueue(new AskResult("""{"answer":"It's fine."}""", null, "claude", "m", null, 0));
+        var ro = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "m"), GitAskReadOnly = true };
+        await GitAssist.AskAsync(reading, state, [], "why?", ro, CancellationToken.None, folder: "C:/repo", readsGit: p => p == "claude");
+        Assert.Equal("readonly", reading.Requests[0].Mode);
+        Assert.Null(reading.Requests[0].TimeLimit);
     }
 
     [Fact]
@@ -185,21 +195,22 @@ public class GitAssistTests
     }
 
     [Fact]
-    public async Task Read_only_never_comes_back_with_a_change()
+    public async Task Read_only_is_never_asked_to_work()
     {
-        const string reply = """{"answer":"Sure.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""";
+        const string reply = """{"answer":"Sure.","run":[{"title":"Dev","command":"npm run dev"}]}""";
         var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
-        async Task<GitPlan?> Plan(string provider, bool readOnly, GitState? on = null)
+        async Task<(string? Mode, int Run)> Ask(string provider, bool readOnly, GitState? on = null)
         {
             var relay = new Fakes.FakeRelay();
             relay.Results.Enqueue(new AskResult(reply, null, provider, "m", null, 0));
             var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef(provider, "m"), GitAskReadOnly = readOnly };
-            return (await GitAssist.AskAsync(relay, on ?? state, [], "edit it", s, CancellationToken.None, folder: "C:/repo")).Answer?.Plan;
+            var answer = (await GitAssist.AskAsync(relay, on ?? state, [], "edit it", s, CancellationToken.None, folder: "C:/repo")).Answer;
+            return (relay.Requests[0].Mode, answer?.Run?.Count ?? 0);
         }
-        Assert.Equal("ship", (await Plan("claude", readOnly: false))?.From);
-        Assert.Null(await Plan("claude", readOnly: true));
-        Assert.Null(await Plan("opencode", readOnly: false)); // no auto mode: it only reads
-        Assert.Null(await Plan("claude", readOnly: false, state with { Current = "" })); // no branch to commit on
+        Assert.Equal(("auto", 1), await Ask("claude", readOnly: false));
+        Assert.Equal(("readonly", 0), await Ask("claude", readOnly: true));
+        Assert.Equal(("readonly", 0), await Ask("opencode", readOnly: false)); // no auto mode: it only reads
+        Assert.Equal(("auto", 1), await Ask("claude", readOnly: false, state with { Current = "" })); // detached: it still works in the folder
     }
 
     [Fact]
@@ -232,7 +243,7 @@ public class GitAssistTests
     }
 
     [Fact]
-    public async Task Do_it_asks_in_Auto_with_the_whole_answer_and_may_start_the_change()
+    public async Task Do_it_asks_in_Auto_with_the_whole_answer_and_does_the_work()
     {
         var relay = new Fakes.FakeRelay();
         relay.Results.Enqueue(new AskResult("""{"answer":"On it.","plan":{"branch":"retry","steps":["Edit"],"message":"Add a retry"}}""", null, "claude", "m", null, 0));
@@ -241,7 +252,8 @@ public class GitAssistTests
         var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
         var answer = "The plan: " + new string('p', 2000) + " and the end.";
         var (got, _, _) = await GitAssist.AskAsync(relay, state, [(true, "Plan PROJ-1")], GitAssist.CarryOut(answer), s, CancellationToken.None, folder: "C:/repo");
-        Assert.Equal(("ship", "Add a retry"), (got?.Plan?.From, got?.Plan?.Message));
+        Assert.Equal("On it.", got?.Text);
+        Assert.Null(got?.Plan); // done in the folder, not on a copy
         Assert.Equal("auto", relay.Requests[0].Mode);
         Assert.Contains(answer, relay.Requests[0].Prompt);
         Assert.False(GitAssist.CanAuto(new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("opencode", "m") })); // no Do it there

@@ -91,27 +91,32 @@ public static partial class GitAgent
 
     /// <summary>The prompt's part that lets Claude offer a change (instead of only naming buttons).</summary>
     public const string PromptGuide = """
-        When they ask you to change code (edit, fix, add, refactor, write tests…), you can do it: add a "plan" to your
-        reply. A coding agent starts on it at once, on a copy of the branch on screen as last committed (uncommitted
-        changes aren't in it), and the result is one commit on that branch, which they review. The plan: "branch" (a short
-        kebab-case name for the copy, e.g. push-retry), "steps" (1 to 6 short steps, in order) and "message" (the commit's
-        subject: what changes, under 70 characters). Then "answer" says in one sentence what you'll do. No plan for a
-        question or advice; if what they want isn't clear, ask instead of planning.
+        You have full access to the developer's checkout, the folder you're in: read and edit its files, and run commands
+        there (install packages, build, run the tests, linters, the project's scripts, git status, diff and log). When they
+        ask for a change or a fix, or something doesn't work, do it yourself now, start to end: find the cause, make the
+        edits, then run what checks them (the build, the tests that cover it, the command that failed), read what comes
+        back and keep fixing until it works or you know why it can't. Don't stop to ask for permission, and don't say you
+        can't run something: you can. Your changes stay in their working tree, uncommitted, for them to review in Crew;
+        commit only when they ask you to, on the branch checked out, never with --no-verify. Never push, pull, fetch,
+        merge, rebase, reset, check out or clean; never delete branches, stashes, or files the task didn't make, unless
+        they ask; never touch anything outside the repository's folder, deploy, or reach a production system. Then
+        "answer" says briefly what you changed (as `path:line` links) and what you ran to check it, with its result. For a
+        question or advice, change nothing; if what they want isn't clear, ask first.
         When part of the work is separate and can run at the same time (tests for code that exists, another module), you
         can hand it to an agent: "agents": [{"title", "task"}], at most 3. Each is a coding agent on its own copy of the
-        branch; its work is its own commit on that branch, and it reports back here. "title" is short (under 50
-        characters), "task" says everything it needs, since it doesn't see this conversation. Only for parts that don't
-        touch the same files as your plan or as each other; most changes need none.
+        branch as last committed (it doesn't see your edits); its work is its own commit on that branch, and it reports
+        back here. "title" is short (under 50 characters), "task" says everything it needs, since it doesn't see this
+        conversation. Only for parts that don't touch the same files as yours or as each other's; most work needs none.
         """;
 
     /// <summary>The prompt's part that lets Claude offer commands to run in the developer's own folder (Auto only).</summary>
     public const string RunGuide = """
-        When they ask you to run something in their project (install dependencies, start the dev server, run the tests, a
-        build or a script), add "run": [{"title", "command"}], at most 3, in order: Crew shows each with a Run button
-        that starts it in a terminal in Crew, in the developer's own folder with the project's environment (a dev server
-        keeps running there). "command" is one shell line for that folder (npm install, npm run dev, dotnet test);
-        "title" is under 40 characters (Install packages). Don't make a plan for that, and don't say you can't run it.
-        Never offer a command that deletes, resets or overwrites their work (rm -rf, git reset --hard, git clean).
+        A command that finishes (an install, a build, the tests, a script) you run yourself. One that keeps running (the
+        dev server, a watcher, the app itself) isn't yours to start: it would never end. Offer it instead in "run":
+        [{"title", "command"}], at most 3, in order: Crew shows each with a Run button that starts it in a terminal in
+        Crew, in the developer's own folder with the project's environment, where it keeps running. "command" is one shell
+        line for that folder (npm run dev); "title" is under 40 characters (Start the dev server). Never offer a command
+        that deletes, resets or overwrites their work (rm -rf, git reset --hard, git clean).
         """;
 
     /// <summary>The most commands one answer offers to run.</summary>
@@ -138,7 +143,7 @@ public static partial class GitAgent
 
     /// <summary>The same place in the prompt when Claude only reads.</summary>
     public const string ReadOnlyGuide =
-        "You can't change code now: the developer has you on Read only, or no branch is checked out. If they ask for a change, say what you'd change, and that Auto makes it on a branch.";
+        "You can't change code or run commands now: the developer has you on Read only. If they ask for a change, say what you'd change, and that in Auto you'd do it in their folder.";
 
     /// <summary>Reads Ask Claude's reply: the answer, and the plan (from <paramref name="from"/>) if it made one.</summary>
     public static GitAnswer? Parse(AskResult r, string from, IReadOnlyCollection<string> branches)

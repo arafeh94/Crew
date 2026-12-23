@@ -76,7 +76,8 @@ public class GitAgentTests
     {
         var state = new GitState("Crew", "dev", false, [], [], SelectedBranch: "uat");
         var prompt = GitAssist.Prompt(state, [], "Add a retry", DateTimeOffset.Now);
-        Assert.Contains("the result is one commit on that branch", prompt);
+        Assert.Contains("do it yourself now, start to end", prompt);
+        Assert.Contains("Never push", prompt);
         var readOnly = GitAssist.Prompt(state, [], "Add a retry", DateTimeOffset.Now, changes: false);
         Assert.Contains("Read only", readOnly);
         Assert.DoesNotContain("plan", readOnly);
