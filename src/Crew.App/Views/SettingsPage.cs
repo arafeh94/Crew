@@ -81,6 +81,8 @@ public sealed partial class SettingsPage
     private FrameworkElement? _shownModelRow;
     /// <summary>The model for decisions: the same models, one pick.</summary>
     private readonly PasswordBox _jeffKey = new() { Width = 260, PlaceholderText = "Jeff API key" };
+    private readonly PasswordBox _kvKey = new() { Width = 300, PlaceholderText = "Store key" };
+    private readonly TextBox _kvUrl = new() { Width = 300, PlaceholderText = "Team's or built-in" };
     private List<string> _jeffFunctions = []; // Jeff's functions (the rules' models), once it has listed them
     private string _decisionProvider = ""; // the decision provider (e.g. jeff); its models are picked per decision rule
     /// <summary>Decision functions (Relay's decision providers, e.g. Jeff): only the decision picker offers them.</summary>
@@ -240,6 +242,7 @@ public sealed partial class SettingsPage
         _teamsTeam.Set(_teamsList.Select(t => new SearchPicker.Choice(t.Id, t.Name)).ToList(), _s.TeamsTeamId);
         _teamsResult.Text = _teamsAccount.Length > 0 ? "Connected as " + _teamsAccount : "Not connected";
         _chatRelayUrl.Text = _s.TeamsChatRelayUrl;
+        _kvUrl.Text = _s.KvUrl;
         _chatDelivery = ChatDelivery.Of(_s);
         LoadCalendar();
         _email.Text = _s.JiraEmail;
@@ -739,6 +742,12 @@ public sealed partial class SettingsPage
         if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) { _saveResult.Text = "The Jira site must be a URL."; return false; }
         var projects = SplitList(_projects.Text);
         if (projects.Count == 0) { _saveResult.Text = "Add at least one project key."; return false; }
+        var kvUrl = _kvUrl.Text.Trim().TrimEnd('/');
+        if (kvUrl.Length > 0 && !(Uri.TryCreate(kvUrl, UriKind.Absolute, out var kvUri) && kvUri.Scheme == Uri.UriSchemeHttps))
+        { _saveResult.Text = "The team store's address must start with https://"; return false; }
+        var kvKey = _kvKey.Password.Trim();
+        if (kvKey.Length > 0 && !Crew.Core.Kv.KvKeyShare.LooksLikeKey(kvKey))
+        { _saveResult.Text = "The team store's key is okv_ and 43 characters."; return false; }
 
         var ai = AiSettingsFromForm();
         // A different Jira login is a different "me": read it again below.
@@ -752,6 +761,7 @@ public sealed partial class SettingsPage
         _s.TeamsChatDelivery = _chatDelivery;
         _s.TeamsChatChecks = _chatDelivery == ChatDelivery.Checking; // in step, for an older Crew
         _s.TeamsChatRelayUrl = ChatDelivery.StoredRelayUrl(_chatRelayUrl.Text, TeamsClock.DefaultChatRelayUrl); // built-in: ""
+        _s.KvUrl = kvUrl;
         SaveCalendar();
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
@@ -824,6 +834,7 @@ public sealed partial class SettingsPage
             if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password.Trim());
             if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
             if (!string.IsNullOrWhiteSpace(_jeffKey.Password)) _host.Secrets.Set(SecretNames.Jeff, _jeffKey.Password.Trim());
+            if (kvKey.Length > 0) _host.Secrets.Set(SecretNames.Kv, kvKey);
         }
         catch (Exception ex)
         {

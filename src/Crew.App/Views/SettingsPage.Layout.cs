@@ -609,6 +609,150 @@ public sealed partial class SettingsPage
         return b;
     }
 
+    /// <summary>
+    /// Settings → Jira → Team store: the team's key-value store. Its address and a key from its admin (saved here with
+    /// Save; Share hands both to the team through the first Jira project at once), or Create key: a new key Crew shares
+    /// through Jira and shows, for the store's admin to register. Teammates' Crews read the shared key with their own
+    /// Jira login (AppHost.SyncKvKeyAsync).
+    /// </summary>
+    private UIElement TeamStoreGroup()
+    {
+        var p = Theme.Current;
+        _kvUrl.Header = null;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_kvUrl, "Team store address");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_kvKey, "Team store key");
+        var test = CrewButton("\uE703", "Test");
+        test.Click += async (_, _) => await TestKvAsync(test);
+        var server = SRow("Server", "Empty uses the address your team shares, else Crew's own", _kvUrl, test);
+
+        var share = CrewButton("\uE72D", "Share");
+        Hint(share, "Share through Jira");
+        var (typed, shared) = (_host.Secrets.Get(SecretNames.Kv) is { Length: > 0 }, _host.Secrets.Get(SecretNames.KvShared) is { Length: > 0 });
+        if (typed || shared) _kvKey.PlaceholderText = typed ? "Stored" : "From Jira";
+        var key = SRow("Access key", typed ? "Stored on this PC: leave empty to keep. Share gives it to your team through Jira."
+            : shared ? "Your team's key, from Jira. Paste another to use it instead."
+            : "Paste the key the store's admin gave you. Share gives it to your team through Jira.", _kvKey, share);
+        share.Click += async (_, _) =>
+        {
+            var k = _kvKey.Password.Trim();
+            if (k.Length == 0) { Toast(_kvKey, "Paste the store's key first.", error: true); return; }
+            await KvShareAsync(share, _kvKey, () => _host.ShareKvKeyAsync(k, _kvUrl.Text), r => $"Shared with everyone on {r.Project}.");
+        };
+
+        // Create key: the new key and the admin's command, shown under the row once made.
+        var made = new TextBox { IsReadOnly = true, FontFamily = SettingsKit.Mono, Width = 420 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(made, "New store key");
+        var copyKey = ToolButton("\uE8C8", "Copy key");
+        copyKey.Click += (_, _) => { CopyText(made.Text); Toast(copyKey, "Key copied"); };
+        var command = new TextBlock { Text = Crew.Core.Kv.KvKeyShare.AdminCommand, FontFamily = SettingsKit.Mono, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        var copyCommand = ToolButton("\uE8C8", "Copy command");
+        copyCommand.Click += (_, _) => { CopyText(command.Text); Toast(copyCommand, "Command copied"); };
+        var shown = new StackPanel
+        {
+            Spacing = 6,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new TextBlock { Text = "Give this key to the store's admin. They run the command below on its server, then paste the key:", TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text2), FontSize = 12.5 },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { made, copyKey } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { command, copyCommand } },
+            },
+        };
+        var create = CrewButton("\uE710", "Create key");
+        create.Click += async (_, _) =>
+        {
+            if (_host.Secrets.Get(SecretNames.KvShared) is { Length: > 0 }
+                && !await InlineConfirm.AtAsync(create, "Replace the team's key?", "Replace",
+                    "Everyone moves to the new key, which works only once the store's admin registers it.", glyph: "\uE72C"))
+                return;
+            await KvShareAsync(create, create, () => _host.CreateKvKeyAsync(_kvUrl.Text), r =>
+            {
+                made.Text = r.Key!;
+                shown.Visibility = Visibility.Visible;
+                return $"New key shared on {r.Project}: give it to the store's admin.";
+            });
+        };
+        var newKey = SRow("No key yet", "Crew makes one, shares it through Jira, and shows it for the store's admin to register", create).Under(shown);
+
+        Track(() => _kvUrl.Text, v => _kvUrl.Text = v);
+        Track(() => _kvKey.Password, v => _kvKey.Password = v);
+        return Group(server.Root, key.Root, newKey.Root);
+    }
+
+    private static void CopyText(string text)
+    {
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+    }
+
+    /// <summary>Runs a share (Share, Create key) and says how it went in a toast at <paramref name="anchor"/>.</summary>
+    private async Task KvShareAsync(Button button, FrameworkElement anchor, Func<Task<Crew.Core.Kv.KvShareResult>> run, Func<Crew.Core.Kv.KvShareResult, string> ok)
+    {
+        button.IsEnabled = false;
+        try
+        {
+            var r = await run();
+            string text;
+            var error = true;
+            switch (r.Outcome)
+            {
+                case Crew.Core.Kv.KvShareOutcome.Ok:
+                    text = ok(r);
+                    error = false;
+                    _kvKey.Password = "";
+                    break;
+                case Crew.Core.Kv.KvShareOutcome.Public: text = $"{r.Project} can be read without signing in: the key wasn't shared."; break;
+                case Crew.Core.Kv.KvShareOutcome.NotAdmin: text = $"Sharing needs admin rights on {r.Project}."; break;
+                case Crew.Core.Kv.KvShareOutcome.BadKey: text = "That isn't a store key (okv_ and 43 characters)."; break;
+                case Crew.Core.Kv.KvShareOutcome.None: text = "Add a Jira project and Save first."; break;
+                default: text = "Couldn't share: " + r.Detail; break;
+            }
+            Toast(anchor, text, error: error);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("kv share: " + ex.Message);
+            Toast(anchor, "Couldn't share: " + ex.Message, error: true);
+        }
+        finally { button.IsEnabled = true; }
+    }
+
+    /// <summary>Test: the store at the address on the page (else the one in use) with the key on the page (else the one in use).</summary>
+    private async Task TestKvAsync(Button test)
+    {
+        var inUse = _host.KvInUse;
+        var url = string.IsNullOrWhiteSpace(_kvUrl.Text) ? inUse.Url : _kvUrl.Text.Trim().TrimEnd('/');
+        if (!(Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps)) { Toast(test, "The address must start with https://", error: true); return; }
+        var key = string.IsNullOrWhiteSpace(_kvKey.Password) ? inUse.Key : _kvKey.Password.Trim();
+        var kv = _host.KvClientFor(key, url);
+        test.IsEnabled = false;
+        try
+        {
+            if (!kv.Configured)
+            {
+                Toast(test, await kv.HealthyAsync() ? "The store answers. Add a key to use it." : "The store doesn't answer.", error: true);
+                return;
+            }
+            await kv.ListAsync(limit: 1);
+            Toast(test, "Connected to the team store.");
+        }
+        catch (Crew.Core.Kv.KvException ex)
+        {
+            Toast(test, ex.Status switch
+            {
+                401 => "The store doesn't know this key yet: ask its admin to register it.",
+                403 => "This key has no access to Crew's space.",
+                _ => "The store said: " + ex.Message,
+            }, error: true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Toast(test, "Couldn't reach the store: " + ex.Message, error: true);
+        }
+        finally { test.IsEnabled = true; }
+    }
+
     private FrameworkElement JiraTab()
     {
         _baseUrl.Header = _email.Header = _token.Header = null;
@@ -709,6 +853,7 @@ public sealed partial class SettingsPage
         return Page(
             SectionTitle("Jira configuration", "The site, sign-in and projects Crew reads."),
             Label("Connection"), connection,
+            Label("Team store"), TeamStoreGroup(),
             views[0], views[1],
             Label("Board"), board,
             Label("Checking"), checking,

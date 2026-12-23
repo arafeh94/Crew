@@ -502,6 +502,9 @@ public class CrewSettings
     /// sent. Empty: Crew's built-in relay (TeamsClock.DefaultChatRelayUrl). It starts with Crew.
     /// </summary>
     public string TeamsChatRelayUrl { get; set; } = "";
+    /// <summary>The team's key-value store (Settings → Jira → Team store): its address. Empty: the one the team shares
+    /// through Jira, else Crew's built-in one (TeamsClock.DefaultKvUrl).</summary>
+    public string KvUrl { get; set; } = "";
     /// <summary>The scope Crew signs in to the chat relay with. Empty: api://&lt;Crew's client id&gt;/ChatRelay.Listen.</summary>
     public string TeamsChatRelayScope { get; set; } = "";
     /// <summary>Seconds between two reads of the chat list while the checker runs (10 at least).</summary>

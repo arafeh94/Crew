@@ -52,6 +52,10 @@ public sealed class KvClient(HttpClient http, KvCredential credential, string ba
 
     public string Space => space;
 
+    /// <summary>The client listeners use (<see cref="Watch"/>): one without a whole-request timeout, since a listener
+    /// holds its request open and keeps its own (<see cref="KvWatch.Silence"/>). Null: the client given.</summary>
+    public HttpClient? Listening { get; init; }
+
     /// <summary>The value under <paramref name="name"/>, or null when there's none (or it expired).</summary>
     public async Task<KvValue?> GetAsync(string name, CancellationToken ct = default)
     {
@@ -130,12 +134,10 @@ public sealed class KvClient(HttpClient http, KvCredential credential, string ba
     /// A listener for changes: to keys starting with <paramref name="prefix"/> (empty: the whole namespace), or with
     /// <paramref name="key"/> to that one key. Nothing is sent until <see cref="KvWatch.RunAsync"/>.
     /// </summary>
-    /// <param name="stream">The client the listener uses: one without a whole-request timeout, since it holds its
-    /// request open (the listener keeps its own: <see cref="KvWatch.Silence"/>). Default: this client's.</param>
-    public KvWatch Watch(string prefix = "", string? key = null, HttpClient? stream = null)
+    public KvWatch Watch(string prefix = "", string? key = null)
     {
         var url = key is null ? $"{SpaceUrl}?watch=true" + (prefix.Length > 0 ? "&prefix=" + Uri.EscapeDataString(prefix) : "") : KeyUrl(key) + "?watch=true";
-        return new KvWatch(stream ?? http, url, credential, key ?? prefix);
+        return new KvWatch(Listening ?? http, url, credential, key ?? prefix);
     }
 
     private string SpaceUrl => $"{_base}/v1/{Uri.EscapeDataString(space)}";

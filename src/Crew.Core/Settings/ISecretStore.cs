@@ -14,8 +14,11 @@ public static class SecretNames
     public const string Jira = "Crew/Jira";
     public const string Relay = "Crew/Relay";
     public const string Jeff = "Crew/Jeff";
-    /// <summary>The team's key-value store (<see cref="Crew.Core.Kv.KvClient"/>): its API key.</summary>
+    /// <summary>The team's key-value store (<see cref="Crew.Core.Kv.KvClient"/>): the key typed in Settings.</summary>
     public const string Kv = "Crew/Kv";
+    /// <summary>The store's key and address the team shares through Jira (<see cref="Crew.Core.Kv.KvKeyShare"/>), as
+    /// read last: JSON {"key","url"}. Only the sync with Jira writes it.</summary>
+    public const string KvShared = "Crew/KvShared";
     /// <summary>The Teams chat subscription Crew made for the Crew chat relay: its id and its clientState (a secret Graph
     /// sends back with each notification), as JSON.</summary>
     public const string TeamsChatRelay = "Crew/TeamsChatRelay";

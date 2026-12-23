@@ -54,6 +54,87 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// <summary>Jeff, Crew's decision model, called directly (set up when its API key is saved in Settings).</summary>
     public JeffClient Jeff { get; private set; } = new(new HttpClient(), null);
 
+    /// <summary>The team's key-value store: the key and address typed in Settings, else the ones the team shares
+    /// through Jira (<see cref="SyncKvKeyAsync"/>). Without a key it's not <see cref="Crew.Core.Kv.KvClient.Configured"/>
+    /// and sends nothing.</summary>
+    public Crew.Core.Kv.KvClient Kv { get; private set; } = null!;
+    private readonly HttpClient _kvHttp = new() { Timeout = TimeSpan.FromSeconds(60) };
+    private readonly HttpClient _kvListen = new() { Timeout = Timeout.InfiniteTimeSpan };
+    /// <summary>Asks Jira with no login: whether a project is public, before a key is shared there.</summary>
+    private readonly HttpClient _jiraAnonymous = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    /// <summary>The store's key and address in use (typed, else shared through Jira, else the built-in address).</summary>
+    public (string? Key, string Url) KvInUse =>
+        Crew.Core.Kv.KvKeyShare.InUse(Secrets.Get(SecretNames.Kv), Settings.KvUrl, Secrets.Get(SecretNames.KvShared), TeamsClock.DefaultKvUrl);
+
+    /// <summary>A client for the store at <paramref name="url"/> with <paramref name="key"/>.</summary>
+    public Crew.Core.Kv.KvClient KvClientFor(string? key, string url) =>
+        new(_kvHttp, new Crew.Core.Kv.KvKey(key), url) { Listening = _kvListen };
+
+    public void ReloadKv()
+    {
+        var (key, url) = KvInUse;
+        Kv = KvClientFor(key, url);
+    }
+
+    /// <summary>Raised (on a background thread) when the store's key or address changed.</summary>
+    public event Action? KvChanged;
+
+    /// <summary>
+    /// The store's key and address the team shares in your Jira projects (<see cref="Crew.Core.Kv.KvKeyShare"/>): kept
+    /// when new, dropped when Jira says none of them shares one with you any more, left as they are when Jira couldn't
+    /// be asked. A key typed in Settings is never touched. Never logs the key.
+    /// </summary>
+    public async Task SyncKvKeyAsync()
+    {
+        if (!IsConfigured) return;
+        try
+        {
+            var read = await Crew.Core.Kv.KvKeyShare.ReadAsync(Jira, Settings.ProjectKeys, CancellationToken.None);
+            if (read.Outcome is not (Crew.Core.Kv.KvShareOutcome.Ok or Crew.Core.Kv.KvShareOutcome.None))
+            {
+                Log.Write("kv: couldn't read the team's key from Jira: " + read.Detail);
+                return;
+            }
+            if (!RememberShared(read)) return;
+            Log.Write(read.Outcome == Crew.Core.Kv.KvShareOutcome.Ok
+                ? $"kv: the team's key from Jira project {read.Project}"
+                : "kv: no project shares a key with you any more: removed it");
+        }
+        catch (Exception ex) { Log.Write("kv: " + ex.Message); }
+    }
+
+    /// <summary>Keeps (Ok) or drops (None) the shared key and address; true when that changed them.</summary>
+    private bool RememberShared(Crew.Core.Kv.KvShareResult r)
+    {
+        var was = Secrets.Get(SecretNames.KvShared);
+        var now = r.Outcome == Crew.Core.Kv.KvShareOutcome.Ok ? Crew.Core.Kv.KvKeyShare.Remember(r.Key!, r.Url) : null;
+        if (now == was) return false;
+        if (now is null) Secrets.Remove(SecretNames.KvShared);
+        else Secrets.Set(SecretNames.KvShared, now);
+        ReloadKv();
+        KvChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// Shares <paramref name="key"/> (and <paramref name="url"/>, if any) with the team through your first Jira project;
+    /// this Crew then uses it too.
+    /// </summary>
+    public async Task<Crew.Core.Kv.KvShareResult> ShareKvKeyAsync(string key, string? url)
+    {
+        if (Settings.ProjectKeys.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)) is not { } project)
+            return new(Crew.Core.Kv.KvShareOutcome.None);
+        var result = await Crew.Core.Kv.KvKeyShare.ShareAsync(Jira, _jiraAnonymous, Settings.JiraBaseUrl, project, key, url, CancellationToken.None);
+        Log.Write($"kv: share on {project}: {result.Outcome}");
+        if (result.Outcome == Crew.Core.Kv.KvShareOutcome.Ok) RememberShared(result);
+        return result;
+    }
+
+    /// <summary>A new key, shared with the team through Jira; the store's admin still has to register it
+    /// (<see cref="Crew.Core.Kv.KvKeyShare.AdminCommand"/>) before the store takes it.</summary>
+    public Task<Crew.Core.Kv.KvShareResult> CreateKvKeyAsync(string? url) => ShareKvKeyAsync(Crew.Core.Kv.KvKeyShare.NewKey(), url);
+
     /// <summary>Auto assign: the decision provider picks who should take an issue (every assignee picker's Auto).</summary>
     public AutoAssigner AutoAssigner { get; }
 
@@ -1406,6 +1487,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
 
         Jeff = new JeffClient(_jeffHttp, Secrets.Get(SecretNames.Jeff));
+        ReloadKv();
+        _ = SyncKvKeyAsync(); // the key the team shares in Jira, read with this login
         var old = _relay;
         var key = Secrets.Get(SecretNames.Relay);
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools };
