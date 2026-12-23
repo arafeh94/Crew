@@ -307,6 +307,68 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Mcp_entry_offers_three_tools_that_find_describe_and_call_the_rest()
+    {
+        var port = FreePort();
+        await using var server = ApiServer.Start(_api, port, new CrewMcp(_host, _api), "secret-key");
+        using var http = new HttpClient();
+        async Task<string> Post(string json, string key = "secret-key")
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/mcp/entry") { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            req.Headers.Accept.ParseAdd("application/json");
+            req.Headers.Accept.ParseAdd("text/event-stream");
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+            using var resp = await http.SendAsync(req);
+            return resp.StatusCode == HttpStatusCode.OK ? await resp.Content.ReadAsStringAsync() : resp.StatusCode.ToString();
+        }
+        Assert.Equal("Unauthorized", await Post("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", "wrong"));
+
+        var hello = await Post("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""");
+        Assert.Contains("crew_find_tools", hello);
+        var list = await Post("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
+        Assert.All(CrewMcp.EntryToolNames, t => Assert.Contains($"\"{t}\"", list));
+        Assert.DoesNotContain("\"open_issue\"", list); // the rest load when asked
+
+        var found = await Post("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{"query":"browser console"}}}""");
+        Assert.Contains("browser:", found);
+        var all = await Post("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{}}}""");
+        Assert.All(McpTools, t => Assert.Contains(t + ":", all));
+
+        var described = await Post("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crew_describe_tool","arguments":{"name":"open_issue"}}}""");
+        Assert.Contains("key", described);
+        Assert.Contains("No Crew tool nope", await Post("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"crew_describe_tool","arguments":{"name":"nope"}}}"""));
+
+        var called = await Post("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":{"key":"proj-7"}}}}""");
+        Assert.Contains("opened PROJ-7", called);
+        Assert.Contains("PROJ-7", _host.Opened);
+
+        // A failing tool's own words come back.
+        ((Fakes.FakeJira)_host.Jira).RawAnswer = (400, """{"errorMessages":[],"errors":{"customfield_10050":"Specify a valid value for QA"}}""");
+        var refused = await Post("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"get_editable_fields","arguments":{"key":"proj-1"}}}}""");
+        Assert.Contains("Specify a valid value for QA", refused);
+        ((Fakes.FakeJira)_host.Jira).RawAnswer = (200, "{}");
+
+        // The read-only entry: only the tools that read, and nothing else runs through it.
+        async Task<string> Read(string json)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/mcp/entry/read") { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            req.Headers.Accept.ParseAdd("application/json");
+            req.Headers.Accept.ParseAdd("text/event-stream");
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "secret-key");
+            using var resp = await http.SendAsync(req);
+            return await resp.Content.ReadAsStringAsync();
+        }
+        var reads = await Read("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{}}}""");
+        Assert.Contains("get_issue:", reads);
+        Assert.DoesNotContain("add_comment:", reads);
+        Assert.DoesNotContain("browser:", reads);
+        _host.Opened.Clear();
+        var refusedWrite = await Read("""{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":{"key":"proj-8"}}}}""");
+        Assert.Contains("can only read", refusedWrite);
+        Assert.Empty(_host.Opened);
+    }
+
+    [Fact]
     public async Task Mcp_NeedsTheKey_ThenListsAndRunsTools()
     {
         var port = FreePort();

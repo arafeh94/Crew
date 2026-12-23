@@ -18,6 +18,14 @@ public static class LocalApi
     /// </summary>
     public static string? McpConfigFile { get; private set; }
 
+    /// <summary>
+    /// The entry point's config (crew-entry-mcp.json, Claude Code's format): three tools that load the rest when asked
+    /// (/mcp/entry). Relay's providers point at it, so Ask Claude's models reach Crew's tools without every tool's
+    /// description in their context. crew-entry-read-mcp.json is the same for a read-only mode: its server is "crew_read",
+    /// at /mcp/entry/read, reaching only the tools that read.
+    /// </summary>
+    public static string? EntryConfigFile { get; private set; }
+
     /// <summary>"Running on http://127.0.0.1:4792", "Off", or why it couldn't start.</summary>
     public static string Status { get; private set; } = "Off";
 
@@ -37,6 +45,8 @@ public static class LocalApi
                 _port = s.ApiPort;
                 _key = key;
                 McpConfigFile = WriteMcpConfig(s.ApiPort, key);
+                EntryConfigFile = WriteMcpConfig(s.ApiPort, key, entry: true);
+                WriteMcpConfig(s.ApiPort, key, entry: true, readOnly: true);
                 ForgetGoneTerminals();
                 Status = $"Running on http://127.0.0.1:{s.ApiPort}";
             }
@@ -93,14 +103,17 @@ public static class LocalApi
         catch (Exception ex) { Log.Write("agent tools configs: " + ex.Message); }
     }
 
-    private static string? WriteMcpConfig(int port, string key, string? terminal = null)
+    private static string? WriteMcpConfig(int port, string key, string? terminal = null, bool entry = false, bool readOnly = false)
     {
         try
         {
-            var file = terminal is null ? Path.Combine(Paths.LocalState, "crew-mcp.json") : TerminalConfig(terminal);
+            var file = entry ? Path.Combine(Paths.LocalState, readOnly ? "crew-entry-read-mcp.json" : "crew-entry-mcp.json")
+                : terminal is null ? Path.Combine(Paths.LocalState, "crew-mcp.json") : TerminalConfig(terminal);
             var headers = new Dictionary<string, string> { ["Authorization"] = "Bearer " + key };
             if (terminal is not null) headers[ApiServer.TerminalHeader] = terminal;
-            var config = new { mcpServers = new { crew = new { type = "http", url = $"http://127.0.0.1:{port}/mcp", headers } } };
+            var server = new { type = "http", url = $"http://127.0.0.1:{port}/mcp{(entry ? "/entry" : "")}{(readOnly ? "/read" : "")}", headers };
+            var servers = new Dictionary<string, object> { [readOnly ? "crew_read" : "crew"] = server };
+            var config = new { mcpServers = servers };
             File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(config));
             return file;
         }
@@ -113,7 +126,7 @@ public static class LocalApi
 
     private static void StopLocked()
     {
-        McpConfigFile = null;
+        McpConfigFile = EntryConfigFile = null;
         _key = null;
         if (_server is not { } server) return;
         _server = null; // first, so a second Stop (quitting twice) finds nothing to stop

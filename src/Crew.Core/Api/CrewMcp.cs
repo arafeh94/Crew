@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Crew.Core.Browser;
@@ -90,13 +91,128 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         ToolCollection = [.. Tools()],
     };
 
+    // ---- The entry point (/mcp/entry) ---------------------------------------------------------------------------
+    // Three small tools instead of every tool's description and arguments in the agent's context: it finds the tool it
+    // needs, reads that one's arguments, and calls it. A call goes through the same tools as /mcp.
+
+    public const string EntryInstructions =
+        "Crew is the user's Jira and git companion app, running on this PC. Its tools load when you need them: " +
+        "crew_find_tools (a few words: the tools that fit, each with one line), crew_describe_tool (one tool's description " +
+        "and arguments), crew_call_tool (runs it with those arguments). They cover: Jira (search, read, create, edit, " +
+        "comment, move, assign issues), the team's board and activity, the user's projects and pull requests (list, merge), " +
+        "what the user has open in Crew, showing an issue or a diff in Crew, a file kind's skill, each project's run " +
+        "settings (what ▶ runs, tests, commands), and Crew's own browser, which the user watches: open their app, click, " +
+        "type, read its console and network, run scripts, set cookies, take screenshots. Use them instead of guessing.";
+
+    /// <summary>The entry point's tool names (for tests).</summary>
+    public static readonly IReadOnlyList<string> EntryToolNames = ["crew_find_tools", "crew_describe_tool", "crew_call_tool"];
+
+    /// <summary>
+    /// The tools that only read (/mcp/entry/read, for an agent in a read-only mode): Jira reads, what Crew knows, pull
+    /// requests, the open tab, file skills. Not the browser (a click can submit a form), nor anything that edits or opens.
+    /// </summary>
+    public static readonly IReadOnlySet<string> ReadTools = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
+        "team", "board", "activity", "projects", "list_prs", "current_tab", "get_file_skill",
+    };
+
+    private McpServerOptions? _entryOptions, _readEntryOptions;
+
+    private McpServerOptions EntryOptions(bool readOnly) => readOnly
+        ? _readEntryOptions ??= new McpServerOptions
+        {
+            ServerInfo = new Implementation { Name = "crew", Version = "1" },
+            ServerInstructions = EntryInstructions + " Here you can only read: tools that change things aren't offered.",
+            ToolCollection = [.. EntryTools(true)],
+        }
+        : _entryOptions ??= new McpServerOptions
+        {
+            ServerInfo = new Implementation { Name = "crew", Version = "1" },
+            ServerInstructions = EntryInstructions,
+            ToolCollection = [.. EntryTools(false)],
+        };
+
+    private IEnumerable<McpServerTool> EntryTools(bool readOnly)
+    {
+        yield return Tool("crew_find_tools", "Crew's tools that fit a few words (empty: all of them), each with one line. Then " +
+            "crew_describe_tool for one's arguments.",
+            ([Description("Words for what you want to do: \"jira comment\", \"browser console\", \"run settings\"")] string? query = null) => FindTools(query, readOnly));
+        yield return Tool("crew_describe_tool", "One Crew tool: what it does and its arguments (a JSON schema), for crew_call_tool.",
+            ([Description("The tool's name, from crew_find_tools")] string name) => DescribeTool(name, readOnly));
+        yield return Tool("crew_call_tool", "Runs one Crew tool with its arguments (see crew_describe_tool) and returns what it returns.",
+            async ([Description("The tool's name")] string name,
+                   [Description("Its arguments, as an object")] JsonElement? arguments = null,
+                   CancellationToken ct = default) => await CallToolAsync(name, arguments, readOnly, ct));
+    }
+
+    private McpServerTool? Find(string name, bool readOnly) =>
+        Options.ToolCollection!.FirstOrDefault(t => string.Equals(t.ProtocolTool.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)
+            && (!readOnly || ReadTools.Contains(t.ProtocolTool.Name)));
+
+    private static string NoTool(string name, bool readOnly) =>
+        readOnly ? $"No Crew tool {name} here: this agent can only read. crew_find_tools lists what it can use."
+                 : $"No Crew tool {name}. crew_find_tools lists them.";
+
+    /// <summary>The tools whose name or description has the words (the most matches first); every tool for none.</summary>
+    internal string FindTools(string? query, bool readOnly = false)
+    {
+        static string FirstLine(string? d)
+        {
+            var text = (d ?? "").Trim();
+            var end = text.IndexOf(". ", StringComparison.Ordinal);
+            return end > 0 ? text[..(end + 1)] : text;
+        }
+        var words = (query ?? "").ToLowerInvariant().Split([' ', ',', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        var tools = Options.ToolCollection!.Select(t => t.ProtocolTool).Where(t => !readOnly || ReadTools.Contains(t.Name))
+            .Select(t => (Tool: t, Score: words.Sum(w => t.Name.Contains(w, StringComparison.OrdinalIgnoreCase) ? 2
+                : (t.Description ?? "").Contains(w, StringComparison.OrdinalIgnoreCase) ? 1 : 0)))
+            .Where(x => words.Length == 0 || x.Score > 0)
+            .OrderByDescending(x => x.Score)
+            .ToList();
+        if (tools.Count == 0) return $"No Crew tool fits \"{query}\". Every tool:\n" + FindTools(null, readOnly);
+        return string.Join("\n", tools.Select(x => $"{x.Tool.Name}: {FirstLine(x.Tool.Description)}"));
+    }
+
+    internal string DescribeTool(string name, bool readOnly = false)
+    {
+        if (Find(name, readOnly) is not { } tool) return NoTool(name, readOnly);
+        var t = tool.ProtocolTool;
+        return $"{t.Name}: {t.Description}\n\nArguments (JSON schema):\n{JsonSerializer.Serialize(t.InputSchema)}";
+    }
+
+    /// <summary>Runs a tool through the full server, as a tools/call to /mcp would, and hands back its result.</summary>
+    private async Task<CallToolResult> CallToolAsync(string name, JsonElement? arguments, bool readOnly, CancellationToken ct)
+    {
+        if (Find(name, readOnly) is not { } tool) throw new McpException(NoTool(name, readOnly));
+        var args = arguments is { ValueKind: JsonValueKind.Object } a ? a : JsonDocument.Parse("{}").RootElement;
+        var request = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 1, method = "tools/call",
+            @params = new { name = tool.ProtocolTool.Name, arguments = args },
+        });
+        var message = JsonSerializer.Deserialize<JsonRpcMessage>(request, McpJsonUtilities.DefaultOptions)!;
+        using var output = new MemoryStream();
+        await HandlePostAsync(message, output, ct, CallerTerminal.Value);
+        var data = System.Text.Encoding.UTF8.GetString(output.ToArray()).Split('\n')
+            .Select(l => l.TrimEnd('\r')).LastOrDefault(l => l.StartsWith("data:", StringComparison.Ordinal));
+        if (data is null) throw new McpException($"{name} gave no answer.");
+        using var doc = JsonDocument.Parse(data[5..].Trim());
+        if (doc.RootElement.TryGetProperty("error", out var error))
+            throw new McpException(error.TryGetProperty("message", out var m) ? m.GetString() ?? "failed" : "failed");
+        return doc.RootElement.GetProperty("result").Deserialize<CallToolResult>(McpJsonUtilities.DefaultOptions)
+            ?? throw new McpException($"{name} gave no answer.");
+    }
+
     /// <summary>Answers one POSTed JSON-RPC message into <paramref name="response"/> (SSE). False: nothing to answer (202).</summary>
     /// <param name="terminal">The Crew terminal that asked (its id), or null.</param>
-    public async Task<bool> HandlePostAsync(JsonRpcMessage message, Stream response, CancellationToken ct, string? terminal = null)
+    /// <param name="entry">The entry point's three tools (/mcp/entry), not every tool.</param>
+    /// <param name="readOnly">With <paramref name="entry"/>: only <see cref="ReadTools"/> (/mcp/entry/read).</param>
+    public async Task<bool> HandlePostAsync(JsonRpcMessage message, Stream response, CancellationToken ct, string? terminal = null, bool entry = false, bool readOnly = false)
     {
         CallerTerminal.Value = string.IsNullOrWhiteSpace(terminal) ? null : terminal.Trim();
         var transport = new StreamableHttpServerTransport(NullLoggerFactory.Instance) { Stateless = true };
-        await using var server = McpServer.Create(transport, Options, NullLoggerFactory.Instance);
+        await using var server = McpServer.Create(transport, entry ? EntryOptions(readOnly) : Options, NullLoggerFactory.Instance);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var run = server.RunAsync(stop.Token);
         try { return await transport.HandlePostRequestAsync(message, response, ct); }

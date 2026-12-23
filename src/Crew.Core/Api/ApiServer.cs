@@ -61,9 +61,10 @@ public sealed class ApiServer : IAsyncDisposable
 
     private async Task ServeAsync(HttpListenerContext ctx)
     {
-        if (string.Equals(ctx.Request.Url?.AbsolutePath.TrimEnd('/'), "/mcp", StringComparison.OrdinalIgnoreCase))
+        var path = ctx.Request.Url?.AbsolutePath.TrimEnd('/');
+        if (path?.ToLowerInvariant() is "/mcp" or "/mcp/entry" or "/mcp/entry/read")
         {
-            await ServeMcpAsync(ctx);
+            await ServeMcpAsync(ctx, entry: path.Length > 4, readOnly: path.Length > 10);
             return;
         }
         ApiResponse r;
@@ -97,7 +98,9 @@ public sealed class ApiServer : IAsyncDisposable
     /// /mcp: the key, or 401 and nothing runs (unlike /api/*, these tools can delete in Jira). Stateless streamable
     /// HTTP: POST answers in the response (server-sent events); GET and DELETE (sessions) aren't offered.
     /// </summary>
-    private async Task ServeMcpAsync(HttpListenerContext ctx)
+    /// <param name="entry">/mcp/entry: three tools that find, describe and call the rest (<see cref="CrewMcp.EntryInstructions"/>).</param>
+    /// <param name="readOnly">/mcp/entry/read: the same, reaching only the tools that read.</param>
+    private async Task ServeMcpAsync(HttpListenerContext ctx, bool entry, bool readOnly)
     {
         var res = ctx.Response;
         try
@@ -112,7 +115,7 @@ public sealed class ApiServer : IAsyncDisposable
             res.Headers["Cache-Control"] = "no-cache";
             res.SendChunked = true;
             // A Crew terminal's agent says which terminal it is (its own --mcp-config), so a diff can show over it.
-            if (!await _mcp.HandlePostAsync(message, res.OutputStream, _cts.Token, ctx.Request.Headers[TerminalHeader])) res.StatusCode = 202;
+            if (!await _mcp.HandlePostAsync(message, res.OutputStream, _cts.Token, ctx.Request.Headers[TerminalHeader], entry, readOnly)) res.StatusCode = 202;
             res.Close();
         }
         catch (JsonException) { try { res.StatusCode = 400; res.Close(); } catch (Exception) { } }
