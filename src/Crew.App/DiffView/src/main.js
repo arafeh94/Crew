@@ -1133,7 +1133,17 @@ function setEngines(list) {
 /** The engine for a model's language, once loaded (null: none, or still loading). */
 const engineOf = (lang) => engines.get(lang)?.api ?? null;
 
+/**
+ * A pack's grammar: Crew sends it as text (WebView2's message parser sorts an object's keys, and a Monarch grammar's
+ * order matters: its first state is where it starts, its "cases" are tried in order).
+ */
+const grammarOf = (p) => {
+  if (typeof p.grammar !== 'string') return p.grammar ?? null;
+  try { return JSON.parse(p.grammar); } catch (err) { console.warn('language pack grammar', p.id, err); return null; }
+};
+
 function setLanguages(list) {
+  for (const p of list ?? []) p.grammar = grammarOf(p);
   setEngines(list);
   const next = { names: new Map(), prefixes: [], exts: new Map() };
   for (const p of list ?? []) {

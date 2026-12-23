@@ -100,6 +100,11 @@ internal static class FileHandlerHost
             lang["filenames"] = new JsonArray(h.Filenames.Select(e => (JsonNode)e).ToArray());
             lang["prefixes"] = new JsonArray(h.Prefixes.Select(e => (JsonNode)e).ToArray());
             lang["id"] ??= h.Slug;
+            // The grammar goes as text, read by the page: the message is parsed by WebView2's own JSON reader, whose
+            // objects come out with their keys sorted. Monarch starts in the grammar's first state and tries a "cases"
+            // in its order, so sorted, pseudocode started in blockComment (every word a comment) and "@default" came
+            // before "@keywords" (no keywords coloured) in every pack.
+            if (lang["grammar"] is JsonObject grammar) lang["grammar"] = grammar.ToJsonString();
             return lang;
         }
         catch (Exception ex) when (ex is JsonException or IOException)
