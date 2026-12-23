@@ -558,6 +558,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     public Task<Crew.Core.Api.CrewTab> CurrentTabAsync(CancellationToken ct) => App.CurrentTabAsync(ct);
 
+    public IReadOnlyList<Crew.Core.Terminal.TerminalInfo> Terminals()
+    {
+        var projects = Settings.ProjectPaths.ToList();
+        return Services.Terminals.All.Select(t => new Crew.Core.Terminal.TerminalInfo(t.Id, t.Title, t.Running, t.ExitCode,
+            Crew.Core.Terminal.TerminalOutput.ProjectOf(t.Folder, projects))).ToList();
+    }
+
+    public string? TerminalTail(string id, int chars) => Services.Terminals.Find(id)?.Tail(chars);
+
     public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct) => App.BrowserAsync(call, ct);
 
     public bool OpenTab(string name)

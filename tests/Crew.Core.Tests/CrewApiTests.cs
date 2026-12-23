@@ -297,7 +297,7 @@ public sealed class CrewApiTests : IDisposable
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
-        "list_prs", "merge_pr", "project_run",
+        "list_prs", "merge_pr", "terminal_output", "project_run",
     ];
 
     [Fact]
@@ -340,6 +340,11 @@ public sealed class CrewApiTests : IDisposable
 
         var called = await Post("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":{"key":"proj-7"}}}}""");
         Assert.Contains("opened PROJ-7", called);
+
+        // A project's terminal, read through the entry by naming the project: its numbered lines, filtered.
+        var log = await Post("""{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"terminal_output","arguments":{"project":"schools_backend","filter":"404"}}}}""");
+        Assert.Contains("1 of 3 lines hold", log);
+        Assert.Contains("2  GET /v1/models 404", log);
         Assert.Contains("PROJ-7", _host.Opened);
 
         // A failing tool's own words come back.
@@ -481,6 +486,9 @@ public sealed class CrewApiTests : IDisposable
         public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
         public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");
         public Task<object> ProjectRunAsync(Crew.Core.Projects.ProjectRunCall call, CancellationToken ct) => Task.FromResult<object>("ok");
+        public IReadOnlyList<Crew.Core.Terminal.TerminalInfo> Terminals() =>
+            [new("ab12", "Run schools_backend", true, null, "schools_backend"), new("cd34", "Run schools_web", true, null, "schools_web")];
+        public string? TerminalTail(string id, int chars) => id == "ab12" ? "INFO: started\nGET /v1/models 404\nERROR boom\n" : null;
         public IReadOnlyList<Crew.Core.Handlers.FileHandler> InstalledHandlers { get; set; } = [];
         public List<Crew.Core.Browser.BrowserCall> Browsed { get; } = [];
         public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)

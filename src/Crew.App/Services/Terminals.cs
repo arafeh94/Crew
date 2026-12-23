@@ -24,6 +24,8 @@ public sealed class TerminalSession
     public string Id { get; }
     public string Title { get; }
     public bool Running { get; private set; }
+    /// <summary>The folder it started in (its project's, for a run or a command); null before it starts.</summary>
+    public string? Folder { get; private set; }
     /// <summary>The last run's exit code, null while running (or when it couldn't start).</summary>
     public int? ExitCode { get; private set; }
 
@@ -70,6 +72,7 @@ public sealed class TerminalSession
                 : CommandLine.Quote(psi.FileName) + (string.IsNullOrEmpty(psi.Arguments) ? "" : " " + psi.Arguments);
         }
         catch (Exception ex) { return ex.Message; }
+        Folder = string.IsNullOrEmpty(psi.WorkingDirectory) ? Environment.CurrentDirectory : psi.WorkingDirectory;
         PseudoConsole pty;
         try { pty = PseudoConsole.Start(line, string.IsNullOrEmpty(psi.WorkingDirectory) ? Environment.CurrentDirectory : psi.WorkingDirectory, _size.Cols, _size.Rows, ChangedEnvironment(psi)); }
         catch (Exception ex)

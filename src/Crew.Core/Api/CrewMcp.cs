@@ -39,6 +39,10 @@ public interface ICrewMcpHost : ICrewApiHost
 
     /// <summary>A project's run settings (project_run): read, or set then read. JSON-able, or an error string.</summary>
     Task<object> ProjectRunAsync(Projects.ProjectRunCall call, CancellationToken ct);
+    /// <summary>The terminals open in Crew (▶ runs, commands, agents' terminals), each with its project.</summary>
+    IReadOnlyList<Terminal.TerminalInfo> Terminals();
+    /// <summary>The end of a terminal's output as plain text (about <paramref name="chars"/> characters); null when it's gone.</summary>
+    string? TerminalTail(string id, int chars);
 
     /// <summary>The file handlers installed from the Marketplace, for their skills (get_file_skill).</summary>
     IReadOnlyList<Handlers.FileHandler> InstalledHandlers { get; }
@@ -74,6 +78,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "browser drives Crew's own browser, which the user watches: open their app (a dev server's address), click and type, read its " +
         "console and network (bodies too), run and inject scripts, mock requests, set cookies and storage, emulate devices, take screenshots. " +
         "Use it to test and debug web pages instead of guessing; tabs lists its pages (a project's run is one). " +
+        "terminal_output reads a project's terminals in Crew: its ▶ run's server log (requests, errors, stack traces), to debug the backend. " +
         "Run from a Crew terminal, open_diff shows the diff over that terminal; the user closes it to come back.";
 
     /// <summary>
@@ -102,7 +107,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "and arguments), crew_call_tool (runs it with those arguments). They cover: Jira (search, read, create, edit, " +
         "comment, move, assign issues), the team's board and activity, the user's projects and pull requests (list, merge), " +
         "what the user has open in Crew, showing an issue or a diff in Crew, a file kind's skill, each project's run " +
-        "settings (what ▶ runs, tests, commands), and Crew's own browser, which the user watches: open their app, click, " +
+        "settings (what ▶ runs, tests, commands), each project's terminals (a ▶ run's server log), and Crew's own browser, which the user watches: open their app, click, " +
         "type, read its console and network, run scripts, set cookies, take screenshots. Use them instead of guessing.";
 
     /// <summary>The entry point's tool names (for tests).</summary>
@@ -115,7 +120,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     public static readonly IReadOnlySet<string> ReadTools = new HashSet<string>(StringComparer.Ordinal)
     {
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
-        "team", "board", "activity", "projects", "list_prs", "current_tab", "get_file_skill",
+        "team", "board", "activity", "projects", "list_prs", "current_tab", "get_file_skill", "terminal_output",
     };
 
     private McpServerOptions? _entryOptions, _readEntryOptions;
@@ -492,6 +497,25 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 await host.MergePrAsync(repo, number, method, ct));
 
         // Projects' run settings
+        yield return Tool("terminal_output", "Reads the terminals of the user's projects in Crew: a project's ▶ run (its server's " +
+            "log: requests, errors, stack traces), its commands, its agents. Name the project: its terminal is read (or, with " +
+            "several, they're listed). Nothing named: every terminal, by project. filter keeps only the lines holding those words " +
+            "(\"error\", \"404\", \"Traceback\"); lines are numbered.",
+            ([Description("The project (its folder name, as projects lists it)")] string? project = null,
+             [Description("One terminal: its id, or words of its name (\"run\"); needed when the project has several")] string? terminal = null,
+             [Description("How many lines, the last ones (default 200, at most 2000)")] int lines = Terminal.TerminalOutput.DefaultLines,
+             [Description("Only the lines holding this (any case)")] string? filter = null) =>
+            {
+                var all = host.Terminals();
+                var mine = Terminal.TerminalOutput.OfProject(all, project);
+                if (!string.IsNullOrWhiteSpace(project) && mine.Count == 0)
+                    return $"No terminal of {project.Trim()} is open in Crew.\n" + Terminal.TerminalOutput.List(all);
+                var t = !string.IsNullOrWhiteSpace(terminal) ? Terminal.TerminalOutput.Find(mine, terminal)
+                    : !string.IsNullOrWhiteSpace(project) ? Terminal.TerminalOutput.Only(mine) : null;
+                if (t is null)
+                    return (string.IsNullOrWhiteSpace(terminal) ? "" : $"No terminal fits \"{terminal.Trim()}\".\n") + Terminal.TerminalOutput.List(mine, project?.Trim());
+                return host.TerminalTail(t.Id, 400_000) is { } output ? Terminal.TerminalOutput.Read(t, output, lines, filter) : $"{t.Title} closed.";
+            });
         yield return Tool("project_run", "A project's run settings in Crew (its Project settings → Run): what ▶ runs and where it opens, " +
             "the test command, and its other commands (Home's Run button, and the merge button for those marked merge). get: them, with " +
             "what Crew found in the project (framework, package.json scripts, Makefile targets…). set: change only the fields given " +
