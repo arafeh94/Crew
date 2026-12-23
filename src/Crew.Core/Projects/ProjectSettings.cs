@@ -19,12 +19,22 @@ public sealed class ProjectVariable
 /// <summary>
 /// A repo's Project settings (the Git tab's Project settings tab), kept with its run configurations in Crew's local
 /// state (<see cref="Runs.RunConfigStore"/>), never in the repo. Empty values mean "as Crew finds it": the venv the
-/// project has, the package manager its lock file says, the formatter its pyproject.toml asks for. The project's ▶
-/// command and colour aren't here: they stay where Settings keeps them (ProjectCommands, ProjectColors).
+/// project has, the package manager its lock file says, the formatter its pyproject.toml asks for, what ▶ runs. The
+/// project's colour isn't here: it stays where Settings keeps it (ProjectColors).
 /// </summary>
 public sealed class ProjectSettings
 {
+    public const string On = "on", Off = "off";
+
     // ---- Run ----
+    /// <summary>What ▶ runs ("" what its framework runs: <see cref="ProjectRuns.GuessRun"/>).</summary>
+    public string RunCommand { get; set; } = "";
+    /// <summary>Where <see cref="RunCommand"/> runs: "" a terminal, "powershell", or an agent of Settings → Commands' programs.</summary>
+    public string RunProgram { get; set; } = "";
+    /// <summary>▶ opens the app in Crew's browser: <see cref="On"/>, <see cref="Off"/>, or "" when it's a web app.</summary>
+    public string RunBrowser { get; set; } = "";
+    /// <summary>The address it opens ("" the first local address the run prints).</summary>
+    public string RunAddress { get; set; } = "";
     /// <summary>A node project's package manager for its scripts (npm, pnpm, yarn, bun; "" guessed from the lock file).</summary>
     public string PackageManager { get; set; } = "";
     /// <summary>What Run tests runs ("" the guess: pytest, the test script, dotnet test …).</summary>
@@ -83,6 +93,10 @@ public sealed class ProjectSettings
         foreach (var v in Variables) v.Value ??= "";
         PackageManager ??= "";
         TestCommand ??= "";
+        RunCommand ??= "";
+        RunProgram ??= "";
+        RunBrowser ??= "";
+        RunAddress ??= "";
         PythonInterpreter ??= "";
         NodeRunner ??= "";
         WorkDir ??= "";

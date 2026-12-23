@@ -105,7 +105,7 @@ public sealed partial class SettingsPage
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
-    private readonly List<(string Id, ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, FlagToggle Run, UIElement Row)> _commands = [];
+    private readonly List<(string Id, ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, UIElement Row)> _commands = [];
     private readonly ListView _terminalList = SettingsKit.ReorderList(6);
     private readonly Grid _terminalHead = TerminalGrid(new Border(),
         ColumnHead("Name"), ColumnHead("Command"), ColumnHead("Folder"), ColumnHead("Crew tools"), ColumnHead("Default"), new Border());
@@ -863,7 +863,6 @@ public sealed partial class SettingsPage
             Title = c.Title.Text.Trim(),
             Command = c.Command.Text.Trim(),
             Merge = c.Merge.IsChecked == true,
-            Run = c.Run.IsChecked == true,
         })
         .Where(c => c.Runnable)
         .ToList();
@@ -1059,7 +1058,6 @@ public sealed partial class SettingsPage
         Hint();
         program.SelectionChanged += (_, _) => Hint();
         var merge = new FlagToggle(MergeDialog.Glyph, "Offer on the merge button", c?.Merge == true);
-        var run = new FlagToggle("\uE768", "The project's Run (▶ in Files)", c?.Run == true);
         MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(merge.IsChecked == true));
         var remove = IconButton("\uE74D", "Remove command");
         remove.VerticalAlignment = VerticalAlignment.Center;
@@ -1067,11 +1065,11 @@ public sealed partial class SettingsPage
         // A table: the column names once above the rows, every row on the same columns.
         if (_commandRows.Children.Count == 0)
             _commandRows.Children.Add(CommandGrid(
-                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Run · Merge")));
-        // The last column: the Run and merge toggles, then the bin.
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { run.Root, merge.Root, remove } };
+                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Merge")));
+        // The last column: the merge toggle, then the bin.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { merge.Root, remove } };
         var row = CommandGrid(program, project, title, command, actions);
-        var entry = (c?.Id ?? ProjectCommand.NewId(), program, project, title, command, merge, run, (UIElement)row);
+        var entry = (c?.Id ?? ProjectCommand.NewId(), program, project, title, command, merge, (UIElement)row);
         _commands.Add(entry);
         _commandRows.Children.Add(row);
         remove.Click += (_, _) =>
@@ -1112,8 +1110,8 @@ public sealed partial class SettingsPage
     ];
 
     /// <summary>
-    /// A Commands row's flag (Run: ▶ in the Git tab's Files runs it; Merge: offered on the merge button of its
-    /// project's pull requests): its icon is the toggle, tinted in the accent when on, grey when off. A click flips it.
+    /// A Commands row's flag (Merge: offered on the merge button of its project's pull requests): its icon is the
+    /// toggle, tinted in the accent when on, grey when off. A click flips it.
     /// </summary>
     private sealed class FlagToggle
     {

@@ -361,6 +361,12 @@ public partial class App : Application
         }
     }
 
+    /// <summary>Crew's browser, in front, at <paramref name="url"/> (▶ of a web app once it's up).</summary>
+    public static void OpenInBrowser(string url) => RunOnUi(() => { ShowMain(); _main!.OpenBrowserTab(url); });
+
+    /// <summary>Crew's browser, in front, on a folder of web pages served as they are (▶ of plain pages).</summary>
+    public static void OpenFolderInBrowser(string folder, string page) => RunOnUi(() => { ShowMain(); _ = _main!.OpenBrowserTab(select: true).OpenFolderAsync(folder, page); });
+
     /// <summary>An agent's action in Crew's browser, on the UI thread (the MCP tool "browser").</summary>
     public static Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
     {

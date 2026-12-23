@@ -332,32 +332,85 @@ public class ProjectSettingsTests
         Assert.Equal("yarn", ProjectRuns.Manager(Repo, new ProjectSettings(), f => f.EndsWith("yarn.lock"), null));
     }
 
-    // ---- The ▶ command: Settings → Commands' entries ---------------------------------------------------------------
+    // ---- The ▶ command: the project's own, else its framework's ------------------------------------------------
 
     [Fact]
-    public void The_run_command_is_the_same_entry_Settings_shows()
+    public void Settings_commands_marked_run_move_into_each_project_once()
     {
         var any = new ProjectCommand { Project = ProjectCommand.CurrentProject, Title = "Any", Command = "make run", Run = true };
-        var commands = new List<ProjectCommand> { any };
+        var own = new ProjectCommand { Program = "powershell", Project = Repo + "\\", Title = "Run", Command = " uvicorn app.main:app ", Run = true };
+        var merge = new ProjectCommand { Project = @"C:\Web", Title = "Run", Command = "npm run dev", Run = true, Merge = true };
+        var commands = new List<ProjectCommand> { any, own, merge };
+        var projects = new Dictionary<string, ProjectSettings>
+        {
+            [Repo] = new(), [@"C:\Web"] = new(), [@"C:\Set"] = new() { RunCommand = "go run ." }, [@"C:\Other"] = new(),
+        };
 
-        Assert.False(ProjectRuns.SetRun(commands, Repo, "make run")); // what the any-project one runs already: nothing added
-        Assert.True(ProjectRuns.SetRun(commands, Repo, " pnpm run dev "));
-        var own = ProjectRuns.OwnRun(commands, Repo + "\\")!;
-        Assert.Equal(("terminal", "pnpm run dev", true), (own.Program, own.Command, own.Run));
-        Assert.Same(own, ProjectCommand.RunFor(commands, Repo));
+        var (moved, changed) = ProjectRuns.MoveRuns(commands, projects.Keys, r => projects[r]);
+        Assert.True(changed);
+        Assert.Equal([Repo, @"C:\Web", @"C:\Other"], moved);
+        Assert.Equal(("uvicorn app.main:app", "powershell"), (projects[Repo].RunCommand, projects[Repo].RunProgram));
+        Assert.Equal(("npm run dev", ""), (projects[@"C:\Web"].RunCommand, projects[@"C:\Web"].RunProgram));
+        Assert.Equal("make run", projects[@"C:\Other"].RunCommand); // the one for any project
+        Assert.Equal("go run .", projects[@"C:\Set"].RunCommand); // its own stays
+        Assert.Equal([any, merge], commands); // the entry made only for ▶ goes; the merge button's stays
+        Assert.All(commands, c => Assert.False(c.Run));
+        Assert.Equal(([], false), ProjectRuns.MoveRuns(commands, projects.Keys, r => projects[r])); // once
+    }
 
-        Assert.True(ProjectRuns.SetRun(commands, Repo, "pnpm run start"));
-        Assert.Equal(2, commands.Count); // the same entry changed
-        Assert.Equal("pnpm run start", own.Command);
+    private static RunGuess? GuessRun(ProjectKinds kinds, Dictionary<string, string> files, IReadOnlyList<string>? dotnet = null) =>
+        ProjectRuns.GuessRun(Repo, new ProjectInfo(kinds, ""), f => files.TryGetValue(Path.GetRelativePath(Repo, f).Replace('\\', '/'), out var t) ? t : null, "pnpm", dotnet);
 
-        own.Merge = true;
-        Assert.True(ProjectRuns.SetRun(commands, Repo, ""));
-        Assert.False(own.Run); // kept for the merge button, not ▶ any more
-        Assert.Same(any, ProjectCommand.RunFor(commands, Repo));
-        own.Merge = false;
-        own.Run = true;
-        Assert.True(ProjectRuns.SetRun(commands, Repo, ""));
-        Assert.Equal([any], commands);
+    [Fact]
+    public void Run_is_guessed_from_the_framework()
+    {
+        Assert.Equal(("python manage.py runserver", true, "Django"), Of(GuessRun(ProjectKinds.Python, new() { ["manage.py"] = "", ["main.py"] = "" })));
+        Assert.Equal(("python -m uvicorn app.main:api --reload", true, "FastAPI"),
+            Of(GuessRun(ProjectKinds.Python, new() { ["requirements.txt"] = "fastapi", ["app/main.py"] = "from fastapi import FastAPI\napi = FastAPI(title=\"x\")\n" })));
+        Assert.Equal(("python -m flask --app app run --debug", true, "Flask"), Of(GuessRun(ProjectKinds.Python, new() { ["app.py"] = "app = Flask(__name__)" })));
+        Assert.Equal(("python -m streamlit run streamlit_app.py", true, "Streamlit"), Of(GuessRun(ProjectKinds.Python, new() { ["streamlit_app.py"] = "import streamlit as st" })));
+        Assert.Equal(("python main.py", false, "Python"), Of(GuessRun(ProjectKinds.Python, new() { ["main.py"] = "print(1)" })));
+        Assert.Equal(("pnpm run dev", true, "Vite"),
+            Of(GuessRun(ProjectKinds.Node, new() { ["package.json"] = """{"scripts":{"build":"vite build","dev":"vite"},"devDependencies":{"vite":"5"}}""" })));
+        Assert.Equal(("pnpm run start", true, "React"),
+            Of(GuessRun(ProjectKinds.Node, new() { ["package.json"] = """{"scripts":{"start":"react-scripts start"},"dependencies":{"react-scripts":"5","react":"18"}}""" })));
+        Assert.Equal(("pnpm run start", false, "Node"), Of(GuessRun(ProjectKinds.Node, new() { ["package.json"] = """{"scripts":{"start":"node bot.js"}}""" })));
+        Assert.Null(GuessRun(ProjectKinds.Node, new() { ["package.json"] = """{"scripts":{"build":"tsc"}}""" }));
+        Assert.Equal(("dotnet run --project src/Api/Api.csproj", true, "ASP.NET"), Of(GuessRun(ProjectKinds.DotNet,
+            new() { ["src/Lib/Lib.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\">", ["src/Api/Api.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk.Web\">" },
+            ["src/Lib/Lib.csproj", "src/Api/Api.csproj"])));
+        Assert.Equal(("go run .", false, "Go"), Of(GuessRun(ProjectKinds.Go, [])));
+        Assert.Equal(("ruby bin/rails server", true, "Rails"), Of(GuessRun(ProjectKinds.None, new() { ["bin/rails"] = "" })));
+        Assert.Equal(("php artisan serve", true, "Laravel"), Of(GuessRun(ProjectKinds.None, new() { ["artisan"] = "" })));
+        var page = GuessRun(ProjectKinds.None, new() { ["index.html"] = "<html>" })!;
+        Assert.Equal(("", true, "HTML", "index.html"), (page.Command, page.Web, page.Framework, page.Page)); // plain pages: no server
+        Assert.Null(GuessRun(ProjectKinds.None, []));
+
+        static (string, bool, string) Of(RunGuess? g) => (g!.Command, g.Web, g.Framework);
+    }
+
+    [Fact]
+    public void The_project_s_own_run_wins_and_the_browser_follows_the_guess_unless_set()
+    {
+        var vite = new RunGuess("npm run dev", Web: true, Framework: "Vite");
+        Assert.Equal(("npm run dev", "terminal", true), ProjectRuns.RunOf(new ProjectSettings(), vite));
+        Assert.Equal(("make serve", "powershell", true), ProjectRuns.RunOf(new ProjectSettings { RunCommand = " make serve ", RunProgram = "powershell" }, vite));
+        Assert.Equal(("npm run dev", "terminal", false), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.Off, RunProgram = "powershell" }, vite));
+        Assert.Equal(("", "terminal", true), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.On }, null));
+    }
+
+    [Theory]
+    [InlineData("\u001b[32m  ➜  Local:   \u001b[1mhttp://localhost:\u001b[22m5173\u001b[0m/\n", null)] // split by colours: read after they're stripped below
+    [InlineData("  ➜  Local:   http://localhost:5173/\n  ➜  Network: use --host", "http://localhost:5173/")]
+    [InlineData("INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)", "http://127.0.0.1:8000")]
+    [InlineData(" * Running on http://0.0.0.0:5000", "http://localhost:5000")]
+    [InlineData("Starting development server at http://127.0.0.1:8000/.", "http://127.0.0.1:8000/")]
+    [InlineData("Now listening on: https://localhost:7043", "https://localhost:7043")]
+    [InlineData("Compiling…", null)]
+    public void A_dev_server_s_address_is_read_from_what_it_prints(string output, string? url)
+    {
+        if (output.StartsWith('\u001b')) Assert.Equal("http://localhost:5173/", ProjectRuns.LocalAddress(output));
+        else Assert.Equal(url, ProjectRuns.LocalAddress(output));
     }
 
     // ---- Secret variables in the locker: names in any case, a Save tried again ---------------------------------------

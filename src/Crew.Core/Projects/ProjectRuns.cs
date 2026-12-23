@@ -170,35 +170,151 @@ public static class ProjectRuns
         return list;
     }
 
-    // ---- The project's ▶ command: Settings → Commands' entries ----------------------------------------------------
-
-    /// <summary>The project's own ▶ command (marked Run for this folder), not one for any project.</summary>
-    public static ProjectCommand? OwnRun(IEnumerable<ProjectCommand> commands, string repo) =>
-        commands.FirstOrDefault(c => c.Run && !c.ForCurrentProject && SamePath(c.Project, repo));
+    // ---- The project's ▶ command: its own (Project settings → Run), else what its framework runs -----------------
 
     /// <summary>
-    /// Sets what ▶ runs for <paramref name="repo"/> in Settings' commands: its own entry's command changes; with none, a
-    /// new entry marked Run for this project (unless it's what the any-project one runs already). Empty: its own entry
-    /// isn't ▶ any more (and goes when nothing else keeps it). True when the list changed.
+    /// What ▶ runs when the project sets none, from the framework it uses: Django's runserver, a FastAPI or Flask app
+    /// (found in main.py, app.py …), Streamlit, the package.json's dev (or start) script, dotnet run, go run, cargo
+    /// run, Rails, Laravel, Spring Boot; a folder of plain web pages (index.html, no build) needs no command and opens
+    /// in the browser as it is. Null when there's nothing to guess.
     /// </summary>
-    public static bool SetRun(List<ProjectCommand> commands, string repo, string command)
+    /// <param name="read">A file's text, or null when it isn't there.</param>
+    /// <param name="dotnetProjects">The .NET project files under the repo, from its top (<see cref="DotNetProjects"/>).</param>
+    public static RunGuess? GuessRun(string repo, ProjectInfo info, Func<string, string?> read, string manager, IReadOnlyList<string>? dotnetProjects = null)
     {
-        var text = command.Trim();
-        if (OwnRun(commands, repo) is { } own)
+        string? Read(string rel) => read(Path.Combine(repo, rel.Replace('/', Path.DirectorySeparatorChar)));
+        bool Has(string rel) => Read(rel) is not null;
+
+        if (info.Is(ProjectKinds.Python))
         {
-            if (text.Length == 0)
+            if (Has("manage.py")) return new("python manage.py runserver", Web: true, Framework: "Django");
+            foreach (var file in PythonApps)
             {
-                own.Run = false;
-                if (!own.Merge) commands.Remove(own);
-                return true;
+                if (Read(file) is not { } code) continue;
+                var module = file[..^3].Replace('/', '.');
+                if (System.Text.RegularExpressions.Regex.Match(code, @"^\s*(\w+)\s*(?::[^=\n]+)?=\s*FastAPI\s*\(", System.Text.RegularExpressions.RegexOptions.Multiline) is { Success: true } fast)
+                    return new($"python -m uvicorn {module}:{fast.Groups[1].Value} --reload", Web: true, Framework: "FastAPI");
+                if (System.Text.RegularExpressions.Regex.IsMatch(code, @"=\s*Flask\s*\("))
+                    return new($"python -m flask --app {module} run --debug", Web: true, Framework: "Flask");
+                if (code.Contains("import streamlit", StringComparison.Ordinal))
+                    return new($"python -m streamlit run {file}", Web: true, Framework: "Streamlit");
             }
-            if (own.Command == text) return false;
-            own.Command = text;
-            return true;
         }
-        if (text.Length == 0 || ProjectCommand.RunFor(commands, repo)?.Command == text) return false;
-        commands.Add(new ProjectCommand { Program = "terminal", Project = repo, Title = "Run", Command = text, Run = true });
-        return true;
+        if (info.Is(ProjectKinds.Node) && Read("package.json") is { } package)
+        {
+            var scripts = NodeProject.Scripts(package).Select(x => x.Name).ToHashSet();
+            if (new[] { "dev", "start", "serve", "develop" }.FirstOrDefault(scripts.Contains) is { } script)
+            {
+                var framework = NodeWeb.FirstOrDefault(w => package.Contains($"\"{w.Dependency}\"", StringComparison.Ordinal)).Name;
+                return new(NodeProject.ScriptCommand(manager, script), Web: framework is not null, Framework: framework ?? "Node");
+            }
+        }
+        if (info.Is(ProjectKinds.Python))
+            foreach (var file in new[] { "main.py", "app.py", "run.py" })
+                if (Has(file)) return new($"python {file}", Web: false, Framework: "Python");
+        if (info.Is(ProjectKinds.DotNet))
+        {
+            var projects = (dotnetProjects ?? []).Select(f => (File: f, Text: Read(f) ?? "")).ToList();
+            var pick = projects.FirstOrDefault(x => x.Text.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)) is { File: not null } web ? web
+                : projects.FirstOrDefault(x => System.Text.RegularExpressions.Regex.IsMatch(x.Text, @"<OutputType>\s*(Win)?Exe\s*</OutputType>", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            var isWeb = pick.Text?.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) == true;
+            var where = pick.File is { } f && (f.Contains('/') || f.Contains('\\')) ? " --project " + Quote(f.Replace('\\', '/')) : "";
+            return new("dotnet run" + where, Web: isWeb, Framework: isWeb ? "ASP.NET" : ".NET");
+        }
+        if (info.Is(ProjectKinds.Go)) return new("go run .", Web: false, Framework: "Go");
+        if (info.Is(ProjectKinds.Rust)) return new("cargo run", Web: false, Framework: "Rust");
+        if (Has("bin/rails")) return new("ruby bin/rails server", Web: true, Framework: "Rails");
+        if (Has("artisan")) return new("php artisan serve", Web: true, Framework: "Laravel");
+        if (Read("pom.xml") is { } pom && pom.Contains("spring-boot", StringComparison.Ordinal))
+            return new(Has("mvnw.cmd") ? @".\mvnw spring-boot:run" : "mvn spring-boot:run", Web: true, Framework: "Spring Boot");
+        if ((Read("build.gradle") ?? Read("build.gradle.kts")) is { } gradle && gradle.Contains("org.springframework.boot", StringComparison.Ordinal))
+            return new(Has("gradlew.bat") ? @".\gradlew bootRun" : "gradle bootRun", Web: true, Framework: "Spring Boot");
+        if (info.Kinds == ProjectKinds.None && Has("index.html")) return new("", Web: true, Framework: "HTML", Page: "index.html");
+        return null;
+    }
+
+    /// <summary>Where a Python web app is usually made, in the order looked at.</summary>
+    private static readonly string[] PythonApps =
+        ["main.py", "app.py", "app/main.py", "src/main.py", "app/__init__.py", "server.py", "api.py", "application.py", "run.py", "wsgi.py", "streamlit_app.py"];
+
+    /// <summary>The package.json dependencies that make a project a web app, with its framework's name (first match wins).</summary>
+    private static readonly (string Dependency, string Name)[] NodeWeb =
+    [
+        ("next", "Next.js"), ("nuxt", "Nuxt"), ("@remix-run/react", "Remix"), ("@sveltejs/kit", "SvelteKit"), ("astro", "Astro"),
+        ("gatsby", "Gatsby"), ("@angular/core", "Angular"), ("react-scripts", "React"), ("vite", "Vite"), ("vue", "Vue"),
+        ("react", "React"), ("svelte", "Svelte"), ("solid-js", "Solid"), ("preact", "Preact"), ("parcel", "Parcel"),
+        ("webpack-dev-server", "webpack"), ("express", "Express"), ("fastify", "Fastify"), ("@nestjs/core", "NestJS"), ("koa", "Koa"), ("hono", "Hono"),
+    ];
+
+    private static string Quote(string s) => s.Contains(' ') ? $"\"{s}\"" : s;
+
+    /// <summary>The .NET project files under the repo (up to 3 folders down; no bin, obj or node_modules), from its top.</summary>
+    public static IReadOnlyList<string> DotNetProjects(string repo)
+    {
+        var found = new List<string>();
+        void Look(string dir, int depth)
+        {
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(dir, "*.csproj").Concat(Directory.EnumerateFiles(dir, "*.fsproj")))
+                    found.Add(Path.GetRelativePath(repo, f).Replace('\\', '/'));
+                if (depth == 3 || found.Count > 40) return;
+                foreach (var d in Directory.EnumerateDirectories(dir))
+                    if (Path.GetFileName(d) is not ("bin" or "obj" or "node_modules" or ".git" or "tests" or "test")) Look(d, depth + 1);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        Look(repo, 0);
+        return found;
+    }
+
+    /// <summary>
+    /// What ▶ runs: the project's own command, else the guess; and whether it opens in Crew's browser (the project's
+    /// choice, else the guess says it's a web app).
+    /// </summary>
+    public static (string Command, string Program, bool Browser) RunOf(ProjectSettings s, RunGuess? guess)
+    {
+        var own = s.RunCommand.Trim();
+        var command = own.Length > 0 ? own : guess?.Command ?? "";
+        var program = own.Length > 0 && s.RunProgram.Trim() is { Length: > 0 } p ? p : "terminal";
+        var browser = s.RunBrowser switch { ProjectSettings.On => true, ProjectSettings.Off => false, _ => guess?.Web == true };
+        return (command, program, browser);
+    }
+
+    /// <summary>
+    /// The first local address a dev server printed ("Local: http://localhost:5173/", "Running on http://127.0.0.1:5000"),
+    /// its colours stripped; 0.0.0.0 and [::] are opened as localhost. Null when there's none yet.
+    /// </summary>
+    public static string? LocalAddress(string output)
+    {
+        var plain = System.Text.RegularExpressions.Regex.Replace(output, @"\x1B\[[0-9;?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(\x07|\x1B\\)", "");
+        var m = System.Text.RegularExpressions.Regex.Match(plain, @"https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|\[::\])(:\d{2,5})?(/[^\s'""<>)\]]*)?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success) return null;
+        var url = m.Value.TrimEnd('.', ',', ';');
+        return System.Text.RegularExpressions.Regex.Replace(url, @"//(0\.0\.0\.0|\[::\]|\[::1?\])", "//localhost");
+    }
+
+    /// <summary>
+    /// Moves what Settings → Commands marked ▶ (once, from before ▶ was the project's own) into each project's
+    /// settings: a project with no Run command takes its own marked one, else the one marked for any project. The marks
+    /// go; an entry Project settings made only to be ▶ ("Run", not on the merge button) goes with them.
+    /// </summary>
+    /// <returns>The projects whose settings changed, and whether the commands did.</returns>
+    public static (IReadOnlyList<string> Projects, bool Commands) MoveRuns(List<ProjectCommand> commands, IEnumerable<string> repos, Func<string, ProjectSettings> project)
+    {
+        if (!commands.Any(c => c.Run)) return ([], false);
+        var moved = new List<string>();
+        foreach (var repo in repos)
+        {
+            var s = project(repo);
+            if (s.RunCommand.Trim().Length > 0 || ProjectCommand.RunFor(commands, repo) is not { } marked) continue;
+            s.RunCommand = marked.Command.Trim();
+            s.RunProgram = marked.Program == "terminal" ? "" : marked.Program;
+            moved.Add(repo);
+        }
+        commands.RemoveAll(c => c.Run && !c.ForCurrentProject && !c.Merge && c.Title == "Run");
+        foreach (var c in commands) c.Run = false;
+        return (moved, true);
     }
 
     // ---- Paths ---------------------------------------------------------------------------------------------------
@@ -208,3 +324,9 @@ public static class ProjectRuns
     private static bool SamePath(string a, string b) =>
         string.Equals(a.Trim().TrimEnd('\\', '/').Replace('/', '\\'), b.Trim().TrimEnd('\\', '/').Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
 }
+
+/// <summary>
+/// What ▶ would run for a project that sets nothing (<see cref="ProjectRuns.GuessRun"/>): the command, whether it's a
+/// web app (opens in Crew's browser), the framework's name for people, and for plain pages the page to open (no command).
+/// </summary>
+public sealed record RunGuess(string Command, bool Web, string Framework, string? Page = null);

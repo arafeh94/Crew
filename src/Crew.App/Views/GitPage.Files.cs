@@ -260,41 +260,92 @@ internal sealed partial class GitPage
     private bool Filtering => _dirFilter.Text.Trim().Length > 0 || _changedOnly;
 
     /// <summary>
-    /// ▶: the project's Run command (a command in Settings → Commands marked ▶, for this project or any) in a new
-    /// terminal in the bottom panel, in the project's folder. A command with "{…}" inputs asks for them first, in the
-    /// shared prompt (as the merge button's commands do).
+    /// ▶: the project's Run command (Project settings → Run, else what its framework runs) in a new terminal in the
+    /// bottom panel, in the project's folder and environment. A web app opens in Crew's browser at the address its run
+    /// prints (or Project settings' address); plain web pages open there with no command. A command with "{…}" inputs
+    /// asks for them first, in the shared prompt (as the merge button's commands do).
     /// </summary>
-    private void RunProject(Button anchor)
+    private async void RunProject(Button anchor)
     {
         if (_repo.Length == 0) return;
-        var s = _host.Settings;
-        if (ProjectCommand.RunFor(s.ProjectCommands, _repo) is not { } command)
+        var repo = _repo;
+        var s = ProjectOf(repo);
+        RunGuess? guess = null;
+        try { guess = await Task.Run(() => GuessRunOf(repo, s)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("git files: run guess: " + ex.Message); }
+        var (command, program, browser) = ProjectRuns.RunOf(s, guess);
+        var folder = ProjectRuns.WorkFolder(repo, s);
+        if (command.Length == 0)
         {
-            Toast(_root, $"No Run command for {Name(_repo)} yet: mark one with ▶ in Settings → Commands.", error: true, ("Settings", () => App.ShowSettings("Commands")));
+            if (guess?.Page is { } page && s.RunCommand.Trim().Length == 0)
+            {
+                App.OpenFolderInBrowser(folder, page);
+                Log.Write($"git files: opened {Name(repo)}'s {page} in the browser");
+                return;
+            }
+            Toast(_root, $"Nothing to run in {Name(repo)} yet", error: true, ("Set", () => _ = OpenProjectTabAsync(repo, "Run")));
             return;
         }
-        var repo = _repo;
-        var title = string.IsNullOrWhiteSpace(command.Title) ? "Run " + Name(repo) : command.Title;
+        var title = "Run " + Name(repo);
+        var entry = new ProjectCommand { Program = program, Project = repo, Title = title, Command = command };
         string? Run(IReadOnlyDictionary<string, string> values)
         {
-            var run = command.In(repo, values.Count == 0 ? command.Command : CommandInputs.Fill(command.Command, values));
+            var run = entry.In(repo, values.Count == 0 ? command : CommandInputs.Fill(command, values));
             run.Title = title;
-            run.Project = ProjectRuns.WorkFolder(repo, ProjectOf(repo)); // Project settings' working folder, else the repo
+            run.Project = folder; // Project settings' working folder, else the repo
             var terminal = Terminals.NewId();
             MainWindow.OpenDocked(terminal);
-            if (CommandRunner.Run(run, s, terminal, ProjectEnv(repo)) is { } error) return error;
-            Log.Write($"git files: ran {title} in {Name(repo)}");
+            if (CommandRunner.Run(run, _host.Settings, terminal, ProjectEnv(repo)) is { } error) return error;
+            Log.Write($"git files: ran {title} ({guess?.Framework ?? "own"}){(browser ? ", for the browser" : "")}");
+            OfferFix(terminal, repo, title, command);
+            if (browser) OpenWhenUp(terminal, s.RunAddress.Trim());
             return null;
         }
-        var inputs = CommandInputs.Parse(command.Command);
+        var inputs = CommandInputs.Parse(command);
         if (inputs.Count == 0)
         {
             if (Run(new Dictionary<string, string>()) is { } error) Toast(_root, error, error: true);
             return;
         }
         var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft);
-        CommandPrompt.Show(flyout, title, CommandRunner.Label(command.Program) + " · " + command.Command, inputs, s, Run);
+        CommandPrompt.Show(flyout, title, CommandRunner.Label(program) + " · " + command, inputs, _host.Settings, Run);
         flyout.ShowAt(anchor);
+    }
+
+    /// <summary>What the project's framework runs (off the UI thread: it reads the project's files).</summary>
+    private static RunGuess? GuessRunOf(string repo, ProjectSettings s)
+    {
+        var info = ProjectDetector.Detect(repo);
+        var manager = ProjectRuns.Manager(repo, s, Exists, ReadIfThere(Path.Combine(repo, "package.json")));
+        return ProjectRuns.GuessRun(repo, info, ReadIfThere, manager, info.Is(ProjectKinds.DotNet) ? ProjectRuns.DotNetProjects(repo) : null);
+    }
+
+    /// <summary>
+    /// Opens the run's app in Crew's browser once it's up: at the first local address its terminal prints, or at
+    /// <paramref name="address"/> once it prints one (or after 20 s). Stops when the run ends or after 3 minutes.
+    /// </summary>
+    private void OpenWhenUp(string terminal, string address)
+    {
+        var started = DateTime.UtcNow;
+        var timer = _root.DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(500);
+        timer.Tick += (_, _) =>
+        {
+            var session = Terminals.Find(terminal);
+            var waited = DateTime.UtcNow - started;
+            if (session is null || (!session.Running && session.ExitCode is not null) || waited > TimeSpan.FromMinutes(3))
+            {
+                timer.Stop();
+                return;
+            }
+            var printed = ProjectRuns.LocalAddress(session.Tail(8000));
+            var url = address.Length > 0 ? (printed is not null || waited > TimeSpan.FromSeconds(20) ? address : null) : printed;
+            if (url is null) return;
+            timer.Stop();
+            App.OpenInBrowser(url);
+            Log.Write($"git files: run is up, opened the browser after {waited.TotalSeconds:0.#} s");
+        };
+        timer.Start();
     }
 
     /// <summary>The folders PyCharm puts on PYTHONPATH from the repo's .idea (none without one): on PYTHONPATH for Run.</summary>

@@ -43,7 +43,6 @@ internal sealed class ProjectSettingsView : ITabPage
     // As saved, and as edited here.
     private ProjectSettings _saved = new();
     private ProjectSettings _edit = new();
-    private string _runSaved = "", _run = "";
     private string? _colourSaved, _colour;
     private List<string> _hiddenSaved = [], _hidden = [];
     /// <summary>The variables as edited (the environment editor's rows).</summary>
@@ -59,6 +58,7 @@ internal sealed class ProjectSettingsView : ITabPage
     private IReadOnlyList<(string Name, string Command)> _scripts = [];
     private string _guessManager = NodeProject.Npm;
     private string _guessTest = "";
+    private RunGuess? _guessRun;
     private IReadOnlyList<string> _envFound = [];
     private IReadOnlyList<string> _ideaRoots = [];
     private IReadOnlyList<string> _suggest = [];
@@ -69,7 +69,10 @@ internal sealed class ProjectSettingsView : ITabPage
     private readonly Button _save;
     private readonly Border _tabsHost = new();
     private readonly Grid _body = new();
-    private readonly StackPanel _column = new() { MaxWidth = 820, Padding = new Thickness(28, 4, 28, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly StackPanel _column = new() { Padding = new Thickness(28, 4, 28, 28), HorizontalAlignment = HorizontalAlignment.Left };
+
+    /// <summary>The page's column at most: wider, its rows' labels and controls drift too far apart.</summary>
+    private const double ColumnWidth = 820;
     private readonly List<Action> _fills = [];
     private readonly Dictionary<string, FrameworkElement> _sections = new(StringComparer.OrdinalIgnoreCase);
     private EnvEditor? _env;
@@ -101,14 +104,27 @@ internal sealed class ProjectSettingsView : ITabPage
         head.Children.Add(_save);
         _headHost.Child = head;
 
-        var top = new StackPanel { MaxWidth = 820, Padding = new Thickness(28, 18, 28, 4), Spacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch, Children = { _headHost, _tabsHost } };
+        var top = new StackPanel { Padding = new Thickness(28, 18, 28, 4), Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left, Children = { _headHost, _tabsHost } };
         Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Root.Children.Add(top);
         Grid.SetRow(_body, 1);
         Root.Children.Add(_body);
         // Skeleton until what the project has is read.
-        _body.Children.Add(new StackPanel { MaxWidth = 820, Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Stretch, Children = { SkeletonLines(8) } });
+        var skeleton = new StackPanel { Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Left, Children = { SkeletonLines(8) } };
+        _body.Children.Add(skeleton);
+        // The head and the cards in one column, placed outright: at most 820 wide, the room left split on both sides.
+        // Each centred by WinUI (MaxWidth and Stretch), the head stayed left while the scrolled cards were centred.
+        Root.SizeChanged += (_, e) =>
+        {
+            var width = Math.Min(ColumnWidth, Math.Max(0, e.NewSize.Width));
+            var left = Math.Floor((e.NewSize.Width - width) / 2);
+            foreach (var part in new FrameworkElement[] { top, _column, skeleton })
+            {
+                if (double.IsNaN(part.Width) || Math.Abs(part.Width - width) > 0.5) part.Width = width;
+                if (Math.Abs(part.Margin.Left - left) > 0.5) part.Margin = new Thickness(left, part.Margin.Top, 0, part.Margin.Bottom);
+            }
+        };
 
         LoadSaved();
     }
@@ -194,11 +210,10 @@ internal sealed class ProjectSettingsView : ITabPage
         LoadOutside();
     }
 
-    /// <summary>What other places keep: the ▶ command and colour (Settings), the hidden folders (Files).</summary>
+    /// <summary>What other places keep: the colour (Settings), the hidden folders (Files).</summary>
     private void LoadOutside()
     {
         var s = AppHost.Instance.Settings;
-        _runSaved = _run = ProjectRuns.OwnRun(s.ProjectCommands, _repo)?.Command.Trim() ?? "";
         _colourSaved = _colour = s.ProjectColors.TryGetValue(_name, out var hex) ? hex : null;
         _hiddenSaved = SortedHidden();
         _hidden = [.. _hiddenSaved];
@@ -226,11 +241,12 @@ internal sealed class ProjectSettingsView : ITabPage
                     : [];
                 return (Info: info, Guess: guess, Pythons: pythons, Scripts: NodeProject.Scripts(package),
                     Test: ProjectRuns.GuessTest(repo, info, Read, manager), Env: ProjectDetector.EnvFiles(repo),
+                    Run: ProjectRuns.GuessRun(repo, info, Read, manager, info.Is(ProjectKinds.DotNet) ? ProjectRuns.DotNetProjects(repo) : null),
                     Idea: GitPage.SourceRoots(repo), Suggest: ProjectDetector.HideSuggestions(repo, info, hidden),
                     Venv: ProjectRuns.Tools(repo, settings, f => File.Exists(f) || Directory.Exists(f)).Venv);
             });
-            (_info, _guessManager, _pythons, _scripts, _guessTest, _envFound, _ideaRoots, _suggest, _venv) =
-                (look.Info, look.Guess, look.Pythons, look.Scripts, look.Test, look.Env, look.Idea, look.Suggest, look.Venv);
+            (_info, _guessManager, _pythons, _scripts, _guessTest, _envFound, _ideaRoots, _suggest, _venv, _guessRun) =
+                (look.Info, look.Guess, look.Pythons, look.Scripts, look.Test, look.Env, look.Idea, look.Suggest, look.Venv, look.Run);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("project settings: look: " + ex.Message); }
         Build();
@@ -300,6 +316,14 @@ internal sealed class ProjectSettingsView : ITabPage
 
     private static SettingRow Row(string label, string? help, params UIElement[] controls) => new(label, help, controls);
 
+    /// <summary>
+    /// Every box here is as wide as the path boxes (.env files, Working folder), so their edges line up; a box with no
+    /// button after it keeps the button's room (<see cref="Gutter"/>).
+    /// </summary>
+    private const double BoxWidth = 300;
+
+    private static FrameworkElement Gutter() => new Border { Width = ToolSize, Height = ToolSize };
+
     private static void Named(FrameworkElement e, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e, name);
 
     /// <summary>A one-line box bound to a value: typing changes it, <see cref="Fill"/> shows it.</summary>
@@ -336,23 +360,54 @@ internal sealed class ProjectSettingsView : ITabPage
 
     // ---- Run -----------------------------------------------------------------------------------------------------
 
+    /// <summary>What ▶ runs as the page shows it: the project's own, else the guess.</summary>
+    private string RunNow() => _edit.RunCommand.Trim().Length > 0 ? _edit.RunCommand : _guessRun?.Command ?? "";
+
     private string Manager() => _edit.PackageManager is { Length: > 0 } m && NodeProject.Managers.Contains(m) ? m : _guessManager;
 
     private UIElement[] RunRows(bool node)
     {
         var rows = new List<UIElement>();
-        var run = Box("Run command", 360, () => _run, v => _run = v, () =>
-            ProjectCommand.RunFor(AppHost.Instance.Settings.ProjectCommands.Where(c => c.ForCurrentProject), _repo)?.Command is { Length: > 0 } any ? any : "None");
-        var commands = ToolButton("\uE713", "Settings → Commands");
-        commands.Click += (_, _) => App.ShowSettings("Commands");
-        var runRow = Row("▶ Run", "What ▶ runs, in the project's folder", run, commands);
+        // ▶: the project's own command, else what its framework runs (the box's hint), in a terminal or PowerShell, and
+        // a web app opened in Crew's browser at the address its run prints (or the one set here).
+        var run = Box("Run command", BoxWidth, () => _edit.RunCommand, v => _edit.RunCommand = v,
+            () => _guessRun is { Page: { } page } ? "Opens " + page : _guessRun?.Command is { Length: > 0 } guess ? guess : "None");
+        var runRow = Row("▶ Run", "What ▶ runs", run, Gutter());
+        _fills.Add(() => runRow.Help.Text = _edit.RunCommand.Trim().Length > 0 ? "Yours"
+            : _guessRun is { } g ? $"{g.Framework}, found" : "Nothing found to run");
+        rows.Add(runRow.Root);
+
+        var programs = new List<(string, string)> { ("", "Terminal"), ("powershell", "PowerShell") };
+        if (_edit.RunProgram is { Length: > 0 } other && other != "powershell") programs.Add((other, CommandRunner.Label(other)));
+        var (shells, pickShell) = SettingsKit.Segmented(programs, _edit.RunProgram, v =>
+        {
+            if (_filling || v == _edit.RunProgram) return;
+            _edit.RunProgram = v;
+            Changed();
+        });
+        _fills.Add(() => pickShell(_edit.RunProgram));
+        rows.Add(Row("Runs in", "Where ▶ runs it", shells).Root);
+
+        var (browser, pickBrowser) = SettingsKit.Segmented([("", "Auto"), (ProjectSettings.On, "On"), (ProjectSettings.Off, "Off")], _edit.RunBrowser, v =>
+        {
+            if (_filling || v == _edit.RunBrowser) return;
+            _edit.RunBrowser = v;
+            Changed();
+            Fill();
+        }, hint: v => v == "" ? "Web apps" : null);
+        var browserRow = Row("Browser", "Opens it in Crew's browser", browser);
         _fills.Add(() =>
         {
-            var own = ProjectRuns.OwnRun(AppHost.Instance.Settings.ProjectCommands, _repo);
-            runRow.Help.Text = own is { Program: { Length: > 0 } program } && program != "terminal"
-                ? $"What ▶ runs, in {CommandRunner.Label(program)}" : "What ▶ runs, in a terminal";
+            pickBrowser(_edit.RunBrowser);
+            browserRow.Help.Text = _edit.RunBrowser == "" && _guessRun is { Web: true } g ? $"{g.Framework}: opens in Crew's browser" : "Opens it in Crew's browser";
         });
-        rows.Add(runRow.Root);
+        rows.Add(browserRow.Root);
+
+        var address = Box("Address", BoxWidth, () => _edit.RunAddress, v => _edit.RunAddress = v, () => "What it prints");
+        var addressRow = Row("Address", "What the browser opens", address, Gutter());
+        _fills.Add(() => addressRow.Root.Visibility = _edit.RunBrowser == ProjectSettings.Off || (_edit.RunBrowser == "" && _guessRun is not { Web: true })
+            ? Visibility.Collapsed : Visibility.Visible);
+        rows.Add(addressRow.Root);
 
         if (node)
         {
@@ -360,19 +415,20 @@ internal sealed class ProjectSettingsView : ITabPage
             var script = new SearchPicker("\uE768", "Search scripts") { Placeholder = "Script", GroupInLabel = false };
             script.Changed += name =>
             {
-                if (_filling || name.Length == 0 || NodeProject.ScriptOf(_run)?.Script == name) return;
-                _run = NodeProject.ScriptCommand(Manager(), name);
+                if (_filling || name.Length == 0 || NodeProject.ScriptOf(RunNow())?.Script == name) return;
+                _edit.RunCommand = NodeProject.ScriptCommand(Manager(), name);
                 Changed();
                 Fill();
             };
-            _fills.Add(() => script.Set(_scripts.Select(x => new SearchPicker.Choice(x.Name, x.Name, Sub: x.Command)).ToList(), NodeProject.ScriptOf(_run)?.Script ?? ""));
+            _fills.Add(() => script.Set(_scripts.Select(x => new SearchPicker.Choice(x.Name, x.Name, Sub: x.Command)).ToList(), NodeProject.ScriptOf(RunNow())?.Script ?? ""));
             rows.Add(Row("Script", _scripts.Count == 0 ? "package.json has none" : "From package.json", script.Root).Root);
 
             var (managers, pick) = SettingsKit.Segmented(NodeProject.Managers.Select(m => (m, m)).ToList(), Manager(), m =>
             {
                 if (_filling || m == Manager()) return;
                 _edit.PackageManager = m == _guessManager ? "" : m; // the guess: follows the lock file
-                if (NodeProject.ScriptOf(_run) is not null) _run = NodeProject.WithManager(_run, m);
+                if (NodeProject.ScriptOf(_edit.RunCommand) is not null) _edit.RunCommand = NodeProject.WithManager(_edit.RunCommand, m);
+                if (_guessRun is { } g && NodeProject.ScriptOf(g.Command) is not null) _guessRun = g with { Command = NodeProject.WithManager(g.Command, m) };
                 if (NodeProject.ScriptOf(_edit.TestCommand) is not null) _edit.TestCommand = NodeProject.WithManager(_edit.TestCommand, m);
                 if (NodeProject.ScriptOf(_guessTest) is not null) _guessTest = NodeProject.WithManager(_guessTest, m);
                 Changed();
@@ -382,8 +438,8 @@ internal sealed class ProjectSettingsView : ITabPage
             rows.Add(Row("Package manager", $"{_guessManager} by its lock file", managers).Root);
         }
 
-        var test = Box("Test command", 360, () => _edit.TestCommand, v => _edit.TestCommand = v, () => _guessTest.Length > 0 ? _guessTest : "None");
-        rows.Add(Row("Tests", "Files ⋯ → Run tests", test).Root);
+        var test = Box("Test command", BoxWidth, () => _edit.TestCommand, v => _edit.TestCommand = v, () => _guessTest.Length > 0 ? _guessTest : "None");
+        rows.Add(Row("Tests", "Files ⋯ → Run tests", test, Gutter()).Root);
         return [.. rows];
     }
 
@@ -447,8 +503,9 @@ internal sealed class ProjectSettingsView : ITabPage
         _fills.Add(() => addFound.Visibility = _envFound.Any(f => !_edit.EnvFiles.Contains(f, StringComparer.OrdinalIgnoreCase)) ? Visibility.Visible : Visibility.Collapsed);
         env.Files.Under(addFound);
         addFound.HorizontalAlignment = HorizontalAlignment.Left;
+        addFound.Margin = new Thickness(-14, 0, 0, 0); // its icon under the row's text, not its padding
 
-        var folder = Box("Working folder", 300, () => _edit.WorkDir, v => _edit.WorkDir = v, () => "Repository");
+        var folder = Box("Working folder", BoxWidth, () => _edit.WorkDir, v => _edit.WorkDir = v, () => "Repository");
         var browse = InterpreterPicker.BrowseButton("Browse", async () =>
         {
             if (await InterpreterPicker.PickFolderAsync() is not { } path) return;
@@ -565,7 +622,6 @@ internal sealed class ProjectSettingsView : ITabPage
 
     private void Changed() => SetDirty(
         !_edit.SameAs(_saved)
-        || _run.Trim() != _runSaved
         || !string.Equals(_colour, _colourSaved, StringComparison.OrdinalIgnoreCase)
         || !_hidden.SequenceEqual(_hiddenSaved)
         || _vars.Any(v => v.Typed is not null));
@@ -600,6 +656,8 @@ internal sealed class ProjectSettingsView : ITabPage
         next.Variables = rows.Select(r => r.Var.Copy()).ToList();
         next.PackageManager = next.PackageManager.Trim();
         next.TestCommand = next.TestCommand.Trim();
+        next.RunCommand = next.RunCommand.Trim();
+        next.RunAddress = next.RunAddress.Trim();
         next.PythonInterpreter = next.PythonInterpreter.Trim();
         next.NodeRunner = next.NodeRunner.Trim();
         next.WorkDir = next.WorkDir.Trim();
@@ -636,18 +694,14 @@ internal sealed class ProjectSettingsView : ITabPage
             return "Couldn't keep a secret in Credential Manager: " + First(ex.Message);
         }
 
-        // 3. ▶ and the colour, in Settings (the same entries Settings → Commands and Projects show).
-        var run = _run.Trim();
-        var (runChanged, colourChanged) = (run != _runSaved, !string.Equals(_colour, _colourSaved, StringComparison.OrdinalIgnoreCase));
-        if (runChanged || colourChanged)
+        // 3. The colour, in Settings (the same entry Settings → Projects shows).
+        if (!string.Equals(_colour, _colourSaved, StringComparison.OrdinalIgnoreCase))
         {
             try
             {
                 var colour = _colour;
                 AppHost.Instance.SaveProjectEdits(s =>
                 {
-                    if (runChanged) ProjectRuns.SetRun(s.ProjectCommands, _repo, run);
-                    if (!colourChanged) return;
                     if (colour is null) s.ProjectColors.Remove(_name);
                     else s.ProjectColors[_name] = colour;
                 });
@@ -657,7 +711,6 @@ internal sealed class ProjectSettingsView : ITabPage
                 return "Couldn't save the settings: " + First(ex.Message);
             }
         }
-        _runSaved = _run = run;
         _colourSaved = _colour;
 
         // 4. The hidden folders, Files' own list: only what was added and removed here, onto the list as it is now (a

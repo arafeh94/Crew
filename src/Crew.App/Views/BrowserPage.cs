@@ -197,6 +197,20 @@ public sealed class BrowserPage
         return await Task.WhenAny(done.Task, Task.Delay(limit)) == done.Task ? done.Task.Result : null;
     }
 
+    /// <summary>
+    /// Opens a folder of web pages as a site (▶ of plain pages): served at https://&lt;name&gt;.test/ from the folder as it
+    /// is, so modules, fetch and relative links work as on a server, with no server to start.
+    /// </summary>
+    public async Task OpenFolderAsync(string folder, string page)
+    {
+        await Ready;
+        if (Core is not { } core) return;
+        var name = System.Text.RegularExpressions.Regex.Replace(Path.GetFileName(folder.TrimEnd('\\', '/')).ToLowerInvariant(), "[^a-z0-9-]+", "-").Trim('-');
+        var host = (name.Length == 0 ? "site" : name) + ".test";
+        core.SetVirtualHostNameToFolderMapping(host, folder, CoreWebView2HostResourceAccessKind.Allow);
+        Go($"https://{host}/{page.TrimStart('/')}");
+    }
+
     /// <summary>The page's address and title, as the agent is told them.</summary>
     public string Where => Core is { } c ? $"{c.Source}{(string.IsNullOrWhiteSpace(c.DocumentTitle) ? "" : " · " + c.DocumentTitle)}" : "(starting)";
 }

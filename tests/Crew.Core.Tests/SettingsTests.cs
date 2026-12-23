@@ -269,6 +269,23 @@ public class SettingsTests
 
     private static ProjectCommand Command(string title, string command) => new() { Program = "terminal", Project = Api, Title = title, Command = command };
 
+    /// <summary>An edit of the commands made elsewhere while the page is open (an entry marked ▶ for a project, as Crew made them before ▶ moved into Project settings).</summary>
+    private static ProjectCommand? OwnRun(IEnumerable<ProjectCommand> commands, string repo) =>
+        commands.FirstOrDefault(c => c.Run && !c.ForCurrentProject && string.Equals(c.Project.TrimEnd('\\'), repo.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+
+    private static bool SetRun(List<ProjectCommand> commands, string repo, string command)
+    {
+        if (OwnRun(commands, repo) is { } own)
+        {
+            if (own.Command == command) return false;
+            own.Command = command;
+            return true;
+        }
+        if (ProjectCommand.RunFor(commands, repo)?.Command == command) return false;
+        commands.Add(new ProjectCommand { Program = "terminal", Project = repo, Title = "Run", Command = command, Run = true });
+        return true;
+    }
+
     /// <summary>The Settings page's Commands as it saves them (CommandsNow): new entries, each with its row's id.</summary>
     private static List<ProjectCommand> Rows(IEnumerable<ProjectCommand> shown) =>
         shown.Select(c => new ProjectCommand { Id = c.Id, Program = c.Program, Project = c.Project, Title = c.Title, Command = c.Command, Merge = c.Merge, Run = c.Run }).ToList();
@@ -293,7 +310,7 @@ public class SettingsTests
 
         // The Git tab's Project settings, meanwhile: api's ▶.
         var elsewhere = store.Load();
-        Assert.True(Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev"));
+        Assert.True(SetRun(elsewhere.ProjectCommands, Api, "npm run dev"));
         store.Save(elsewhere);
 
         // The page: another command edited.
@@ -315,7 +332,7 @@ public class SettingsTests
         var rows = Rows(page.ProjectCommands);
 
         var elsewhere = store.Load();
-        Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
+        SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
         store.Save(elsewhere);
 
         // The page saves as it goes, and its rows still show "npm start" (they aren't redrawn from the file).
@@ -340,7 +357,7 @@ public class SettingsTests
         var rows = Rows(page.ProjectCommands);
 
         var elsewhere = store.Load();
-        Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
+        SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
         store.Save(elsewhere);
 
         rows[0].Command = "npm run serve";
@@ -348,7 +365,7 @@ public class SettingsTests
 
         var saved = store.Load().ProjectCommands;
         Assert.Equal(new[] { "npm run serve", "pytest" }, saved.Select(c => c.Command)); // that entry, not a second one
-        Assert.Equal("npm run serve", Crew.Core.Projects.ProjectRuns.OwnRun(saved, Api)?.Command);
+        Assert.Equal("npm run serve", OwnRun(saved, Api)?.Command);
     }
 
     [Fact]
@@ -363,7 +380,7 @@ public class SettingsTests
         // Elsewhere, meanwhile: C removed, D added (a new project's ▶).
         var elsewhere = store.Load();
         elsewhere.ProjectCommands.RemoveAll(c => c.Title == "C");
-        Assert.True(Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, @"C:\web", "d"));
+        Assert.True(SetRun(elsewhere.ProjectCommands, @"C:\web", "d"));
         store.Save(elsewhere);
 
         // The page: B removed, N added after C (which it still shows, untouched).
@@ -381,9 +398,9 @@ public class SettingsTests
     {
         var any = new ProjectCommand { Project = ProjectCommand.CurrentProject, Title = "Any", Command = "make", Run = true };
         var commands = new List<ProjectCommand> { any };
-        Assert.True(Crew.Core.Projects.ProjectRuns.SetRun(commands, Api, "npm start"));
+        Assert.True(SetRun(commands, Api, "npm start"));
 
-        var own = Crew.Core.Projects.ProjectRuns.OwnRun(commands, Api)!;
+        var own = OwnRun(commands, Api)!;
         Assert.False(string.IsNullOrWhiteSpace(own.Id));
         Assert.False(string.IsNullOrWhiteSpace(any.Id));
         Assert.NotEqual(any.Id, own.Id);
@@ -434,7 +451,7 @@ public class SettingsTests
         var rows = Rows(page.ProjectCommands);
 
         var elsewhere = store.Load();
-        Crew.Core.Projects.ProjectRuns.SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
+        SetRun(elsewhere.ProjectCommands, Api, "npm run dev");
         store.Save(elsewhere);
 
         rows[1].Command = "pytest -q";

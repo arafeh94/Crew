@@ -40,12 +40,31 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
         AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log")); // every AI call, for the AI log page
         ReloadSettings();
+        MoveRuns();
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
         Issues.Changed += SaveJiraCopy;
         OpenIssues = new OpenIssues(() => Jira, () => Settings.ProjectKeys, TimeProvider.System);
         Issues.Changed += OpenIssues.Apply;
         Issues.Changed += p => { if (p.SetsAssignee) KeepRole(p.Key, AssignmentFields.Assignee, p.Assignee?.AccountId, p.Assignee?.DisplayName); };
+    }
+
+    /// <summary>
+    /// Once: the commands Settings → Commands marked ▶ (before ▶ was each project's own) into the projects' settings
+    /// (<see cref="Crew.Core.Projects.ProjectRuns.MoveRuns"/>), the marks out of Settings.
+    /// </summary>
+    private void MoveRuns()
+    {
+        try
+        {
+            if (!Settings.ProjectCommands.Any(c => c.Run)) return;
+            var repos = Settings.GitRepos();
+            var (moved, _) = Crew.Core.Projects.ProjectRuns.MoveRuns(Settings.ProjectCommands, repos, r => Runs.For(r).Project);
+            foreach (var repo in moved) Runs.Save(repo);
+            SaveProjectEdits(s => Crew.Core.Projects.ProjectRuns.MoveRuns(s.ProjectCommands, [], _ => new()));
+            Log.Write($"settings: moved ▶ into {moved.Count} project(s)' settings");
+        }
+        catch (Exception ex) { Log.Error("settings: moving ▶ into the projects", ex); }
     }
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
