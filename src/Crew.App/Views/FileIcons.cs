@@ -5,7 +5,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Path = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace Crew.App.Views;
@@ -27,21 +29,86 @@ internal static class FileIcons
 
     public static FrameworkElement Icon(string path, double size = 13)
     {
-        FrameworkElement mark = Mark(path, size)
+        var ext = ExtOf(path);
+        var side = size + 4;
+        if (Theme.Current != _drawnIn) { Drawn.Clear(); Drawing.Clear(); _drawnIn = Theme.Current; }
+        // A mark drawn once already: one Image on its picture, in place of the seven elements that draw it.
+        if (Drawn.TryGetValue((ext, side, _scale), out var picture))
+            return new Image { Source = picture, Width = Width, Height = side, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
+        var art = MarkOf(ext, size);
+        FrameworkElement mark = art
             ?? (BadgeOf(path) is var (text, color)
                 ? Badge(text, color, size)
                 : new FontIcon { Glyph = Glyph(path), FontSize = size, Foreground = Theme.B(Tint(path)), VerticalAlignment = VerticalAlignment.Center });
         mark.HorizontalAlignment = HorizontalAlignment.Center;
+        if (art is not null) DrawOnce(art, ext, side);
         return new Grid { Width = Width, VerticalAlignment = VerticalAlignment.Center, Children = { mark } };
+    }
+
+    // ------------------------------------------------------------------ each mark drawn once
+
+    /// <summary>
+    /// Each mark's picture, by type, size and the screen's scale, taken from the first one shown. Building a mark is a
+    /// Viewbox, a Canvas and its shapes (Python's: two parsed paths, a rotation, two dots), about 1 ms a row: a long
+    /// file tree spent most of a row's time on its icon. Every row after the first shows the picture instead.
+    /// </summary>
+    private static readonly Dictionary<(string Ext, double Side, double Scale), ImageSource> Drawn = [];
+    /// <summary>Being drawn, or failed (not tried again); with how many tries came out empty.</summary>
+    private static readonly Dictionary<(string Ext, double Side, double Scale), int> Drawing = [];
+    /// <summary>The theme the pictures are in: Ψ, the .figcraft frame and the light/dark marks take its colours.</summary>
+    private static Palette? _drawnIn;
+    /// <summary>The screen's scale the last mark was shown at: the pictures are in its pixels.</summary>
+    private static double _scale = 1;
+
+    private static string ExtOf(string path) => System.IO.Path.GetExtension(RepoFileOps.NameOf(path)).ToLowerInvariant();
+
+    /// <summary>Once <paramref name="mark"/> shows, take its picture for the rows after it (if none is taken yet).</summary>
+    private static void DrawOnce(FrameworkElement mark, string ext, double side)
+    {
+        mark.Loaded += Take;
+
+        async void Take(object sender, RoutedEventArgs e)
+        {
+            mark.Loaded -= Take;
+            if (mark.XamlRoot is not { } root) return;
+            _scale = root.RasterizationScale;
+            var key = (ext, side, _scale);
+            if (Drawn.ContainsKey(key) || Drawing.TryGetValue(key, out var tries) && tries < 0) return;
+            Drawing[key] = -1; // taking it now
+            var palette = Theme.Current;
+            try
+            {
+                var bitmap = new RenderTargetBitmap();
+                await bitmap.RenderAsync(mark);
+                var pixels = (await bitmap.GetPixelsAsync()).ToArray();
+                var drawn = false;
+                for (var i = 3; i < pixels.Length && !drawn; i += 4) drawn = pixels[i] != 0;
+                if (!drawn)
+                {
+                    // Not painted yet (scrolled away at once): a later row tries again, three times at most.
+                    Drawing[key] = tries + 1 < 3 ? tries + 1 : -1;
+                    return;
+                }
+                if (palette != Theme.Current) return;
+                Drawn[key] = bitmap;
+                Log.Write($"timing: file icon {ext} drawn once, {bitmap.PixelWidth}x{bitmap.PixelHeight} px at {_scale:0.##}x");
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"file icon {ext}: picture failed, drawn each time: {ex.Message}");
+            }
+        }
     }
 
     // ------------------------------------------------------------------ the languages' own marks
 
     /// <summary>A language's mark, drawn on a 24-unit square scaled to the icon's size; null for a type without one.</summary>
-    public static FrameworkElement? Mark(string path, double size = 13)
+    public static FrameworkElement? Mark(string path, double size = 13) => MarkOf(ExtOf(path), size);
+
+    private static FrameworkElement? MarkOf(string ext, double size)
     {
         var dark = Theme.Current.Dark;
-        var art = System.IO.Path.GetExtension(RepoFileOps.NameOf(path)).ToLowerInvariant() switch
+        var art = ext switch
         {
             ".py" or ".pyi" or ".pyw" => Python(),
             ".ts" or ".mts" or ".cts" => Square("#3178C6", "TS", "#FFFFFF"),
