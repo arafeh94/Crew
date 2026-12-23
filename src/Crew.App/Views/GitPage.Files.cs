@@ -178,6 +178,7 @@ internal sealed partial class GitPage
 
         _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };
         _dirScroll.PreviewKeyDown += TreeKey;
+        _ = new ScrollProbe(_dirScroll, "files", _dirTree.FilledSince);
         _dirScroll.RightTapped += (_, e) =>
         {
             e.Handled = true;

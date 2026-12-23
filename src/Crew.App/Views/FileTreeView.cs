@@ -612,6 +612,17 @@ internal sealed class FileTreeView<T> where T : class
     // rows at once is the one that stutters.
     private int _builtRows, _newRows;
     private double _builtMs;
+    /// <summary>The same count for a scroll's probe (<see cref="Services.ScrollProbe"/>), from its last call.</summary>
+    private int _probeRows, _probeNew;
+    private double _probeMs, _probeMax;
+
+    /// <summary>Rows filled since the last call ("rows filled 40 (3 new) in 6 ms, slowest 0.9 ms"), and starts again.</summary>
+    public string FilledSince()
+    {
+        var said = _probeRows == 0 ? "no rows filled" : $"rows filled {_probeRows} ({_probeNew} new) in {_probeMs:0} ms, slowest {_probeMax:0.0} ms";
+        (_probeRows, _probeNew, _probeMs, _probeMax) = (0, 0, 0, 0);
+        return said;
+    }
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _builtLog;
 
     private void Count(double ms, bool fresh)
@@ -619,6 +630,10 @@ internal sealed class FileTreeView<T> where T : class
         _builtRows++;
         if (fresh) _newRows++;
         _builtMs += ms;
+        _probeRows++;
+        if (fresh) _probeNew++;
+        _probeMs += ms;
+        _probeMax = Math.Max(_probeMax, ms);
         if (_builtLog is null)
         {
             _builtLog = Root.DispatcherQueue.CreateTimer();

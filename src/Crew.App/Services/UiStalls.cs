@@ -41,13 +41,15 @@ internal static class UiStalls
                 Thread.Sleep(100);
                 turn.Reset();
                 var asked = Stopwatch.GetTimestamp();
+                var gc = GcMark.Now();
                 var doing = Volatile.Read(ref _doing);
                 if (!ui.TryEnqueue(DispatcherQueuePriority.High, turn.Set)) return; // the window is gone
                 turn.Wait();
                 var ms = Stopwatch.GetElapsedTime(asked).TotalMilliseconds;
                 if (ms < Felt) continue;
                 var what = doing.Length > 0 ? doing : Volatile.Read(ref _doing);
-                Log.Write($"timing: ui thread busy {ms:0} ms" + (what.Length > 0 ? " · " + what : ""));
+                var collected = GcMark.Now().Since(gc); // the collector holding every thread is a freeze no work names
+                Log.Write($"timing: ui thread busy {ms:0} ms" + (what.Length > 0 ? " · " + what : "") + (collected.Length > 0 ? " · " + collected : ""));
             }
         })
         { IsBackground = true, Name = "ui stalls", Priority = ThreadPriority.BelowNormal };
