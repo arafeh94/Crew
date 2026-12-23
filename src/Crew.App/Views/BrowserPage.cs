@@ -237,29 +237,36 @@ public sealed class BrowserPage
             core.Settings.IsPasswordAutosaveEnabled = true;
             core.Settings.IsGeneralAutofillEnabled = true;
             core.Settings.IsZoomControlEnabled = true;
+            // Each receiver is kept as long as the page: one only subscribed to and dropped can be collected while
+            // WebView2 still calls it, and that crashes the whole app (an access violation in its window's messages).
+            void On(string ev, Action<string> run)
+            {
+                var receiver = core.GetDevToolsProtocolEventReceiver(ev);
+                _receivers.Add(receiver);
+                receiver.DevToolsProtocolEventReceived += (_, e) => Guard(ev, () => run(e.ParameterObjectAsJson));
+            }
             foreach (var name in Events)
             {
                 var ev = name;
-                core.GetDevToolsProtocolEventReceiver(ev).DevToolsProtocolEventReceived += (_, e) => Log.Take(ev, e.ParameterObjectAsJson);
+                On(ev, json => Log.Take(ev, json));
             }
-            core.GetDevToolsProtocolEventReceiver("Page.javascriptDialogOpening").DevToolsProtocolEventReceived += (_, e) => DialogOpened(e.ParameterObjectAsJson);
-            core.GetDevToolsProtocolEventReceiver("Page.javascriptDialogClosed").DevToolsProtocolEventReceived += (_, _) => Dialog = null;
-            core.GetDevToolsProtocolEventReceiver("Fetch.requestPaused").DevToolsProtocolEventReceived += (sender, e) => _ = RouteAsync(e.ParameterObjectAsJson);
-            core.GetDevToolsProtocolEventReceiver("Input.dragIntercepted").DevToolsProtocolEventReceived += (_, e) =>
-                DragWait?.TrySetResult(JsonNode.Parse(e.ParameterObjectAsJson)?["data"]?.ToJsonString() ?? "{}");
+            On("Page.javascriptDialogOpening", DialogOpened);
+            On("Page.javascriptDialogClosed", _ => Dialog = null);
+            On("Fetch.requestPaused", json => _ = RouteAsync(json));
+            On("Input.dragIntercepted", json => DragWait?.TrySetResult(JsonNode.Parse(json)?["data"]?.ToJsonString() ?? "{}"));
             foreach (var domain in new[] { "Runtime.enable", "Log.enable", "Network.enable", "Page.enable" })
                 await core.CallDevToolsProtocolMethodAsync(domain, "{}");
-            core.SourceChanged += (_, _) => { if (_address.FocusState == FocusState.Unfocused) _address.Text = core.Source; Paint(); };
-            core.HistoryChanged += (_, _) => Paint();
-            core.DocumentTitleChanged += (_, _) => TitleChanged?.Invoke(core.DocumentTitle);
-            core.NavigationStarting += (_, e) => { if (e.IsRedirected) return; Dialog = null; Log.Navigated(e.Uri); };
-            core.NavigationCompleted += (_, e) =>
+            core.SourceChanged += (_, _) => Guard("source", () => { if (_address.FocusState == FocusState.Unfocused) _address.Text = core.Source; Paint(); });
+            core.HistoryChanged += (_, _) => Guard("history", Paint);
+            core.DocumentTitleChanged += (_, _) => Guard("title", () => TitleChanged?.Invoke(core.DocumentTitle));
+            core.NavigationStarting += (_, e) => Guard("navigation", () => { if (e.IsRedirected) return; Dialog = null; Log.Navigated(e.Uri); });
+            core.NavigationCompleted += (_, e) => Guard("navigated", () =>
             {
                 Paint();
                 _navigating?.TrySetResult(e.IsSuccess);
-            };
+            });
             // A link that opens a window (target=_blank, window.open) opens a page beside this one, in Crew.
-            core.NewWindowRequested += (_, e) =>
+            core.NewWindowRequested += (_, e) => Guard("new window", () =>
             {
                 if (Host is not { } host)
                 {
@@ -270,22 +277,22 @@ public sealed class BrowserPage
                 var page = new BrowserPage(e.Uri, Project, this, e, e.GetDeferral());
                 host.Adopt(page, this);
                 BrowserPages.Use(page);
-            };
-            core.WindowCloseRequested += (_, _) => Host?.Close(this);
-            core.PermissionRequested += (_, e) =>
+            });
+            core.WindowCloseRequested += (_, _) => Guard("close", () => Host?.Close(this));
+            core.PermissionRequested += (_, e) => Guard("permission", () =>
             {
                 // A page asking for the clipboard or notifications gets them, and for its place while an agent emulates one;
                 // the microphone, camera and the real place are asked as usual.
                 if (e.PermissionKind is CoreWebView2PermissionKind.ClipboardRead or CoreWebView2PermissionKind.Notifications
                     || (e.PermissionKind == CoreWebView2PermissionKind.Geolocation && Emulation.Geolocation is not null))
                     e.State = CoreWebView2PermissionState.Allow;
-            };
-            core.DownloadStarting += (_, e) => Downloading(e.DownloadOperation);
-            core.ProcessFailed += (_, e) =>
+            });
+            core.DownloadStarting += (_, e) => Guard("download", () => Downloading(e.DownloadOperation));
+            core.ProcessFailed += (_, e) => Guard("process failed", () =>
             {
                 Log.Note("error", $"The page's browser process failed ({e.ProcessFailedKind}): reload to start it again.");
                 Services.Log.Write($"browser {Id}: process failed ({e.ProcessFailedKind}, {e.Reason})");
-            };
+            });
             _ready.TrySetResult();
             if (_popupArgs is null) Go(string.IsNullOrWhiteSpace(start) ? "about:blank" : start);
         }
@@ -295,6 +302,19 @@ public sealed class BrowserPage
             Services.Log.Error("browser start", ex);
             _ready.TrySetException(ex);
         }
+    }
+
+    /// <summary>The page's DevTools event receivers, kept while it lives (see StartAsync).</summary>
+    private readonly List<CoreWebView2DevToolsProtocolEventReceiver> _receivers = [];
+
+    /// <summary>
+    /// Runs a WebView2 event's handler so nothing escapes it: an exception going back into WebView2 ends Crew at once
+    /// (no handler of ours sees it). It's logged instead, by the event's name only (never a page's address or data).
+    /// </summary>
+    private void Guard(string what, Action run)
+    {
+        try { run(); }
+        catch (Exception ex) { Services.Log.Write($"browser {Id}: {what} failed: {ex.GetType().Name}: {ex.Message}"); }
     }
 
     /// <summary>The opener's window.open waits until this page is its window (or failed to be): once.</summary>
@@ -351,15 +371,15 @@ public sealed class BrowserPage
             op.State == CoreWebView2DownloadState.Interrupted ? op.InterruptReason.ToString() : null);
         BrowserPages.Downloaded(Now("downloading"));
         Log.Note("info", "Download started: " + op.ResultFilePath);
-        op.StateChanged += (_, _) =>
+        op.StateChanged += (_, _) => Guard("download state", () =>
         {
             var state = op.State switch { CoreWebView2DownloadState.Completed => "completed", CoreWebView2DownloadState.Interrupted => "interrupted", _ => "downloading" };
             BrowserPages.Downloaded(Now(state));
             if (state == "downloading") return;
             Log.Note(state == "completed" ? "info" : "error", $"Download {state}: {op.ResultFilePath}");
             Services.Log.Write($"browser {Id}: download {state}: {Path.GetFileName(op.ResultFilePath)}");
-        };
-        op.BytesReceivedChanged += (_, _) => { if (op.State == CoreWebView2DownloadState.InProgress) BrowserPages.Downloaded(Now("downloading")); };
+        });
+        op.BytesReceivedChanged += (_, _) => Guard("download bytes", () => { if (op.State == CoreWebView2DownloadState.InProgress) BrowserPages.Downloaded(Now("downloading")); });
     }
 
     /// <summary>Ask Claude about the page: the Git tab's box gets it (not sent), with what's wrong on it.</summary>

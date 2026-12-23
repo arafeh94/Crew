@@ -149,7 +149,8 @@ public sealed class BrowserLog
             }
             Changed?.Invoke();
         }
-        catch (JsonException) { }
+        // Any failure drops the one event: it runs inside a WebView2 event, where an exception ends the app.
+        catch (Exception) { }
     }
 
     /// <summary>The page started over (a navigation): the console notes it; requests still in flight no longer count for idle.</summary>
