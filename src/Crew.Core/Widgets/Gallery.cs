@@ -147,3 +147,18 @@ internal static class Meta
         catch (JsonException) { return (null, null, null); }
     }
 }
+
+/// <summary>
+/// The colour role a widget's icon is drawn in (its tile tinted, the glyph in the matching text colour): its own, from
+/// meta.json's "color", else one picked from its id, the same every time, so every widget's icon has a colour.
+/// </summary>
+public static class WidgetColors
+{
+    public static string Of(string id, string? color)
+    {
+        if (color is not null && Meta.Colors.Contains(color)) return color;
+        var h = 2166136261u; // FNV-1a: string.GetHashCode changes from run to run
+        foreach (var ch in id) h = (h ^ ch) * 16777619u;
+        return Meta.Colors[h % (uint)Meta.Colors.Length];
+    }
+}

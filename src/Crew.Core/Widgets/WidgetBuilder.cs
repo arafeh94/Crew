@@ -67,9 +67,10 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
             throw new OperationCanceledException(ct);
         }
 
-        var (name, icon, _) = Meta.Read(Path.Combine(store.CurrentDir(id), "meta.json"));
+        var meta = Path.Combine(store.CurrentDir(id), "meta.json");
+        var (name, icon, _) = Meta.Read(meta);
         var now = store.Get(id);
-        store.Put(now with { Name = name ?? now.Name, Icon = icon ?? now.Icon });
+        store.Put(now with { Name = name ?? now.Name, Icon = icon ?? now.Icon, Color = Meta.Color(meta) ?? now.Color });
         store.Snapshot(id);
         return new RoundResult(true, null, answer);
     }

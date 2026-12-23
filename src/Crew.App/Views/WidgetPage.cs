@@ -102,6 +102,8 @@ public sealed partial class WidgetPage
     public string Id { get; }
     public string Name { get; private set; }
     public string Icon { get; private set; }
+    /// <summary>Its icon's colour role (WidgetColors: meta.json's, else one from its id).</summary>
+    public string Color { get; private set; }
     /// <summary>Saved (installed). False once its folder is gone: the tab strip asks this of every tab, even mid-uninstall.</summary>
     public bool Saved => _host.Store.Find(Id)?.SavedVersion is not null;
     public event Action? HeaderChanged;
@@ -114,6 +116,7 @@ public sealed partial class WidgetPage
         var info = _host.Store.Get(id);
         Name = info.Name;
         Icon = info.Icon;
+        Color = WidgetColors.Of(id, info.Color);
         _view = NewView();
 
         // The builder: "What should your next widget do?" and its prompt, then the ready-made widgets. Installing one
@@ -674,9 +677,11 @@ public sealed partial class WidgetPage
     private void UpdateHeader()
     {
         var info = _host.Store.Get(Id);
-        if (info.Name == Name && info.Icon == Icon) return;
+        var color = WidgetColors.Of(Id, info.Color);
+        if (info.Name == Name && info.Icon == Icon && color == Color) return;
         Name = info.Name;
         Icon = info.Icon;
+        Color = color;
         HeaderChanged?.Invoke();
     }
 

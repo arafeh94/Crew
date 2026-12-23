@@ -69,6 +69,7 @@ public sealed class WidgetLauncher
     private readonly Func<bool> _autoGroup;
     private readonly Action<bool> _setAutoGroup;
     private readonly Func<string, string?> _kindOf;
+    private readonly Func<string, string> _colorOf;
     private readonly Button _groupButton;
     private readonly FontIcon _groupIcon = new() { Glyph = "\uE8B7", FontSize = 16 };
     private readonly TextBlock _noMatch;
@@ -135,16 +136,37 @@ public sealed class WidgetLauncher
         /// whose RenderTransform is in use (it crashed the launcher on a drag).</summary>
         public UIElement Body => Card.Child;
 
-        /// <summary>A folder's name and its first four widgets' icons, changed in place.</summary>
-        public void ShowFolder(string label, IReadOnlyList<string> glyphs)
+        /// <summary>A widget's colour (its square tinted, its icon in the colour's text shade); null: a folder or the Marketplace.</summary>
+        public string? Hex { get; private set; }
+
+        /// <summary>The square's resting fill: the widget's tint, else the card colour.</summary>
+        public Brush Fill => Hex is null ? Theme.B(Theme.Current.Card) : Theme.Soft(Hex);
+
+        /// <summary>A widget's colour, changed in place.</summary>
+        public void Paint(string hex)
+        {
+            if (Hex == hex) return;
+            Hex = hex;
+            Square.Background = Fill;
+            Icon.Foreground = Theme.B(Theme.TextOn(hex));
+        }
+
+        /// <summary>A folder's name and its first four widgets' icons, each in its colour, changed in place.</summary>
+        public void ShowFolder(string label, IReadOnlyList<(string Glyph, string Hex)> apps)
         {
             Show(label, "");
             if (Minis is null) return;
             for (var i = 0; i < Minis.Children.Count; i++)
                 if (Minis.Children[i] is Border { Child: FontIcon mini } app)
                 {
-                    mini.Glyph = i < glyphs.Count ? glyphs[i] : "";
-                    app.Opacity = i < glyphs.Count ? 1 : 0; // an empty slot keeps its room, unseen
+                    var on = i < apps.Count;
+                    mini.Glyph = on ? apps[i].Glyph : "";
+                    if (on)
+                    {
+                        app.Background = Theme.Soft(apps[i].Hex);
+                        mini.Foreground = Theme.B(Theme.TextOn(apps[i].Hex));
+                    }
+                    app.Opacity = on ? 1 : 0; // an empty slot keeps its room, unseen
                 }
         }
 
@@ -167,10 +189,12 @@ public sealed class WidgetLauncher
     /// <param name="loadLayout">The arrangement Settings kept; <paramref name="saveLayout"/> keeps a new one.</param>
     /// <param name="autoGroup">Whether Auto group is on (Settings); <paramref name="setAutoGroup"/> keeps a change.</param>
     /// <param name="kindOf">A widget's kind (meta.json's "type": game, report…), or null.</param>
+    /// <param name="colorOf">A widget's colour role (WidgetColors): its icon is drawn in it.</param>
     public WidgetLauncher(Action<string> open, Action marketplace, Func<string, bool> pinned, Action<string, bool> setPinned,
         string pinLabel, string unpinLabel, Func<IEnumerable<LauncherEntry>?> loadLayout, Action<List<LauncherEntry>> saveLayout,
-        Func<bool> autoGroup, Action<bool> setAutoGroup, Func<string, string?> kindOf)
+        Func<bool> autoGroup, Action<bool> setAutoGroup, Func<string, string?> kindOf, Func<string, string> colorOf)
     {
+        _colorOf = colorOf;
         _autoGroup = autoGroup;
         _setAutoGroup = setAutoGroup;
         _kindOf = kindOf;
@@ -459,7 +483,11 @@ public sealed class WidgetLauncher
         foreach (var id in LauncherTiles.Show(widgets.Select(w => (w.Key, w.Value.Name)), ""))
         {
             var (name, glyph) = id == LauncherTiles.Marketplace ? ("Marketplace", "\uE710") : widgets[id];
-            if (_tiles.TryGetValue(id, out var kept)) kept.Show(name, glyph);
+            if (_tiles.TryGetValue(id, out var kept))
+            {
+                kept.Show(name, glyph);
+                if (WidgetHex(id) is { } hex) kept.Paint(hex);
+            }
             else
             {
                 AddTile(id, name, glyph);
@@ -508,11 +536,12 @@ public sealed class WidgetLauncher
     {
         var p = Theme.Current;
         var marketplace = id == LauncherTiles.Marketplace;
+        var hex = WidgetHex(id);
         var icon = new FontIcon
         {
             Glyph = glyph,
             FontSize = marketplace ? 32 : IconSize, // + is a lighter mark than a widget's icon
-            Foreground = Theme.B(marketplace ? p.Text2 : p.Text1),
+            Foreground = Theme.B(hex is not null ? Theme.TextOn(hex) : marketplace ? p.Text2 : p.Text1),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -619,6 +648,7 @@ public sealed class WidgetLauncher
         Pressable(card, () => Run(id), pin is null ? [] : new FrameworkElement[] { pin });
         card.Tapped += (_, e) => e.Handled = true; // a tile, not the background
         var tile = new Tile(card, square, icon, label, picked, lit, minis) { Pin = pin };
+        if (hex is not null) tile.Paint(hex);
         card.RenderTransform = tile.Shift;
         if (!marketplace) Draggable(tile, id);
         return tile;
@@ -685,8 +715,11 @@ public sealed class WidgetLauncher
     // ---- Folders --------------------------------------------------------------------------------------------------
 
     /// <summary>A folder's first four widgets' icons, for its tile.</summary>
-    private List<string> FolderGlyphs(string folder) => _layout is null ? [] : _layout.Items(folder).Take(4)
-        .Select(id => _widgets.FirstOrDefault(w => w.Id == id).Glyph ?? "").ToList();
+    private List<(string Glyph, string Hex)> FolderGlyphs(string folder) => _layout is null ? [] : _layout.Items(folder).Take(4)
+        .Select(id => (_widgets.FirstOrDefault(w => w.Id == id).Glyph ?? "", WidgetHex(id) ?? Theme.Current.Accent)).ToList();
+
+    /// <summary>A widget's colour (its role's theme colour); null for a folder or the Marketplace tile.</summary>
+    private string? WidgetHex(string id) => id == LauncherTiles.Marketplace || LauncherLayout.IsFolder(id) ? null : Theme.RoleHex(_colorOf(id));
 
     /// <summary>Opens a folder over the grid: its widgets' tiles move into its panel (the same kept tiles).</summary>
     private void OpenFolder(string folder)
@@ -964,7 +997,7 @@ public sealed class WidgetLauncher
         if (_mergeTarget is { } was && _tiles.TryGetValue(was, out var tile))
         {
             Grow(tile.Square, 1);
-            tile.Square.Background = Theme.B(Theme.Current.Card);
+            tile.Square.Background = tile.Fill;
             tile.Square.BorderBrush = _clear;
             if (_mergeLabel is not null) tile.Name.Text = _mergeLabel;
             tile.Name.Foreground = Theme.B(Theme.Current.Text1);

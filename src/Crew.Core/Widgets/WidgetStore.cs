@@ -19,7 +19,7 @@ public record WidgetFolder(string Id, string Name, string Path);
 /// </param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
     IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true, bool Paused = false,
-    string? GalleryHash = null, IReadOnlyList<WidgetButton>? Buttons = null);
+    string? GalleryHash = null, IReadOnlyList<WidgetButton>? Buttons = null, string? Color = null);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -125,8 +125,9 @@ public sealed partial class WidgetStore(string root)
     {
         var info = Create();
         CopyDir(galleryDir, CurrentDir(info.Id));
-        var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
+        var meta = Path.Combine(galleryDir, "meta.json");
+        var (name, icon, _) = Meta.Read(meta);
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Color = Meta.Color(meta), Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
         Snapshot(info.Id);
         Save(info.Id);
         return Get(info.Id);
@@ -168,8 +169,9 @@ public sealed partial class WidgetStore(string root)
         ClearDir(CurrentDir(id));
         CopyDir(galleryDir, CurrentDir(id));
         var info = Get(id);
-        var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
+        var meta = Path.Combine(galleryDir, "meta.json");
+        var (name, icon, _) = Meta.Read(meta);
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Color = Meta.Color(meta) ?? info.Color, Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
         Snapshot(id);
         Save(id);
         return Get(id);
@@ -198,6 +200,8 @@ public sealed partial class WidgetStore(string root)
             }
             catch (JsonException) { continue; }
             if (info.Gallery is null || info.SavedVersion is not { } saved || !bySlug.TryGetValue(info.Gallery, out var item)) continue;
+            // A widget installed before widgets had colours (or edited since): its gallery entry's colour.
+            if (info.Color is null && item.Color is not null) Put(info = info with { Color = item.Color });
             var savedDir = VersionDir(id, saved);
             if (!Directory.Exists(savedDir)) continue;
             var shipped = Fingerprint(item.Dir);

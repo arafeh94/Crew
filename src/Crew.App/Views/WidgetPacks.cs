@@ -155,16 +155,8 @@ internal static class WidgetPacks
 
         (Border, TextBlock, FontIcon) Row(WidgetInfo w)
         {
-            var icon = new FontIcon { Glyph = w.Icon, FontSize = 16, Foreground = Theme.B(p.Text1) };
-            var tile = new Border
-            {
-                Width = 36,
-                Height = 36,
-                CornerRadius = new CornerRadius(8),
-                Background = Theme.B(p.Card2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = icon,
-            };
+            var tile = GalleryCards.IconTile(w.Icon, WidgetColors.Of(w.Id, w.Color), 36, 8);
+            var icon = (FontIcon)tile.Child;
             var name = new TextBlock { Text = w.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
             var source = new TextBlock
             {

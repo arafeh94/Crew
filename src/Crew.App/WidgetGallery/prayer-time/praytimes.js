@@ -1,5 +1,5 @@
 'use strict';
-/* Prayer Time — the calculation: sun position, the five prayers (+ sunrise) for a day and place, the methods,
+/* Salaty (prayer times) — the calculation: sun position, the five prayers (+ sunrise) for a day and place, the methods,
    Hijri dates and the reminder plan. No DOM here, so node tests can load it. Based on the PrayTimes.org formulas. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();

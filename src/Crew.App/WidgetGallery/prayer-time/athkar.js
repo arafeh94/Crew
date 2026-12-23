@@ -1,5 +1,5 @@
 'use strict';
-/* Prayer Time — athkar from Hisn al-Muslim: Arabic (one line per array item), meaning, how many times, source. */
+/* Salaty (prayer times) — athkar from Hisn al-Muslim: Arabic (one line per array item), meaning, how many times, source. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.ATHKAR = factory();

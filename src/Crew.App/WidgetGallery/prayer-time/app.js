@@ -1,5 +1,5 @@
 'use strict';
-/* Prayer Time — next prayer countdown, the day on the sun's path, month table, athkar and tasbih, settings and
+/* Salaty (prayer times) — next prayer countdown, the day on the sun's path, month table, athkar and tasbih, settings and
    Windows reminders before and at each prayer. Times come from praytimes.js; the place from the internet. */
 (() => {
   const crew = window.crew;

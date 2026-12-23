@@ -32,7 +32,8 @@ public sealed partial class MainWindow
         var launcher = _launcher = new WidgetLauncher(OpenWidget, OpenWidgetStoreTab, id => _widgetPins.IsPinned(id), SetWidgetPinned,
             PinTabText, UnpinTabText, // the same pin as a tab's
             () => _host.Settings.LauncherLayout, SaveLauncherLayout,
-            () => _host.Settings.LauncherAutoGroup, SaveLauncherAutoGroup, WidgetKind);
+            () => _host.Settings.LauncherAutoGroup, SaveLauncherAutoGroup, WidgetKind,
+            id => _widgetPages.Values.FirstOrDefault(p => p.Id == id)?.Color ?? WidgetColors.Of(id, null)); // every installed widget has its page
         // Checked once the change settles: a pin from the launcher slides the selection onto the tab it puts in and
         // puts it back (SetWidgetPinned), and that's no reason to close.
         _tabs.SelectionChanged += (_, _) =>

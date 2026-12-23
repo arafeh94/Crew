@@ -169,19 +169,24 @@ internal static class GalleryCards
         return true;
     }
 
-    /// <summary>A widget's icon on its tile: tinted with its card colour, else plain.</summary>
-    internal static Border Tile(GalleryItem item, double size)
+    /// <summary>A widget's or handler's icon on its tile, in its colour (WidgetColors: its own, else one from its id).</summary>
+    internal static Border Tile(GalleryItem item, double size) => IconTile(item.Icon, WidgetColors.Of(item.Slug, item.Color), size);
+
+    /// <summary>
+    /// An icon on a rounded square tinted with a colour role, the glyph in that colour's text shade: every widget and
+    /// handler icon (the Marketplace, Settings' widget lists) is drawn by this.
+    /// </summary>
+    internal static Border IconTile(string glyph, string role, double size, double? radius = null)
     {
-        var p = Theme.Current;
-        var hex = Hex(item.Color);
+        var hex = Theme.RoleHex(role) ?? Theme.Current.Accent;
         return new Border
         {
             Width = size,
             Height = size,
-            CornerRadius = new CornerRadius(size * 0.22),
-            Background = hex is null ? Theme.B(p.Card2) : Theme.Soft(hex),
+            CornerRadius = new CornerRadius(radius ?? size * 0.22),
+            Background = Theme.Soft(hex),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = item.Icon, FontSize = size * 0.44, Foreground = Theme.B(hex is null ? p.Text1 : Theme.TextOn(hex)) },
+            Child = new FontIcon { Glyph = glyph, FontSize = size * 0.44, Foreground = Theme.B(Theme.TextOn(hex)) },
         };
     }
 
@@ -358,15 +363,5 @@ internal static class GalleryCards
     internal static string Version(string? shipped, string? installed) =>
         shipped is null ? "" : installed is not null && installed != shipped ? $"v{installed} → v{shipped}" : "v" + shipped;
 
-    /// <summary>The theme colour for a meta.json colour role, or null for a plain row.</summary>
-    private static string? Hex(string? role) => role switch
-    {
-        "accent" => Theme.Current.Accent,
-        "success" => Theme.Current.Success,
-        "warning" => Theme.Current.Warning,
-        "critical" => Theme.Current.Critical,
-        "info" => Theme.Current.Info,
-        "review" => Theme.Current.Review,
-        _ => null,
-    };
+    private static string? Hex(string? role) => Theme.RoleHex(role);
 }

@@ -1,7 +1,8 @@
 {
   "name": "Weekly Standup",
-  "version": "1.1",
+  "version": "1.2",
   "type": "report",
   "icon": "\uE786",
+  "color": "accent",
   "description": "Your weekly standup slide, already filled in from Jira: done, next and blockers. Fix a word, mark it Ready. The whole team's deck stays in sync, and anyone exports it to PowerPoint or PDF in one of Crew's themes."
 }

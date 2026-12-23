@@ -196,6 +196,21 @@ public static class Theme
 
     private static readonly Dictionary<(string Hex, byte Alpha), SolidColorBrush> SharedBrushes = [];
 
+    /// <summary>
+    /// The theme colour for a colour role (a meta.json "color": accent, success, warning, critical, info, review), or
+    /// null for none. A widget's or handler's icon is drawn on <see cref="Soft"/> of it, in <see cref="TextOn"/> of it.
+    /// </summary>
+    public static string? RoleHex(string? role) => role switch
+    {
+        "accent" => Current.Accent,
+        "success" => Current.Success,
+        "warning" => Current.Warning,
+        "critical" => Current.Critical,
+        "info" => Current.Info,
+        "review" => Current.Review,
+        _ => null,
+    };
+
     /// <summary>A soft tint of a colour for backgrounds (pills, badges, avatars).</summary>
     public static SolidColorBrush Soft(string hex) => B(hex, Current.Dark ? (byte)0x2E : (byte)0x22);
 

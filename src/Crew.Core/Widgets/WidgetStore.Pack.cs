@@ -96,10 +96,11 @@ public sealed partial class WidgetStore
             if (!File.Exists(Path.Combine(top, "index.html")))
                 throw new InvalidDataException("This .zip isn't a packed widget: it has no index.html.");
 
-            var (name, icon, _) = Meta.Read(Path.Combine(top, "meta.json"));
+            var meta = Path.Combine(top, "meta.json");
+            var (name, icon, _) = Meta.Read(meta);
             var info = Create();
             CopyDir(top, CurrentDir(info.Id));
-            Put(info with { Name = FreeName(name ?? Path.GetFileNameWithoutExtension(packPath)), Icon = icon ?? info.Icon, Gallery = Unpacked });
+            Put(info with { Name = FreeName(name ?? Path.GetFileNameWithoutExtension(packPath)), Icon = icon ?? info.Icon, Color = Meta.Color(meta), Gallery = Unpacked });
             Snapshot(info.Id);
             Save(info.Id);
             return Get(info.Id);

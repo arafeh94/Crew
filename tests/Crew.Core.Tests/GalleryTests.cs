@@ -146,4 +146,28 @@ public sealed class GalleryTests : IDisposable
 
     [Fact]
     public void WidgetFiles_of_a_missing_folder_is_empty() => Assert.Empty(WidgetFiles.List(Path.Combine(_root, "gone"), null));
+
+    [Fact]
+    public void A_widgets_icon_colour_is_its_own_else_one_picked_from_its_id_the_same_every_time()
+    {
+        Assert.Equal("review", WidgetColors.Of("w1", "review"));
+        var picked = WidgetColors.Of("w1", null);
+        Assert.Contains(picked, new[] { "accent", "success", "warning", "critical", "info", "review" });
+        Assert.Equal(picked, WidgetColors.Of("w1", "purple")); // not a theme colour: picked as if none
+        Assert.Equal(picked, WidgetColors.Of("w1", null));
+        // Different ids spread over the colours.
+        Assert.True(Enumerable.Range(0, 40).Select(i => WidgetColors.Of("widget-" + i, null)).Distinct().Count() >= 4);
+    }
+
+    [Fact]
+    public void An_installed_widget_keeps_its_gallery_colour()
+    {
+        File_("salaty/index.html");
+        File_("salaty/meta.json", """{"name":"Salaty","icon":"","color":"success"}""");
+        var store = new WidgetStore(Path.Combine(_root, "store"));
+        var id = store.Install(Path.Combine(_root, "salaty")).Id;
+        Assert.Equal("success", store.Get(id).Color);
+        File.WriteAllText(Path.Combine(_root, "salaty", "meta.json"), """{"name":"Salaty","icon":"","color":"info"}""");
+        Assert.Equal("info", store.Reinstall(id, Path.Combine(_root, "salaty")).Color);
+    }
 }

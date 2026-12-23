@@ -1,4 +1,4 @@
-// Tests for the Prayer Time widget's calculation (praytimes.js). Run: node --test tests/widgets/prayer-time.test.js
+// Tests for the Salaty (prayer times) widget's calculation (praytimes.js). Run: node --test tests/widgets/prayer-time.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
