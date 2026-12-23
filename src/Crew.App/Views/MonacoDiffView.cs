@@ -175,6 +175,11 @@ internal sealed class MonacoDiffView
     /// (info, schema, rows, preview, apply, choose) and its arguments. Answered with <see cref="ViewerData"/>.
     /// </summary>
     public event Action<int, string, string, JsonElement>? ViewerSql;
+    /// <summary>
+    /// An HTTP viewer's request (meta.json "http", CrewHandler.http): the request, the tab's key, the operation (send,
+    /// environments) and its arguments. Answered with <see cref="ViewerData"/>.
+    /// </summary>
+    public event Action<int, string, string, JsonElement>? ViewerHttp;
     /// <summary>A viewer's command picked in the code's menu (Show UML): the tab's key and the command's id.</summary>
     public event Action<string, string>? ViewerCommandPicked;
     /// <summary>Ctrl+Shift+F in an open file: search, starting from the selected text ("" when none).</summary>
@@ -672,6 +677,10 @@ internal sealed class MonacoDiffView
                 case "viewerSql":
                     if (ViewerSql is null) ViewerData(I("req"), false, null, "This file has no database here.");
                     else ViewerSql(I("req"), S("path"), S("op"), m.TryGetProperty("args", out var sqlArgs) ? sqlArgs.Clone() : default);
+                    break;
+                case "viewerHttp":
+                    if (ViewerHttp is null) ViewerData(I("req"), false, null, "Crew can't send requests from here.");
+                    else ViewerHttp(I("req"), S("path"), S("op"), m.TryGetProperty("args", out var httpArgs) ? httpArgs.Clone() : default);
                     break;
                 case "viewerCommandPicked": ViewerCommandPicked?.Invoke(S("path"), S("id")); break;
                 case "viewerTiming": Log.Write("timing: " + ViewerWrites.Line(S("text"))); break;

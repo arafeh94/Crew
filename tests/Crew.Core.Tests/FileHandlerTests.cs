@@ -204,4 +204,16 @@ public class FileHandlerTests : IDisposable
         Assert.True(pack!.Preinstalled, "put in at the next start, for new and existing users");
         Assert.Null(HandlerGallery.For(HandlerGallery.List(shipped), "plans/checkout.psu", HandlerKinds.Viewer));
     }
+
+    [Fact]
+    public void An_ending_of_two_parts_wins_over_the_plain_extension()
+    {
+        FileHandler H(string slug, params string[] exts) => new(slug, slug, "", "", "", HandlerKinds.Viewer, exts, [], []);
+        var all = new[] { H("json", ".json"), H("postman", ".postman", ".postman_collection.json") };
+        Assert.Equal("postman", HandlerGallery.For(all, "api/Shop.Postman_Collection.json", HandlerKinds.Viewer)?.Slug);
+        Assert.Equal("postman", HandlerGallery.For(all, "api/shop.postman", HandlerKinds.Viewer)?.Slug);
+        Assert.Equal("json", HandlerGallery.For(all, "api/dev.postman_environment.json", HandlerKinds.Viewer)?.Slug);
+        Assert.Equal("json", HandlerGallery.For(all, "package.json", HandlerKinds.Viewer)?.Slug);
+        Assert.Equal("json", HandlerGallery.For(all, ".postman_collection.json", HandlerKinds.Viewer)?.Slug); // the ending alone isn't a name
+    }
 }

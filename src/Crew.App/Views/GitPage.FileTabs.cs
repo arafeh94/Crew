@@ -236,6 +236,7 @@ internal sealed partial class GitPage
         };
         ViewerRequestsIn();
         ViewerSqlIn();
+        ViewerHttpIn();
         _fileCode.Key += key =>
         {
             switch (key)

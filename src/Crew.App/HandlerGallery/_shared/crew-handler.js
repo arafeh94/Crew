@@ -256,14 +256,14 @@
   let nextId = 1;
   const ASK_MS = 120000;
 
-  function request(m) {
+  function request(m, waitMs) {
     if (!embedded) return Promise.reject(new Error("Crew isn't around this page."));
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         waiting.delete(id);
         reject(new Error("Crew didn't answer."));
-      }, ASK_MS);
+      }, waitMs || ASK_MS);
       waiting.set(id, { resolve, reject, timer });
       parent.postMessage({ ...m, id }, "*");
     });
@@ -563,6 +563,18 @@
     return request({ type: "crew:sql", doc: file.doc, op: String(op), args: args || {} }).then((r) => r.data);
   }
 
+  /**
+   * Asks Crew to send HTTP for the page (a viewer whose meta.json says "http": true, the Postman viewer): resolves with
+   * the answer's data, rejects with why not. `op`: send ({method, url, headers: [{key, value}], body or body64,
+   * timeout, redirects, ssl} → {status, reason, headers, body64, size, ms, url, truncated, error}), environments (the
+   * Postman environments beside the file and above it → [{path, text}]).
+   */
+  function http(op, args) {
+    if (!file) return Promise.reject(new Error("No file yet."));
+    const timeout = args && Number.isFinite(args.timeout) ? args.timeout : 30000;
+    return request({ type: "crew:http", doc: file.doc, op: String(op), args: args || {} }, Math.min(timeout, 300000) + 15000).then((r) => r.data);
+  }
+
   /** A command of the viewer's (meta.json "commands") picked in Crew's menus: fn(id). */
   function onCommand(fn) { fns.command.push(fn); }
 
@@ -621,7 +633,7 @@
   else setTimeout(ready, 0);
 
   Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, edit, toast, fail, clearFail, keepScroll, morph, hideHint,
-    saveBytes, writeSidecar, saveAs, ask, timing, sql, onCommand });
+    saveBytes, writeSidecar, saveAs, ask, timing, sql, http, onCommand });
   // Live getters: Object.assign would copy today's values (null) instead.
   return Object.defineProperties(api, {
     file: { get: () => file, enumerable: true },

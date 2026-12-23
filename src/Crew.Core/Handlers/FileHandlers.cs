@@ -27,6 +27,10 @@ namespace Crew.Core.Handlers;
 /// A text viewer that works on its file's database (meta.json "database": true, the SQL viewer): Crew answers its
 /// database requests (tables, a page of rows, edits) on the file's SQL run configuration. Refused for any other viewer.
 /// </param>
+/// <param name="Http">
+/// A text viewer that sends HTTP requests (meta.json "http": true, the Postman viewer): Crew sends them for it
+/// (<see cref="ViewerHttp"/>), as Postman's app does, so a page's CORS rules don't apply. Refused for any other viewer.
+/// </param>
 /// <param name="Commands">
 /// What the viewer adds to its files' menus (meta.json "commands": [{"id", "label", "icon"}]): the Files tree's
 /// right-click and the code's menu run one by showing the file in Preview and telling the page its id.
@@ -48,7 +52,7 @@ public sealed record FileHandler(
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
     bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
     string? Editor = null, string? Writes = null, bool Database = false, IReadOnlyList<HandlerCommand>? Commands = null,
-    string? Completion = null, string? Language = null, bool Formats = false, string? Skill = null)
+    string? Completion = null, string? Language = null, bool Formats = false, string? Skill = null, bool Http = false)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
@@ -114,7 +118,8 @@ public static class HandlerGallery
                 Completion: kind == HandlerKinds.Viewer && !binary ? OwnFile(dir, Str("completion"), ".js") : null,
                 Language: Str("language") is { } lang && System.Text.RegularExpressions.Regex.IsMatch(lang, "^[a-z][a-z0-9-]{0,31}$") ? lang : null,
                 Formats: kind == HandlerKinds.Viewer && !binary && Flag("format") && OwnFile(dir, Str("completion"), ".js") is not null,
-                Skill: File.Exists(Path.Combine(dir, FileSkills.FileName)) ? Path.Combine(dir, FileSkills.FileName) : null);
+                Skill: File.Exists(Path.Combine(dir, FileSkills.FileName)) ? Path.Combine(dir, FileSkills.FileName) : null,
+                Http: kind == HandlerKinds.Viewer && !binary && Flag("http"));
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
     }
@@ -152,7 +157,8 @@ public static class HandlerGallery
 
     /// <summary>
     /// The handler of a kind for a file name: one naming it exactly ("Makefile"), else the longest prefix it starts with
-    /// (".env" for ".env.local"), else its extension (".md"); null when none takes it.
+    /// (".env" for ".env.local"), else the longest ending of two parts or more it has (".postman_collection.json", before
+    /// .json's handler), else its extension (".md"); null when none takes it.
     /// </summary>
     public static FileHandler? For(IEnumerable<FileHandler> handlers, string fileName, string kind)
     {
@@ -162,6 +168,9 @@ public static class HandlerGallery
         if (of.FirstOrDefault(h => h.Filenames.Any(f => f.Equals(name, StringComparison.OrdinalIgnoreCase))) is { } exact) return exact;
         var prefixed = of.SelectMany(h => h.Prefixes.Where(lower.StartsWith).Select(p => (h, p.Length))).OrderByDescending(x => x.Length).FirstOrDefault();
         if (prefixed.h is not null) return prefixed.h;
+        var ending = of.SelectMany(h => h.Extensions.Where(e => e.LastIndexOf('.') > 0 && lower.EndsWith(e) && lower.Length > e.Length).Select(e => (h, e.Length)))
+            .OrderByDescending(x => x.Length).FirstOrDefault();
+        if (ending.h is not null) return ending.h;
         var dot = lower.LastIndexOf('.');
         if (dot < 0) return null;
         var ext = lower[dot..]; // ".gitignore" is its own extension

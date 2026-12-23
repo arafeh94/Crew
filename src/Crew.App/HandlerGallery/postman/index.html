@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Postman</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+[hidden]{display:none!important}
+.crew-grow{flex:1}
+#name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+select,input,textarea{font:inherit;color:var(--crew-text1,#ededed);background:var(--crew-card,#222);border:1px solid var(--crew-border,#343434);
+  border-radius:6px;outline:none;box-sizing:border-box}
+select:focus,input:focus,textarea:focus{border-color:var(--crew-accent,#c2410c)}
+select{height:28px;padding:0 6px;font-size:13px}
+.crew-btn.primary{background:var(--crew-accent,#c2410c);border-color:var(--crew-accent,#c2410c);color:var(--crew-on-accent,#fff);font-weight:600}
+.crew-btn.primary:hover{background:var(--crew-accent-hover,#9a3412)}
+
+#main{flex:1;min-height:0;display:flex}
+/* the tree */
+#side{width:250px;flex:none;display:flex;flex-direction:column;border-right:1px solid var(--crew-border,#343434);min-height:0}
+#side .crew-search{margin:10px 10px 6px}
+#side .crew-search input{width:100%}
+#tree{flex:1;overflow:auto;padding:0 6px 10px}
+.t{position:relative;display:flex;align-items:center;gap:6px;height:28px;padding-right:4px;border-radius:6px;cursor:pointer;font-size:13px;user-select:none}
+.t:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 6%,transparent)}
+.t.on{background:color-mix(in srgb,var(--crew-accent,#c2410c) 16%,transparent)}
+.t.on::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--crew-accent,#c2410c)}
+.t .chev{width:14px;flex:none;font-size:10px;color:var(--crew-text2,#a3a3a3);text-align:center;transition:transform .12s}
+.t.open .chev{transform:rotate(90deg)}
+.t .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t .tools{display:none;gap:0}
+.t:hover .tools,.t.on .tools{display:inline-flex}
+.t .tools .crew-ibtn{width:22px;height:22px}
+.t .tools .crew-ico{font-size:11px}
+.t .folder-ico{font-size:13px;color:var(--crew-text2,#a3a3a3)}
+.m{flex:none;width:44px;font-size:10px;font-weight:700;letter-spacing:.02em;text-align:right;font-family:"Cascadia Mono",Consolas,monospace}
+.m.GET{color:var(--crew-success-text,#86efac)}.m.POST{color:var(--crew-warning-text,#fcd34d)}.m.PUT{color:var(--crew-info-text,#93c5fd)}
+.m.PATCH{color:var(--crew-review-text,#d8b4fe)}.m.DELETE{color:var(--crew-critical-text,#fca5a5)}.m.other{color:var(--crew-text2,#a3a3a3)}
+
+/* the request */
+#work{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+#line{display:flex;gap:8px;padding:10px 12px 4px;align-items:center}
+#method{width:96px;text-align:left;font-weight:700;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+#url{flex:1;min-width:0;height:28px;padding:0 10px;font-family:"Cascadia Mono",Consolas,monospace;font-size:13px}
+#resolved{padding:0 12px 0 116px;font-size:11px;color:var(--crew-text2,#a3a3a3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:16px}
+#resolved .miss{color:var(--crew-warning-text,#fcd34d)}
+.tabs{display:flex;gap:2px;padding:4px 12px 0;border-bottom:1px solid var(--crew-border,#343434);flex:none}
+.tabs button{height:30px;padding:0 10px;border:0;background:transparent;color:var(--crew-text2,#a3a3a3);font:inherit;font-size:12px;cursor:pointer;
+  border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs button:hover{color:var(--crew-text1,#ededed)}
+.tabs button[aria-selected=true]{color:var(--crew-text1,#ededed);border-bottom-color:var(--crew-accent,#c2410c);font-weight:600}
+.tabs .k{font-size:11px;color:var(--crew-text2,#a3a3a3);font-weight:400;margin-left:4px}
+.tabs .crew-grow{flex:1}
+#top{flex:1;min-height:80px;display:flex;flex-direction:column}
+#pane{flex:1;min-height:0;overflow:auto;padding:10px 12px}
+#drag{height:5px;flex:none;cursor:row-resize;border-top:1px solid var(--crew-border,#343434)}
+#drag:hover{background:color-mix(in srgb,var(--crew-accent,#c2410c) 35%,transparent)}
+#bottom{height:45%;min-height:90px;display:flex;flex-direction:column}
+#rpane{flex:1;min-height:0;overflow:auto;padding:10px 12px}
+
+/* key / value tables */
+.kv{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.kv td.k{width:38%}
+.kv td{padding:2px 4px 2px 0;vertical-align:middle}
+.kv td.c{width:22px}
+.kv td.x{width:28px}
+.kv input[type=text]{width:100%;height:26px;padding:0 8px;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+.kv tr.off input[type=text]{color:var(--crew-text2,#a3a3a3);text-decoration:line-through}
+.kv tr.auto td{color:var(--crew-text2,#a3a3a3);font-family:"Cascadia Mono",Consolas,monospace;padding:4px 8px;word-break:break-all}
+.kv tr.auto td.c,.kv tr.auto td.x{padding:0}
+.kv input[type=checkbox]{accent-color:var(--crew-accent,#c2410c)}
+.kv th{text-align:left;font-weight:600;color:var(--crew-text2,#a3a3a3);font-size:11px;padding:0 4px 4px 0}
+.sub{font-size:11px;font-weight:600;color:var(--crew-text2,#a3a3a3);margin:14px 0 6px}
+.sub:first-child{margin-top:0}
+textarea.code{width:100%;min-height:180px;padding:8px 10px;resize:vertical;font-family:"Cascadia Mono",Consolas,monospace;
+  font-size:var(--crew-code-size,12px);line-height:1.5;tab-size:2;white-space:pre}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:7px;background:var(--crew-card,#222);border:1px solid var(--crew-border,#343434)}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--crew-text2,#a3a3a3);font:inherit;font-size:12px;cursor:pointer}
+.seg button:hover{color:var(--crew-text1,#ededed)}
+.seg button[aria-selected=true]{background:var(--crew-card2,#2b2b2b);color:var(--crew-text1,#ededed);font-weight:600}
+.field{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:center;max-width:620px;font-size:12px}
+.field input{height:26px;padding:0 8px;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+.note{font-size:12px;color:var(--crew-text2,#a3a3a3)}
+pre.out{margin:0;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--crew-code-size,12px);line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.j-k{color:var(--crew-info-text,#93c5fd)}.j-s{color:var(--crew-success-text,#86efac)}.j-n{color:var(--crew-warning-text,#fcd34d)}.j-b{color:var(--crew-review-text,#d8b4fe)}
+
+/* the response */
+#rbar{display:flex;align-items:center;gap:12px;padding:0 12px;min-height:34px;border-bottom:1px solid var(--crew-border,#343434);flex:none}
+#rbar .tabs{border:0;padding:0}
+.stat{font-size:12px;font-variant-numeric:tabular-nums;color:var(--crew-text2,#a3a3a3);white-space:nowrap}
+.stat b{font-weight:600}
+.code2{color:var(--crew-success-text,#86efac)}.code3{color:var(--crew-info-text,#93c5fd)}.code4{color:var(--crew-warning-text,#fcd34d)}
+.code5,.code0{color:var(--crew-critical-text,#fca5a5)}
+.test{display:flex;gap:8px;align-items:baseline;padding:4px 0;font-size:12px;border-bottom:1px solid var(--crew-border,#343434)}
+.pill{flex:none;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px}
+.pill.ok{background:color-mix(in srgb,var(--crew-success,#22c55e) 18%,transparent);color:var(--crew-success-text,#86efac)}
+.pill.bad{background:color-mix(in srgb,var(--crew-critical,#ef4444) 18%,transparent);color:var(--crew-critical-text,#fca5a5)}
+.pill.skip{background:color-mix(in srgb,var(--crew-text2,#a3a3a3) 16%,transparent);color:var(--crew-text2,#a3a3a3)}
+.test .why{color:var(--crew-text2,#a3a3a3);font-family:"Cascadia Mono",Consolas,monospace;font-size:11px}
+.err{color:var(--crew-critical-text,#fca5a5);font-size:12px;font-family:"Cascadia Mono",Consolas,monospace;white-space:pre-wrap}
+.warn{color:var(--crew-warning-text,#fcd34d);font-size:12px}
+.preview{width:100%;height:100%;min-height:200px;border:1px solid var(--crew-border,#343434);border-radius:6px;background:#fff} /* not a theme colour: an HTML page's own background */
+.img{max-width:100%;border-radius:4px}
+.bone{height:12px;border-radius:4px;margin:8px 0;background:color-mix(in srgb,var(--crew-text1,#ededed) 8%,transparent)}
+
+/* the runner */
+.run{display:grid;grid-template-columns:44px minmax(0,1fr) 70px 70px 90px;gap:8px;align-items:center;padding:5px 0;font-size:12px;
+  border-bottom:1px solid var(--crew-border,#343434);cursor:pointer}
+.run .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run .r{text-align:right;font-variant-numeric:tabular-nums;color:var(--crew-text2,#a3a3a3)}
+.run-more{padding:4px 0 8px 52px}
+.sum{display:flex;gap:14px;align-items:center;font-size:13px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<div class="crew-bar">
+  <span class="crew-ico" style="color:var(--crew-warning-text,#fcd34d)">&#xE774;</span>
+  <span id="name">Collection</span>
+  <span class="crew-count" id="count"></span>
+  <span class="crew-grow"></span>
+  <select id="env" aria-label="Environment"><option value="">No environment</option></select>
+  <button class="crew-btn" id="runAll"><span class="crew-ico">&#xE768;</span>Run all</button>
+</div>
+<div id="main">
+  <aside id="side">
+    <label class="crew-search"><span class="crew-ico">&#xE721;</span><input id="find" type="search" placeholder="Find" spellcheck="false"></label>
+    <div id="tree" role="tree"></div>
+  </aside>
+  <section id="work">
+    <div id="top">
+      <div id="line">
+        <select id="method" aria-label="Method"></select>
+        <input id="url" type="text" spellcheck="false" placeholder="https://… or {{baseUrl}}/path" aria-label="URL">
+        <button class="crew-btn primary" id="send"><span class="crew-ico">&#xE724;</span>Send</button>
+      </div>
+      <div id="resolved"></div>
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div id="pane"></div>
+    </div>
+    <div id="drag" role="separator" aria-orientation="horizontal"></div>
+    <div id="bottom">
+      <div id="rbar"><div class="tabs" id="rtabs" role="tablist"></div><span class="crew-grow"></span><span id="rstat" class="stat"></span>
+        <button class="crew-ibtn" id="askAi" aria-label="Ask Claude" hidden><span class="crew-ico">&#xE99A;</span></button></div>
+      <div id="rpane"></div>
+    </div>
+  </section>
+</div>
+<script src="../_shared/crew-handler.js"></script>
+<script src="postman.js"></script>
+<script>
+"use strict";
+const P = CrewPostman;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+let cur = null;          // the file
+let text = "";           // its text, as last read or written
+let col = null;          // the collection read from it
+let byId = new Map();
+let selId = "";          // "" the collection, else an item's id
+let tab = "params", rtab = "body", bodyView = "pretty";
+const open = new Set([""]);
+const responses = new Map(); // item id → the last outcome
+let runs = null;             // the runner's results, when it ran
+let running = null;          // {stop}
+let envs = [];               // [{name, values, path, globals}]
+let session = null;          // scopes kept between sends (what scripts set)
+
+// ---------------------------------------------------------------- reading and writing the file
+
+function load(t, keep) {
+  text = t;
+  try {
+    col = P.parse(t);
+  } catch (e) {
+    col = null;
+    showBroken(e.message);
+    return;
+  }
+  byId = new Map();
+  (function index(list) { for (const it of list) { byId.set(it.id, it); if (it.folder) index(it.items); } })(col.items);
+  if (!keep || (selId && !byId.has(selId))) selId = selId && byId.has(selId) ? selId : (P.requests(col.items)[0]?.id ?? "");
+  if (!session || !keep) session = freshScopes();
+  else session.collection = mergeKept(col.variables, session.collection, session.collectionBase);
+  session.collectionBase = new Map(col.variables);
+}
+
+/** Collection variables from the file, with what scripts set since (unless the file changed that one). */
+function mergeKept(fromFile, kept, base) {
+  const out = new Map(fromFile);
+  for (const [k, v] of kept) if (!base || base.get(k) !== v) { if (!fromFile.has(k) || (base && base.get(k) === fromFile.get(k))) out.set(k, v); }
+  return out;
+}
+
+function freshScopes() {
+  const env = envs.find((e) => e.path === $("env").value);
+  const globals = new Map();
+  for (const g of envs.filter((e) => e.globals)) for (const [k, v] of g.values) globals.set(k, v);
+  const s = P.scopes({ environment: new Map(env ? env.values : []), collection: new Map(col ? col.variables : []), globals });
+  s.collectionBase = new Map(col ? col.variables : []);
+  return s;
+}
+
+let saveTimer = 0, dirty = false;
+/** An edit: `fn` changes the collection's objects now; the file's new text goes to Crew a moment later. */
+function mutate(fn, now) {
+  if (!col || CrewHandler.readOnly) { CrewHandler.toast("Read only."); return false; }
+  fn(byId.get(selId), col);
+  dirty = true;
+  clearTimeout(saveTimer);
+  if (now) commit(); else saveTimer = setTimeout(commit, 300);
+  return true;
+}
+
+function commit() {
+  clearTimeout(saveTimer);
+  if (!col || !dirty) return;
+  dirty = false;
+  const next = P.serialize(col, text);
+  if (next === text) return;
+  text = next;
+  CrewHandler.edit(next, cur);
+  load(next, true);
+  drawTree();
+}
+
+function showBroken(why) {
+  $("tree").innerHTML = "";
+  $("name").textContent = cur ? cur.name : "Collection";
+  $("count").textContent = "";
+  $("line").hidden = $("resolved").hidden = $("tabs").hidden = true;
+  $("pane").innerHTML = `<div class="crew-empty"><div class="crew-empty-icon crew-ico">&#xE783;</div><div class="crew-empty-title">Can't read this collection</div>
+    <div class="crew-empty-detail">${esc(why)}</div></div>`;
+}
+
+// ---------------------------------------------------------------- the tree
+
+function methodClass(m) { return P.METHODS.slice(0, 5).includes(m) ? m : "other"; }
+
+function drawTree() {
+  if (!col) return;
+  $("name").textContent = col.name;
+  const all = P.requests(col.items);
+  $("count").textContent = `${all.length} request${all.length === 1 ? "" : "s"}`;
+  const q = $("find").value.trim().toLowerCase();
+  const match = (it) => !q || it.name.toLowerCase().includes(q) || (!it.folder && P.rawUrl(it.request.url).toLowerCase().includes(q));
+  const has = (it) => match(it) || (it.folder && it.items.some(has));
+  let html = row({ id: "", name: col.name, folder: true }, 0, true);
+  (function go(list, depth) {
+    for (const it of list) {
+      if (!has(it)) continue;
+      html += row(it, depth, false);
+      if (it.folder && (open.has(it.id) || q)) go(it.items, depth + 1);
+    }
+  })(col.items, 1);
+  $("tree").innerHTML = html;
+}
+
+function row(it, depth, top) {
+  const on = it.id === selId ? " on" : "";
+  const pad = `padding-left:${6 + depth * 14}px`;
+  if (it.folder) {
+    const isOpen = open.has(it.id) || $("find").value.trim() ? " open" : "";
+    return `<div class="t${on}${isOpen}" data-id="${esc(it.id)}" role="treeitem" style="${pad}">
+      ${top ? `<span class="crew-ico folder-ico">&#xE8F1;</span>` : `<span class="chev crew-ico">&#xE76C;</span><span class="crew-ico folder-ico">&#xE8B7;</span>`}
+      <span class="n">${esc(it.name)}</span>
+      <span class="tools"><button class="crew-ibtn" data-act="add" aria-label="New request"><span class="crew-ico">&#xE710;</span></button>
+      <button class="crew-ibtn" data-act="run" aria-label="Run"><span class="crew-ico">&#xE768;</span></button></span></div>`;
+  }
+  const m = P.methodOf(it.request);
+  return `<div class="t${on}" data-id="${esc(it.id)}" role="treeitem" style="${pad}"><span class="m ${methodClass(m)}">${esc(m)}</span>
+    <span class="n">${esc(it.name)}</span></div>`;
+}
+
+$("tree").addEventListener("click", (e) => {
+  const t = e.target.closest(".t");
+  if (!t) return;
+  const id = t.dataset.id;
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "run") { runFolder(id); return; }
+  if (act === "add") { addRequest(id); return; }
+  const it = byId.get(id);
+  if (it?.folder) { if (open.has(id) && selId === id) open.delete(id); else open.add(id); }
+  select(id);
+});
+$("find").addEventListener("input", drawTree);
+
+function select(id) {
+  selId = id;
+  const it = byId.get(id);
+  if (it && !it.folder && !["params", "headers", "body", "auth", "scripts", "curl"].includes(tab)) tab = "params";
+  if ((!it || it.folder) && !["vars", "auth", "scripts", "runs"].includes(tab)) tab = runs ? "runs" : id === "" ? "vars" : "auth";
+  drawTree();
+  drawWork();
+}
+
+function addRequest(folderId) {
+  const folder = folderId ? byId.get(folderId) : null;
+  let made = "";
+  mutate(() => {
+    const list = folder ? folder.raw.item : col.doc.item;
+    list.push({ name: "New request", request: { method: "GET", header: [], url: { raw: "{{baseUrl}}/", host: ["{{baseUrl}}"], path: [""] } } });
+    made = `${folderId ? folderId + "/" : ""}${list.length - 1}`;
+  }, true);
+  if (folderId) open.add(folderId);
+  select(made);
+  $("url").focus();
+}
+
+// ---------------------------------------------------------------- the request
+
+for (const m of P.METHODS) $("method").insertAdjacentHTML("beforeend", `<option>${m}</option>`);
+
+function drawWork() {
+  if (!col) return;
+  const it = byId.get(selId);
+  const req = it && !it.folder;
+  $("line").hidden = $("resolved").hidden = !req;
+  $("tabs").hidden = false;
+  if (req) {
+    const m = P.methodOf(it.request);
+    if (!P.METHODS.includes(m)) $("method").insertAdjacentHTML("beforeend", `<option>${esc(m)}</option>`);
+    $("method").value = m;
+    $("method").className = `m ${methodClass(m)}`;
+    if (document.activeElement !== $("url")) $("url").value = P.rawUrl(it.request.url);
+    $("url").readOnly = CrewHandler.readOnly;
+    $("method").disabled = CrewHandler.readOnly;
+    drawResolved();
+  }
+  const tabs = req
+    ? [["params", "Params", P.queryOf(it.request.url).filter((q) => !q.disabled).length], ["headers", "Headers", (it.request.header || []).filter((h) => h && !h.disabled).length],
+       ["body", "Body"], ["auth", "Auth"], ["scripts", "Scripts"], ["curl", "cURL"]]
+    : [...(selId === "" ? [["vars", "Variables", col.variables.size]] : []), ["auth", "Auth"], ["scripts", "Scripts"], ...(runs ? [["runs", "Runs"]] : [])];
+  if (!tabs.some((t) => t[0] === tab)) tab = tabs[0][0];
+  $("tabs").innerHTML = tabs.map(([k, label, n]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${label}${n ? `<span class="k">${n}</span>` : ""}</button>`).join("");
+  $("bottom").hidden = $("drag").hidden = !req && tab !== "runs" ? false : false;
+  drawPane();
+  drawResponse();
+}
+
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]");
+  if (!b) return;
+  tab = b.dataset.tab;
+  drawWork();
+});
+
+function drawResolved() {
+  const it = byId.get(selId);
+  if (!it || it.folder) return;
+  const raw = P.rawUrl(it.request.url);
+  if (!raw.includes("{{") && !raw.includes("/:")) { $("resolved").innerHTML = ""; return; }
+  const missing = [];
+  const url = P.urlOf(it.request, session, missing);
+  $("resolved").innerHTML = `${esc(url)}${missing.length ? ` <span class="miss">· not set: ${missing.map(esc).join(", ")}</span>` : ""}`;
+}
+
+$("method").addEventListener("change", () => {
+  const v = $("method").value;
+  mutate((it) => { it.request.method = v; }, true);
+  $("method").className = `m ${methodClass(v)}`;
+});
+$("url").addEventListener("input", () => {
+  const v = $("url").value;
+  mutate((it) => { it.request.url = typeof it.request.url === "string" ? v : P.urlObject(v, it.request.url); });
+  drawWork(); // the box keeps its text (it has focus); its params, counts and cURL follow it
+});
+$("url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendSelected(); } });
+
+function drawPane() {
+  const it = byId.get(selId);
+  const pane = $("pane");
+  const ro = CrewHandler.readOnly ? " readonly" : "";
+  if (tab === "params") {
+    const vars = it.request.url && typeof it.request.url === "object" && Array.isArray(it.request.url.variable) ? it.request.url.variable : [];
+    pane.innerHTML = `<div class="sub">Query</div>${kvTable("q", P.queryOf(it.request.url), true)}
+      ${vars.length ? `<div class="sub">Path variables</div>${kvTable("pv", vars.map((v) => ({ key: String(v.key ?? ""), value: String(v.value ?? "") })), false, true)}` : ""}`;
+  } else if (tab === "headers") {
+    const auto = P.build(it, col, session).headers.filter((h) => !(it.request.header || []).some((x) => x && !x.disabled && x.key && x.key.toLowerCase() === h.key.toLowerCase()));
+    pane.innerHTML = kvTable("h", (it.request.header || []).filter(Boolean).map((h) => ({ key: String(h.key ?? ""), value: String(h.value ?? ""), disabled: !!h.disabled })), true)
+      + (auto.length ? `<div class="sub">Added when sent</div>${autoTable(auto.map((h) => [h.key, h.key.toLowerCase() === "authorization" ? h.value.replace(/^(\w+ ).+/, "$1••••") : h.value]), true)}` : "");
+  } else if (tab === "body") {
+    drawBody(it);
+  } else if (tab === "auth") {
+    drawAuth(it);
+  } else if (tab === "scripts") {
+    const holder = it ? it.raw : col.doc;
+    const get = (listen) => { const e = (holder.event || []).find((x) => x && x.listen === listen); const ex = e?.script?.exec; return Array.isArray(ex) ? ex.join("\n") : ex || ""; };
+    pane.innerHTML = `<div class="sub">Pre-request</div><textarea class="code" data-script="prerequest" spellcheck="false"${ro}>${esc(get("prerequest"))}</textarea>
+      <div class="sub">Tests</div><textarea class="code" data-script="test" spellcheck="false"${ro}>${esc(get("test"))}</textarea>`;
+  } else if (tab === "curl") {
+    const b = P.build(it, col, session);
+    pane.innerHTML = `<div class="row"><button class="crew-btn" id="copyCurl"><span class="crew-ico">&#xE8C8;</span>Copy</button>
+      ${b.missing.length ? `<span class="warn">Not set: ${b.missing.map(esc).join(", ")}</span>` : ""}</div><pre class="out">${esc(P.curl(b))}</pre>`;
+  } else if (tab === "vars") {
+    drawVars();
+  } else if (tab === "runs") {
+    drawRuns();
+  }
+}
+
+/** A key / value table: kind q (query), pv (path variables), h (headers), ue (urlencoded), fd (form data), cv (collection variables). */
+function kvTable(kind, rows, toggles, fixedKeys) {
+  const ro = CrewHandler.readOnly;
+  const r = (p, i) => `<tr data-i="${i}" class="${p.disabled ? "off" : ""}">
+    ${toggles ? `<td class="c">${i === rows.length ? "" : `<input type="checkbox" data-f="on" ${p.disabled ? "" : "checked"}${ro ? " disabled" : ""} aria-label="On">`}</td>` : ""}
+    <td class="k"><input type="text" data-f="key" value="${esc(p.key)}" placeholder="Key" spellcheck="false"${ro || fixedKeys ? " readonly" : ""}></td>
+    <td><input type="text" data-f="value" value="${esc(p.value)}" placeholder="Value" spellcheck="false"${ro ? " readonly" : ""}></td>
+    <td class="x">${fixedKeys || ro || i === rows.length ? "" : `<button class="crew-ibtn" data-f="del" aria-label="Remove"><span class="crew-ico">&#xE711;</span></button>`}</td></tr>`;
+  return `<table class="kv" data-kv="${kind}">${rows.map(r).join("")}${fixedKeys || ro ? "" : r({ key: "", value: "" }, rows.length)}</table>`;
+}
+
+/** Read-only key / value rows, lined up with an editable table's columns when `aligned`. */
+function autoTable(pairs, aligned) {
+  return `<table class="kv">${pairs.map(([k, v]) => `<tr class="auto">${aligned ? `<td class="c"></td>` : ""}<td class="k">${esc(k)}</td><td>${esc(v)}</td>${aligned ? `<td class="x"></td>` : ""}</tr>`).join("")}</table>`;
+}
+
+/** The rows a table edits, as the file keeps them. */
+function kvRows(kind, it) {
+  switch (kind) {
+    case "q": return P.queryOf(it.request.url);
+    case "pv": return it.request.url.variable;
+    case "h": return (it.request.header = it.request.header || []);
+    case "ue": return (it.request.body.urlencoded = it.request.body.urlencoded || []);
+    case "fd": return (it.request.body.formdata = it.request.body.formdata || []);
+    case "cv": return (col.doc.variable = col.doc.variable || []);
+  }
+  return [];
+}
+
+function kvEdit(e) {
+  const table = e.target.closest("[data-kv]");
+  const tr = e.target.closest("tr[data-i]");
+  if (!table || !tr) return;
+  const kind = table.dataset.kv, i = +tr.dataset.i, f = e.target.dataset.f;
+  if (!f || (f !== "del" && e.type === "click")) return;
+  let redraw = false;
+  mutate((it) => {
+    const rows = kvRows(kind, it);
+    if (kind === "q") {
+      if (f === "del") rows.splice(i, 1);
+      else {
+        if (i >= rows.length) { rows.push({ key: "", value: "" }); redraw = true; }
+        if (f === "on") rows[i].disabled = !e.target.checked; else rows[i][f] = e.target.value;
+      }
+      it.request.url = typeof it.request.url === "string" ? P.withQuery(it.request.url, rows).raw : P.withQuery(it.request.url, rows);
+      if (document.activeElement !== $("url")) $("url").value = P.rawUrl(it.request.url);
+      drawResolved();
+    } else {
+      if (f === "del") { rows.splice(i, 1); redraw = true; }
+      else {
+        if (i >= rows.length) { rows.push(kind === "cv" ? { key: "", value: "" } : { key: "", value: "", type: "text" }); redraw = true; }
+        if (f === "on") { if (e.target.checked) delete rows[i].disabled; else rows[i].disabled = true; } else rows[i][f] = e.target.value;
+      }
+      if (kind === "cv") session.collection.set(rows[i]?.key ?? "", rows[i]?.value ?? "");
+      if (kind === "pv") drawResolved();
+    }
+  }, f === "del");
+  if (f === "on") tr.classList.toggle("off", !e.target.checked);
+  if (redraw || f === "del") {
+    // a new last row (or one gone): this table again, the caret kept in its box
+    const at = e.target.dataset.f, pos = e.target.selectionStart;
+    setTimeout(() => {
+      drawPane();
+      const box = document.querySelector(`[data-kv="${kind}"] tr[data-i="${i}"] [data-f="${at}"]`);
+      if (box && f !== "del") { box.focus(); if (box.setSelectionRange && pos != null) box.setSelectionRange(pos, pos); }
+    }, f === "del" ? 0 : 350);
+  }
+}
+$("pane").addEventListener("input", (e) => {
+  if (e.target.closest("[data-kv]")) return kvEdit(e);
+  const sc = e.target.dataset.script;
+  if (sc) return mutate((it) => setScript(it ? it.raw : col.doc, sc, e.target.value));
+  const bf = e.target.dataset.body;
+  if (bf) return mutate((it) => {
+    const b = it.request.body;
+    if (bf === "raw") b.raw = e.target.value;
+    else if (bf === "gq") b.graphql = { ...(b.graphql || {}), query: e.target.value };
+    else if (bf === "gv") b.graphql = { ...(b.graphql || {}), variables: e.target.value };
+  });
+  const af = e.target.dataset.auth;
+  if (af) return mutate((it) => setAuthValue(authHolder(it), af, e.target.value));
+});
+$("pane").addEventListener("change", (e) => {
+  if (e.target.closest("[data-kv]") && e.target.type === "checkbox") return kvEdit(e);
+  if (e.target.id === "rawLang") return mutate((it) => {
+    const b = it.request.body;
+    b.options = { ...(b.options || {}), raw: { ...((b.options || {}).raw || {}), language: e.target.value } };
+  }, true);
+  if (e.target.id === "authType") { mutate((it) => setAuthType(authHolder(it), e.target.value), true); drawPane(); }
+  if (e.target.dataset.auth === "in") mutate((it) => setAuthValue(authHolder(it), "in", e.target.value), true);
+});
+$("pane").addEventListener("click", (e) => {
+  if (e.target.closest("[data-kv]")) return kvEdit(e);
+  const mode = e.target.closest("[data-mode]")?.dataset.mode;
+  if (mode != null) {
+    mutate((it) => {
+      if (mode === "none") delete it.request.body;
+      else it.request.body = { ...(it.request.body || {}), mode };
+      if (mode === "raw" && it.request.body.raw == null) it.request.body.raw = "";
+    }, true);
+    drawPane();
+    return;
+  }
+  if (e.target.closest("#beautify")) {
+    const box = document.querySelector('[data-body="raw"]');
+    try { box.value = JSON.stringify(JSON.parse(box.value), null, 2); box.dispatchEvent(new Event("input", { bubbles: true })); }
+    catch (err) { CrewHandler.toast(`It isn't JSON: ${err.message}`); }
+    return;
+  }
+  if (e.target.closest("#copyCurl")) { copy(P.curl(P.build(byId.get(selId), col, session))); return; }
+  const run = e.target.closest(".run");
+  if (run) { const more = run.nextElementSibling; if (more?.classList.contains("run-more")) more.hidden = !more.hidden; }
+});
+
+function setScript(holder, listen, code) {
+  holder.event = Array.isArray(holder.event) ? holder.event : [];
+  let e = holder.event.find((x) => x && x.listen === listen);
+  if (!code.trim()) { holder.event = holder.event.filter((x) => x !== e); if (!holder.event.length) delete holder.event; return; }
+  if (!e) holder.event.push(e = { listen, script: { type: "text/javascript" } });
+  e.script = { ...(e.script || {}), exec: code.split("\n") };
+}
+
+function drawBody(it) {
+  const b = it.request.body;
+  const mode = b && !b.disabled ? b.mode || "none" : "none";
+  const ro = CrewHandler.readOnly ? " readonly" : "";
+  const modes = [["none", "None"], ["raw", "Raw"], ["urlencoded", "URL-encoded"], ["formdata", "Form data"], ["graphql", "GraphQL"]];
+  let html = `<div class="row"><div class="seg" role="tablist">${modes.map(([k, l]) => `<button data-mode="${k}" aria-selected="${k === mode}"${ro ? " disabled" : ""}>${l}</button>`).join("")}</div>`;
+  if (mode === "raw") {
+    const lang = b.options?.raw?.language || "text";
+    html += `<select id="rawLang" aria-label="Language"${ro ? " disabled" : ""}>${["json", "text", "xml", "html", "javascript"].map((l) => `<option value="${l}"${l === lang ? " selected" : ""}>${l === "json" ? "JSON" : l === "xml" ? "XML" : l === "html" ? "HTML" : l === "javascript" ? "JavaScript" : "Text"}</option>`).join("")}</select>
+      ${lang === "json" && !ro ? `<button class="crew-btn" id="beautify">Beautify</button>` : ""}</div>
+      <textarea class="code" data-body="raw" spellcheck="false"${ro}>${esc(b.raw ?? "")}</textarea>`;
+  } else if (mode === "urlencoded") {
+    html += `</div>${kvTable("ue", (b.urlencoded || []).filter(Boolean).map((p) => ({ key: String(p.key ?? ""), value: String(p.value ?? ""), disabled: !!p.disabled })), true)}`;
+  } else if (mode === "formdata") {
+    html += `</div>${kvTable("fd", (b.formdata || []).filter(Boolean).map((p) => ({ key: String(p.key ?? ""), value: p.type === "file" ? `(file) ${p.src ?? ""}` : String(p.value ?? ""), disabled: !!p.disabled })), true)}`;
+  } else if (mode === "graphql") {
+    html += `</div><div class="sub">Query</div><textarea class="code" data-body="gq" spellcheck="false"${ro}>${esc(b.graphql?.query ?? "")}</textarea>
+      <div class="sub">Variables</div><textarea class="code" data-body="gv" spellcheck="false" style="min-height:90px"${ro}>${esc(b.graphql?.variables ?? "")}</textarea>`;
+  } else if (mode !== "none") {
+    html += `</div><div class="note">A "${esc(mode)}" body: change it in Code.</div>`;
+  } else html += `</div><div class="note">This request sends no body.</div>`;
+  $("pane").innerHTML = html;
+}
+
+// ---------------------------------------------------------------- auth
+
+const AUTHS = [["inherit", "Inherit"], ["noauth", "No auth"], ["bearer", "Bearer token"], ["basic", "Basic"], ["apikey", "API key"]];
+const AUTH_FIELDS = { bearer: [["token", "Token"]], basic: [["username", "Username"], ["password", "Password"]], apikey: [["key", "Key"], ["value", "Value"]] };
+
+function authHolder(it) { return !it ? col.doc : it.folder ? it.raw : it.request; }
+
+function setAuthType(holder, type) {
+  if (type === "inherit") { delete holder.auth; return; }
+  const old = holder.auth && holder.auth.type === type ? holder.auth[type] : [];
+  holder.auth = { type, ...(type === "noauth" ? {} : { [type]: Array.isArray(old) ? old : [] }) };
+}
+
+function setAuthValue(holder, key, value) {
+  const a = holder.auth;
+  if (!a || !a.type) return;
+  if (!Array.isArray(a[a.type])) a[a.type] = Object.entries(a[a.type] || {}).map(([k, v]) => ({ key: k, value: v, type: "string" }));
+  const list = a[a.type];
+  const at = list.find((x) => x && x.key === key);
+  if (at) at.value = value; else list.push({ key, value, type: "string" });
+}
+
+function drawAuth(it) {
+  const holder = authHolder(it);
+  const a = holder.auth;
+  const type = !a ? "inherit" : a.type;
+  const ro = CrewHandler.readOnly ? " disabled" : "";
+  const types = it || true ? AUTHS.filter(([k]) => it || k !== "inherit") : AUTHS;
+  let html = `<div class="field"><label for="authType">Type</label><select id="authType"${ro}>${types.map(([k, l]) => `<option value="${k}"${k === type ? " selected" : ""}>${l}</option>`).join("")}${AUTHS.some(([k]) => k === type) ? "" : `<option selected>${esc(type)}</option>`}</select>`;
+  if (type === "inherit") {
+    const from = it ? inheritedFrom(it) : null;
+    html += `<span></span><span class="note">${from ? `From ${esc(from.name)}: ${esc(AUTHS.find(([k]) => k === from.type)?.[1] ?? from.type)}` : "Nothing to inherit: no auth."}</span>`;
+  } else if (AUTH_FIELDS[type]) {
+    const v = Object.fromEntries((Array.isArray(a[type]) ? a[type] : Object.entries(a[type] || {}).map(([key, value]) => ({ key, value }))).filter((x) => x && x.key).map((x) => [x.key, x.value]));
+    for (const [k, l] of AUTH_FIELDS[type]) html += `<label>${l}</label><input type="text" data-auth="${k}" value="${esc(v[k] ?? "")}" spellcheck="false"${ro ? " readonly" : ""}>`;
+    if (type === "apikey") html += `<label>Add to</label><select data-auth="in"${ro}><option value="header"${v.in !== "query" ? " selected" : ""}>Header</option><option value="query"${v.in === "query" ? " selected" : ""}>Query</option></select>`;
+  } else if (type !== "noauth") {
+    html += `<span></span><span class="note">${esc(type)} isn't one Crew adds: set its header in Headers.</span>`;
+  }
+  $("pane").innerHTML = html + "</div>";
+}
+
+function inheritedFrom(it) {
+  for (const f of P.chain(it).reverse()) if (f.auth && f.auth.type !== "inherit") return { name: f.name, type: f.auth.type };
+  if (col.auth && col.auth.type !== "inherit") return { name: col.name, type: col.auth.type };
+  return null;
+}
+
+// ---------------------------------------------------------------- variables
+
+function drawVars() {
+  const env = envs.find((e) => e.path === $("env").value);
+  const rows = (col.doc.variable || []).filter(Boolean).map((v) => ({ key: String(v.key ?? ""), value: typeof v.value === "string" ? v.value : JSON.stringify(v.value ?? ""), disabled: !!v.disabled }));
+  const set = [...session.collection].filter(([k, v]) => session.collectionBase.get(k) !== v);
+  const envSet = [...session.environment].filter(([k, v]) => !env || env.values.get(k) !== v);
+  const list = (pairs) => autoTable(pairs, true);
+  $("pane").innerHTML = `<div class="sub">Collection</div>${kvTable("cv", rows, true)}
+    ${set.length ? `<div class="sub">Set by scripts (until reload)</div>${list(set)}` : ""}
+    <div class="sub">${env ? `Environment: ${esc(env.name)}` : "Environment"}</div>
+    ${env ? list([...session.environment]) : `<div class="note">${envs.some((e) => !e.globals) ? "Choose one at the top." : "None beside this file: name one <span class=\"crew-mono\">*.postman_environment.json</span>."}</div>`}
+    ${env && envSet.length ? `<div class="note">${envSet.length} set by scripts.</div>` : ""}
+    ${session.globals.size ? `<div class="sub">Globals</div>${list([...session.globals])}` : ""}`;
+}
+
+// ---------------------------------------------------------------- sending
+
+function b64bytes(b64) {
+  const s = atob(b64 || "");
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+async function sendHttp(b) {
+  if (b.missing.length && /\{\{/.test(b.url)) throw new Error(`Not set: ${b.missing.join(", ")}.`);
+  const r = await CrewHandler.http("send", { method: b.method, url: b.url, headers: b.headers, body: b.body, timeout: 30000 });
+  if (r.error) return { error: r.error };
+  const bytes = b64bytes(r.body64);
+  return { status: r.status, reason: r.reason, headers: r.headers, bytes, text: new TextDecoder().decode(bytes), ms: r.ms, size: r.size, url: r.url, truncated: r.truncated,
+    contentType: (r.headers.find((h) => h.key.toLowerCase() === "content-type") || {}).value || "" };
+}
+
+async function sendSelected() {
+  const it = byId.get(selId);
+  if (!it || it.folder || $("send").disabled) return;
+  commit();
+  $("send").disabled = true;
+  responses.set(it.id, { pending: true });
+  if (selId === it.id) drawResponse();
+  const started = performance.now();
+  const o = await P.execute(it, col, session, sendHttp, { onChange: () => {} });
+  $("send").disabled = false;
+  responses.set(it.id, o);
+  CrewHandler.timing(`postman send ${Math.round(performance.now() - started)} ms`);
+  if (selId === it.id) {
+    if (o.tests.length && rtab !== "tests" && o.tests.some((t) => !t.ok)) rtab = "tests";
+    drawResponse();
+    drawResolved();
+    if (tab === "vars") drawPane();
+  }
+}
+$("send").addEventListener("click", sendSelected);
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); sendSelected(); }
+});
+
+// ---------------------------------------------------------------- the response
+
+function drawResponse() {
+  const it = byId.get(selId);
+  const o = it && !it.folder ? responses.get(it.id) : null;
+  $("bottom").hidden = $("drag").hidden = !it || it.folder;
+  if (!it || it.folder) return;
+  const failed = o && !o.pending ? o.tests.filter((t) => !t.ok).length : 0;
+  const tabs = [["body", "Body"], ["headers", "Headers", o?.response?.headers.length], ["tests", "Tests", o?.tests?.length ? `${o.tests.length - failed}/${o.tests.length}` : 0], ["console", "Console", o?.logs?.length]];
+  $("rtabs").innerHTML = tabs.map(([k, l, n]) => `<button role="tab" data-rtab="${k}" aria-selected="${k === rtab}">${l}${n ? `<span class="k">${n}</span>` : ""}</button>`).join("");
+  const r = o?.response;
+  $("rstat").innerHTML = r ? `<b class="code${Math.floor(r.status / 100)}">${r.status} ${esc(r.reason)}</b> · ${P.time(r.ms)} · ${P.size(r.size)}` : "";
+  $("askAi").hidden = !o || o.pending || (!o.errors.length && !failed && !(r && r.status >= 400));
+  const pane = $("rpane");
+  if (!o) { pane.innerHTML = `<div class="note">Send it (Ctrl+Enter) to see the response.</div>`; return; }
+  if (o.pending) { pane.innerHTML = `<div class="bone" style="width:40%"></div><div class="bone" style="width:70%"></div><div class="bone" style="width:55%"></div>`; return; }
+  const errs = o.errors.length ? `<div class="err">${o.errors.map(esc).join("\n")}</div>` : "";
+  if (rtab === "body") {
+    if (!r) { pane.innerHTML = errs || `<div class="note">No response.</div>`; return; }
+    const kind = P.kindOf(r.contentType, r.bytes);
+    const views = kind === "html" ? [["pretty", "Pretty"], ["raw", "Raw"], ["preview", "Preview"]] : kind === "json" || kind === "xml" ? [["pretty", "Pretty"], ["raw", "Raw"]] : [];
+    let view = views.some((v) => v[0] === bodyView) ? bodyView : views[0]?.[0] ?? "raw";
+    let html = errs + (views.length ? `<div class="row"><div class="seg">${views.map(([k, l]) => `<button data-bview="${k}" aria-selected="${k === view}">${l}</button>`).join("")}</div>
+      <button class="crew-btn" id="copyBody"><span class="crew-ico">&#xE8C8;</span>Copy</button>${r.truncated ? `<span class="warn">Only the first ${P.size(r.bytes.length)} shown.</span>` : ""}</div>` : "");
+    if (kind === "image") html += `<img class="img" alt="" src="data:${esc(r.contentType.split(";")[0])};base64,${btoa(String.fromCharCode(...r.bytes.subarray(0, 4 * 1024 * 1024)))}">`;
+    else if (kind === "binary") html += `<div class="note">${P.size(r.size)} of ${esc(r.contentType || "binary data")}.</div>`;
+    else if (view === "preview") html += `<iframe class="preview" sandbox="" srcdoc="${esc(r.text)}"></iframe>`;
+    else if (view === "pretty" && kind === "json") html += `<pre class="out">${prettyJson(r.text)}</pre>`;
+    else html += `<pre class="out">${esc(r.text.length > 2e6 ? r.text.slice(0, 2e6) + "\n…" : r.text)}</pre>`;
+    pane.innerHTML = html;
+  } else if (rtab === "headers") {
+    pane.innerHTML = errs + (r ? autoTable(r.headers.map((h) => [h.key, h.value]), false) : "");
+  } else if (rtab === "tests") {
+    pane.innerHTML = errs + (o.tests.length ? o.tests.map((t) => `<div class="test"><span class="pill ${t.skipped ? "skip" : t.ok ? "ok" : "bad"}">${t.skipped ? "SKIP" : t.ok ? "PASS" : "FAIL"}</span>
+      <span>${esc(t.name)}${t.error ? `<div class="why">${esc(t.error)}</div>` : ""}</span></div>`).join("") : `<div class="note">No tests: write them in Scripts.</div>`);
+  } else {
+    pane.innerHTML = errs + (o.logs.length ? `<pre class="out">${esc(o.logs.join("\n"))}</pre>` : `<div class="note">Nothing logged.</div>`);
+  }
+}
+
+$("rtabs").addEventListener("click", (e) => { const b = e.target.closest("[data-rtab]"); if (b) { rtab = b.dataset.rtab; drawResponse(); } });
+$("rpane").addEventListener("click", (e) => {
+  const v = e.target.closest("[data-bview]");
+  if (v) { bodyView = v.dataset.bview; drawResponse(); return; }
+  if (e.target.closest("#copyBody")) copy(responses.get(selId)?.response?.text ?? "");
+});
+
+function prettyJson(t) {
+  let s;
+  try { s = JSON.stringify(JSON.parse(t), null, 2); } catch { return esc(t); }
+  if (s.length > 2e6) return esc(s.slice(0, 2e6) + "\n…");
+  return esc(s).replace(/(&quot;(?:[^&\\]|\\.|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+    (m, str, colon, lit, num) => str ? `<span class="${colon ? "j-k" : "j-s"}">${str}</span>${colon || ""}` : lit ? `<span class="j-b">${lit}</span>` : `<span class="j-n">${num}</span>`);
+}
+
+function copy(t) {
+  navigator.clipboard.writeText(t).then(() => CrewHandler.toast("Copied."), () => CrewHandler.toast("Couldn't copy."));
+}
+
+$("askAi").addEventListener("click", () => {
+  const it = byId.get(selId);
+  const o = responses.get(selId);
+  if (!it || !o || o.pending) return;
+  const b = o.built;
+  const lines = [`The Postman request "${it.name}" in ${cur?.path ?? "this collection"} (${b ? `${b.method} ${b.url}` : P.methodOf(it.request)}) didn't work.`];
+  if (o.response) lines.push(`Response: ${o.response.status} ${o.response.reason}${o.response.text ? `\n${o.response.text.slice(0, 1500)}` : ""}`);
+  for (const e of o.errors) lines.push(`Error: ${e}`);
+  for (const t of o.tests.filter((t) => !t.ok)) lines.push(`Failed test "${t.name}": ${t.error}`);
+  lines.push("Find why and fix it.");
+  CrewHandler.ask(lines.join("\n"));
+});
+
+// ---------------------------------------------------------------- the runner
+
+async function runFolder(id) {
+  if (!col) return;
+  if (running) { running.stop = true; return; }
+  commit();
+  const folder = id ? byId.get(id) : null;
+  const list = P.requests(folder ? folder.items : col.items);
+  if (!list.length) { CrewHandler.toast("Nothing to run."); return; }
+  runs = { name: folder ? folder.name : col.name, results: [], started: performance.now(), done: false };
+  running = { stop: false };
+  $("runAll").innerHTML = `<span class="crew-ico">&#xE71A;</span>Stop`;
+  selId = id || "";
+  tab = "runs";
+  drawTree();
+  drawWork();
+  let i = 0, steps = 0;
+  while (i < list.length && !running.stop && steps++ < 500) {
+    const it = list[i];
+    const o = await P.execute(it, col, session, sendHttp);
+    responses.set(it.id, o);
+    runs.results.push({ id: it.id, name: it.name, method: o.built ? o.built.method : P.methodOf(it.request), o });
+    if (tab === "runs") drawPane();
+    if (o.next === null) break;
+    if (typeof o.next === "string") { const j = list.findIndex((x) => x.name === o.next); i = j >= 0 ? j : i + 1; }
+    else i++;
+  }
+  runs.done = true;
+  runs.ms = performance.now() - runs.started;
+  const stopped = running.stop;
+  running = null;
+  $("runAll").innerHTML = `<span class="crew-ico">&#xE768;</span>Run all`;
+  if (tab === "runs") drawPane();
+  const bad = runs.results.filter((r) => r.o.errors.length || r.o.tests.some((t) => !t.ok)).length;
+  CrewHandler.toast(stopped ? "Stopped." : bad ? `${bad} of ${runs.results.length} failed.` : `All ${runs.results.length} passed.`);
+}
+$("runAll").addEventListener("click", () => runFolder(""));
+
+function drawRuns() {
+  if (!runs) { $("pane").innerHTML = `<div class="note">Run a folder to see its results.</div>`; return; }
+  const all = runs.results;
+  const tests = all.flatMap((r) => r.o.tests);
+  const bad = all.filter((r) => r.o.errors.length || r.o.tests.some((t) => !t.ok)).length;
+  let html = `<div class="sum"><b>${esc(runs.name)}</b><span class="code2">${all.length - bad} passed</span>${bad ? `<span class="code5">${bad} failed</span>` : ""}
+    <span class="crew-muted">${tests.filter((t) => t.ok).length}/${tests.length} tests${runs.done ? ` · ${P.time(runs.ms)}` : " · running…"}</span></div>`;
+  for (const r of all) {
+    const st = r.o.response;
+    const failed = r.o.tests.filter((t) => !t.ok);
+    html += `<div class="run"><span class="m ${methodClass(r.method)}">${esc(r.method)}</span><span class="n">${esc(r.name)}</span>
+      <span class="r ${st ? `code${Math.floor(st.status / 100)}` : "code0"}">${st ? st.status : "failed"}</span><span class="r">${st ? P.time(st.ms) : ""}</span>
+      <span class="r">${r.o.tests.length ? `${r.o.tests.length - failed.length}/${r.o.tests.length} tests` : ""}</span></div>`;
+    if (failed.length || r.o.errors.length)
+      html += `<div class="run-more">${r.o.errors.map((e) => `<div class="err">${esc(e)}</div>`).join("")}${failed.map((t) => `<div class="test"><span class="pill bad">FAIL</span><span>${esc(t.name)}<div class="why">${esc(t.error)}</div></span></div>`).join("")}</div>`;
+  }
+  if (!runs.done) html += `<div class="bone" style="width:60%"></div>`;
+  $("pane").innerHTML = html;
+}
+
+// ---------------------------------------------------------------- the split, environments, the file
+
+$("drag").addEventListener("pointerdown", (e) => {
+  const work = $("work").getBoundingClientRect();
+  $("drag").setPointerCapture(e.pointerId);
+  const move = (ev) => { $("bottom").style.height = `${Math.max(90, Math.min(work.height - 120, work.bottom - ev.clientY))}px`; };
+  const up = () => { $("drag").removeEventListener("pointermove", move); $("drag").removeEventListener("pointerup", up); };
+  $("drag").addEventListener("pointermove", move);
+  $("drag").addEventListener("pointerup", up);
+});
+
+$("env").addEventListener("change", () => {
+  try { localStorage.setItem(`postman-env:${cur?.path}`, $("env").value); } catch { }
+  session = freshScopes();
+  drawWork();
+});
+
+async function loadEnvironments() {
+  let found = [];
+  try { found = await CrewHandler.http("environments", {}); } catch { found = []; }
+  envs = (found || []).map((f) => P.environment(f.text, f.path)).filter(Boolean);
+  const sel = $("env");
+  let want = "";
+  try { want = localStorage.getItem(`postman-env:${cur?.path}`) || ""; } catch { }
+  const named = envs.filter((e) => !e.globals);
+  sel.innerHTML = `<option value="">No environment</option>` + named.map((e) => `<option value="${esc(e.path)}">${esc(e.name)}</option>`).join("");
+  sel.value = named.some((e) => e.path === want) ? want : named.length === 1 ? named[0].path : "";
+  sel.hidden = !named.length;
+  session = freshScopes();
+  drawWork();
+}
+
+CrewHandler.onFile(async (file, info) => {
+  const t = await CrewHandler.text();
+  const same = info.same && cur && cur.path === file.path;
+  cur = file;
+  if (same && t === text) return;
+  $("line").hidden = $("resolved").hidden = $("tabs").hidden = false;
+  if (!same) { responses.clear(); runs = null; selId = ""; open.clear(); open.add(""); }
+  load(t, same);
+  if (!col) return;
+  if (!same) for (const f of P.chain(byId.get(selId))) open.add(f.id);
+  drawTree();
+  drawWork();
+  if (!same) loadEnvironments();
+});
+
+// The text changed under the page (Ctrl+Z in Crew, Code, an AI's edit): read again, the same request kept.
+let pendingText = null;
+CrewHandler.onText((t) => {
+  if (pendingText == null) setTimeout(() => {
+    const next = pendingText;
+    pendingText = null;
+    if (next === text) return;
+    dirty = false;
+    clearTimeout(saveTimer);
+    load(next, true);
+    if (!col) return;
+    drawTree();
+    drawWork();
+  }, 150);
+  pendingText = t;
+});
+</script>
+</body>
+</html>

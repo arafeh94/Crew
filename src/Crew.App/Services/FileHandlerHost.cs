@@ -69,7 +69,7 @@ internal static class FileHandlerHost
     {
         var installed = Store.Installed();
         var packs = installed.Where(h => !h.IsViewer).Select(Pack)
-            .Concat(installed.Where(h => h.IsViewer && h.Completion is not null).Select(Completion)).OfType<object>().ToList();
+            .Concat(installed.Where(h => h.IsViewer && (h.Completion is not null || h.Language is not null)).Select(Completion)).OfType<object>().ToList();
         App.RunOnUi(() =>
         {
             _installed = installed;
@@ -81,13 +81,14 @@ internal static class FileHandlerHost
     /// <summary>
     /// A viewer's suggestions engine (meta.json "completion", the SQL package's complete.js) as the code page takes it:
     /// a pack for its language (one of Monaco's own, "existing") whose script the page loads from the viewer's folder.
+    /// A viewer with a "language" and no script (Postman's JSON) only gives its files that language in Code.
     /// </summary>
     private static object Completion(FileHandler h) => new
     {
         id = h.Language ?? h.Slug,
         existing = true,
         extensions = h.Extensions,
-        completion = $"https://handlers.crew/{Uri.EscapeDataString(h.Slug)}/{h.Completion}?v={Uri.EscapeDataString(h.Version ?? "1")}",
+        completion = h.Completion is null ? null : $"https://handlers.crew/{Uri.EscapeDataString(h.Slug)}/{h.Completion}?v={Uri.EscapeDataString(h.Version ?? "1")}",
     };
 
     /// <summary>A language pack as the code page takes it: language.json with meta.json's file names.</summary>

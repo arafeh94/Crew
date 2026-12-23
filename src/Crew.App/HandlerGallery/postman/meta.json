@@ -1,0 +1,20 @@
+{
+  "name": "Postman",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "\ue774",
+  "color": "warning",
+  "description": "Postman collections to send and test like the Postman app: requests with params, headers, body and auth, variables and environments, pre-request and test scripts, the runner and cURL.",
+  "extensions": [
+    ".postman",
+    ".postman_collection",
+    ".postman_collection.json"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview",
+  "language": "json",
+  "http": true
+}

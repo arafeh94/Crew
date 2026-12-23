@@ -1051,6 +1051,11 @@ window.addEventListener('message', (e) => {
       if (typeof m.doc !== 'string' || !f.shown.has(m.doc) || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
       else viewerAsk(f, m, { type: 'viewerSql', path: m.doc, op: m.op.slice(0, 40), args: m.args && typeof m.args === 'object' ? m.args : {} });
     }
+    else if (m.type === 'crew:http' && typeof m.op === 'string') {
+      // An HTTP viewer's request (Postman: send one, its environments): only for a file it was shown. Crew sends it.
+      if (typeof m.doc !== 'string' || !f.shown.has(m.doc) || !docs.has(m.doc)) viewerRefuse(f, m, "That file isn't open here.");
+      else viewerAsk(f, m, { type: 'viewerHttp', path: m.doc, op: m.op.slice(0, 40), args: m.args && typeof m.args === 'object' ? m.args : {} });
+    }
   }
 });
 
