@@ -1,0 +1,17 @@
+{
+  "name": "Graphviz",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "info",
+  "description": "Graphviz graphs (DOT) drawn from their text, with zoom and pan.",
+  "extensions": [
+    ".dot",
+    ".gv"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

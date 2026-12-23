@@ -1,0 +1,17 @@
+{
+  "name": "Mermaid",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "success",
+  "description": "Mermaid diagrams drawn from their text: flowcharts, sequence, class, state, ER, Gantt and more, with zoom and pan.",
+  "extensions": [
+    ".mmd",
+    ".mermaid"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphviz</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script src="vendor/viz.js"></script>
+<script src="../_shared/crew-diagram.js"></script>
+<script>
+"use strict";
+// A Graphviz graph (DOT) drawn from its text with viz.js (Graphviz itself, compiled for the page), in the picture
+// viewer. Its default colours are the theme's (a graph's own colours and fonts win); the engine is the graph's own
+// (layout=neato in it), dot when it names none. Only shown: it's changed through its text, in Code or by Ask Claude.
+let viz = null;
+CrewDiagram.mount({
+  what: "graph",
+  background: (c) => c.page,
+  render: async (text, c) => {
+    viz = viz || await Viz.instance();
+    const r = viz.render(String(text), {
+      format: "svg",
+      graphAttributes: { bgcolor: "transparent", fontname: c.measured, fontcolor: c.text1, color: c.border },
+      nodeAttributes: { fontname: c.measured, fontcolor: c.text1, color: c.text2 },
+      edgeAttributes: { fontname: c.measured, fontcolor: c.text2, color: c.text2 },
+    });
+    if (r.status !== "success") {
+      const errors = (r.errors || []).filter((e) => e.level === "error").map((e) => e.message.trim());
+      throw new Error(errors.join("\n") || "Graphviz couldn't read it.");
+    }
+    return r.output;
+  },
+});
+</script>
+</body>
+</html>

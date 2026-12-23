@@ -8,6 +8,10 @@
 <link rel="stylesheet" href="../_shared/crew-markdown.css">
 <style>
 #doc{max-width:860px;margin:0 auto;padding:32px 40px 72px}
+.crew-md .crew-mermaid{margin:0 0 16px;text-align:center}
+.crew-md .crew-mermaid img{width:100%;height:auto}
+.crew-md .crew-mermaid pre{text-align:left}
+.crew-md .crew-mermaid-error{margin:-8px 0 0;font-size:12px;color:var(--crew-critical-text,#f87171);text-align:left;white-space:pre-wrap}
 </style>
 </head>
 <body>
@@ -23,16 +27,98 @@
 // blocks that changed, so the scroll position and images stay put.
 const doc = document.getElementById("doc");
 const md = CrewMarkdown.create({ marked, DOMPurify, hljs });
-let pending = null;
+let pending = null, shown = null;
 
 function show(text, keep) {
   const t0 = performance.now();
+  shown = text;
   const html = md.render(text);
   if (keep) CrewHandler.morph(doc, html);
   else doc.innerHTML = html;
+  putMermaid();
   const ms = performance.now() - t0;
   if (ms > 200) console.log(`timing: markdown render ${Math.round(ms)} ms`);
 }
+
+// ```mermaid blocks are drawn as their diagrams. Mermaid (2.6 MB) loads only once a file has one. A drawing is kept
+// by its text, so typing elsewhere doesn't draw it again: the render above puts the code block back, and putMermaid
+// swaps the kept drawing in before the page paints. A block that can't be drawn stays code, with Mermaid's reason.
+const drawn = new Map(); // block text → { svg } | { error }, and its element once shown (kept, so the image isn't decoded again)
+let loading = null, drawing = false, again = false;
+
+function loadMermaid() {
+  return loading ||= ["vendor/mermaid.min.js", "crew-diagram.js", "crew-mermaid.js"].reduce((p, f) => p.then(() =>
+    new Promise((ok, no) => {
+      const s = document.createElement("script");
+      s.src = `../_shared/${f}`;
+      s.onload = ok;
+      s.onerror = () => no(new Error(`${f} didn't load.`));
+      document.head.appendChild(s);
+    })), Promise.resolve());
+}
+
+function mermaidBlocks() {
+  return Array.from(doc.querySelectorAll("pre > code.language-mermaid"), (code) => ({ pre: code.parentElement, text: code.textContent.replace(/\n$/, "") }));
+}
+
+function putMermaid() {
+  let missing = false;
+  for (const b of mermaidBlocks()) {
+    const d = drawn.get(b.text);
+    if (!d) { missing = true; continue; }
+    if (d.box) {
+      b.pre.replaceWith(d.box.isConnected ? d.box.cloneNode(true) : d.box); // the same diagram twice: a copy
+      continue;
+    }
+    const box = d.box = document.createElement("div");
+    box.className = "crew-mermaid";
+    if (d.svg) {
+      const img = new Image();
+      img.alt = "Mermaid diagram";
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(d.svg);
+      const size = CrewDiagram.svgSize(d.svg);
+      if (size) img.style.maxWidth = `${size.w}px`;
+      box.appendChild(img);
+    } else {
+      const err = document.createElement("p");
+      err.className = "crew-mermaid-error crew-mono"; // its ^ marks line up under the text
+      err.textContent = `This diagram can't be drawn: ${d.error}`;
+      box.append(b.pre.cloneNode(true), err);
+    }
+    b.pre.replaceWith(box);
+  }
+  if (missing) drawMermaid();
+}
+
+async function drawMermaid() {
+  if (drawing) { again = true; return; }
+  drawing = true;
+  try {
+    await loadMermaid();
+    do {
+      again = false;
+      const c = CrewDiagram.colours();
+      for (const b of mermaidBlocks()) {
+        if (drawn.has(b.text)) continue;
+        try { drawn.set(b.text, { svg: await CrewMermaid.render(b.text, c) }); }
+        catch (e) { drawn.set(b.text, { error: String((e && e.message) || e).trim() }); }
+      }
+      putMermaid();
+    } while (again);
+  } catch (e) {
+    CrewHandler.toast("Mermaid diagrams can't be drawn here.", true);
+    console.log(`mermaid: ${e && e.message}`);
+  } finally {
+    drawing = false;
+  }
+}
+
+// Diagrams take the theme's colours: drawn again when it changes.
+CrewHandler.onTheme(() => {
+  if (!drawn.size) return;
+  drawn.clear();
+  if (shown != null) show(shown, true);
+});
 
 CrewHandler.onFile(async (file, info) => {
   show(await CrewHandler.text(), info.same);

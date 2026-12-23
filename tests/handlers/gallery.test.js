@@ -28,7 +28,7 @@ test("the gallery has the handlers Crew expects", () => {
 // at most 16000 characters of one (FileSkills.MaxText).
 test("every skill.md is a short Markdown guide with a title", () => {
   const withSkill = slugs.filter((s) => fs.existsSync(path.join(GALLERY, s, "skill.md")));
-  for (const s of ["figcraft", "figma", "sql"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
+  for (const s of ["figcraft", "figma", "sql", "mermaid", "graphviz", "drawio"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
   for (const s of withSkill) {
     const text = read(s, "skill.md");
     assert.match(text, /^# \S/, `${s}: starts with a title`);

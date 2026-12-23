@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mermaid</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script src="../_shared/vendor/mermaid.min.js"></script>
+<script src="../_shared/crew-diagram.js"></script>
+<script src="../_shared/crew-mermaid.js"></script>
+<script>
+"use strict";
+// A Mermaid diagram drawn from its text (unsaved edits in Code show), in the picture viewer. Only shown: it's changed
+// through its text, in Code or by Ask Claude.
+CrewDiagram.mount({ what: "diagram", render: CrewMermaid.render, background: (c) => c.page });
+</script>
+</body>
+</html>

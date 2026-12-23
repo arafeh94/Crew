@@ -1,5 +1,5 @@
 // Tests for the shared helpers every viewer uses: crew-handler.js (links, paths, sizes), crew-markdown.js (GitHub-style
-// markdown) and crew-zoom.js (the picture viewer's maths). Run: node --test tests/handlers
+// markdown), crew-zoom.js (the picture viewer's maths) and crew-diagram.js (the diagrams' sizes). Run: node --test tests/handlers
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -7,6 +7,7 @@ const dir = path.join(__dirname, "..", "..", "src", "Crew.App", "HandlerGallery"
 const H = require(path.join(dir, "crew-handler.js"));
 const M = require(path.join(dir, "crew-markdown.js"));
 const Z = require(path.join(dir, "crew-zoom.js"));
+const D = require(path.join(dir, "crew-diagram.js"));
 const marked = require(path.join(dir, "vendor", "marked.umd.js"));
 const hljs = require(path.join(dir, "vendor", "highlight.min.js"));
 
@@ -211,4 +212,23 @@ test("a box scrolls along an axis only when its overflow lets it and its content
   assert.equal(H.scrolls("hidden", 900, 400), false);
   assert.equal(H.scrolls("visible", 900, 400), false);
   assert.equal(H.scrolls("auto", 400, 400), false);
+});
+
+// ---- crew-diagram.js
+
+test("a diagram's size: width and height in px, pt or plain numbers, else its viewBox", () => {
+  assert.deepEqual(D.svgSize('<svg width="625pt" height="131pt" viewBox="0 0 625 131">'), { w: 625 * 4 / 3, h: 131 * 4 / 3 });
+  assert.deepEqual(D.svgSize("<svg xmlns='http://www.w3.org/2000/svg' width='300px' height='120'>"), { w: 300, h: 120 });
+  // Mermaid's: width 100% and a max-width style, so the viewBox says.
+  assert.deepEqual(D.svgSize('<svg id="m" width="100%" style="max-width: 928px;" viewBox="-8 -8 928.5 185">'), { w: 928.5, h: 185 });
+  assert.deepEqual(D.svgSize('<?xml version="1.0"?>\n<svg viewBox="0,0,40,20"><svg width="9" height="9"/></svg>'), { w: 40, h: 20 });
+  assert.equal(D.svgSize("<svg>"), null);
+  assert.equal(D.svgSize("not svg"), null);
+  assert.equal(D.svgSize('<svg width="0" height="10" viewBox="0 0 0 0">'), null);
+});
+
+test("a diagram's PNG is twice its size, its longest side at most 16000 px", () => {
+  assert.deepEqual(D.pngSize(625, 131), { w: 1250, h: 262 });
+  assert.deepEqual(D.pngSize(20000, 1000), { w: 16000, h: 800 });
+  assert.deepEqual(D.pngSize(0.2, 0.2), { w: 1, h: 1 });
 });

@@ -1,0 +1,17 @@
+{
+  "name": "draw.io",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "warning",
+  "description": "draw.io (diagrams.net) diagrams with all their pages, zoom and pan.",
+  "extensions": [
+    ".drawio",
+    ".dio"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

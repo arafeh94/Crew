@@ -82,16 +82,22 @@
 .cz-frame img{display:block;width:100%;height:100%;-webkit-user-drag:none}
 .cz-frame.px img{image-rendering:pixelated}
 .cz-frame.hide{visibility:hidden}
+.cz.plain .cz-frame{background:none;box-shadow:none}
+.cz.plain .cz-frame.px img{image-rendering:auto}
 `;
 
-  /** Builds the viewer in `host` (default: the body). show(src, size?) puts a picture in it. */
-  function mount(host) {
+  /**
+   * Builds the viewer in `host` (default: the body). show(src, size?) puts a picture in it; `bar` is its toolbar, for a
+   * page's own buttons (the diagrams' Save SVG / Save PNG go before its info line). opts.plain: no checkerboard behind
+   * the picture (a diagram drawn in the theme's colours, not a picture with transparency).
+   */
+  function mount(host, opts) {
     const root = host || doc.body;
     const style = doc.createElement("style");
     style.textContent = CSS;
     doc.head.appendChild(style);
     const el = doc.createElement("div");
-    el.className = "cz";
+    el.className = opts && opts.plain ? "cz plain" : "cz";
     el.innerHTML = `
 <div class="crew-bar" role="toolbar" aria-label="Zoom">
   <button type="button" class="crew-btn" data-a="fit" aria-pressed="false">Fit</button>
@@ -228,7 +234,7 @@
       });
     }
 
-    return { show, get view() { return view; } };
+    return { show, bar: el.querySelector(".crew-bar"), get view() { return view; } };
   }
 
   return Object.assign(api, { mount });

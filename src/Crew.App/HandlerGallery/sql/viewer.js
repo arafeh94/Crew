@@ -926,33 +926,13 @@
       + `<g font-family="Segoe UI, system-ui, sans-serif">${$("world").innerHTML.replace(/ class="[^"]*dim[^"]*"/g, "")}</g></svg>`;
   }
   const baseName = () => (H.file && H.file.name ? H.file.name.replace(/\.sql$/i, "") : "database") + "-uml";
-  $("exportSvg").addEventListener("click", async () => {
-    if (!uml || !uml.boxes.length) return;
-    try {
-      const r = await H.saveAs(baseName() + ".svg", new TextEncoder().encode(svgText()));
-      if (r.saved) H.toast(`Saved ${r.name}.`);
-    } catch (err) { H.toast(err.message, true); }
-  });
-  $("exportPng").addEventListener("click", async () => {
-    if (!uml || !uml.boxes.length) return;
-    try {
-      const text = svgText();
-      const m = /width="([\d.]+)" height="([\d.]+)"/.exec(text);
-      const w = +m[1], h = +m[2];
-      const scale = Math.min(2, 16000 / Math.max(w, h));
-      const img = new Image();
-      const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
-      await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error("Couldn't draw the diagram.")); img.src = url; });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(w * scale);
-      canvas.height = Math.round(h * scale);
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
-      const r = await H.saveAs(baseName() + ".png", new Uint8Array(await blob.arrayBuffer()));
-      if (r.saved) H.toast(`Saved ${r.name}.`);
-    } catch (err) { H.toast(err.message, true); }
-  });
+  // Saved as the diagram viewers save theirs (CrewDiagram: the SVG, or a PNG at up to twice its size). The SVG has the
+  // page's colour behind it already.
+  for (const kind of ["svg", "png"]) {
+    $(kind === "svg" ? "exportSvg" : "exportPng").addEventListener("click", () => {
+      if (uml && uml.boxes.length) CrewDiagram.save(kind, baseName(), svgText());
+    });
+  }
 
   // ---------------------------------------------------------------- Crew's side (after everything above is set up)
 
