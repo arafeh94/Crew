@@ -182,6 +182,20 @@ public static class Theme
         return new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
     }
 
+    /// <summary>
+    /// One kept brush per colour, for rows filled again and again (the Files list): <see cref="B"/> makes a new brush
+    /// each call, and a fast scroll through Files made tens of thousands, each a XAML object .NET holds, which set off
+    /// full garbage collections that froze the scroll. Never change the brush this returns: every row shares it.
+    /// UI thread only.
+    /// </summary>
+    public static SolidColorBrush Shared(string hex, byte alpha = 255)
+    {
+        if (!SharedBrushes.TryGetValue((hex, alpha), out var brush)) SharedBrushes[(hex, alpha)] = brush = B(hex, alpha);
+        return brush;
+    }
+
+    private static readonly Dictionary<(string Hex, byte Alpha), SolidColorBrush> SharedBrushes = [];
+
     /// <summary>A soft tint of a colour for backgrounds (pills, badges, avatars).</summary>
     public static SolidColorBrush Soft(string hex) => B(hex, Current.Dark ? (byte)0x2E : (byte)0x22);
 

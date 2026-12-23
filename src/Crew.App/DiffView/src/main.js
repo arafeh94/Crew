@@ -269,6 +269,8 @@ const docs = new Map();
 let docOn = null;
 let one = null;
 let wrap = true;
+/** The scroll timing's drag step (set at the end of the page), for the file editor made later. */
+let scrollTimed = null;
 setupEditing({ docs, one: () => one, filesShown, send, askUsages: (model, name) => askCrew(model, { type: 'usages', name, owner: '' }) });
 
 function oneEditor() {
@@ -315,6 +317,7 @@ function oneEditor() {
   one.onDidChangeModelContent(shiftBlame);
   one.onMouseDown(blameClick);
   one.onDidScrollChange(closeBlameCard);
+  one.onDidScrollChange((e) => scrollTimed?.(e));
   one.onDidScrollChange(() => closeFixes());
   one.onDidChangeModel(() => closeFixes());
   one.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Enter, () => codeFixes(one)); // what can be done here (PyCharm's key)
@@ -1255,9 +1258,13 @@ for (const ed of sides()) ed.onDidLayoutChange(alignHeaders);
   let frame = 0;
   const settling = () => performance.now() < settleUntil;
   // Both sides' widths and the page's size: a scroll while they differ from the anchor's is the resize's, not the user's.
+  // The page's size comes from a ResizeObserver: reading clientWidth here, on every scroll step, made the browser lay
+  // the page out again then and there, each step of a scrollbar drag.
+  let box = '';
+  new ResizeObserver(([e]) => { box = `${Math.round(e.contentRect.width)}x${Math.round(e.contentRect.height)}`; }).observe($('editor'));
   const size = () => {
     const [o, m] = sides();
-    return `${o.getLayoutInfo().width}:${m.getLayoutInfo().width}:${$('editor').clientWidth}x${$('editor').clientHeight}`;
+    return `${o.getLayoutInfo().width}:${m.getLayoutInfo().width}:${box}`;
   };
 
   function settle() {
@@ -3579,14 +3586,28 @@ window.addEventListener('wheel', (e) => {
 
   function wheel(e) {
     if (e.ctrlKey) return; // Ctrl + wheel sizes the code
+    step('wheel', e.timeStamp);
+  }
+
+  // A drag (the scrollbar's thumb, a selection past the edge): each scroll step while a button is held counts as a
+  // wheel event does, its "delay" from the pointer's last move.
+  let held = false, movedAt = 0;
+  window.addEventListener('pointerdown', () => { held = true; }, { capture: true, passive: true });
+  window.addEventListener('pointerup', () => { held = false; }, { capture: true, passive: true });
+  window.addEventListener('pointercancel', () => { held = false; }, { capture: true, passive: true });
+  window.addEventListener('pointermove', (e) => { movedAt = e.timeStamp; }, { capture: true, passive: true });
+  scrollTimed = (e) => { if (held && e.scrollTopChanged) step('drag', movedAt || performance.now()); };
+  for (const ed of sides()) ed.onDidScrollChange((e) => scrollTimed(e));
+
+  function step(kind, at) {
     const now = performance.now();
-    if (b && now - b.last > QUIET) end(); // its frames stopped (a hidden page): over all the same
+    if (b && (now - b.last > QUIET || b.kind !== kind)) end(); // its frames stopped (a hidden page), or another kind
     if (!b) {
-      b = { start: now, last: now, wheels: 0, gaps: [], delays: [], frames: [], frameAt: 0, long: 0, raf: 0 };
+      b = { kind, start: now, last: now, wheels: 0, gaps: [], delays: [], frames: [], frameAt: 0, long: 0, raf: 0 };
       b.raf = requestAnimationFrame(frame);
     }
     if (b.wheels++) b.gaps.push(now - b.last);
-    b.delays.push(now - e.timeStamp);
+    b.delays.push(Math.max(0, now - at));
     b.last = now;
   }
 
@@ -3615,7 +3636,7 @@ window.addEventListener('wheel', (e) => {
     if (x.wheels < MIN_WHEELS || x.last - sentAt < EVERY) return;
     sentAt = x.last;
     send({
-      type: 'scrollTiming', wheels: x.wheels, ms: r(x.last - x.start),
+      type: 'scrollTiming', kind: x.kind, wheels: x.wheels, ms: r(x.last - x.start),
       gaps: spread(x.gaps), delay: spread(x.delays),
       frames: spread(x.frames), frameCount: x.frames.length, slowFrames: x.frames.filter((g) => g > 33).length,
       longTasks: r(x.long),

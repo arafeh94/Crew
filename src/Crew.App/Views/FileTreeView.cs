@@ -88,7 +88,7 @@ internal sealed class ChangedFileRow
         _line.Children.Add(Label);
         _line.Children.Add(_counts);
         _layers.Children.Add(_line);
-        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card, 0), Child = _layers };
+        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.Shared(Theme.Current.Card, 0), Child = _layers };
         Root = pressable ? Pressable(card, () => _click()) : card;
     }
 
@@ -107,10 +107,10 @@ internal sealed class ChangedFileRow
         }
         _status.Visibility = Visibility.Visible;
         _status.Text = f.Status;
-        _status.Foreground = Theme.B(StatusColor(f.Status));
+        _status.Foreground = Theme.Shared(StatusColor(f.Status));
         var key = FileIcons.KeyOf(f.Path);
         if (key != _iconKey) Icon(FileIcons.Icon(f.Path, 14), key);
-        Name(name, f.Path, Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), f.Status == "D");
+        Name(name, f.Path, Theme.Shared(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), f.Status == "D");
         Count(ref _binary, f.Added < 0 ? "binary" : null, Theme.Current.Text3);
         Count(ref _added, f.Added > 0 ? "+" + f.Added : null, Theme.Current.SuccessText);
         Count(ref _removed, f.Removed > 0 && f.Added >= 0 ? "−" + f.Removed : null, Theme.Current.CriticalText);
@@ -123,14 +123,14 @@ internal sealed class ChangedFileRow
         if (_status is not null) _status.Visibility = Visibility.Collapsed;
         if (_chevron is null)
         {
-            _chevron = new FontIcon { FontSize = 10, Width = Lead, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+            _chevron = new FontIcon { FontSize = 10, Width = Lead, Foreground = Theme.Shared(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
             _line.Children.Add(_chevron);
         }
         _chevron.Visibility = Visibility.Visible;
         _chevron.Glyph = closed ? "\uE76C" : "\uE70D";
         var key = closed ? "folder|closed" : "folder|open";
         if (key != _iconKey) Icon(FolderIcon(closed), key);
-        Name(name, name, Theme.B(Theme.Current.Text1), struck: false);
+        Name(name, name, Theme.Shared(Theme.Current.Text1), struck: false);
         Count(ref _binary, null, "");
         Count(ref _added, null, "");
         Count(ref _removed, null, "");
@@ -161,7 +161,7 @@ internal sealed class ChangedFileRow
             _counts.Children.Add(block);
         }
         block.Text = text;
-        block.Foreground = Theme.B(colour);
+        block.Foreground = Theme.Shared(colour);
         block.Visibility = Visibility.Visible;
     }
 
@@ -169,7 +169,7 @@ internal sealed class ChangedFileRow
     private void Level(int depth)
     {
         _line.Padding = new Thickness(Left(depth), 6, 8, 6);
-        Root.Background = Theme.B(Theme.Current.Card, 0); // filled again: not lit for the line it showed before
+        Root.Background = Theme.Shared(Theme.Current.Card, 0); // filled again: not lit for the line it showed before
         if (depth == 0 && _guides is null) return;
         if (_guides is null)
         {
@@ -182,7 +182,7 @@ internal sealed class ChangedFileRow
                 Width = 1,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(Left(level) + Lead / 2, 0, 0, 0),
-                Background = Theme.B(Theme.Current.Border),
+                Background = Theme.Shared(Theme.Current.Border),
             });
         for (var level = 0; level < _guides.Children.Count; level++)
             _guides.Children[level].Visibility = level < depth ? Visibility.Visible : Visibility.Collapsed;
@@ -193,15 +193,15 @@ internal sealed class ChangedFileRow
     {
         var p = Theme.Current;
         if (closed)
-            return new FontIcon { Glyph = "\uE8D5", FontSize = 14, Width = FileIcons.Width, Foreground = Theme.B(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
+            return new FontIcon { Glyph = "\uE8D5", FontSize = 14, Width = FileIcons.Width, Foreground = Theme.Shared(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
         return new Grid
         {
             Width = FileIcons.Width,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new FontIcon { Glyph = "\uE8D5", FontSize = 14, Foreground = Theme.B(p.AccentText), Opacity = 0.4 },
-                new FontIcon { Glyph = "\uE838", FontSize = 14, Foreground = Theme.B(p.AccentText) },
+                new FontIcon { Glyph = "\uE8D5", FontSize = 14, Foreground = Theme.Shared(p.AccentText), Opacity = 0.4 },
+                new FontIcon { Glyph = "\uE838", FontSize = 14, Foreground = Theme.Shared(p.AccentText) },
             },
         };
     }
@@ -213,10 +213,10 @@ internal sealed class ChangedFileRow
     public static ChangedFileRow ForFolder(string name, int depth, bool closed, Action toggle, bool pressable = true) => new(name, depth, closed, toggle, pressable);
 
     /// <summary>The pointer over it (a list that takes the pointer for its rows): <see cref="Pressable"/>'s hover look.</summary>
-    public void Hover(bool on) => Root.Background = Theme.B(on ? Theme.Current.Card2 : Theme.Current.Card, on ? (byte)255 : (byte)0);
+    public void Hover(bool on) => Root.Background = Theme.Shared(on ? Theme.Current.Card2 : Theme.Current.Card, on ? (byte)255 : (byte)0);
 
     /// <summary>Held down: <see cref="Pressable"/>'s pressed look; let go, the hover look again.</summary>
-    public void Press(bool on) => Root.Background = on ? Theme.B(Theme.Current.Border) : Theme.B(Theme.Current.Card2);
+    public void Press(bool on) => Root.Background = on ? Theme.Shared(Theme.Current.Border) : Theme.Shared(Theme.Current.Card2);
 
     /// <summary>A click on it (a list that takes the pointer for its rows): opens the file, folds the folder.</summary>
     public void Click() => _click();
@@ -233,7 +233,7 @@ internal sealed class ChangedFileRow
         if (_mark is not null)
         {
             _mark.Visibility = _target ? Visibility.Visible : Visibility.Collapsed;
-            _mark.BorderBrush = _target ? Theme.B(Theme.Current.Accent) : null;
+            _mark.BorderBrush = _target ? Theme.Shared(Theme.Current.Accent) : null;
         }
     }
 
@@ -244,9 +244,9 @@ internal sealed class ChangedFileRow
     {
         var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (first is not null) p.Children.Add(first);
-        if (added < 0) { p.Children.Add(new TextBlock { Text = "binary", FontSize = size, Foreground = Theme.B(Theme.Current.Text3) }); return p; }
-        if (added > 0) p.Children.Add(new TextBlock { Text = "+" + added, FontSize = size, Foreground = Theme.B(Theme.Current.SuccessText) });
-        if (removed > 0) p.Children.Add(new TextBlock { Text = "−" + removed, FontSize = size, Foreground = Theme.B(Theme.Current.CriticalText) });
+        if (added < 0) { p.Children.Add(new TextBlock { Text = "binary", FontSize = size, Foreground = Theme.Shared(Theme.Current.Text3) }); return p; }
+        if (added > 0) p.Children.Add(new TextBlock { Text = "+" + added, FontSize = size, Foreground = Theme.Shared(Theme.Current.SuccessText) });
+        if (removed > 0) p.Children.Add(new TextBlock { Text = "−" + removed, FontSize = size, Foreground = Theme.Shared(Theme.Current.CriticalText) });
         return p;
     }
 

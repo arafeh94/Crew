@@ -777,6 +777,12 @@ internal sealed class MonacoDiffView
         string Three(string name) => m.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
             ? string.Join("/", a.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.Number ? v.GetDouble().ToString("0.0", CultureInfo.InvariantCulture) : "?"))
             : "?";
+        if (m.TryGetProperty("kind", out var k) && k.GetString() == "drag")
+        {
+            Log.Write(string.Create(CultureInfo.InvariantCulture,
+                $"timing: diff drag — scroll steps {N("wheels"):0} in {N("ms"):0} ms, gaps p50/p95/max {Three("gaps")} ms; step after the pointer moved {Three("delay")} ms; frames p50/p95/max {Three("frames")} ms, {N("slowFrames"):0} of {N("frameCount"):0} over 33 ms; long tasks {N("longTasks"):0.0} ms"));
+            return;
+        }
         Log.Write(string.Create(CultureInfo.InvariantCulture,
             $"timing: diff scroll — winui wheel gaps p50/p95/max {Spread(gaps)} ms (n {wheels}); page wheel gaps {Three("gaps")} ms (n {N("wheels"):0}, {N("ms"):0} ms); page input delay {Three("delay")} ms; frames p50/p95/max {Three("frames")} ms, {N("slowFrames"):0} of {N("frameCount"):0} over 33 ms; long tasks {N("longTasks"):0.0} ms"));
     }
