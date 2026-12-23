@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weekly Standup</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">Weekly Standup<span class="ver" id="ver" hidden></span></div>
+    <div class="when" id="when"></div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" data-view="mine" aria-selected="true">My slide</button>
+      <button role="tab" data-view="deck" aria-selected="false">Deck</button>
+      <button role="tab" data-view="team" aria-selected="false">Team</button>
+    </nav>
+    <div class="top-r">
+      <button id="btnPlay" class="btn icon" disabled><svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1 1v10l8-5z" fill="currentColor"/></svg>Play</button>
+      <button id="btnReady" class="btn primary" disabled>Ready</button>
+      <div class="menu-wrap">
+        <button id="btnExport" class="btn" disabled>Export</button>
+        <div id="exportMenu" class="menu" hidden>
+          <button data-export="pptx">PowerPoint</button>
+          <button data-export="pdf">PDF</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- My slide: the default tab and the only place to edit; what Jira gave on the right -->
+  <main id="mine" class="view" hidden>
+    <section class="center">
+      <div class="stage-wrap" id="stageWrap">
+        <div class="stage mine" id="stage"></div>
+        <textarea id="editor" class="editor" hidden rows="1" spellcheck="true"></textarea>
+        <div id="dragGhost" class="ghost" hidden></div>
+      </div>
+      <div class="panel blockers" id="blockerPanel" hidden>
+        <div class="panel-h"><span class="h">Blocker details</span><span class="sub">Shown on the Blockers &amp; help slide</span></div>
+        <div class="grid-h"><span>Blocker</span><span>Needs help from</span><span>Owner</span><span>Target</span></div>
+        <div id="blockerRows"></div>
+      </div>
+    </section>
+    <aside class="jira" id="jiraPanel">
+      <div class="jira-h"><div class="h">From Jira</div><div class="sub" id="jiraSub"></div></div>
+      <div class="jira-list" id="jiraList"></div>
+      <div class="jira-f">
+        <span class="sub" id="aiLine"></span>
+        <button id="btnRedo" class="btn small" disabled>Redo</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Deck: everyone's slides in order, read only (mine too) -->
+  <main id="deck" class="view" hidden>
+    <aside class="thumbs" id="thumbs" aria-label="Slides"></aside>
+    <section class="center">
+      <div class="stage-wrap wide"><div class="stage" id="deckStage"></div></div>
+      <div class="note" id="readOnlyNote"><span class="dot" id="noteDot"></span><span id="noteText"></span></div>
+    </section>
+  </main>
+
+  <!-- Team: anyone can change these; they are shared on the meeting's Jira task -->
+  <main id="team" class="view" hidden>
+    <section class="panel order">
+      <div class="panel-h"><span class="h">Slide order</span><span class="sub">Drag to reorder. Everyone sees the same deck.</span></div>
+      <div class="grid-h people-h"><span></span><span>Person</span><span>Role</span><span>Group</span><span>Slide</span><span>Last edit</span></div>
+      <div id="peopleRows" class="people"></div>
+    </section>
+    <div class="side">
+      <section class="panel">
+        <div class="panel-h"><span class="h">Meeting</span></div>
+        <label class="row"><span class="k">Day</span>
+          <span class="pair"><select id="mDay"></select><input id="mTime" type="time" value="10:00"></span></label>
+        <div class="row"><span class="k">Jira task</span>
+          <span class="pair"><button id="mTask" class="field link"></button><button id="mTaskChange" class="btn small">Change</button></span></div>
+        <div class="row"><span class="k">Week</span><span class="field static">Since last meeting</span></div>
+        <div class="sub foot">Slides are kept on the Jira task, out of sight.</div>
+      </section>
+      <section class="panel">
+        <div class="panel-h"><span class="h">Deck</span></div>
+        <div class="progress-t" id="readyCount"></div>
+        <div class="bar"><div class="bar-in" id="readyBar"></div></div>
+        <div class="sub" id="notStarted"></div>
+        <div class="k sp">Theme</div>
+        <div class="themes" id="themes"></div>
+        <div class="btns">
+          <button class="btn primary" data-export="pptx">PowerPoint</button>
+          <button class="btn" data-export="pdf">PDF</button>
+          <button class="btn" id="btnShare">Share</button>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h"><span class="h">Teams</span></div>
+        <div class="row"><span class="k">Chat</span><button id="chatPick" class="field">Pick a chat</button></div>
+        <div class="row between"><span class="sub">Remind anyone not Ready, the evening before</span>
+          <button id="remind" class="switch" role="switch" aria-checked="true"><span></span></button></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- First run: where the team's slides live -->
+  <main id="setup" class="view" hidden>
+    <section class="panel setup">
+      <div class="h big">Where should the team's slides live?</div>
+      <div class="sub">One Jira task holds everyone's slides, out of sight. Everyone on the team picks the same one.</div>
+      <div id="found" class="found"></div>
+      <div class="k sp">Use a task by its key</div>
+      <div class="pair"><input id="taskKey" placeholder="PROJ-123" spellcheck="false"><button id="useKey" class="btn">Use</button></div>
+      <div class="k sp">Or make one</div>
+      <div class="pair"><select id="taskProject"></select><button id="createTask" class="btn primary">Create</button></div>
+    </section>
+  </main>
+
+  <main id="loading" class="view">
+    <section class="center"><div class="bone stage-bone"></div></section>
+    <aside class="jira"><div class="bone line w60"></div><div class="bone line"></div><div class="bone line"></div><div class="bone line w80"></div><div class="bone line"></div></aside>
+  </main>
+</div>
+<!-- Play: the deck full screen for the meeting -->
+<div id="play" class="play" hidden>
+  <div class="play-stage" id="playStage"></div>
+  <div class="play-bar">
+    <button id="playPrev" class="play-btn" aria-label="Previous slide"><svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true"><path d="M7 1 1 7l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span id="playAt"></span>
+    <button id="playNext" class="play-btn" aria-label="Next slide"><svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true"><path d="m1 1 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+  <button id="playExit" class="play-exit">Exit</button>
+</div>
+<div id="picker" class="picker" hidden>
+  <input id="pickerSearch" placeholder="Search" spellcheck="false">
+  <div id="pickerList" class="picker-list"></div>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="vendor/pptxgen.bundle.js"></script>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="palettes.js"></script>
+<script src="week.js"></script>
+<script src="layout.js"></script>
+<script src="render.js"></script>
+<script src="app.js"></script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("ver"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
+</script>
+</body>
+</html>
