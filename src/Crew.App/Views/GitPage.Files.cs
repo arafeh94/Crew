@@ -59,7 +59,6 @@ internal sealed partial class GitPage
     private readonly List<string> _sel = [];
     private string? _anchor;
     /// <summary>The row elements built last, by path: where a rename box or menu opens.</summary>
-    private readonly Dictionary<string, FrameworkElement> _rowEls = new(StringComparer.Ordinal);
     private bool _changedOnly;
     /// <summary>What git ignores is left out of Files (⋯ → Hide ignored); kept between runs.</summary>
     private bool _hideIgnored = LeftAt.HideIgnored;
@@ -76,9 +75,9 @@ internal sealed partial class GitPage
         _dirTree = new FileTreeView<RepoFile>(f => new FileLook(f.Path, f.Status, 0, 0), ClickFile)
         {
             FolderClick = ClickFolder,
-            Built = BuiltRow,
             TintNames = true, // a changed file's name in its status colour, as its tab's
         };
+        WireRows();
         _dirTree.Folded += (path, closed) =>
         {
             if (!Filtering) // a filter opens every folder for a moment: not kept
@@ -185,7 +184,8 @@ internal sealed partial class GitPage
             Pick([]);
             ShowMenu(_dirScroll, e.GetPosition(_dirScroll), null);
         };
-        DropTarget(_dirScroll, () => "");
+        // One drop target for the whole tree: the folder of the row under the drag (a file's own folder), else the top.
+        DropTarget(_dirScroll, e => _dirTree.RowAt(e.OriginalSource) is { } r ? (r.Folder ? r.Path : RepoFileOps.Parent(r.Path)) : "");
         _dirBody.Children.Add(_dirScroll);
         WorkPanelIn(_dirBody); // the Commit panel's Diff: the changed files, under the tree
 

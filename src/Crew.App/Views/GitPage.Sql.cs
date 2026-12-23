@@ -132,6 +132,70 @@ internal sealed partial class GitPage
                     _fileCode.ViewerData(req, applied.Ok, new { rows = applied.Rows, at = applied.At }, applied.Error);
                     return;
                 }
+                case "tables":
+                {
+                    // The table list's menu: duplicate, rename, truncate or drop the tables picked (after the page's own confirm).
+                    var action = S("action");
+                    var tables = TablesOf(args);
+                    if (tables.Count == 0) { _fileCode.ViewerData(req, false, null, "No tables picked."); return; }
+                    if (connection.ReadOnly) { _fileCode.ViewerData(req, false, null, $"{connection.Name} is read only."); return; }
+                    if (connection.IsProd && !B("prod")) { _fileCode.ViewerData(req, false, null, "This is Prod: confirm first."); return; }
+                    var copy = connection.Copy();
+                    var password = Runs.Password(connection.Id);
+                    var done = await Task.Run(async () =>
+                    {
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(120, config.TimeoutSeconds)));
+                        return await SqlTables.ApplyAsync(copy, password, t.Repo, action, tables, cts.Token);
+                    });
+                    Log.Write($"sql tables: {action} {string.Join(", ", tables.Select(x => x.Name))}: {done.Done} done, {done.Failed.Count} failed");
+                    _fileCode.ViewerData(req, true, new { done = done.Done, failed = done.Failed.Select(f => new { table = f.Table, error = f.Error }).ToList() });
+                    return;
+                }
+                case "export":
+                {
+                    var tables = TablesOf(args);
+                    var format = S("format") is SqlTables.Json or SqlTables.Sql ? S("format") : SqlTables.Csv;
+                    if (tables.Count == 0) { _fileCode.ViewerData(req, false, null, "No tables picked."); return; }
+                    // One table: where to save it. Several: a folder, a file each (a name taken there gets a number).
+                    var ext = "." + format;
+                    Windows.Storage.StorageFolder? folder = null;
+                    Windows.Storage.StorageFile? one = null;
+                    if (tables.Count == 1)
+                    {
+                        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = tables[0].Name };
+                        picker.FileTypeChoices.Add(format.ToUpperInvariant(), [ext]);
+                        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+                        if ((one = await picker.PickSaveFileAsync()) is null) { _fileCode.ViewerData(req, true, new { files = 0, rows = 0L }); return; }
+                    }
+                    else
+                    {
+                        var picker = new Windows.Storage.Pickers.FolderPicker();
+                        picker.FileTypeFilter.Add("*");
+                        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+                        if ((folder = await picker.PickSingleFolderAsync()) is null) { _fileCode.ViewerData(req, true, new { files = 0, rows = 0L }); return; }
+                    }
+                    var copy = connection.Copy();
+                    var password = Runs.Password(connection.Id);
+                    var (files, rows, error, saved) = (0, 0L, (string?)null, one?.Name ?? folder?.Name ?? "");
+                    var started = DateTime.UtcNow;
+                    foreach (var table in tables)
+                    {
+                        var target = one ?? await folder!.CreateFileAsync(table.Name + ext, Windows.Storage.CreationCollisionOption.GenerateUniqueName);
+                        var path = target.Path;
+                        var (n, why) = await Task.Run(async () =>
+                        {
+                            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(600, config.TimeoutSeconds)));
+                            await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true);
+                            return await SqlTables.ExportAsync(copy, password, t.Repo, table, format, stream, cts.Token);
+                        });
+                        if (why is not null) { error = $"{table.Name}: {why}"; break; }
+                        (files, rows) = (files + 1, rows + n);
+                    }
+                    Log.Write($"timing: sql export {files} tables, {rows} rows as {format}: {(DateTime.UtcNow - started).TotalMilliseconds:0} ms");
+                    if (error is not null) _fileCode.ViewerData(req, false, null, error);
+                    else _fileCode.ViewerData(req, true, new { files, rows, name = saved });
+                    return;
+                }
                 default:
                     _fileCode.ViewerData(req, false, null, "Unknown request.");
                     return;
@@ -142,6 +206,20 @@ internal sealed partial class GitPage
             Log.Error("viewer sql " + op, ex);
             _fileCode.ViewerData(req, false, null, First(ex.Message));
         }
+    }
+
+    /// <summary>The tables a menu action is for: [{schema, name, view, to}] (to: a duplicate's or a rename's new name).</summary>
+    private static List<SqlTableRef> TablesOf(JsonElement args)
+    {
+        var list = new List<SqlTableRef>();
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("tables", out var all) || all.ValueKind != JsonValueKind.Array) return list;
+        static string? Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        foreach (var e in all.EnumerateArray())
+        {
+            if (e.ValueKind != JsonValueKind.Object || Str(e, "name") is not { Length: > 0 } name) continue;
+            list.Add(new SqlTableRef(Str(e, "schema") ?? "", name, e.TryGetProperty("view", out var v) && v.ValueKind == JsonValueKind.True, Str(e, "to")));
+        }
+        return list;
     }
 
     /// <summary>The page's edits: [{kind, key: {column: value}, values: {column: value}}], a null value as JSON null.</summary>

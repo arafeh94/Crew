@@ -45,6 +45,34 @@ body{display:flex;flex-direction:column}
 .t .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .t .c{font-size:11px;color:var(--crew-text2,#a3a3a3);font-variant-numeric:tabular-nums}
 .t .s{font-size:11px;color:var(--crew-text2,#a3a3a3)}
+.t.sel{background:color-mix(in srgb,var(--crew-accent,#c2410c) 10%,transparent)}
+.t:focus-visible{outline:2px solid var(--crew-accent,#c2410c);outline-offset:-2px}
+.t .rn{flex:1;min-width:0;height:22px;margin:0 -4px;padding:0 4px;box-sizing:border-box;border-radius:4px;font:inherit;font-size:13px;
+  color:var(--crew-text1,#ededed);background:var(--crew-page,#1a1a1a);border:1px solid var(--crew-accent,#c2410c);outline:0}
+/* the tables' menu (right-click, the menu key): Crew's menu look, its confirm in its place */
+#tmenu{position:fixed;z-index:40;min-width:210px;max-width:320px;padding:4px;border-radius:8px;box-sizing:border-box;outline:0;
+  background:var(--crew-card2,#2b2b2b);border:1px solid var(--crew-border,#343434);
+  box-shadow:0 8px 24px color-mix(in srgb,var(--crew-page,#1a1a1a) 70%,transparent)}
+#tmenu .mh{padding:6px 10px 4px;font-size:11px;font-weight:600;color:var(--crew-text2,#a3a3a3)}
+#tmenu .ml{height:1px;margin:4px 6px;background:var(--crew-border,#343434)}
+#tmenu .mi{display:flex;align-items:center;gap:10px;width:100%;height:30px;padding:0 10px;border:0;border-radius:5px;box-sizing:border-box;
+  background:transparent;color:var(--crew-text1,#ededed);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+#tmenu button.mi:hover:not([disabled]),#tmenu button.mi:focus-visible{background:color-mix(in srgb,var(--crew-text1,#ededed) 8%,transparent);outline:0}
+#tmenu .mi[disabled]{color:var(--crew-text3,#737373);cursor:default}
+#tmenu .mi .crew-ico{width:16px;font-size:13px;color:var(--crew-text2,#a3a3a3)}
+#tmenu .mi[disabled] .crew-ico{color:inherit}
+#tmenu .mi.danger:not([disabled]),#tmenu .mi.danger:not([disabled]) .crew-ico{color:var(--crew-critical-text,#fca5a5)}
+#tmenu .mi .l{flex:1}
+#tmenu .mi .k{font-size:11px;color:var(--crew-text2,#a3a3a3)}
+#tmenu .fm{cursor:default}
+#tmenu .fmts{display:flex;gap:2px}
+#tmenu .fmts button{height:22px;padding:0 7px;border:1px solid var(--crew-border,#343434);border-radius:4px;background:transparent;
+  color:var(--crew-text2,#a3a3a3);font:inherit;font-size:11px;font-weight:600;cursor:pointer}
+#tmenu .fmts button:hover,#tmenu .fmts button:focus-visible{color:var(--crew-text1,#ededed);border-color:var(--crew-accent,#c2410c);outline:0}
+#tmenu .mc{padding:8px 8px 6px;max-width:280px}
+#tmenu .mc p{margin:0 0 6px;font-size:13px;color:var(--crew-text1,#ededed)}
+#tmenu .mc .note{font-size:12px;font-weight:600;color:var(--crew-critical-text,#fca5a5)}
+#tmenu .mc .btns{display:flex;gap:6px;margin-top:10px}
 .group{padding:10px 10px 4px;font-size:11px;font-weight:600;color:var(--crew-text2,#a3a3a3);text-transform:uppercase;letter-spacing:.04em}
 
 .pane{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
@@ -146,7 +174,7 @@ body{display:flex;flex-direction:column}
 <div id="main" hidden>
   <aside id="side">
     <label class="crew-search"><span class="crew-ico" aria-hidden="true">&#xE721;</span><input id="q" type="search" placeholder="Tables" aria-label="Filter tables" spellcheck="false"></label>
-    <div id="list" role="listbox" aria-label="Tables"></div>
+    <div id="list" role="listbox" aria-label="Tables" aria-multiselectable="true"></div>
   </aside>
 
   <section id="data" class="pane" role="tabpanel" aria-labelledby="tabData">
@@ -206,8 +234,10 @@ body{display:flex;flex-direction:column}
   <p><button id="chooseNone" class="crew-btn primary">Choose database</button></p>
 </div>
 
+<div id="tmenu" role="menu" aria-label="Tables" tabindex="-1" hidden></div>
 <script src="../_shared/crew-handler.js"></script>
 <script src="grid.js"></script>
+<script src="tables.js"></script>
 <script src="uml.js"></script>
 <script src="viewer.js"></script>
 </body>

@@ -4,6 +4,8 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -14,7 +16,10 @@ internal readonly record struct FileLook(string Path, string Status, int Added, 
 /// <summary>
 /// A changed file in a list: status letter, the file's type icon (<see cref="FileIcons"/>), name, +added −removed; the
 /// picked one is tinted. The one row for changed files everywhere (the Diff tab, a commit's files, Ask Claude's
-/// changes, the Git tab's Files), as is <see cref="Folder"/> for their folders.
+/// changes, the Git tab's Files), as is <see cref="Folder"/> for their folders. One row can show any file or folder
+/// again (<see cref="ShowFile"/>, <see cref="ShowFolder"/>): <see cref="FileTreeView{T}"/> keeps a screenful of them
+/// and fills them as the list scrolls or a folder opens, the way an editor's file tree does, instead of building a row
+/// for every line (about ten elements each: building them as they scrolled in made the tree stutter).
 /// </summary>
 internal sealed class ChangedFileRow
 {
@@ -22,14 +27,25 @@ internal sealed class ChangedFileRow
     private const double Indent = 18;
     /// <summary>The chevron's column in a folder's row and the status letter's in a file's: the icons and names line up level by level.</summary>
     private const double Lead = 12;
-    /// <summary>Something dragged over the row would drop in it: an accent outline.</summary>
-    private readonly Border _mark = new() { CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
-    /// <summary>The picked row: the shared tint and bar.</summary>
-    private readonly Grid _picked = PickedMark(inset: 7);
+    /// <summary>Something dragged over the row would drop in it: an accent outline (built the first time).</summary>
+    private Border? _mark;
+    /// <summary>The picked row: the shared tint and bar (built the first time: one row in hundreds is ever picked).</summary>
+    private Grid? _picked;
+    /// <summary>The row's layers: the picked tint, the level guides, the drop outline, then its line.</summary>
+    private readonly Grid _layers = new();
+    /// <summary>Status letter or chevron · icon · name · counts.</summary>
+    private readonly Grid _line = new() { ColumnSpacing = 6 };
+    private readonly Grid _icon = new() { Width = FileIcons.Width, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _counts = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+    private TextBlock? _status, _added, _removed, _binary;
+    private FontIcon? _chevron;
+    private Grid? _guides;
+    private string? _iconKey;
+    private Action _click;
 
     public Border Root { get; }
     /// <summary>The name shown: where a rename in place opens (<see cref="InlineRename"/>).</summary>
-    public TextBlock Label { get; }
+    public TextBlock Label { get; } = new() { FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     /// <summary>A place before the counts (the Diff tab's comment count).</summary>
     public Border Badge { get; } = new() { VerticalAlignment = VerticalAlignment.Center };
     public bool Selected { set { _selected = value; Paint(); } }
@@ -37,53 +53,139 @@ internal sealed class ChangedFileRow
     public bool Dim { set => Root.Opacity = value ? 0.5 : 1; }
     /// <summary>Something dragged over it would be dropped in it: outlined.</summary>
     public bool Target { set { _target = value; Paint(); } }
+    /// <summary>What a click on it does (the list's rows are filled again with other files: it changes with them).</summary>
+    public Action OnClick { set => _click = value; }
     private bool _selected, _target;
 
     /// <param name="tintName">The name in its status's colour too (the Git tab's Files, as its tabs), not only the letter.</param>
-    public ChangedFileRow(FileLook f, string name, int depth, bool selected, Action open, bool tintName = false)
+    /// <param name="pressable">Its own hover and click (<see cref="Pressable"/>); false in <see cref="FileTreeView{T}"/>,
+    /// which takes the pointer once for all its rows (<see cref="Hover"/>, <see cref="Press"/>, <see cref="Click"/>).</param>
+    public ChangedFileRow(FileLook f, string name, int depth, bool selected, Action open, bool tintName = false, bool pressable = true)
+        : this(open, pressable)
     {
-        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 6, 8, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FileIcons.Width) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = Lead, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
-        var icon = FileIcons.Icon(f.Path);
-        var label = Label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        if (f.Status == "D") label.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
-        AutomationProperties.SetName(label, f.Path);
-        var counts = Counts(f.Added, f.Removed, 11.5);
-        counts.Children.Insert(0, Badge);
-        Grid.SetColumn(icon, 1);
-        Grid.SetColumn(label, 2);
-        Grid.SetColumn(counts, 3);
-        grid.Children.Add(status);
-        grid.Children.Add(icon);
-        grid.Children.Add(label);
-        grid.Children.Add(counts);
-        Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card, 0), Child = new Grid { Children = { _picked, Guides(depth), _mark, grid } } }, open);
+        ShowFile(f, name, depth, tintName);
         Selected = selected;
     }
 
-    private ChangedFileRow(string name, int depth, bool closed, Action toggle)
+    private ChangedFileRow(string name, int depth, bool closed, Action toggle, bool pressable) : this(toggle, pressable)
     {
-        var p = Theme.Current;
-        var line = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 6, 8, 6) };
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var chevron = new FontIcon { Glyph = closed ? "\uE76C" : "\uE70D", FontSize = 10, Width = Lead, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        // As wide as a file's icon column, so a folder's name starts where its sibling files' names do.
-        var icon = FolderIcon(closed);
-        var label = Label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(label, name);
-        Grid.SetColumn(icon, 1);
-        Grid.SetColumn(label, 2);
-        line.Children.Add(chevron);
-        line.Children.Add(icon);
-        line.Children.Add(label);
-        Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { _picked, Guides(depth), _mark, line } } }, toggle);
+        ShowFolder(name, depth, closed);
         Selected = false;
+    }
+
+    private ChangedFileRow(Action click, bool pressable)
+    {
+        _click = click;
+        _line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FileIcons.Width) });
+        _line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _counts.Children.Add(Badge);
+        Grid.SetColumn(_icon, 1);
+        Grid.SetColumn(Label, 2);
+        Grid.SetColumn(_counts, 3);
+        _line.Children.Add(_icon);
+        _line.Children.Add(Label);
+        _line.Children.Add(_counts);
+        _layers.Children.Add(_line);
+        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card, 0), Child = _layers };
+        Root = pressable ? Pressable(card, () => _click()) : card;
+    }
+
+    /// <summary>An empty row for a list that fills its rows (<see cref="FileTreeView{T}"/>): the list takes the pointer.</summary>
+    public static ChangedFileRow ForList() => new(() => { }, pressable: false);
+
+    /// <summary>Shows a file: its status letter, icon, name (struck through when deleted) and counts.</summary>
+    public void ShowFile(FileLook f, string name, int depth, bool tintName = false)
+    {
+        Level(depth);
+        if (_chevron is not null) _chevron.Visibility = Visibility.Collapsed;
+        if (_status is null)
+        {
+            _status = new TextBlock { FontWeight = FontWeights.Bold, FontSize = 12.5, Width = Lead, VerticalAlignment = VerticalAlignment.Center };
+            _line.Children.Add(_status);
+        }
+        _status.Visibility = Visibility.Visible;
+        _status.Text = f.Status;
+        _status.Foreground = Theme.B(StatusColor(f.Status));
+        var key = FileIcons.KeyOf(f.Path);
+        if (key != _iconKey) Icon(FileIcons.Icon(f.Path, 14), key);
+        Name(name, f.Path, Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), f.Status == "D");
+        Count(ref _binary, f.Added < 0 ? "binary" : null, Theme.Current.Text3);
+        Count(ref _added, f.Added > 0 ? "+" + f.Added : null, Theme.Current.SuccessText);
+        Count(ref _removed, f.Removed > 0 && f.Added >= 0 ? "−" + f.Removed : null, Theme.Current.CriticalText);
+    }
+
+    /// <summary>Shows a folder: its chevron, folder icon (open or folded) and name.</summary>
+    public void ShowFolder(string name, int depth, bool closed)
+    {
+        Level(depth);
+        if (_status is not null) _status.Visibility = Visibility.Collapsed;
+        if (_chevron is null)
+        {
+            _chevron = new FontIcon { FontSize = 10, Width = Lead, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+            _line.Children.Add(_chevron);
+        }
+        _chevron.Visibility = Visibility.Visible;
+        _chevron.Glyph = closed ? "\uE76C" : "\uE70D";
+        var key = closed ? "folder|closed" : "folder|open";
+        if (key != _iconKey) Icon(FolderIcon(closed), key);
+        Name(name, name, Theme.B(Theme.Current.Text1), struck: false);
+        Count(ref _binary, null, "");
+        Count(ref _added, null, "");
+        Count(ref _removed, null, "");
+    }
+
+    private void Icon(FrameworkElement icon, string key)
+    {
+        _iconKey = key;
+        _icon.Children.Clear();
+        _icon.Children.Add(icon);
+    }
+
+    private void Name(string name, string spoken, Microsoft.UI.Xaml.Media.Brush colour, bool struck)
+    {
+        Label.Text = name;
+        Label.Foreground = colour;
+        Label.TextDecorations = struck ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
+        AutomationProperties.SetName(Label, spoken);
+    }
+
+    /// <summary>One of the counts: shown with its text, hidden without (built the first time it shows).</summary>
+    private void Count(ref TextBlock? block, string? text, string colour)
+    {
+        if (text is null) { if (block is not null) block.Visibility = Visibility.Collapsed; return; }
+        if (block is null)
+        {
+            block = new TextBlock { FontSize = 11.5 };
+            _counts.Children.Add(block);
+        }
+        block.Text = text;
+        block.Foreground = Theme.B(colour);
+        block.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The row's depth: its indent, and a line down each level it sits in, under its parent's chevron.</summary>
+    private void Level(int depth)
+    {
+        _line.Padding = new Thickness(Left(depth), 6, 8, 6);
+        Root.Background = Theme.B(Theme.Current.Card, 0); // filled again: not lit for the line it showed before
+        if (depth == 0 && _guides is null) return;
+        if (_guides is null)
+        {
+            _guides = new Grid { IsHitTestVisible = false };
+            _layers.Children.Insert(0, _guides);
+        }
+        for (var level = _guides.Children.Count; level < depth; level++)
+            _guides.Children.Add(new Border
+            {
+                Width = 1,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(Left(level) + Lead / 2, 0, 0, 0),
+                Background = Theme.B(Theme.Current.Border),
+            });
+        for (var level = 0; level < _guides.Children.Count; level++)
+            _guides.Children[level].Visibility = level < depth ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>A folder: filled in the theme's warm colour while folded; open, its open shape in the accent over a faint fill.</summary>
@@ -91,54 +193,57 @@ internal sealed class ChangedFileRow
     {
         var p = Theme.Current;
         if (closed)
-            return new FontIcon { Glyph = "\uE8D5", FontSize = 13, Width = FileIcons.Width, Foreground = Theme.B(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
+            return new FontIcon { Glyph = "\uE8D5", FontSize = 14, Width = FileIcons.Width, Foreground = Theme.B(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
         return new Grid
         {
             Width = FileIcons.Width,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new FontIcon { Glyph = "\uE8D5", FontSize = 13, Foreground = Theme.B(p.AccentText), Opacity = 0.4 },
-                new FontIcon { Glyph = "\uE838", FontSize = 13, Foreground = Theme.B(p.AccentText) },
+                new FontIcon { Glyph = "\uE8D5", FontSize = 14, Foreground = Theme.B(p.AccentText), Opacity = 0.4 },
+                new FontIcon { Glyph = "\uE838", FontSize = 14, Foreground = Theme.B(p.AccentText) },
             },
         };
-    }
-
-    /// <summary>A line down each level the row sits in, under its parent's chevron: deep paths read as columns.</summary>
-    private static UIElement Guides(int depth)
-    {
-        var lines = new Grid { IsHitTestVisible = false };
-        for (var level = 0; level < depth; level++)
-            lines.Children.Add(new Border
-            {
-                Width = 1,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(Left(level) + Lead / 2, 0, 0, 0),
-                Background = Theme.B(Theme.Current.Border),
-            });
-        return lines;
     }
 
     /// <summary>A folder's row: a click folds it, or opens it again.</summary>
     public static Border Folder(string name, int depth, bool closed, Action toggle) => ForFolder(name, depth, closed, toggle).Root;
 
-    /// <summary>A folder's row that can be picked and dropped on (the Git tab's Files).</summary>
-    public static ChangedFileRow ForFolder(string name, int depth, bool closed, Action toggle) => new(name, depth, closed, toggle);
+    /// <summary>A folder's row that can be picked and dropped on.</summary>
+    public static ChangedFileRow ForFolder(string name, int depth, bool closed, Action toggle, bool pressable = true) => new(name, depth, closed, toggle, pressable);
+
+    /// <summary>The pointer over it (a list that takes the pointer for its rows): <see cref="Pressable"/>'s hover look.</summary>
+    public void Hover(bool on) => Root.Background = Theme.B(on ? Theme.Current.Card2 : Theme.Current.Card, on ? (byte)255 : (byte)0);
+
+    /// <summary>Held down: <see cref="Pressable"/>'s pressed look; let go, the hover look again.</summary>
+    public void Press(bool on) => Root.Background = on ? Theme.B(Theme.Current.Border) : Theme.B(Theme.Current.Card2);
+
+    /// <summary>A click on it (a list that takes the pointer for its rows): opens the file, folds the folder.</summary>
+    public void Click() => _click();
 
     private void Paint()
     {
-        _picked.Visibility = _selected ? Visibility.Visible : Visibility.Collapsed;
-        _mark.Visibility = _target ? Visibility.Visible : Visibility.Collapsed;
-        _mark.BorderBrush = _target ? Theme.B(Theme.Current.Accent) : null;
-        _mark.BorderThickness = new Thickness(_target ? 1.5 : 0);
+        if (_selected && _picked is null) _layers.Children.Insert(0, _picked = PickedMark(inset: 7));
+        if (_picked is not null) _picked.Visibility = _selected ? Visibility.Visible : Visibility.Collapsed;
+        if (_target && _mark is null)
+        {
+            _mark = new Border { CornerRadius = new CornerRadius(6), IsHitTestVisible = false, BorderThickness = new Thickness(1.5) };
+            _layers.Children.Insert(_layers.Children.Count - 1, _mark); // under the line, over the tint and guides
+        }
+        if (_mark is not null)
+        {
+            _mark.Visibility = _target ? Visibility.Visible : Visibility.Collapsed;
+            _mark.BorderBrush = _target ? Theme.B(Theme.Current.Accent) : null;
+        }
     }
 
     /// <summary>Where a row's first column starts (a file's status letter, a folder's chevron): the same for both at a depth.</summary>
     public static double Left(int depth) => 6 + depth * Indent;
 
-    public static StackPanel Counts(int added, int removed, double size)
+    public static StackPanel Counts(int added, int removed, double size, UIElement? first = null)
     {
         var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        if (first is not null) p.Children.Add(first);
         if (added < 0) { p.Children.Add(new TextBlock { Text = "binary", FontSize = size, Foreground = Theme.B(Theme.Current.Text3) }); return p; }
         if (added > 0) p.Children.Add(new TextBlock { Text = "+" + added, FontSize = size, Foreground = Theme.B(Theme.Current.SuccessText) });
         if (removed > 0) p.Children.Add(new TextBlock { Text = "−" + removed, FontSize = size, Foreground = Theme.B(Theme.Current.CriticalText) });
@@ -156,20 +261,19 @@ internal sealed class ChangedFileRow
 
 /// <summary>
 /// Files as folders that fold (<see cref="FileTree{T}"/>): a commit's files, Ask Claude's changes, the Git tab's Files.
-/// Rows are built only where they come on screen, once: each is kept by its path and shown again as it scrolls back,
-/// and a fresh list (the folder changed, a folder folded) keeps every row whose file or folder looks the same. Building
-/// rows as they scrolled in, and again for every look at the folder, made scrolling the Files tab stutter. The
-/// Files tab adds its explorer's parts through <see cref="Built"/> and <see cref="FolderClick"/>: rows picked several at
-/// once, cut ones faded, the folder something is dragged over outlined, a row renamed in place (<see cref="Rename"/>).
+/// As an editor's file tree: a screenful of rows (<see cref="ChangedFileRow"/>) is built and filled with the lines on
+/// screen as the list scrolls; opening or folding a folder puts in or takes out only its lines. Building a row for
+/// every line as it scrolled in, and setting the whole list again for a folder opened, made the tree stutter. The
+/// Files tab adds its explorer's parts through <see cref="FolderClick"/>, <see cref="RowRightTapped"/> and the rest: rows
+/// picked several at once, cut ones faded, the folder something is dragged over outlined, a row renamed in place
+/// (<see cref="Rename"/>).
 /// </summary>
 internal sealed class FileTreeView<T> where T : class
 {
     private readonly Func<T, FileLook> _look;
     private readonly Action<T> _open;
-    /// <summary>The rows built, files and folders, by path: kept while their path is in the list.</summary>
+    /// <summary>The rows on screen, by the path each shows.</summary>
     private readonly Dictionary<string, ChangedFileRow> _rows = new(StringComparer.Ordinal);
-    /// <summary>What each kept row shows (<see cref="Look"/>): one that looks different is built again.</summary>
-    private readonly Dictionary<string, string> _shows = new(StringComparer.Ordinal);
     /// <summary>The list's files and folders now, by path: a kept row's click acts on the current one.</summary>
     private readonly Dictionary<string, FileTree<T>.Row> _now = new(StringComparer.Ordinal);
     /// <summary>The folder last opened or folded, and when: a second click on it within a double-click is no fold.</summary>
@@ -191,14 +295,113 @@ internal sealed class FileTreeView<T> where T : class
     {
         (_look, _open) = (look, open);
         _tree = new FileTree<T>([], f => look(f).Path);
-        Root.ItemTemplate = new KeptRowFactory(Row);
+        Root.ItemTemplate = new RecyclingRowFactory(Fill, Free);
+        TakePointer();
+    }
+
+    /// <summary>A row's right-click: the row, its path, whether it's a folder, and where in the row.</summary>
+    public Action<FrameworkElement, string, bool, Windows.Foundation.Point>? RowRightTapped { get; set; }
+
+    /// <summary>A row's double-click: its path and whether it's a folder.</summary>
+    public Action<string, bool>? RowDoubleTapped { get; set; }
+
+    /// <summary>The pointer pressed and moved on a row (the Git tab's Files starts a drag from these).</summary>
+    public Action<FrameworkElement, string, PointerRoutedEventArgs>? RowPointerPressed { get; set; }
+    public Action<FrameworkElement, string, PointerRoutedEventArgs>? RowPointerMoved { get; set; }
+
+    /// <summary>What each row's element is: its path, whether it's a folder, and the row (on the element's Tag).</summary>
+    private sealed record RowTag(string Path, bool Folder, ChangedFileRow Row);
+
+    /// <summary>The row an event came from (a pointer's, a drag's OriginalSource), or null over no row.</summary>
+    public (string Path, bool Folder, FrameworkElement Element)? RowAt(object? source)
+    {
+        var tag = TagAt(source);
+        return tag is null ? null : (tag.Path, tag.Folder, tag.Row.Root);
+    }
+
+    private RowTag? TagAt(object? source)
+    {
+        for (var at = source as DependencyObject; at is not null && at != Root; at = VisualTreeHelper.GetParent(at))
+            if (at is FrameworkElement { Tag: RowTag t }) return t;
+        return null;
+    }
+
+    private ChangedFileRow? _hover;
+    private ChangedFileRow? _down;
+    private object? _lastSource;
+    private RowTag? _lastTag;
+
+    /// <summary>
+    /// The pointer for every row at once: hover, press and click as <see cref="WindowHelpers.Pressable"/> does them, and
+    /// the pages' right-click, double-click and drag start. One set of handlers on the list instead of a dozen on each
+    /// row: subscribing a WinUI event costs, and a trace of a scroll showed those hookups as a third of building a row.
+    /// </summary>
+    private void TakePointer()
+    {
+        Root.PointerMoved += (_, e) =>
+        {
+            // A move inside the same element is the same row (unless the row was filled with another line since): no
+            // walk up the tree each time.
+            if (!ReferenceEquals(e.OriginalSource, _lastSource) || _lastTag is { } seen && !ReferenceEquals(seen.Row.Root.Tag, seen))
+                (_lastSource, _lastTag) = (e.OriginalSource, TagAt(e.OriginalSource));
+            var tag = _lastTag;
+            HoverOn(tag?.Row);
+            if (tag is not null) RowPointerMoved?.Invoke(tag.Row.Root, tag.Path, e);
+        };
+        // Out of the list: nothing lit, and a press held out of it is no click (the list doesn't capture the pointer: the
+        // Files tab's drag starts from a row's own moves).
+        Root.PointerExited += (_, e) =>
+        {
+            if (StillOver(Root, e)) return;
+            if (_down is { } d) { _down = null; d.Hover(false); }
+            HoverOn(null);
+            _lastSource = null;
+        };
+        Root.PointerCanceled += (_, _) => { _down = null; HoverOn(null); };
+        Root.PointerCaptureLost += (_, _) => { if (_down is { } d) { _down = null; d.Hover(d == _hover); } };
+        Root.PointerPressed += (_, e) =>
+        {
+            if (TagAt(e.OriginalSource) is not { } tag) return;
+            RowPointerPressed?.Invoke(tag.Row.Root, tag.Path, e);
+            if (!e.GetCurrentPoint(Root).Properties.IsLeftButtonPressed) return;
+            _down = tag.Row;
+            tag.Row.Press(true);
+        };
+        Root.PointerReleased += (_, e) =>
+        {
+            var down = _down;
+            _down = null;
+            if (down is null) return;
+            var tag = TagAt(e.OriginalSource);
+            down.Hover(tag?.Row == down);
+            // After the pointer event: a click that rebuilds the list (a folder folded) mustn't pull the row out mid-event.
+            if (tag?.Row == down) AfterPointerEvent(down.Click);
+        };
+        Root.RightTapped += (_, e) =>
+        {
+            if (RowRightTapped is null || TagAt(e.OriginalSource) is not { } tag) return;
+            e.Handled = true;
+            RowRightTapped(tag.Row.Root, tag.Path, tag.Folder, e.GetPosition(tag.Row.Root));
+        };
+        Root.DoubleTapped += (_, e) =>
+        {
+            if (RowDoubleTapped is null || TagAt(e.OriginalSource) is not { } tag) return;
+            RowDoubleTapped(tag.Path, tag.Folder);
+        };
+    }
+
+    private void HoverOn(ChangedFileRow? row)
+    {
+        if (row == _hover) return;
+        if (_hover is { } old && old != _down) old.Hover(false);
+        _hover = row;
+        if (row is null) { HoverWatch.Left(Root); return; }
+        if (row != _down) row.Hover(true);
+        HoverWatch.Enter(Root, () => HoverOn(null)); // the pointer left without an exit: put out
     }
 
     /// <summary>A folder was folded (true) or opened, by its path ("app/modules").</summary>
     public event Action<string, bool>? Folded;
-
-    /// <summary>Each row as it's built (its element, path, and whether it's a folder): the Files tab's menus and drags.</summary>
-    public Action<FrameworkElement, string, bool>? Built { get; set; }
 
     /// <summary>A folder row clicked: true when the click was taken (Ctrl or Shift picks it), false to fold it as usual.</summary>
     public Func<string, bool>? FolderClick { get; set; }
@@ -301,10 +504,10 @@ internal sealed class FileTreeView<T> where T : class
     };
 
     /// <summary>
-    /// The list as the tree is now. The same lines looking the same (the folder looked at again, nothing changed) leave
-    /// it as it is; otherwise it's set again, and the rows that look the same are the kept ones (nothing is built).
-    /// A row being renamed in place holds it until the box closes: setting the list takes the rows off the page and puts
-    /// them back, and the box would lose its focus (and the name typed so far) to a read of the folder.
+    /// The list as the tree is now, changed in place: only the lines that came or went (a folder opened: its contents
+    /// go in under it) are put in or taken out, so the rows on screen stay where they are and only new lines are
+    /// filled. Setting a new list made the list let go of every row and fill them all again: opening a folder stuttered.
+    /// A row being renamed in place holds it until the box closes: it would lose its focus (and the name typed so far).
     /// </summary>
     private void List()
     {
@@ -316,52 +519,41 @@ internal sealed class FileTreeView<T> where T : class
             _listWaiting = false;
             edit.Cancel(); // its file is gone (deleted, another repo): nothing left to rename
         }
-        // What the folded folders in the list hold, one level down: built ahead (Prepare), kept with the rest.
-        var ahead = rows.OfType<FileTree<T>.FolderRow>().Where(d => d.Node.Closed).SelectMany(_tree.Inside).ToList();
         _now.Clear();
-        foreach (var r in ahead) _now[Key(r)] = r;
         foreach (var r in rows) _now[Key(r)] = r;
-        foreach (var gone in _rows.Keys.Where(k => !_now.ContainsKey(k)).ToList())
-        {
-            _rows.Remove(gone);
-            _shows.Remove(gone);
-        }
-        var same = rows.Count == _list.Count && Root.ItemsSource is not null;
-        for (var i = 0; same && i < rows.Count; i++) same = Key(rows[i]) == Key(_list[i]) && Look(rows[i]) == Look(_list[i]);
+        var keys = rows.Select(Key).ToList();
+        var looks = rows.Select(Look).ToList();
+        int was = _shownKeys.Count, now = keys.Count;
+        var before = 0;
+        while (before < was && before < now && keys[before] == _shownKeys[before]) before++;
+        var after = 0;
+        while (after < was - before && after < now - before && keys[now - 1 - after] == _shownKeys[was - 1 - after]) after++;
         _list = rows;
-        if (!same) Root.ItemsSource = rows;
-        Prepare(ahead);
+        Root.ItemsSource ??= _shown;
+        _shown.Replace(before, was - before - after, rows.Skip(before).Take(now - before - after));
+        // The lines kept: one that looks different now (the folder opened: its chevron and icon) is shown again; the
+        // rest only take the new line, without telling the list (a click finds its file by path anyway).
+        for (var i = 0; i < now; i++)
+        {
+            if (i == before) i = now - after;
+            if (i >= now) break;
+            var old = i < before ? i : was - (now - i);
+            if (looks[i] != _shownLooks[old]) _shown[i] = rows[i];
+            else _shown.Quietly(i, rows[i]);
+        }
+        _shownKeys = keys;
+        _shownLooks = looks;
     }
 
-    /// <summary>The rows <see cref="Prepare"/> still has to build; a newer list replaces them.</summary>
-    private Queue<FileTree<T>.Row> _ahead = new();
-    private bool _preparing;
+    /// <summary>The lines the list shows, changed in place (<see cref="List"/>); their paths and looks as shown.</summary>
+    private readonly RowList _shown = [];
+    private List<string> _shownKeys = [];
+    private List<string> _shownLooks = [];
 
-    /// <summary>
-    /// Builds the rows inside the folded folders in the list, a few at a time while nothing else waits (low priority),
-    /// so a folder opened shows rows that already exist instead of building them then (it felt stuck).
-    /// </summary>
-    private void Prepare(IReadOnlyList<FileTree<T>.Row> ahead)
-    {
-        _ahead = new Queue<FileTree<T>.Row>(ahead.Where(r => !_rows.TryGetValue(Key(r), out _) || _shows.GetValueOrDefault(Key(r)) != Look(r)).Take(MaxAhead));
-        if (_preparing || _ahead.Count == 0) return;
-        _preparing = true;
-        Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PrepareSome);
-    }
+    /// <summary>Rows off screen, ready to be filled with another line: a screenful or so is ever built.</summary>
+    private readonly Stack<ChangedFileRow> _pool = new();
 
-    /// <summary>Rows built ahead in one go: small enough that a click or a scroll never waits behind them.</summary>
-    private const int AheadAtOnce = 10;
-    /// <summary>Rows built ahead for one list at most (a folder of thousands is built as it shows).</summary>
-    private const int MaxAhead = 600;
-
-    private void PrepareSome()
-    {
-        for (var i = 0; i < AheadAtOnce && _ahead.Count > 0; i++) Row(_ahead.Dequeue());
-        if (_ahead.Count > 0) Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PrepareSome);
-        else _preparing = false;
-    }
-
-    /// <summary>What a line shows: a kept row is used again only while this is the same.</summary>
+    /// <summary>What a line shows: a kept line that looks different is shown again.</summary>
     private string Look(FileTree<T>.Row r) => r switch
     {
         FileTree<T>.FolderRow d => $"D|{d.Name}|{d.Depth}|{d.Node.Closed}",
@@ -369,43 +561,63 @@ internal sealed class FileTreeView<T> where T : class
         _ => "",
     };
 
-    private UIElement Row(object item)
+    /// <summary>A line coming on screen: a free row filled with it (a new one only when none is free).</summary>
+    private UIElement Fill(object item)
     {
-        if (item is not FileTree<T>.Row r) return new Border();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var fresh = _pool.Count == 0;
+        var row = fresh ? ChangedFileRow.ForList() : _pool.Pop();
+        if (item is not FileTree<T>.Row r) { row.Root.Tag = null; return row.Root; }
         var path = Key(r);
-        var look = Look(r);
-        if (!_rows.TryGetValue(path, out var row) || _shows.GetValueOrDefault(path) != look)
+        var folder = r is FileTree<T>.FolderRow;
+        switch (r)
         {
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            row = r switch
-            {
-                // The click finds the folder and the file in the list as it is then: the row may outlive this one.
-                FileTree<T>.FolderRow d => ChangedFileRow.ForFolder(d.Name, d.Depth, d.Node.Closed, () => Toggle(path)),
-                FileTree<T>.FileRow f => new ChangedFileRow(_look(f.File), f.Name, f.Depth, _selected.Contains(path),
-                    () => { if (_now.GetValueOrDefault(path) is FileTree<T>.FileRow now) _open(now.File); }, TintNames),
-                _ => null,
-            };
-            if (row is null) return new Border();
-            _rows[path] = row;
-            _shows[path] = look;
-            Built?.Invoke(row.Root, path, r is FileTree<T>.FolderRow);
-            Count(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            case FileTree<T>.FolderRow d:
+                row.ShowFolder(d.Name, d.Depth, d.Node.Closed);
+                row.OnClick = () => Toggle(path);
+                break;
+            case FileTree<T>.FileRow f:
+                row.ShowFile(_look(f.File), f.Name, f.Depth, TintNames);
+                // The click finds the file in the list as it is then.
+                row.OnClick = () => { if (_now.GetValueOrDefault(path) is FileTree<T>.FileRow now) _open(now.File); };
+                break;
         }
+        row.Root.Tag = new RowTag(path, folder, row);
+        _rows[path] = row;
         row.Selected = _selected.Contains(path);
         row.Dim = _dimmed.Contains(path);
         row.Target = _target == path;
+        Count(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, fresh);
         return row.Root;
     }
 
+    /// <summary>A row gone off screen: free for another line.</summary>
+    private void Free(UIElement element)
+    {
+        if (element is not FrameworkElement { Tag: RowTag t } e) return;
+        e.Tag = null;
+        if (_rows.TryGetValue(t.Path, out var shown) && shown == t.Row) _rows.Remove(t.Path);
+        if (_hover == t.Row) { _hover = null; HoverWatch.Left(Root); }
+        if (_down == t.Row) _down = null;
+        if (_editPath == t.Path) _edit?.Cancel(); // renamed in place, scrolled away
+        t.Row.Hover(false);
+        _pool.Push(t.Row);
+    }
+
+    /// <summary>The row on screen for a path (a menu or a rename box opens at it); null when it isn't on screen.</summary>
+    public FrameworkElement? ElementOf(string path) =>
+        _rows.TryGetValue(path, out var row) && row.Root.XamlRoot is not null ? row.Root : null;
+
     // Rows built while scrolling or opening a folder, summed and logged once things settle: a scroll that builds many
     // rows at once is the one that stutters.
-    private int _builtRows;
+    private int _builtRows, _newRows;
     private double _builtMs;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _builtLog;
 
-    private void Count(double ms)
+    private void Count(double ms, bool fresh)
     {
         _builtRows++;
+        if (fresh) _newRows++;
         _builtMs += ms;
         if (_builtLog is null)
         {
@@ -414,8 +626,8 @@ internal sealed class FileTreeView<T> where T : class
             _builtLog.IsRepeating = false;
             _builtLog.Tick += (_, _) =>
             {
-                if (_builtMs >= 30) Log.Write($"timing: file tree built {_builtRows} rows in {_builtMs:0} ms ({_builtMs / _builtRows:0.0} ms each)");
-                (_builtRows, _builtMs) = (0, 0);
+                if (_builtMs >= 30) Log.Write($"timing: file tree filled {_builtRows} rows in {_builtMs:0} ms ({_builtMs / _builtRows:0.00} ms each, {_newRows} new)");
+                (_builtRows, _newRows, _builtMs) = (0, 0, 0);
             };
         }
         _builtLog.Stop();

@@ -251,7 +251,5 @@ internal sealed partial class GitPage
 
     /// <summary>A picked row of Files' tree (a key's question opens there), else of the Changes pane, else the tree.</summary>
     private FrameworkElement RowFor(string path) =>
-        _rowEls.TryGetValue(path, out var f) && f.XamlRoot is not null ? f
-        : _workRowEls.TryGetValue(path, out var w) && w.XamlRoot is not null ? w
-        : _dirScroll;
+        _dirTree.ElementOf(path) ?? _workTree.ElementOf(path) ?? _dirScroll;
 }

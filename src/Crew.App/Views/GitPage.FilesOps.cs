@@ -37,37 +37,44 @@ internal sealed partial class GitPage
     private IEnumerable<string> CutRels() =>
         _clip is { Cut: true } c ? c.Full.Select(f => RepoFileOps.Rel(_repo, f)).OfType<string>() : [];
 
-    /// <summary>Each row as it's built: its right-click menu, double-click (keeps a file's tab), and dragging.</summary>
-    private void BuiltRow(FrameworkElement row, string path, bool folder)
+    /// <summary>Rows that have been dragged once: their drag events are hooked then, not on every row built.</summary>
+    private readonly HashSet<FrameworkElement> _dragHooked = [];
+
+    /// <summary>
+    /// The rows' right-click menu, double-click (keeps a file's tab) and dragging, taken once by the list
+    /// (<see cref="FileTreeView{T}"/>): hooked on every row, they were half the cost of building one.
+    /// </summary>
+    private void WireRows()
     {
-        _rowEls[path] = row;
-        row.RightTapped += (_, e) =>
+        _dirTree.RowRightTapped = (row, path, folder, at) =>
         {
-            e.Handled = true;
             if (!_sel.Contains(path)) { Pick([path]); _anchor = path; }
-            ShowMenu(row, e.GetPosition(row), path);
+            ShowMenu(row, at, path);
         };
-        if (!folder) row.DoubleTapped += (_, _) => _ = OpenTabAsync(path, focus: true);
-        row.PointerPressed += (_, e) =>
+        _dirTree.RowDoubleTapped = (path, folder) => { if (!folder) _ = OpenTabAsync(path, focus: true); };
+        _dirTree.RowPointerPressed = (row, path, e) =>
         {
             var p = e.GetCurrentPoint(row);
             _press = p.Properties.IsLeftButtonPressed ? (path, p.Position) : null;
         };
-        row.PointerMoved += async (_, e) =>
+        _dirTree.RowPointerMoved = async (row, path, e) =>
         {
             if (_press is not { } press || press.Path != path) return;
             var p = e.GetCurrentPoint(row);
             if (!p.Properties.IsLeftButtonPressed) { _press = null; return; }
             if (Math.Abs(p.Position.X - press.At.X) + Math.Abs(p.Position.Y - press.At.Y) < 8) return;
             _press = null;
+            _dirTree.Root.ReleasePointerCaptures();
             row.ReleasePointerCaptures();
             if (!_sel.Contains(path)) { Pick([path]); _anchor = path; }
+            if (row is UIElement u && _dragHooked.Add(row))
+            {
+                u.DragStarting += DragStarting;
+                u.DropCompleted += (_, _) => _dragFiles = null;
+            }
             try { await row.StartDragAsync(p); }
             catch (Exception ex) { Log.Write("git files: drag: " + ex.Message); }
         };
-        row.DragStarting += DragStarting;
-        row.DropCompleted += (_, _) => _dragFiles = null;
-        DropTarget(row, () => folder ? path : RepoFileOps.Parent(path));
     }
 
     // ---- The right-click menu -------------------------------------------------------------------------------------------
@@ -245,7 +252,7 @@ internal sealed partial class GitPage
         var name = RepoFileOps.NameOf(path);
         var box = new NameBox("Rename", "New name", "Rename", RenameProblem);
         box.Done = async typed => { if (InPlaceName.Typed(name, typed) is { } to) await RenameAsync(repo, path, to); };
-        box.ShowAt(from ?? (_rowEls.TryGetValue(path, out var row) ? row : _dirScroll), name, InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
+        box.ShowAt(from ?? _dirTree.ElementOf(path) ?? (FrameworkElement)_dirScroll, name, InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
     }
 
     private static string? RenameProblem(string name) => name.Contains('/') ? "No / in a name." : RepoFileOps.NameProblem(name);
@@ -484,13 +491,13 @@ internal sealed partial class GitPage
     }
 
     /// <summary>A row or the list's empty space as a place to drop files: its folder outlined, opened after a moment.</summary>
-    private void DropTarget(UIElement target, Func<string> folderOf)
+    private void DropTarget(UIElement target, Func<DragEventArgs, string> folderOf)
     {
         target.AllowDrop = true;
         target.DragOver += (_, e) =>
         {
             e.Handled = true;
-            var folder = folderOf();
+            var folder = folderOf(e);
             var ours = Ours(e.DataView);
             if (ours is not null)
             {
@@ -518,7 +525,7 @@ internal sealed partial class GitPage
             e.Handled = true;
             _dirTree.Target(null);
             _openOnHover?.Stop();
-            var folder = folderOf();
+            var folder = folderOf(e);
             var copy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control);
             if (Ours(e.DataView) is { } sources)
             {
