@@ -243,8 +243,9 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
   person. Use a test issue.
 - Git: Crew reads the configured repos and only ever runs `fetch` (plus merges the user starts in the UI). Don't add
   anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask Claude makes
-  commits from a click in a thread, never a push. In Auto it commits the change it was asked for on the branch on
-  screen (one commit per request; never over uncommitted changes); a click in the thread can also commit a revert of
+  commits from a click in a thread, never a push. In Auto, Ask Claude works in the checkout: it edits files and runs
+  commands (install, build, tests) and leaves its changes uncommitted; it commits only when asked, and never pushes,
+  resets or cleans. A click in the thread can also commit a revert of
   dropped hunks (Review), the merge commit Resolve made in its own worktree (Finish), or one revert of the later
   changes (Go back). Read only, and models without an auto mode, change nothing. Rollback (the changes' menu,
   Ctrl+Alt+Z) restores files to HEAD only after its confirm; it keeps them first in `LocalState\rollback` (two weeks)

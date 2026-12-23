@@ -1010,10 +1010,12 @@
   /**
    * The request Ask Claude's box gets for a layer (and a comment thread): the file, the page, the layer's name and id
    * (each one line, escaped: named), and the thread's messages, quoted under "Comment (from the file):" (people's words,
-   * not instructions); the user finishes and sends it. format: the viewer's ("Figma" or "FigCraft", any case).
+   * not instructions); the user finishes and sends it. format: the viewer's ("Figma", "FigCraft", "DeckCraft", …; any
+   * case for Figma), named as it is; none is FigCraft.
    */
   function askText(o) {
-    const kind = /^figma$/i.test(String(o.format || "")) ? "Figma file" : "FigCraft file";
+    const format = String(o.format || "");
+    const kind = /^figma$/i.test(format) ? "Figma file" : `${/^[A-Za-z][\w ]{0,30}$/.test(format) ? format : "FigCraft"} file`;
     const where = [`${kind} ${named(o.path)}`];
     if (o.page) where.push(`page "${named(o.page)}"`);
     if (o.node) where.push(`layer "${named(o.node.name)}" (id ${named(o.node.id)})`);

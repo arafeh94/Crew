@@ -18,7 +18,7 @@ const TOKENS = ["keyword", "keyword.flow", "storage", "string", "string.escape",
 
 test("the gallery has the handlers Crew expects", () => {
   for (const s of ["markdown", "pdf", "word", "spreadsheet", "csv", "image", "svg", "media", "json", "html", "notebook", "env", "font",
-    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode", "sql"]) {
+    "godot-scene", "zip", "react", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode", "sql", "vectorcraft", "deckcraft"]) {
     assert.ok(slugs.includes(s), `missing handler ${s}`);
   }
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
@@ -28,7 +28,7 @@ test("the gallery has the handlers Crew expects", () => {
 // at most 16000 characters of one (FileSkills.MaxText).
 test("every skill.md is a short Markdown guide with a title", () => {
   const withSkill = slugs.filter((s) => fs.existsSync(path.join(GALLERY, s, "skill.md")));
-  for (const s of ["figcraft", "figma", "sql", "mermaid", "graphviz", "drawio", "postman"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
+  for (const s of ["figcraft", "figma", "sql", "mermaid", "graphviz", "drawio", "postman", "vectorcraft", "deckcraft", "spreadsheet", "word", "pdf"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
   for (const s of withSkill) {
     const text = read(s, "skill.md");
     assert.match(text, /^# \S/, `${s}: starts with a title`);

@@ -161,6 +161,10 @@
     let titles = []; // [{ id, x, y, w, h }] frame names on screen
     let colors = {};
 
+    // A format without comments shows no Comment button and no Comments tab, rather than ones that only say no.
+    if (!opts.comments) {
+      for (const el of [q('[data-a="comment"]'), q('[data-tab="comments"]')]) if (el) el.hidden = true;
+    }
     const canWrite = () => !!(opts.comments && opts.comments.canWrite && opts.comments.canWrite());
     const userName = () => (H() && H().user) || "";
 
@@ -1623,6 +1627,7 @@
     pins.addEventListener("pointerdown", (e) => { if (e.target.closest("[data-thread]")) e.stopPropagation(); });
 
     function setCommentMode(on) {
+      if (on && !opts.comments) return; // a format without comments (VectorCraft, DeckCraft): no comment mode
       commentMode = on;
       btn("comment").setAttribute("aria-pressed", String(on));
       stage.classList.toggle("dv-commenting", on);

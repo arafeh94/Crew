@@ -1,0 +1,16 @@
+{
+  "name": "DeckCraft",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "\uE786",
+  "color": "warning",
+  "description": "DeckCraft presentations and PowerPoint .pptx decks to look at and inspect: slides, layers, text, pictures and tables.",
+  "extensions": [
+    ".pptx",
+    ".deckcraft"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

@@ -1,10 +1,10 @@
 {
   "name": "PDF",
-  "version": "1.2",
+  "version": "1.3",
   "type": "viewer",
   "icon": "",
   "color": "critical",
-  "description": "PDF documents in the browser's own PDF viewer.",
+  "description": "PDF documents, from PdfCraft or anywhere, in the browser's own PDF viewer.",
   "extensions": [".pdf"],
   "filenames": [],
   "prefixes": [],
