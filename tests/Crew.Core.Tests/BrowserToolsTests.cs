@@ -264,6 +264,8 @@ public sealed class BrowserToolsTests
         Assert.Contains(GitAgent.OwnSetupGuide.Trim(), readOnly);
         // The browser skill comes with the project's open pages, in Auto; read only is told to switch.
         Assert.Contains(GitAgent.BrowserSkill.Trim(), auto);
+        Assert.Contains("never in Downloads", auto); // what it makes stays in the repository
+        Assert.Contains("never downloaded through the page", GitAgent.BrowserSkill);
         Assert.DoesNotContain(GitAgent.BrowserSkill.Trim(), readOnly);
         Assert.Contains("switch to Auto", readOnly);
         Assert.DoesNotContain(GitAgent.BrowserSkill.Trim(), GitAssist.Prompt(state with { Browser = null }, [], "fix", DateTimeOffset.Now, reads: true, changes: true));

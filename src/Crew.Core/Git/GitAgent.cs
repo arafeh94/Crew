@@ -99,7 +99,11 @@ public static partial class GitAgent
         can't run something: you can. Your changes stay in their working tree, uncommitted, for them to review in Crew;
         commit only when they ask you to, on the branch checked out, never with --no-verify. Never push, pull, fetch,
         merge, rebase, reset, check out or clean; never delete branches, stashes, or files the task didn't make, unless
-        they ask; never touch anything outside the repository's folder, deploy, or reach a production system. Then
+        they ask; never touch anything outside the repository's folder, deploy, or reach a production system.
+        Everything you create (a design, a script, a steps or data file, a screenshot you keep, a document) goes in the
+        repository's folder, written with your own file tools: never in Downloads, Temp or your home folder, and never
+        through the browser (a download, a page's save). Put it where it belongs in the project (a designs/ or docs/
+        folder when there is one) and name its path in "answer". Then
         "answer" says briefly what you changed (as `path:line` links) and what you ran to check it, with its result. For a
         question or advice, change nothing; if what they want isn't clear, ask first.
         When part of the work is separate and can run at the same time (tests for code that exists, another module), you
@@ -141,7 +145,8 @@ public static partial class GitAgent
         click, type, select and submit, and check the result on screen. Snapshot again only when the page changed. Sign in with what they give
         you, or read a token, cookie or storage value from their own session when they ask. Read the console and
         network for what fails, and the project's ▶ run with terminal_output for the server's side. Do the task, then
-        say what you did; ask only when a choice is truly theirs (a name, which record).
+        say what you did; ask only when a choice is truly theirs (a name, which record). A file you make while working
+        here is written into the repository with your file tools, never downloaded through the page.
         """;
 
     /// <summary>
