@@ -487,7 +487,10 @@ public sealed class WidgetHost
                 case "microsoft":
                     // As the user, with the Microsoft account Crew signed in with (no window: Settings connects it).
                     if (!TeamsClock.Configured) throw new InvalidOperationException("Connect a Microsoft account in Crew's Settings first");
-                    var (graphStatus, graphText) = await TeamsClock.Instance.Client().RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), Body(2), CancellationToken.None);
+                    // {scope: "chat" | "files"}: Crew's Teams-chat or OneDrive token instead of the sign-in's.
+                    var graphScope = a.GetArrayLength() > 3 && a[3].ValueKind == JsonValueKind.Object && a[3].TryGetProperty("scope", out var gs)
+                        && gs.ValueKind == JsonValueKind.String ? gs.GetString() : null;
+                    var (graphStatus, graphText) = await TeamsClock.Instance.ClientFor(graphScope).RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), Body(2), CancellationToken.None);
                     return Bridge.Reply(call.Id, new { status = graphStatus, body = Parsed(graphText) });
                 case "remindersSet":
                     var reminder = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : throw new ArgumentException("reminders.set(id, {at, title, text})");

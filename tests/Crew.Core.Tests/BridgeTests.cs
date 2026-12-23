@@ -197,8 +197,8 @@ public class BridgeTests
         // Named for the account it goes through, as crew.jira is: crew.microsoft, not "graph".
         Assert.Contains("microsoft", Bridge.Methods);
         Assert.DoesNotContain("graph", Bridge.Methods);
-        Assert.Contains("microsoft: (method, path, body) => call('microsoft'", Bridge.Script);
-        Assert.Contains("crew.microsoft(method, path, body?)", WidgetPrompt.Reference());
+        Assert.Contains("microsoft: (method, path, body, options) => call('microsoft'", Bridge.Script);
+        Assert.Contains("crew.microsoft(method, path, body?, {scope?})", WidgetPrompt.Reference());
     }
 
     [Fact]

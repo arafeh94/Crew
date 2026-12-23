@@ -106,7 +106,7 @@ public static class Bridge
           window.crew = Object.freeze({
             context: () => call('context'),
             jira: (method, path, body) => call('jira', method, path, body === undefined ? null : body),
-            microsoft: (method, path, body) => call('microsoft', method, path, body === undefined ? null : body),
+            microsoft: (method, path, body, options) => call('microsoft', method, path, body === undefined ? null : body, options || {}),
             ask: (prompt, options) => call('ask', prompt, options || {}),
             openIssue: key => call('openIssue', key),
             focusIssue: key => call('focusIssue', key),

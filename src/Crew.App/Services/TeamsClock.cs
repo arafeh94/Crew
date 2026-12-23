@@ -349,6 +349,16 @@ public sealed class TeamsClock
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, MemberScopes),
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, NameScopes));
 
+    /// <summary>A Graph client on another of Crew's tokens, for a widget's crew.microsoft {scope}: "chat" (Teams chats,
+    /// <see cref="ChatScopes"/>) or "files" (the user's Crew folder in OneDrive, <see cref="StorageScopes"/>). Either
+    /// opens Microsoft's window the first time, for the user's one-time consent. Anything else: <see cref="Client"/>.</summary>
+    public ShiftsClient ClientFor(string? scope) => scope switch
+    {
+        "chat" => new(_http, ct => ChatTokenAsync(true, ct)),
+        "files" => new(_http, ct => StorageTokenAsync(true, ct)),
+        _ => Client(),
+    };
+
     // Cloud storage moves files of many MB: its own client, with time for a 10 MB piece on a slow line.
     private readonly HttpClient _cloudHttp = new() { Timeout = TimeSpan.FromMinutes(5) };
 
