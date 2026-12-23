@@ -233,12 +233,6 @@ thing and change them too.
 - To see a flicker you can't reproduce, record the window (`CopyFromScreen` in a loop, ~5 frames a second), diff
   consecutive frames to find the area that changes, and read its pixel colours: guessing at the cause from the code
   missed this one twice.
-- "Layout cycle detected" is fatal to the UI thread even when handled: WinUI never lays out or draws any of its
-  windows again (frozen, then black but for WebView2s; a new window is black too). Crew restarts itself then
-  (`App.LayoutStopped`, which logs the tab on screen). A cycle carrying "Element is already the child of another
-  element" means a failed add of an element that still had a parent was swallowed while layout kept running: look for
-  kept elements moved from `SizeChanged`/`LayoutUpdated` handlers. `CopyFromScreen` reads whatever covers the window;
-  to see a window's own pixels use `PrintWindow(hwnd, hdc, 2)`.
 
 ## File encoding
 
