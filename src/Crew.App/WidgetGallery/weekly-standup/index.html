@@ -12,10 +12,12 @@
     <div class="brand">Weekly Standup<span class="ver" id="ver" hidden></span></div>
     <div class="when" id="when"></div>
     <nav class="tabs" role="tablist" aria-label="Views">
-      <button role="tab" data-view="deck" aria-selected="true">Deck</button>
+      <button role="tab" data-view="mine" aria-selected="true">My slide</button>
+      <button role="tab" data-view="deck" aria-selected="false">Deck</button>
       <button role="tab" data-view="team" aria-selected="false">Team</button>
     </nav>
     <div class="top-r">
+      <button id="btnPlay" class="btn icon" disabled><svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1 1v10l8-5z" fill="currentColor"/></svg>Play</button>
       <button id="btnReady" class="btn primary" disabled>Ready</button>
       <div class="menu-wrap">
         <button id="btnExport" class="btn" disabled>Export</button>
@@ -27,12 +29,11 @@
     </div>
   </header>
 
-  <!-- Deck: the whole deck down the left, the chosen slide in the middle, what Jira gave on the right -->
-  <main id="deck" class="view">
-    <aside class="thumbs" id="thumbs" aria-label="Slides"></aside>
+  <!-- My slide: the default tab and the only place to edit; what Jira gave on the right -->
+  <main id="mine" class="view" hidden>
     <section class="center">
       <div class="stage-wrap" id="stageWrap">
-        <div class="stage" id="stage"></div>
+        <div class="stage mine" id="stage"></div>
         <textarea id="editor" class="editor" hidden rows="1" spellcheck="true"></textarea>
         <div id="dragGhost" class="ghost" hidden></div>
       </div>
@@ -41,7 +42,6 @@
         <div class="grid-h"><span>Blocker</span><span>Needs help from</span><span>Owner</span><span>Target</span></div>
         <div id="blockerRows"></div>
       </div>
-      <div class="note" id="readOnlyNote" hidden></div>
     </section>
     <aside class="jira" id="jiraPanel">
       <div class="jira-h"><div class="h">From Jira</div><div class="sub" id="jiraSub"></div></div>
@@ -51,6 +51,15 @@
         <button id="btnRedo" class="btn small" disabled>Redo</button>
       </div>
     </aside>
+  </main>
+
+  <!-- Deck: everyone's slides in order, read only (mine too) -->
+  <main id="deck" class="view" hidden>
+    <aside class="thumbs" id="thumbs" aria-label="Slides"></aside>
+    <section class="center">
+      <div class="stage-wrap wide"><div class="stage" id="deckStage"></div></div>
+      <div class="note" id="readOnlyNote"><span class="dot" id="noteDot"></span><span id="noteText"></span></div>
+    </section>
   </main>
 
   <!-- Team: anyone can change these; they are shared on the meeting's Jira task -->
@@ -106,10 +115,19 @@
   </main>
 
   <main id="loading" class="view">
-    <aside class="thumbs"><div class="bone thumb"></div><div class="bone thumb"></div><div class="bone thumb"></div><div class="bone thumb"></div></aside>
     <section class="center"><div class="bone stage-bone"></div></section>
     <aside class="jira"><div class="bone line w60"></div><div class="bone line"></div><div class="bone line"></div><div class="bone line w80"></div><div class="bone line"></div></aside>
   </main>
+</div>
+<!-- Play: the deck full screen for the meeting -->
+<div id="play" class="play" hidden>
+  <div class="play-stage" id="playStage"></div>
+  <div class="play-bar">
+    <button id="playPrev" class="play-btn" aria-label="Previous slide"><svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true"><path d="M7 1 1 7l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span id="playAt"></span>
+    <button id="playNext" class="play-btn" aria-label="Next slide"><svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true"><path d="m1 1 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+  <button id="playExit" class="play-exit">Exit</button>
 </div>
 <div id="picker" class="picker" hidden>
   <input id="pickerSearch" placeholder="Search" spellcheck="false">

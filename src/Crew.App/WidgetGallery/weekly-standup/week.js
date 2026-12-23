@@ -303,7 +303,7 @@
       order: ids(v.order), qa: ids(v.qa), roles,
       day: Number.isInteger(v.day) && v.day >= 0 && v.day <= 6 ? v.day : 1,
       time: /^\d{1,2}:\d{2}$/.test(v.time || "") ? v.time : "10:00",
-      theme: typeof v.theme === "string" ? v.theme.slice(0, 30) : "Light",
+      theme: typeof v.theme === "string" ? v.theme.slice(0, 30) : "Glance",
       chat: v.chat && typeof v.chat.id === "string" ? { id: v.chat.id.slice(0, 300), name: str(v.chat.name, 120) } : null,
       remind: v.remind !== false,
     };

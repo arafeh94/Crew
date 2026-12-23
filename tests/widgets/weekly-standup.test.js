@@ -183,7 +183,7 @@ test("property keys are safe; the index tells which slides changed", () => {
 
 test("team settings are cleaned and people follow the saved order, new ones by name", () => {
   const t = W.team({ order: ["c", 5, "a"], day: 9, time: "25", roles: { a: "QA", b: 3 }, chat: { id: 1 }, remind: false });
-  assert.deepEqual(t, { order: ["c", "a"], qa: [], roles: { a: "QA" }, day: 1, time: "10:00", theme: "Light", chat: null, remind: false });
+  assert.deepEqual(t, { order: ["c", "a"], qa: [], roles: { a: "QA" }, day: 1, time: "10:00", theme: "Glance", chat: null, remind: false });
   const people = [{ accountId: "a", name: "Aya" }, { accountId: "z", name: "Zed" }, { accountId: "c", name: "Cy" }, { accountId: "b", name: "Bo" }];
   assert.deepEqual(W.ordered(people, t.order).map(p => p.accountId), ["c", "a", "b", "z"]);
 });

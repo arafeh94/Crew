@@ -126,7 +126,7 @@
       if (!S.task) { showSetup(); crew.ready(); return; }
       await openTask();
     } catch (e) {
-      show("deck");
+      show("mine");
       toast(`Couldn't start: ${errText(e)}`, true);
     }
     crew.ready();
@@ -142,7 +142,7 @@
     for (const s of S.slides.values()) if (!S.people.some(p => p.accountId === s.accountId)) S.people.push({ accountId: s.accountId, name: s.name || "Someone" });
     S.selected = myId();
     $("when").textContent = `${W.dayLabel(S.wk.at)}  ·  ${weekLabel()}`;
-    show("deck");
+    show("mine");
     buildThumbs();
     renderTeam();
     await loadMine();
@@ -250,7 +250,7 @@
       S.drafts.set(p.accountId, W.draft({ accountId: p.accountId, name: p.name, role: roleOf(p.accountId) }, wk));
       updateThumb(p.accountId);
       updateTeamRow(p.accountId);
-      if (S.selected === p.accountId) drawStage();
+      if (S.selected === p.accountId || playAt != null) drawStage();
     });
   }
 
@@ -325,7 +325,7 @@
     if (isNew) { buildThumbs(); renderTeam(); }
     updateThumb(s.accountId);
     updateTeamRow(s.accountId);
-    if (S.selected === s.accountId || ["cover", "qa", "blockers"].includes(S.selected)) drawStage();
+    drawStage();
     updateThumb("cover"); updateThumb("blockers"); updateThumb("qa");
     updateReady();
   }
@@ -399,9 +399,7 @@
     const all = pages();
     const ids = new Set(all.map(p => p.id));
     for (const [id, t] of thumbs) if (!ids.has(id)) { t.btn.remove(); thumbs.delete(id); }
-    // mine first, then the deck order
-    const order = [...all.filter(p => p.id === myId()), ...all.filter(p => p.id !== myId())];
-    for (const pg of order) {
+    for (const pg of all) {
       let t = thumbs.get(pg.id);
       if (!t) {
         const mini = el("div", { class: "mini" }), name = el("div", { class: "name" }), state = el("div", { class: "state" });
@@ -454,22 +452,72 @@
 
   // ---------------------------------------------------------------- the deck: the slide in the middle
 
+  /** Redraws what shows slides: My slide (editable), the Deck's chosen slide (read only), Play. */
   function drawStage() {
     if (!S.wk) return;
     const all = pages();
-    const pg = all.find(p => p.id === S.selected) || all.find(p => p.id === myId());
+    drawMine(all);
+    drawDeck(all);
+    if (playAt != null) drawPlay(all);
+  }
+
+  function drawMine(all) {
+    if (!S.mine || edit || drag) return; // never under the text box or a drag
+    const pg = all.find(p => p.id === myId());
     if (!pg) return;
-    const mine = pg.id === myId();
-    $("stage").innerHTML = R.svg(shapes(pg, all, { edit: mine }), { hits: mine });
-    $("blockerPanel").hidden = !mine || !S.mine.block.length;
-    if (mine) drawBlockers();
-    const note = $("readOnlyNote");
-    note.hidden = mine;
-    if (!mine) {
-      const s = S.slides.get(pg.id);
-      note.textContent = pg.person ? (s ? `Only ${pg.person.name.split(" ")[0]} edits this slide · edited ${W.ago(s.editedAt, now())}` : `${pg.person.name} hasn't opened the widget this week: this is a draft from their Jira issues`) : "Made from everyone's slides";
+    $("stage").innerHTML = R.svg(shapes(pg, all, { edit: true }), { hits: true });
+    $("blockerPanel").hidden = !S.mine.block.length;
+    drawBlockers();
+  }
+
+  function drawDeck(all) {
+    const pg = all.find(p => p.id === S.selected) || all[0];
+    if (!pg) return;
+    $("deckStage").innerHTML = R.svg(shapes(pg, all));
+    const s = S.slides.get(pg.id);
+    let text = "Made from everyone's slides", dot = null;
+    if (pg.id === myId()) text = "Your slide. Change it in My slide";
+    else if (pg.person) {
+      const first = pg.person.name.split(" ")[0];
+      if (s && W.editingNow(s, now()) && !s.ready) { text = `${first} is editing this slide now  ·  only ${first} can change it`; dot = "info"; }
+      else if (s) { text = `Only ${first} can change this slide  ·  edited ${W.ago(s.editedAt, now())}`; dot = s.ready ? "ok" : null; }
+      else text = `${pg.person.name} hasn't opened the widget this week: a draft from their Jira issues`;
     }
-    $("jiraPanel").classList.toggle("dim", !mine);
+    $("noteText").textContent = text;
+    $("noteDot").className = dot ? `dot ${dot}` : "dot";
+    $("noteDot").hidden = !dot;
+  }
+
+  // ---------------------------------------------------------------- Play: the deck full screen
+
+  let playAt = null; // the page shown, or null when not playing
+  const pageTitle = pg => pg.id === "cover" ? "Cover" : pg.qa ? "QA Team" : pg.rows ? "Blockers & help" : personOf(pg.id).name;
+  function startPlay() {
+    if (!S.wk) return;
+    closeEditor(true);
+    const all = pages();
+    const from = S.view === "deck" ? all.findIndex(p => p.id === S.selected) : 0;
+    playAt = Math.max(0, from);
+    $("play").hidden = false;
+    drawPlay(all);
+    const el = $("play");
+    if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  }
+  function drawPlay(all) {
+    all = all || pages();
+    playAt = Math.min(Math.max(0, playAt), all.length - 1);
+    const pg = all[playAt];
+    $("playStage").innerHTML = R.svg(shapes(pg, all));
+    $("playAt").textContent = `${playAt + 1} / ${all.length}  ·  ${pageTitle(pg)}`;
+    $("playPrev").disabled = playAt === 0;
+    $("playNext").disabled = playAt === all.length - 1;
+  }
+  function stepPlay(d) { if (playAt == null) return; const n = pages().length; const to = Math.min(n - 1, Math.max(0, playAt + d)); if (to !== playAt) { playAt = to; drawPlay(); } }
+  function stopPlay() {
+    if (playAt == null) return;
+    playAt = null;
+    $("play").hidden = true;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
 
   // editing: a text box over the bullet, drag to move, click the status to switch it
@@ -491,15 +539,15 @@
     if (!edit) return;
     const e = edit; edit = null;
     ed.hidden = true;
-    if (!commit) return;
+    if (!commit) { drawStage(); return; }
     const text = ed.value.replace(/\s+/g, " ").trim();
     const s = W.clean(S.mine);
     if (e.isNew) {
-      if (!text) return;
+      if (!text) { drawStage(); return; }
       s[e.section].push(e.section === "block" ? { text, keys: [], owner: S.me } : { text, keys: [] });
     } else {
       const b = s[e.section][e.index];
-      if (!b || b.text === text) return;
+      if (!b || b.text === text) { drawStage(); return; }
       if (text) b.text = text; else s[e.section].splice(e.index, 1);
     }
     changed(W.clean(s));
@@ -508,7 +556,7 @@
   let drag = null;
   function stageDown(ev) {
     const hit = ev.target.closest && ev.target.closest(".hit");
-    if (!hit || S.selected !== myId()) return;
+    if (!hit) return;
     const kind = hit.dataset.kind, section = hit.dataset.section, index = +hit.dataset.index;
     if (kind === "status") { const s = W.clean(S.mine); s.status = W.status(s) === "At risk" ? "On track" : "At risk"; changed(s); return; }
     if (kind === "add") { openEditor(section, index, boxOf(hit), true); ev.preventDefault(); return; }
@@ -536,14 +584,14 @@
     $("stage").classList.remove("dragging");
     if (!d.on) { openEditor(d.section, d.index, boxOf(d.hit), false); return; }
     const card = cardAt(ev.clientX, ev.clientY);
-    if (!card) return;
+    if (!card) { drawStage(); return; }
     const to = card.dataset.section;
     // the index: before the first bullet of that card whose middle is below the pointer
     const bullets = [...$("stage").querySelectorAll(`.hit-bullet[data-section="${to}"]`)];
     let at = bullets.findIndex(b => { const r = b.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
     if (at < 0) at = bullets.length;
     if (to === d.section && at > d.index) at--;
-    if (to === d.section && at === d.index) return;
+    if (to === d.section && at === d.index) { drawStage(); return; }
     const moved = W.move(S.mine, { section: d.section, index: d.index }, { section: to, index: at });
     // a bullet dragged into Blockers is mine to chase until someone else takes it
     if (to === "block" && to !== d.section && moved.block[at] && !moved.block[at].owner) moved.block[at].owner = { accountId: myId(), name: S.me.name };
@@ -621,6 +669,7 @@
     b.classList.toggle("primary", !r);
     b.classList.toggle("on", r);
     $("btnExport").disabled = !S.wk;
+    $("btnPlay").disabled = !S.wk;
   }
   async function remind() {
     if (!S.wk || !S.mine) return;
@@ -884,8 +933,8 @@
   // ---------------------------------------------------------------- wiring
 
   function show(view) {
-    for (const v of ["deck", "team", "setup", "loading"]) $(v).hidden = v !== view;
-    if (view === "deck" || view === "team") {
+    for (const v of ["mine", "deck", "team", "setup", "loading"]) $(v).hidden = v !== view;
+    if (view === "mine" || view === "deck" || view === "team") {
       S.view = view;
       for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.view === view));
     }
@@ -893,12 +942,29 @@
   }
 
   function bindStatic() {
-    for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { if (S.wk) { show(b.dataset.view); if (b.dataset.view === "deck") drawStage(); } });
+    for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { if (S.wk) { closeEditor(true); show(b.dataset.view); } });
     $("btnReady").addEventListener("click", () => { const s = W.clean(S.mine); s.ready = !s.ready; S.mine = s; changed(s); save(true); updateReady(); remind(); });
     $("btnExport").addEventListener("click", e => { e.stopPropagation(); $("exportMenu").hidden = !$("exportMenu").hidden; });
     document.addEventListener("click", () => ($("exportMenu").hidden = true));
     for (const b of document.querySelectorAll("[data-export]")) b.addEventListener("click", () => exportDeck(b.dataset.export));
     $("btnShare").addEventListener("click", share);
+    $("btnPlay").addEventListener("click", startPlay);
+    $("playPrev").addEventListener("click", () => stepPlay(-1));
+    $("playNext").addEventListener("click", () => stepPlay(1));
+    $("playExit").addEventListener("click", stopPlay);
+    $("playStage").addEventListener("click", () => stepPlay(1));
+    document.addEventListener("keydown", e => {
+      if (playAt == null) return;
+      const k = e.key;
+      if (k === "ArrowRight" || k === "PageDown" || k === " " || k === "Enter") stepPlay(1);
+      else if (k === "ArrowLeft" || k === "PageUp" || k === "Backspace") stepPlay(-1);
+      else if (k === "Home") stepPlay(-1e3);
+      else if (k === "End") stepPlay(1e3);
+      else if (k === "Escape") stopPlay();
+      else return;
+      e.preventDefault();
+    });
+    document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) stopPlay(); });
     $("btnRedo").addEventListener("click", async () => { if (S.myWeek && await aiFill(S.myWeek, true)) changed(S.mine); });
     const stage = $("stage");
     stage.addEventListener("pointerdown", stageDown);
