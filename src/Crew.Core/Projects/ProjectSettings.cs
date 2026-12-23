@@ -29,7 +29,7 @@ public sealed class ProjectSettings
     // ---- Run ----
     /// <summary>What ▶ runs ("" what its framework runs: <see cref="ProjectRuns.GuessRun"/>).</summary>
     public string RunCommand { get; set; } = "";
-    /// <summary>Where <see cref="RunCommand"/> runs: "" a terminal, "powershell", or an agent of Settings → Commands' programs.</summary>
+    /// <summary>Where <see cref="RunCommand"/> runs: "" a terminal, "powershell", or an agent (CommandRunner's programs).</summary>
     public string RunProgram { get; set; } = "";
     /// <summary>
     /// Where ▶ opens the app: <see cref="On"/> Crew's browser (a tab beside the Git tab's files), <see cref="System"/>
@@ -38,6 +38,11 @@ public sealed class ProjectSettings
     public string RunBrowser { get; set; } = "";
     /// <summary>The address it opens ("" the first local address the run prints).</summary>
     public string RunAddress { get; set; } = "";
+    /// <summary>
+    /// The project's other commands (build, lint, deploy, a script…): Home's Run button lists them, and one marked Merge
+    /// is offered on the merge button of the project's pull requests. Their Project is unused (they're this project's).
+    /// </summary>
+    public List<Settings.ProjectCommand> Commands { get; set; } = [];
     /// <summary>A node project's package manager for its scripts (npm, pnpm, yarn, bun; "" guessed from the lock file).</summary>
     public string PackageManager { get; set; } = "";
     /// <summary>What Run tests runs ("" the guess: pytest, the test script, dotnet test …).</summary>
@@ -81,6 +86,7 @@ public sealed class ProjectSettings
         c.EnvFiles = [.. EnvFiles];
         c.SourceFolders = [.. SourceFolders];
         c.Variables = Variables.Select(v => v.Copy()).ToList();
+        c.Commands = Commands.Select(x => x.In("")).ToList();
         return c;
     }
 
@@ -94,6 +100,15 @@ public sealed class ProjectSettings
         SourceFolders = (SourceFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
         Variables = (Variables ?? []).Where(v => v is not null && !string.IsNullOrWhiteSpace(v.Name)).ToList();
         foreach (var v in Variables) v.Value ??= "";
+        Commands = (Commands ?? []).Where(c => c is not null).ToList();
+        foreach (var c in Commands)
+        {
+            c.Title ??= "";
+            c.Command ??= "";
+            c.Program = string.IsNullOrWhiteSpace(c.Program) ? "terminal" : c.Program;
+            c.Project = "";
+            c.Run = false;
+        }
         PackageManager ??= "";
         TestCommand ??= "";
         RunCommand ??= "";

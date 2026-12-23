@@ -5,7 +5,7 @@ using Crew.Core.Settings;
 namespace Crew.App.Services;
 
 /// <summary>
-/// Runs a saved project command (Settings → Projects → Commands): through an agent, or in a terminal window that
+/// Runs a project command (its Project settings → Run → Commands): through an agent, or in a terminal window that
 /// opens in the project folder and stays open so the output can be read.
 /// </summary>
 public static class CommandRunner
@@ -23,7 +23,7 @@ public static class CommandRunner
     /// <param name="env">Variables added to a terminal command's environment (a run configuration's .env files).</param>
     public static string? Run(ProjectCommand c, CrewSettings s, string? terminal = null, IReadOnlyDictionary<string, string>? env = null)
     {
-        if (!c.Runnable) return "The command is empty. Fill it in Settings → Projects → Commands.";
+        if (!c.Runnable) return "The command is empty. Fill it in the project's settings (Run → Commands).";
         if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
         var title = string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
         if (IsAgent(c.Program))
@@ -45,4 +45,23 @@ public static class CommandRunner
         }
         catch (Exception ex) { return $"Couldn't run {title}: {ex.Message}"; }
     }
+
+    /// <summary>What "{" offers in a command: the branch picker, and the pull request's values when it's a merge method.</summary>
+    public static IReadOnlyList<(string, string)> Placeholders(bool merge) =>
+    [
+        ("branch", "a base branch, picked when it runs"),
+        ("branch:Target", "the same, asked as Target (rename after the colon)"),
+        .. merge
+            ?
+            [
+                ("pr", "the pull request's number"),
+                ("title", "its title"),
+                ("head", "its branch"),
+                ("base", "the branch it merges into"),
+                ("repo", "owner/name on GitHub"),
+                ("url", "its GitHub link"),
+                ("issue", "the Jira key in its title or branch"),
+            ]
+            : Array.Empty<(string, string)>(),
+    ];
 }

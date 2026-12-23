@@ -414,6 +414,66 @@ public class ProjectSettingsTests
         else Assert.Equal(url, ProjectRuns.LocalAddress(output));
     }
 
+    [Fact]
+    public void Settings_commands_move_into_their_projects_and_any_project_ones_into_every_project()
+    {
+        var a = new ProjectSettings();
+        var b = new ProjectSettings { Commands = [new ProjectCommand { Title = "Lint", Command = "npm run lint" }] };
+        var settings = new Dictionary<string, ProjectSettings>(StringComparer.OrdinalIgnoreCase) { [@"C:\A"] = a, [@"C:\B"] = b };
+        List<ProjectCommand> commands =
+        [
+            new() { Project = @"c:\a\", Title = "Deploy", Command = "deploy {branch}", Program = "powershell", Merge = true },
+            new() { Project = ProjectCommand.CurrentProject, Title = "Lint", Command = "npm run lint" },
+            new() { Project = @"C:\B", Title = "Empty", Command = " " },
+        ];
+        var deploy = commands[0].Id;
+        var moved = ProjectRuns.MoveCommands(commands, [@"C:\A", @"C:\B"], r => settings[r]);
+
+        Assert.Empty(commands);
+        Assert.Equal([@"C:\A"], moved); // B already had Lint, and Empty isn't a command
+        Assert.Equal(["Deploy", "Lint"], a.Commands.Select(c => c.Title));
+        Assert.Equal((deploy, "powershell", true, ""), (a.Commands[0].Id, a.Commands[0].Program, a.Commands[0].Merge, a.Commands[0].Project));
+        Assert.Single(b.Commands);
+    }
+
+    [Fact]
+    public void The_project_s_files_offer_its_commands_but_not_what_run_and_tests_already_run()
+    {
+        var files = new Dictionary<string, string>
+        {
+            [@"C:\R\package.json"] = """{ "scripts": { "dev": "vite", "build": "vite build", "lint:fix": "eslint --fix ." } }""",
+            [@"C:\R\Makefile"] = ".PHONY: deploy\ndeploy:\n\t./deploy.sh\nVERSION := 1\nclean-all: deploy\n\trm -rf out\n",
+            [@"C:\R\compose.yaml"] = "services: {}",
+        };
+        var info = new ProjectInfo(ProjectKinds.Node, "node");
+        var found = ProjectRuns.FoundCommands(@"C:\R", info, f => files.GetValueOrDefault(f), "pnpm", run: "pnpm run dev");
+        Assert.Equal(
+            [("Build", "pnpm run build"), ("Lint fix", "pnpm run lint:fix"), ("Deploy", "make deploy"), ("Clean all", "make clean-all"),
+             ("Compose up", "docker compose up -d"), ("Compose down", "docker compose down")],
+            found);
+    }
+
+    [Fact]
+    public void An_agent_reads_and_sets_a_project_s_run_settings_and_a_wrong_value_changes_nothing()
+    {
+        var s = new ProjectSettings { Commands = [new ProjectCommand { Title = "Deploy", Command = "old" }] };
+        var keep = s.Commands[0].Id;
+        string[] programs = ["claude", "terminal", "powershell"];
+        Assert.Contains("browser", ProjectRunCall.Apply(s, new ProjectRunCall("set", "r", RunCommand: "x", Browser: "chrome"), programs));
+        Assert.Equal("", s.RunCommand); // nothing changed
+
+        Assert.Null(ProjectRunCall.Apply(s, new ProjectRunCall("set", "r", RunCommand: " npm run dev ", RunsIn: "PowerShell", Browser: "system",
+            Commands: [new("Deploy", "new {pr}", "claude", true), new("Build", "npm run build")]), programs));
+        Assert.Equal(("npm run dev", "powershell", ProjectSettings.System), (s.RunCommand, s.RunProgram, s.RunBrowser));
+        Assert.Equal([("Deploy", "new {pr}", "claude", true, keep), ("Build", "npm run build", "terminal", false, s.Commands[1].Id)],
+            s.Commands.Select(c => (c.Title, c.Command, c.Program, c.Merge, c.Id)));
+
+        Assert.Contains("no command", ProjectRunCall.Apply(s, new ProjectRunCall("set", "r", Commands: [new("Build", " ")]), programs));
+        Assert.Null(ProjectRunCall.Apply(s, new ProjectRunCall("set", "r", RunsIn: "terminal"), programs));
+        Assert.Equal("", s.RunProgram);
+        Assert.Equal(2, s.Commands.Count); // commands not given: kept
+    }
+
     // ---- Secret variables in the locker: names in any case, a Save tried again ---------------------------------------
 
     /// <summary>

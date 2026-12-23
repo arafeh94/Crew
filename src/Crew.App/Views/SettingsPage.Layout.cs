@@ -1091,10 +1091,6 @@ public sealed partial class SettingsPage
             SRow("Agent", "What Open with Claude starts, in a terminal or its own app", _agentProvider).Root,
             SRow("Runner", "What you type to start it, when that isn't just its name: a program, a PowerShell profile command or a launcher (e.g. claude-work)", _agentRunner).Root,
             SRow("Claude tasks", "@claude in New issue writes a task for your own Jira watcher: assigned to you, titled \"@claude …\", with the projects and branches the AI picks", Switch(_claudeTasks, "Claude tasks")).Root);
-        _buildSection = "Commands";
-        _rows.Add(new SettingRow("Commands", "Run button, merge method, program, project") { Tab = _buildTab, Section = "Commands" });
-        var commands = GroupCard(new StackPanel { Padding = new Thickness(18, 14, 18, 14), Children = { _commandRows } });
-
         Track(() => _projectPaths.Text, v => _projectPaths.Text = v);
         Track(() => System.Text.Json.JsonSerializer.Serialize(_colors.OrderBy(c => c.Key)), () =>
         {
@@ -1105,31 +1101,16 @@ public sealed partial class SettingsPage
         Track(() => _agentProvider.SelectedIndex, v => _agentProvider.SelectedIndex = v);
         Track(() => _agentRunner.Text, v => _agentRunner.Text = v);
         Track(() => _claudeTasks.IsOn, v => _claudeTasks.IsOn = v);
-        Track(() => System.Text.Json.JsonSerializer.Serialize(CommandsNow()), () =>
-        {
-            var was = CommandsNow();
-            return () =>
-            {
-                _commands.Clear();
-                _commandRows.Children.Clear();
-                foreach (var c in was) AddCommandRow(c);
-            };
-        });
-
         return Page(
             folders,
             Label("Branches"), Group(row.Root, openRow.Root),
             Label("Coding agent"), agent,
-            Label("Commands"),
-            Help("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder. Either way it opens in a Terminal tab, which stays when it ends. Turn on Merge (the merge icon) to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}."),
-            new Border { Height = 10 },
-            commands, Buttons(AddCommandButton()));
+            Help("Each project's commands (▶, tests, build, deploy, merge commands) are in its own settings: Git → Files → Project settings → Run."));
     }
 
-    /// <summary>The folders changed: the commands' and terminals' folder lists and the folder rows follow.</summary>
+    /// <summary>The folders changed: the terminals' folder lists and the folder rows follow.</summary>
     private void ProjectsChanged()
     {
-        foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null);
         foreach (var t in _terminalProfiles) FillProjects(t.Folder, t.Folder.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null, UserFolder);
         RenderColors();
     }

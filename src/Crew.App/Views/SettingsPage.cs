@@ -104,8 +104,6 @@ public sealed partial class SettingsPage
     private readonly TextBox _baseBranches = new() { Header = "Base branches for new work branches (comma separated, in order)", PlaceholderText = "app, uat, dev" };
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
-    private readonly StackPanel _commandRows = new() { Spacing = 8 };
-    private readonly List<(string Id, ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, UIElement Row)> _commands = [];
     private readonly ListView _terminalList = SettingsKit.ReorderList(6);
     private readonly Grid _terminalHead = TerminalGrid(new Border(),
         ColumnHead("Name"), ColumnHead("Command"), ColumnHead("Folder"), ColumnHead("Crew tools"), ColumnHead("Default"), new Border());
@@ -329,7 +327,6 @@ public sealed partial class SettingsPage
         _agentRunner.Text = _s.AgentRunner;
         _baseBranches.Text = string.Join(", ", _s.BaseBranches);
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
-        foreach (var c in _s.ProjectCommands) AddCommandRow(c);
         foreach (var p in Terminals.Profiles(_s)) AddTerminalRow(p);
         _rulesEditor?.Load(_s.InboxRules);
         // New or removed folders show up in the commands' project lists.
@@ -802,7 +799,6 @@ public sealed partial class SettingsPage
             .ToDictionary(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase);
         _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
         _s.AgentRunner = _agentRunner.Text.Trim();
-        _s.ProjectCommands = CommandsNow();
         _s.TerminalProfiles = TerminalsNow();
         if (_rulesEditor is not null) _s.InboxRules = _rulesEditor.Rules(); // saved as they changed; the same here
         var bases = SplitList(_baseBranches.Text);
@@ -854,19 +850,6 @@ public sealed partial class SettingsPage
         return true;
     }
 
-    private List<ProjectCommand> CommandsNow() => _commands
-        .Select(c => new ProjectCommand
-        {
-            Id = c.Id, // the row's command: saving merges the list by id (SettingsEdit)
-            Program = (c.Program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal",
-            Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
-            Title = c.Title.Text.Trim(),
-            Command = c.Command.Text.Trim(),
-            Merge = c.Merge.IsChecked == true,
-        })
-        .Where(c => c.Runnable)
-        .ToList();
-
     /// <summary>The terminals as saved, in the list's order (rows can be dragged).</summary>
     private List<TerminalProfile> TerminalsNow()
     {
@@ -901,7 +884,7 @@ public sealed partial class SettingsPage
         var command = new TextBox { PlaceholderText = "pwsh -NoLogo", Text = p?.Command ?? "", FontFamily = SettingsKit.Mono };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Terminal name");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(command, "Command");
-        MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(false));
+        MentionPopup.AttachPlaceholders(command, () => CommandRunner.Placeholders(false));
         var folder = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         FillProjects(folder, p?.Folder ?? "", UserFolder);
         var isDefault = new RadioButton { GroupName = "terminal-default", IsChecked = p?.Default == true || _terminalProfiles.Count == 0 && p is null, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
@@ -928,14 +911,6 @@ public sealed partial class SettingsPage
 
     private static Grid TerminalGrid(params FrameworkElement[] cells) =>
         TableRow([new GridLength(20), new GridLength(150), new GridLength(1, GridUnitType.Star), new GridLength(180), new GridLength(80), new GridLength(60), new GridLength(40)], cells);
-
-    private Button AddCommandButton()
-    {
-        var add = CrewButton("\uE710", "Add command");
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => AddCommandRow(null);
-        return add;
-    }
 
     /// <summary>
     /// Rules in your own words: Write rules asks the AI (through Relay), with the Inbox's notifications as examples;
@@ -1039,66 +1014,6 @@ public sealed partial class SettingsPage
     }
 
     /// <summary>One command: program, project, title and the command, with a remove button.</summary>
-    private void AddCommandRow(ProjectCommand? c)
-    {
-        var program = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var (id, label) in CommandRunner.Programs)
-        {
-            var item = new ComboBoxItem { Content = label, Tag = id };
-            program.Items.Add(item);
-            if (id == (c?.Program ?? "terminal")) program.SelectedItem = item;
-        }
-        program.SelectedItem ??= program.Items[0];
-        var project = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        FillProjects(project, c?.Project);
-        var title = new TextBox { PlaceholderText = "Run tests", Text = c?.Title ?? "" };
-        var command = new TextBox { Text = c?.Command ?? "" };
-        // An agent's text is its first message, and can be left out (it then just starts); a shell's is required.
-        void Hint() => command.PlaceholderText = CommandRunner.IsAgent((program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal") ? "First message (optional)" : "pytest -q";
-        Hint();
-        program.SelectionChanged += (_, _) => Hint();
-        var merge = new FlagToggle(MergeDialog.Glyph, "Offer on the merge button", c?.Merge == true);
-        MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(merge.IsChecked == true));
-        var remove = IconButton("\uE74D", "Remove command");
-        remove.VerticalAlignment = VerticalAlignment.Center;
-
-        // A table: the column names once above the rows, every row on the same columns.
-        if (_commandRows.Children.Count == 0)
-            _commandRows.Children.Add(CommandGrid(
-                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Merge")));
-        // The last column: the merge toggle, then the bin.
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { merge.Root, remove } };
-        var row = CommandGrid(program, project, title, command, actions);
-        var entry = (c?.Id ?? ProjectCommand.NewId(), program, project, title, command, merge, (UIElement)row);
-        _commands.Add(entry);
-        _commandRows.Children.Add(row);
-        remove.Click += (_, _) =>
-        {
-            _commands.Remove(entry);
-            _commandRows.Children.Remove(row);
-            if (_commands.Count == 0) _commandRows.Children.Clear(); // no rows: no header either
-        };
-    }
-
-    /// <summary>What "{" offers in a command: the branch picker, and the pull request's values when it's a merge method.</summary>
-    private static IReadOnlyList<(string, string)> CommandPlaceholders(bool merge) =>
-    [
-        ("branch", "a base branch, picked when it runs"),
-        ("branch:Target", "the same, asked as Target (rename after the colon)"),
-        .. merge
-            ?
-            [
-                ("pr", "the pull request's number"),
-                ("title", "its title"),
-                ("head", "its branch"),
-                ("base", "the branch it merges into"),
-                ("repo", "owner/name on GitHub"),
-                ("url", "its GitHub link"),
-                ("issue", "the Jira key in its title or branch"),
-            ]
-            : Array.Empty<(string, string)>(),
-    ];
-
     /// <summary>What "{" offers in the report prompt (MonthReports fills them).</summary>
     private static readonly IReadOnlyList<(string, string)> ReportPlaceholders =
     [
@@ -1109,57 +1024,7 @@ public sealed partial class SettingsPage
         ("hours", "their hours on the Teams time clock"),
     ];
 
-    /// <summary>
-    /// A Commands row's flag (Merge: offered on the merge button of its project's pull requests): its icon is the
-    /// toggle, tinted in the accent when on, grey when off. A click flips it.
-    /// </summary>
-    private sealed class FlagToggle
-    {
-        private readonly Border _back = new() { CornerRadius = new CornerRadius(6), VerticalAlignment = VerticalAlignment.Center };
-        private readonly FontIcon _icon;
-        private readonly Button _button;
-        private readonly string _name;
-        private bool _on;
-
-        public FrameworkElement Root => _back;
-
-        public FlagToggle(string glyph, string name, bool on)
-        {
-            _name = name;
-            _icon = new FontIcon { Glyph = glyph, FontSize = 15 };
-            _button = IconButton(_icon, name);
-            _button.Click += (_, _) => IsChecked = !_on;
-            _back.Child = _button;
-            IsChecked = on;
-        }
-
-        /// <summary>On or off (the name a CheckBox would have, so saving reads it the same).</summary>
-        public bool? IsChecked
-        {
-            get => _on;
-            set
-            {
-                _on = value == true;
-                var p = Theme.Current;
-                _back.Background = _on ? Theme.Soft(p.Accent) : null;
-                _icon.Foreground = Theme.B(_on ? p.AccentText : p.Text3);
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, _name + (_on ? " (on)" : " (off)"));
-            }
-        }
-    }
-
-    /// <summary>The last column's name, centred over its controls.</summary>
-    private static TextBlock EndHead(string text)
-    {
-        var t = ColumnHead(text);
-        t.HorizontalAlignment = HorizontalAlignment.Center;
-        return t;
-    }
-
-    private static Grid CommandGrid(params FrameworkElement[] cells) =>
-        TableRow([new GridLength(120), new GridLength(155), new GridLength(120), new GridLength(1, GridUnitType.Star), new GridLength(128)], cells); // the command gets the room; the last: ▶, merge, bin
-
-    /// <summary>One row of a settings table (Commands, Terminals): fixed columns, cells centred vertically.</summary>
+    /// <summary>One row of a settings table (Terminals): fixed columns, cells centred vertically.</summary>
     private static Grid TableRow(GridLength[] widths, FrameworkElement[] cells)
     {
         var row = new Grid { ColumnSpacing = 12 };

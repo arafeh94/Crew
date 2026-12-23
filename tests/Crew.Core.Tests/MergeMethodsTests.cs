@@ -10,20 +10,27 @@ public class MergeMethodsTests
         new(861, title, "INSTRUCT-12-fix", "dev", url, "sam", false);
 
     [Fact]
-    public void For_MatchesTheProjectFolder_IgnoringCaseAndTrailingSlash()
+    public void For_TakesTheProjectsCommandsTickedMerge_SetToRunInIt()
     {
-        var s = new CrewSettings
-        {
-            ProjectCommands =
-            [
-                new ProjectCommand { Project = @"C:\Repo\", Title = "Skill", Command = "/merge {pr}", Merge = true },
-                new ProjectCommand { Project = @"c:\repo", Title = "Tests", Command = "pytest", Merge = false },
-                new ProjectCommand { Project = @"C:\Other", Title = "Other", Command = "x", Merge = true },
-                new ProjectCommand { Project = @"C:\Repo", Title = "Empty", Command = " ", Merge = true },
-            ],
-        };
-        var found = MergeMethods.For(s, @"C:\REPO");
+        List<ProjectCommand> own =
+        [
+            new ProjectCommand { Title = "Skill", Command = "/merge {pr}", Merge = true },
+            new ProjectCommand { Title = "Tests", Command = "pytest", Merge = false },
+            new ProjectCommand { Title = "Empty", Command = " ", Merge = true },
+        ];
+        var found = MergeMethods.For(own, @"C:\Repo");
         Assert.Equal(["Skill"], found.Select(c => c.Title));
+        Assert.Equal(@"C:\Repo", found[0].Project);
+        Assert.Equal(own[0].Id, found[0].Id);
+    }
+
+    [Fact]
+    public void Options_OfSeveralProjects_OfferACommandOfTheSameNameOnce()
+    {
+        var a = MergeMethods.For([new ProjectCommand { Title = "Deploy", Command = "x {pr}", Merge = true }], @"C:\A");
+        var b = MergeMethods.For([new ProjectCommand { Title = "Deploy", Command = "y {pr}", Merge = true }], @"C:\B");
+        var options = MergeMethods.Options(new HashSet<string>(), [.. a, .. b]);
+        Assert.Equal(["cmd:Deploy"], options.Select(o => o.Id));
     }
 
     [Fact]
@@ -37,17 +44,15 @@ public class MergeMethodsTests
     }
 
     [Fact]
-    public void For_IncludesCurrentProjectCommands_ForEveryRepo()
+    public void A_command_runs_in_its_project_with_its_text_filled()
     {
         var s = new CrewSettings
         {
             ProjectCommands =
             [
                 new ProjectCommand { Project = ProjectCommand.CurrentProject, Title = "Merge", Command = "/merge {pr}", Merge = true },
-                new ProjectCommand { Project = @"C:\Other", Title = "Other", Command = "x", Merge = true },
             ],
         };
-        Assert.Equal(["Merge"], MergeMethods.For(s, @"C:\Repo").Select(c => c.Title));
         var run = s.ProjectCommands[0].In(@"C:\Repo", "/merge 7");
         Assert.Equal((@"C:\Repo", "/merge 7", "Merge", true), (run.Project, run.Command, run.Title, run.Merge));
     }
@@ -58,7 +63,7 @@ public class MergeMethodsTests
         var command = new ProjectCommand { Project = @"C:\Repo", Title = "Skill", Command = "/merge", Merge = true };
         var untitled = new ProjectCommand { Project = @"C:\Repo", Title = "", Command = "/merge {pr}", Merge = true };
         var options = MergeMethods.Options(new HashSet<string> { "squash", "merge" }, [command, untitled]);
-        Assert.Equal(["merge", "squash", @"cmd:C:\Repo|Skill", @"cmd:C:\Repo|"], options.Select(o => o.Id));
+        Assert.Equal(["merge", "squash", "cmd:Skill", "cmd:/merge {pr}"], options.Select(o => o.Id));
         Assert.Equal(["Merge", "Squash and merge", "Skill", "/merge {pr}"], options.Select(o => o.Label));
         Assert.Null(options[0].Command);
         Assert.Same(command, options[2].Command);

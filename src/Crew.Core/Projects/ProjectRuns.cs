@@ -8,7 +8,7 @@ namespace Crew.Core.Projects;
 /// What a repo's <see cref="ProjectSettings"/> change in how its files run, format and open in a terminal: new run
 /// configurations start from its defaults (the Python, the node runner); every run and terminal gets its environment
 /// (.env files, variables, working folder); terminals start with its venv or node_modules/.bin on PATH; its source
-/// folders join PYTHONPATH; and its ▶ command is the same entry Settings → Commands shows.
+/// folders join PYTHONPATH; and its ▶ command is its Project settings' own.
 /// </summary>
 public static class ProjectRuns
 {
@@ -315,6 +315,80 @@ public static class ProjectRuns
         commands.RemoveAll(c => c.Run && !c.ForCurrentProject && !c.Merge && c.Title == "Run");
         foreach (var c in commands) c.Run = false;
         return (moved, true);
+    }
+
+    /// <summary>
+    /// Moves Settings → Commands into the projects' own settings (once, from before commands were each project's): one
+    /// for a project goes to that project, one for any project to every project. A project that already has the same
+    /// title and command isn't given it twice. The Settings list is emptied.
+    /// </summary>
+    /// <returns>The projects whose settings changed.</returns>
+    public static IReadOnlyList<string> MoveCommands(List<ProjectCommand> commands, IEnumerable<string> repos, Func<string, ProjectSettings> project)
+    {
+        var moved = new List<string>();
+        var all = repos.Where(r => !string.IsNullOrWhiteSpace(r)).ToList();
+        foreach (var c in commands.Where(c => c.Runnable))
+        {
+            var targets = c.ForCurrentProject ? all : [all.FirstOrDefault(r => SamePath(r, c.Project)) ?? c.Project];
+            foreach (var repo in targets.Where(r => !string.IsNullOrWhiteSpace(r)))
+            {
+                var s = project(repo);
+                if (s.Commands.Any(x => x.Title.Trim() == c.Title.Trim() && x.Command.Trim() == c.Command.Trim())) continue;
+                var own = c.In("");
+                own.Run = false;
+                if (c.ForCurrentProject) own.Id = ProjectCommand.NewId(); // a copy per project: its own id
+                s.Commands.Add(own);
+                if (!moved.Contains(repo, StringComparer.OrdinalIgnoreCase)) moved.Add(repo);
+            }
+        }
+        commands.Clear();
+        return moved;
+    }
+
+    /// <summary>
+    /// Commands the project's own files offer, for Project settings' Add found: its package.json scripts (with its
+    /// package manager), its Makefile's and justfile's targets, docker compose, and its kind's usual build, test and
+    /// lint. Title, command; none the project's ▶ or Tests already run.
+    /// </summary>
+    public static IReadOnlyList<(string Title, string Command)> FoundCommands(string repo, ProjectInfo info, Func<string, string?> read, string manager,
+        string run = "", string test = "")
+    {
+        var found = new List<(string, string)>();
+        void Add(string title, string command)
+        {
+            if (command == run.Trim() || command == test.Trim() || found.Any(f => f.Item2 == command)) return;
+            found.Add((title, command));
+        }
+        static string Title(string name) => name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name[1..].Replace('-', ' ').Replace('_', ' ').Replace(':', ' ');
+
+        if (read(Path.Combine(repo, "package.json")) is { } package)
+            foreach (var (name, _) in NodeProject.Scripts(package))
+                Add(Title(name), NodeProject.ScriptCommand(manager, name));
+        foreach (var make in new[] { "Makefile", "makefile", "GNUmakefile" })
+            if (read(Path.Combine(repo, make)) is { } text)
+            {
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, @"^([A-Za-z][\w.-]*)\s*:(?!=)", System.Text.RegularExpressions.RegexOptions.Multiline))
+                    Add(Title(m.Groups[1].Value), "make " + m.Groups[1].Value);
+                break;
+            }
+        if ((read(Path.Combine(repo, "justfile")) ?? read(Path.Combine(repo, "Justfile"))) is { } just)
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(just, @"^([A-Za-z][\w-]*)(?:\s+[^:=\n]*)?:(?!=)", System.Text.RegularExpressions.RegexOptions.Multiline))
+                Add(Title(m.Groups[1].Value), "just " + m.Groups[1].Value);
+        if (new[] { "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml" }.Any(f => read(Path.Combine(repo, f)) is not null))
+        {
+            Add("Compose up", "docker compose up -d");
+            Add("Compose down", "docker compose down");
+        }
+        if (info.Is(ProjectKinds.DotNet)) { Add("Build", "dotnet build"); Add("Test", "dotnet test"); Add("Format", "dotnet format"); }
+        if (info.Is(ProjectKinds.Rust)) { Add("Build", "cargo build"); Add("Test", "cargo test"); Add("Lint", "cargo clippy"); }
+        if (info.Is(ProjectKinds.Go)) { Add("Build", "go build ./..."); Add("Test", "go test ./..."); Add("Vet", "go vet ./..."); }
+        if (info.Is(ProjectKinds.Python))
+        {
+            if (read(Path.Combine(repo, "requirements.txt")) is not null) Add("Install", "python -m pip install -r requirements.txt");
+            else if (read(Path.Combine(repo, "pyproject.toml")) is not null) Add("Install", "python -m pip install -e .");
+            if (read(Path.Combine(repo, "manage.py")) is not null) Add("Migrate", "python manage.py migrate");
+        }
+        return found;
     }
 
     // ---- Paths ---------------------------------------------------------------------------------------------------

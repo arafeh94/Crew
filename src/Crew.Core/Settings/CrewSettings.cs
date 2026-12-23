@@ -562,7 +562,10 @@ public class CrewSettings
             InboxRules.Add(new InboxRule(InboxRule.NotAboutMe, InboxRule.Ignore));
     }
 
-    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
+    /// <summary>
+    /// Legacy: commands per project from before they were each project's own (<see cref="Projects.ProjectSettings.Commands"/>).
+    /// Read once at start and moved there (<see cref="Projects.ProjectRuns.MoveCommands"/>); empty after that.
+    /// </summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
 
     /// <summary>
