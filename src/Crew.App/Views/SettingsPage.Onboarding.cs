@@ -327,6 +327,29 @@ public sealed partial class SettingsPage
                 : _teamsTeam.Selected.Length == 0 ? "Pick the team you clock into: clock in won't work without it."
                 : null));
 
+        yield return new Step(Onboarding.Chat, ChatGlyphs.Message, "Chat", "Allow Teams chat",
+            "Your Teams chats in Crew: read and answer them beside your issues, and start a chat with a teammate from their name. Microsoft asks you once to let Crew use your chats; Crew never sees your password.",
+            () =>
+            {
+                var allow = CrewButton(ChatGlyphs.Message, TeamsChat.AllowedNow ? "Allowed" : "Allow chat", primary: !TeamsChat.AllowedNow);
+                allow.Click += async (_, _) =>
+                {
+                    if (!TeamsClock.Connected) { Toast(allow, "Connect your Microsoft account in the Teams step first", error: true); return; }
+                    allow.IsEnabled = false;
+                    try
+                    {
+                        await TeamsChat.Instance.ConnectAsync();
+                        if (TeamsChat.AllowedNow) SetLabel(allow, "Allowed");
+                        else Toast(allow, TeamsChat.Instance.Error ?? "Microsoft didn't allow chat", error: true);
+                    }
+                    finally { allow.IsEnabled = true; }
+                };
+                return Fields(Row(allow));
+            },
+            async () => !TeamsClock.Connected ? "Connect your Microsoft account in the Teams step first."
+                : await TeamsChat.AllowedAsync() ? null
+                : "Allow chat first: Crew can't show your Teams chats without it.");
+
         yield return new Step(Onboarding.Jira, "", "Jira", "Connect to Jira",
             "Your Atlassian site, the email you sign in with, and an API token: Create token opens the page, pick Create API token there (not the one \"with scopes\") and paste it. Project keys are the boards Crew watches, for example INSTRUCT.",
             () =>

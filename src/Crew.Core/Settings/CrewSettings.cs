@@ -488,6 +488,12 @@ public class CrewSettings
     /// read through <see cref="ChatDelivery.Of"/> (<see cref="TeamsChatChecks"/> on: Checking; else the relay).
     /// </summary>
     public string TeamsChatDelivery { get; set; } = "";
+
+    /// <summary>
+    /// The Microsoft account that let Crew use its Teams chats (Microsoft's one-time consent, or a silent sign-in that
+    /// found it given). Setup's required Chat step is done while it's <see cref="TeamsAccount"/> (<see cref="Onboarding.ChatAllowed"/>).
+    /// </summary>
+    public string TeamsChatAllowedFor { get; set; } = "";
     /// <summary>
     /// Teams chats, Delivery: Checking, as settings saved before <see cref="TeamsChatDelivery"/> said it (still written,
     /// in step with it, for an older Crew). Checking: Crew checks for new messages on its own (the chat list every

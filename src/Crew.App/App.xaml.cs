@@ -102,9 +102,13 @@ public partial class App : Application
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
         // Setup, one step per page, before the home page: after each update (a new Crew version) every step; on a
-        // first run every missing step (optional ones too); after that only the required ones (Jira, team, Teams, AI),
+        // first run every missing step (optional ones too); after that only the required ones (Jira, team, Teams, chat, AI),
         // at every start until they are done.
         var version = Version();
+        // Chat allowed before this step existed (or on another install): asked silently, so setup doesn't ask again.
+        if (TeamsClock.Connected && !TeamsChat.AllowedNow)
+            try { Task.Run(() => TeamsChat.AllowedAsync()).Wait(TimeSpan.FromSeconds(3)); }
+            catch (AggregateException ex) { Log.Write("onboarding: chat check: " + ex.InnerException?.GetType().Name); }
         var missing = Crew.Core.Settings.Onboarding.AtStart(host.Settings,
             host.Secrets.Get(Crew.Core.Settings.SecretNames.Jira) is not null, host.Secrets.Get(Crew.Core.Settings.SecretNames.Relay) is not null, version);
         if (!host.Settings.OnboardingShown || (version is not null && host.Settings.OnboardedVersion != version))

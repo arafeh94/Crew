@@ -458,9 +458,40 @@ public sealed class TeamsChat
             SetState(ChatState.NeedsConsent, ex.ErrorCode == MsalError.AuthenticationCanceledError ? "Cancelled." : "Microsoft didn't allow chat: " + ex.Message);
             return false;
         }
+        RememberAllowed();
         FollowAndRetry(); // chat allowed: the relay, if it waited for that, tries again now (silently)
         var first = await RefreshAsync();
         return first.Ok;
+    }
+
+    /// <summary>The connected account let Crew use its chats, as last known (setup's Chat step).</summary>
+    public static bool AllowedNow => Crew.Core.Settings.Onboarding.ChatAllowed(S);
+
+    /// <summary>
+    /// Whether Microsoft lets Crew use the connected account's chats, asked silently (never a window): someone who
+    /// allowed it before isn't asked again in setup. A yes is kept (<see cref="Crew.Core.Settings.CrewSettings.TeamsChatAllowedFor"/>).
+    /// </summary>
+    public static async Task<bool> AllowedAsync(CancellationToken ct = default)
+    {
+        if (!TeamsClock.Connected) return false;
+        if (AllowedNow) return true;
+        try { await TeamsClock.Instance.ChatTokenAsync(false, ct); }
+        catch (Exception ex) when (ex is MsalException or OperationCanceledException or HttpRequestException)
+        {
+            Log.Write("teams chat: allowed? " + (ex is MsalException m ? Said(m) : ex.GetType().Name));
+            return false;
+        }
+        RememberAllowed();
+        return true;
+    }
+
+    /// <summary>Keeps that the connected account allowed chat, in the live settings and the file.</summary>
+    private static void RememberAllowed()
+    {
+        if (AllowedNow || !TeamsClock.Connected) return;
+        var account = S.TeamsAccount;
+        AppHost.Instance.SaveProjectEdits(s => s.TeamsChatAllowedFor = account);
+        Log.Write("teams chat: allowed");
     }
 
     // ---------------------------------------------------------------- the chat relay (Delivery: Relay)

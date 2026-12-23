@@ -6,16 +6,16 @@ namespace Crew.Core.Settings;
 /// </summary>
 public static class Onboarding
 {
-    public const string Jira = "jira", Team = "team", Teams = "teams", Projects = "projects", Branches = "branches", Ai = "ai", Widgets = "widgets";
+    public const string Jira = "jira", Team = "team", Teams = "teams", Chat = "chat", Projects = "projects", Branches = "branches", Ai = "ai", Widgets = "widgets";
 
-    public static readonly IReadOnlyList<string> Order = [Teams, Jira, Team, Projects, Branches, Ai, Widgets]; // Microsoft first: its address fills in the Jira email
+    public static readonly IReadOnlyList<string> Order = [Teams, Chat, Jira, Team, Projects, Branches, Ai, Widgets]; // Microsoft first: its address fills in the Jira email
 
     /// <summary>The steps still to do, in order.</summary>
     public static IReadOnlyList<string> Missing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
         Order.Where(step => !Done(step, s, hasJiraToken, hasRelayKey)).ToList();
 
     /// <summary>The steps Crew can't work without: setup opens at every start until they are done.</summary>
-    public static readonly IReadOnlySet<string> Required = new HashSet<string> { Jira, Team, Teams, Ai };
+    public static readonly IReadOnlySet<string> Required = new HashSet<string> { Jira, Team, Teams, Chat, Ai };
 
     /// <summary>The required steps still to do, in order: setup can't finish while there is one.</summary>
     public static IReadOnlyList<string> RequiredMissing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
@@ -38,11 +38,17 @@ public static class Onboarding
     private static bool SetUpBefore(CrewSettings s, bool hasJiraToken) =>
         hasJiraToken || s.JiraEmail.Trim().Length > 0 || s.OnboardedSteps.Count > 0;
 
+    /// <summary>The connected Microsoft account let Crew use its Teams chats (<see cref="CrewSettings.TeamsChatAllowedFor"/>).</summary>
+    public static bool ChatAllowed(CrewSettings s) =>
+        s.TeamsAccount.Length > 0 && s.TeamsChatAllowedFor.Equals(s.TeamsAccount, StringComparison.OrdinalIgnoreCase);
+
     public static bool Done(string step, CrewSettings s, bool hasJiraToken, bool hasRelayKey) => step switch
     {
         Jira => hasJiraToken && s.JiraEmail.Trim().Length > 0 && s.JiraBaseUrl.Trim().Length > 0 && s.ProjectKeys.Count > 0,
         Team => s.Team.Count > 0,
         Teams => s.TeamsAccount.Length > 0 && s.TeamsTeamId.Length > 0,
+        // Teams chat allowed (Microsoft's one-time consent) for the account connected now: another account asks again.
+        Chat => ChatAllowed(s),
         // Optional: done with a folder, or once skipped.
         Projects => s.ProjectPaths.Any(p => !string.IsNullOrWhiteSpace(p)) || s.OnboardedSteps.Contains(Projects),
         // Only with project folders; done once confirmed, or when the list isn't the untouched default.

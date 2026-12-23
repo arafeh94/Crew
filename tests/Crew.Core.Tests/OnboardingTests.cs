@@ -13,6 +13,7 @@ public class OnboardingTests
         Team = [new TeamMember("a", "Aya")],
         TeamsAccount = "me@x.com",
         TeamsTeamId = "t",
+        TeamsChatAllowedFor = "ME@x.com",
         ProjectPaths = [@"C:\code\app"],
         BaseBranches = ["dev", "app"],
         AiChain = [new ModelRef("claude", "sonnet")],
@@ -24,8 +25,24 @@ public class OnboardingTests
     public void A_fresh_install_asks_every_step_but_branches()
     {
         // No project folders yet: branches are asked only once there are some.
-        Assert.Equal([Onboarding.Teams, Onboarding.Jira, Onboarding.Team, Onboarding.Projects, Onboarding.Ai, Onboarding.Widgets],
+        Assert.Equal([Onboarding.Teams, Onboarding.Chat, Onboarding.Jira, Onboarding.Team, Onboarding.Projects, Onboarding.Ai, Onboarding.Widgets],
             Onboarding.Missing(new CrewSettings(), false, false));
+    }
+
+    [Fact]
+    public void Teams_chat_is_required_and_asked_again_for_another_account()
+    {
+        Assert.Contains(Onboarding.Chat, Onboarding.Required);
+        var s = Ready();
+        s.TeamsChatAllowedFor = "";
+        Assert.Equal([Onboarding.Chat], Onboarding.RequiredMissing(s, true, true));
+        Assert.Equal([Onboarding.Chat], Onboarding.AtStart(s, true, true)); // at every start until allowed
+        s.TeamsChatAllowedFor = "me@x.com";
+        Assert.Empty(Onboarding.RequiredMissing(s, true, true));
+        s.TeamsAccount = "other@x.com"; // switched account: allowed again for that one
+        Assert.Equal([Onboarding.Chat], Onboarding.RequiredMissing(s, true, true));
+        s.TeamsAccount = ""; // no Microsoft account: both Teams steps are missing
+        Assert.Equal([Onboarding.Teams, Onboarding.Chat], Onboarding.RequiredMissing(s, true, true));
     }
 
     [Fact]
