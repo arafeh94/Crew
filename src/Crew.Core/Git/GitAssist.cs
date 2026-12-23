@@ -79,6 +79,7 @@ public static class GitAssist
         b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
         b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
         b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
+        b.AppendLine(GitAgent.OwnSetupGuide);
         if (changes) b.AppendLine(GitAgent.RunGuide);
         if (changes) b.AppendLine(GitAgent.BrowserGuide);
         b.AppendLine(GitAgent.CodeGuide);
@@ -127,6 +128,7 @@ public static class GitAssist
         {
             b.AppendLine("Open in Crew's browser for this project (the browser tool's tab field takes the id):");
             foreach (var page in pages.Take(5)) b.AppendLine($"- {page.Id}: {page.Url}{(page.Errors > 0 ? $" ({page.Errors} console or network errors)" : "")}");
+            b.AppendLine(changes ? GitAgent.BrowserSkill : "In read only you can't act in these pages: to do something in one, say to switch to Auto.");
         }
         if (s.Database is { Length: > 0 } database)
         {

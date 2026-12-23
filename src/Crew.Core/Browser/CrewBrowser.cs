@@ -468,7 +468,8 @@ public static partial class BrowserScripts
     /// </summary>
     public const string Snapshot = """
         (() => {
-          const max = __MAX__;
+          const max = __MAX__, all = __ALL__, cap = all ? 300 : 120;
+          let below = 0;
           const seen = new Set();
           let n = Number(document.documentElement.dataset.crewRefs || 0);
           const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
@@ -480,8 +481,12 @@ public static partial class BrowserScripts
           const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[role=option],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])';
           const items = [];
           for (const el of document.querySelectorAll(sel)) {
-            if (items.length >= 300 || seen.has(el) || !visible(el)) continue;
+            if (items.length >= cap || seen.has(el) || !visible(el)) continue;
             seen.add(el);
+            const box = el.getBoundingClientRect();
+            // By default only what's in view: every element of a long page, kept in the agent's conversation, is sent
+            // again on each of its later calls. The rest is counted; full: true lists it.
+            if (!all && (box.bottom < 0 || box.top > innerHeight)) { below++; continue; }
             if (!el.dataset.crewRef) el.dataset.crewRef = "e" + (++n);
             const tag = el.tagName.toLowerCase();
             const type = tag === "input" ? (el.type || "text") : el.getAttribute("role") || tag;
@@ -497,7 +502,7 @@ public static partial class BrowserScripts
           document.documentElement.dataset.crewRefs = String(n);
           const text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").slice(0, max);
           return JSON.stringify({ url: location.href, title: document.title, readyState: document.readyState,
-            scroll: { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight }, elements: items, text,
+            scroll: { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight }, elements: items, text, below,
             textCut: (document.body ? document.body.innerText.length : 0) > max });
         })()
         """;
@@ -551,7 +556,9 @@ public static partial class BrowserScripts
     /// <summary>Puts the focus in the element at a target (Locate's lookup) and selects what it holds, to type over it.</summary>
     public static string Focus(string target) => Locate(target).Replace("el.scrollIntoView(", "el.focus(); if (el.select) el.select(); else if (el.isContentEditable) { const r0 = document.createRange(); r0.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r0); } el.scrollIntoView(");
 
-    public static string SnapshotScript(int maxText) => Snapshot.Replace("__MAX__", maxText.ToString(CultureInfo.InvariantCulture));
+    /// <param name="all">Every element (up to 300), not only those in view (up to 120).</param>
+    public static string SnapshotScript(int maxText, bool all = false) =>
+        Snapshot.Replace("__MAX__", maxText.ToString(CultureInfo.InvariantCulture)).Replace("__ALL__", all ? "true" : "false");
 
     /// <summary>A key's DevTools fields (Input.dispatchKeyEvent): key, code, Windows key code, and its text for printable ones.</summary>
     public static (string Key, string Code, int VirtualKey, string? Text) KeyOf(string name)

@@ -78,6 +78,7 @@ public sealed class BrowserLogTests
         Assert.Contains("\"e12\"", BrowserScripts.Locate("e12"));
         Assert.Contains("\"text=Sign \\u0022in\\u0022\"", BrowserScripts.Locate("text=Sign \"in\"")); // a JS string, quotes escaped
         Assert.Contains("el.focus()", BrowserScripts.Focus("#email"));
-        Assert.Contains("const max = 5000;", BrowserScripts.SnapshotScript(5000));
+        Assert.Contains("const max = 5000, all = false", BrowserScripts.SnapshotScript(5000));
+        Assert.Contains("all = true", BrowserScripts.SnapshotScript(5000, all: true));
     }
 }

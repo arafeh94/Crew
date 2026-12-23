@@ -259,5 +259,13 @@ public sealed class BrowserToolsTests
         Assert.Contains("- t4: http://localhost:5173/ (3 console or network errors)", auto);
         var readOnly = GitAssist.Prompt(state, [], "why?", DateTimeOffset.Now, reads: true, changes: false);
         Assert.DoesNotContain(GitAgent.BrowserGuide.Trim(), readOnly);
+        // Whose setup it is, in every mode: their own local apps' accounts and tokens are theirs to read.
+        Assert.Contains(GitAgent.OwnSetupGuide.Trim(), auto);
+        Assert.Contains(GitAgent.OwnSetupGuide.Trim(), readOnly);
+        // The browser skill comes with the project's open pages, in Auto; read only is told to switch.
+        Assert.Contains(GitAgent.BrowserSkill.Trim(), auto);
+        Assert.DoesNotContain(GitAgent.BrowserSkill.Trim(), readOnly);
+        Assert.Contains("switch to Auto", readOnly);
+        Assert.DoesNotContain(GitAgent.BrowserSkill.Trim(), GitAssist.Prompt(state with { Browser = null }, [], "fix", DateTimeOffset.Now, reads: true, changes: true));
     }
 }

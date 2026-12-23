@@ -108,10 +108,18 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "comment, move, assign issues), the team's board and activity, the user's projects and pull requests (list, merge), " +
         "what the user has open in Crew, showing an issue or a diff in Crew, a file kind's skill, each project's run " +
         "settings (what ▶ runs, tests, commands), each project's terminals (a ▶ run's server log), and Crew's own browser, which the user watches: open their app, click, " +
-        "type, read its console and network, run scripts, set cookies, take screenshots. Use them instead of guessing.";
+        "type, read its console and network, run scripts, set cookies, take screenshots. Use them instead of guessing. " +
+        "browser and terminal_output are here as they are: call them directly. crew_find_tools shows each other tool's " +
+        "arguments (? marks optional ones), so call it with crew_call_tool at once; describe only when an argument's meaning isn't clear.";
 
     /// <summary>The entry point's tool names (for tests).</summary>
     public static readonly IReadOnlyList<string> EntryToolNames = ["crew_find_tools", "crew_describe_tool", "crew_call_tool"];
+
+    /// <summary>
+    /// The tools the entry offers as they are, beside the three: the ones an agent in Ask Claude uses again and again,
+    /// where a find and a describe before every call cost a whole round trip each (the conversation sent again).
+    /// </summary>
+    public static readonly IReadOnlyList<string> DirectTools = ["browser", "terminal_output"];
 
     /// <summary>
     /// The tools that only read (/mcp/entry/read, for an agent in a read-only mode): Jira reads, what Crew knows, pull
@@ -150,6 +158,18 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             async ([Description("The tool's name")] string name,
                    [Description("Its arguments, as an object")] JsonElement? arguments = null,
                    CancellationToken ct = default) => await CallToolAsync(name, arguments, readOnly, ct));
+        foreach (var direct in Options.ToolCollection!.Where(t => DirectTools.Contains(t.ProtocolTool.Name) && (!readOnly || ReadTools.Contains(t.ProtocolTool.Name))))
+            yield return direct;
+    }
+
+    /// <summary>A tool's arguments in one line ("action, url?, tab?"): with them, crew_call_tool needs no describe first.</summary>
+    private static string ArgsOf(Tool t)
+    {
+        if (t.InputSchema.ValueKind != JsonValueKind.Object || !t.InputSchema.TryGetProperty("properties", out var props) || props.ValueKind != JsonValueKind.Object)
+            return "";
+        var required = t.InputSchema.TryGetProperty("required", out var r) && r.ValueKind == JsonValueKind.Array
+            ? r.EnumerateArray().Select(x => x.GetString()).ToHashSet() : [];
+        return string.Join(", ", props.EnumerateObject().Select(p => p.Name + (required.Contains(p.Name) ? "" : "?")));
     }
 
     private McpServerTool? Find(string name, bool readOnly) =>
@@ -177,7 +197,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             .OrderByDescending(x => x.Score)
             .ToList();
         if (tools.Count == 0) return $"No Crew tool fits \"{query}\". Every tool:\n" + FindTools(null, readOnly);
-        return string.Join("\n", tools.Select(x => $"{x.Tool.Name}: {FirstLine(x.Tool.Description)}"));
+        return string.Join("\n", tools.Select(x => $"{x.Tool.Name}({ArgsOf(x.Tool)}): {FirstLine(x.Tool.Description)}"));
     }
 
     internal string DescribeTool(string name, bool readOnly = false)
@@ -301,7 +321,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             "to open, test and debug their app (a dev server's localhost address) and to do anything a person can. Every action takes tab (t2; " +
             "default: the one in front); a reply says when a tab, a dialog or errors appeared. Elements (target, to): a ref from snapshot (e12), " +
             "a CSS selector, or text=Label. action: " +
-            "open (url) · snapshot (address, title, elements with refs, text; take one before acting) · click, double_click, right_click " +
+            "open (url) · snapshot (address, title, the elements in view with refs, text; take one before acting, again only when the page changed; full: every element) · click, double_click, right_click " +
             "(target, or x and y; key holds Shift/Control) · type (target, text: replaces; submit: Enter) · press (key: Enter, Control+A…) · " +
             "select (target, value: an option's value or label) · check, uncheck (target) · upload (target, files: paths) · drag (target, to) · " +
             "scroll (y px, negative up) · hover (target) · wait (target to appear, text on the page, url to contain, idle: network quiet, " +

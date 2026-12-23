@@ -17,7 +17,8 @@ namespace Crew.App.Views;
 public static class BrowserControl
 {
     private static readonly TimeSpan LoadLimit = TimeSpan.FromSeconds(30);
-    public const int MaxResult = 20_000, MaxText = 12_000, MaxWait = 30_000;
+    /// <summary>A snapshot's page text: <see cref="MaxText"/> by default (it stays in the agent's conversation), more with full.</summary>
+    public const int MaxResult = 20_000, MaxText = 4_000, MaxFullText = 12_000, MaxWait = 30_000;
 
     public static async Task<BrowserReply> RunAsync(BrowserPage page, BrowserCall c, CancellationToken ct)
     {
@@ -27,6 +28,7 @@ public static class BrowserControl
         if (page.Dialog is { } open && !c.Reads && c.Action is not ("screenshot" or "dialog"))
             return new($"Page: {page.Where} ({page.Id})\nA dialog is open: {open.Describe()}. Answer it first: dialog (accept: true or false; text: a prompt's answer).");
         var errorsBefore = page.Log.Errors;
+        var addressBefore = core.Source;
         var tabsBefore = BrowserPages.All.ToList();
         var dialog = page.NextDialog();
         page.Driving(true);
@@ -52,6 +54,13 @@ public static class BrowserControl
             page.Driving(false);
         }
         var tail = new StringBuilder();
+        // Where an action led (a click that navigated): said here, so no snapshot is needed just to know it.
+        try
+        {
+            if (page.Core is { } now && now.Source != addressBefore && c.Action is not ("snapshot" or "tabs"))
+                tail.Append($"\nNow at {now.Source} · {now.DocumentTitle}");
+        }
+        catch (Exception) { /* the page closed */ }
         var fresh = page.Log.Errors - errorsBefore;
         if (fresh > 0 && c.Action is not ("console" or "network")) tail.Append($"\n{fresh} new error{(fresh == 1 ? "" : "s")} in the console or network: read them with console or network.");
         foreach (var born in BrowserPages.All.Except(tabsBefore).Where(p => p.Opener == page.Id))
@@ -73,7 +82,7 @@ public static class BrowserControl
             case "forward": return new(core.CanGoForward ? Loaded(await page.WaitAsync(core.GoForward, LoadLimit)) : "No page to go forward to.");
             case "reload": return new(Loaded(await page.WaitAsync(core.Reload, LoadLimit)));
             case "devtools": core.OpenDevToolsWindow(); return new("DevTools is open for the developer.");
-            case "snapshot": return new(Snapshot(await EvalAsync(core, BrowserScripts.SnapshotScript(MaxText))));
+            case "snapshot": return new(Snapshot(await EvalAsync(core, BrowserScripts.SnapshotScript(c.Full ? MaxFullText : MaxText, c.Full))));
             case "click" or "double_click" or "right_click" or "hover":
             {
                 var (x, y, what, error) = await PointAsync(core, c);
@@ -524,9 +533,11 @@ public static class BrowserControl
             if (e["offscreen"] is not null) extra.Add("out of view");
             b.AppendLine($"- {e["ref"]} {e["kind"]} \"{e["label"]}\"{(extra.Count > 0 ? " (" + string.Join(", ", extra) + ")" : "")}");
         }
+        if (s["below"]?.GetValue<int>() is > 0 and var below)
+            b.AppendLine($"{below} more out of view: scroll, or snapshot with full: true.");
         b.AppendLine("Text:");
         b.Append(s["text"]?.GetValue<string>() ?? "");
-        if (s["textCut"]?.GetValue<bool>() == true) b.Append("\n… (more: scroll, or eval document.body.innerText)");
+        if (s["textCut"]?.GetValue<bool>() == true) b.Append("\n… (more: snapshot with full: true, or find a word)");
         return b.ToString();
     }
 

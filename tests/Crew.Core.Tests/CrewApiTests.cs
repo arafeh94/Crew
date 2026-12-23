@@ -328,11 +328,12 @@ public sealed class CrewApiTests : IDisposable
         var list = await Post("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         Assert.All(CrewMcp.EntryToolNames, t => Assert.Contains($"\"{t}\"", list));
         Assert.DoesNotContain("\"open_issue\"", list); // the rest load when asked
+        Assert.All(CrewMcp.DirectTools, t => Assert.Contains($"\"{t}\"", list)); // the busy ones are there as they are
 
         var found = await Post("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{"query":"browser console"}}}""");
-        Assert.Contains("browser:", found);
+        Assert.Contains("browser(action", found); // with its arguments: no describe needed
         var all = await Post("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{}}}""");
-        Assert.All(McpTools, t => Assert.Contains(t + ":", all));
+        Assert.All(McpTools, t => Assert.Contains(t + "(", all));
 
         var described = await Post("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crew_describe_tool","arguments":{"name":"open_issue"}}}""");
         Assert.Contains("key", described);
@@ -364,9 +365,9 @@ public sealed class CrewApiTests : IDisposable
             return await resp.Content.ReadAsStringAsync();
         }
         var reads = await Read("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{}}}""");
-        Assert.Contains("get_issue:", reads);
-        Assert.DoesNotContain("add_comment:", reads);
-        Assert.DoesNotContain("browser:", reads);
+        Assert.Contains("get_issue(key", reads);
+        Assert.DoesNotContain("add_comment(", reads);
+        Assert.DoesNotContain("browser(", reads);
         _host.Opened.Clear();
         var refusedWrite = await Read("""{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":{"key":"proj-8"}}}}""");
         Assert.Contains("can only read", refusedWrite);

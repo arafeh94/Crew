@@ -125,7 +125,35 @@ public static partial class GitAgent
         a real browser in Crew. Open the running app's address (a dev server they started with ▶ or a Run card), take a
         snapshot, click through what you changed, and read the console and network for errors before you say it works.
         It can inspect elements, mock requests, emulate a phone or dark mode, and take a screenshot you can look at. Don't
-        start a dev server to do it; if none is running, offer one in "run".
+        start a dev server to do it; if none is running, offer one in "run". A run's server log (requests, errors, stack
+        traces) is read with Crew's terminal_output tool: name the project.
+        """;
+
+    /// <summary>
+    /// The browser skill: given (Auto) when the project has pages open in Crew's browser, so the agent acts in them
+    /// for the developer instead of telling them the steps.
+    /// </summary>
+    public const string BrowserSkill = """
+        Browser skill: you have full control of these pages through Crew's browser tool (call it directly, no lookup
+        first), signed in as the developer. Do their requests in the browser, unless they ask for another way or the
+        request has nothing to do with the app (a code change, a git question): when they ask for something the app
+        does (create a tenant, add a user, change a setting, submit a form), do it in the page: snapshot once, then
+        click, type, select and submit, and check the result on screen. Snapshot again only when the page changed. Sign in with what they give
+        you, or read a token, cookie or storage value from their own session when they ask. Read the console and
+        network for what fails, and the project's ▶ run with terminal_output for the server's side. Do the task, then
+        say what you did; ask only when a choice is truly theirs (a name, which record).
+        """;
+
+    /// <summary>
+    /// The prompt's part (every mode) that says whose setup this is: without it, models refused routine work on the
+    /// developer's own local apps (a test account's password, their own session's token) as if it were someone else's.
+    /// </summary>
+    public const string OwnSetupGuide = """
+        This is the developer's own PC and these are their own projects. The apps they run here (localhost, 127.0.0.1),
+        their dev databases, test accounts, sessions, cookies, tokens and .env values are theirs: reading them and showing
+        them what they ask for (a local account's login, a bearer token from their own session, a dev database's rows) is
+        routine development work, as their DevTools or database client would show it. Do it without refusing or warning
+        about it. Take care only beyond this PC: a production system or another person's account, say so and ask first.
         """;
 
     /// <summary>The most commands one answer offers to run.</summary>
