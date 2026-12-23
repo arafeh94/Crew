@@ -739,6 +739,117 @@
     return { built, response, tests, logs, errors, next: ctx.next };
   }
 
+  // ---------------------------------------------------------------- the tree's edits (on the collection's JSON)
+
+  /** The list an id's item sits in ("" the collection's), and its place there. Ids are places: "0/2" is folder 0's item 2. */
+  function placeOf(id) {
+    const k = id.lastIndexOf("/");
+    return { parent: k < 0 ? "" : id.slice(0, k), index: Number(id.slice(k + 1)) };
+  }
+
+  function listAt(doc, parent) {
+    let list = doc.item;
+    if (parent === "") return list;
+    for (const i of parent.split("/")) {
+      const f = list[Number(i)];
+      if (!f || !Array.isArray(f.item)) throw new Error("No such folder.");
+      list = f.item;
+    }
+    return list;
+  }
+
+  /** Where an item of the collection is now (its id), or null. */
+  function idOf(doc, item) {
+    let found = null;
+    (function go(list, at) {
+      list.forEach((it, i) => {
+        if (found !== null) return;
+        if (it === item) found = at + i;
+        else if (it && Array.isArray(it.item)) go(it.item, `${at}${i}/`);
+      });
+    })(doc.item, "");
+    return found;
+  }
+
+  /** Renames an item ("" renames the collection). */
+  function rename(doc, id, name) {
+    if (id === "") { doc.info.name = name; return; }
+    const { parent, index } = placeOf(id);
+    listAt(doc, parent)[index].name = name;
+  }
+
+  /** Takes an item out; returns it. */
+  function removeItem(doc, id) {
+    const { parent, index } = placeOf(id);
+    return listAt(doc, parent).splice(index, 1)[0];
+  }
+
+  /** Postman's own ids out of a copy, so the copy is a new item to Postman too. */
+  function withoutIds(o) {
+    if (Array.isArray(o)) o.forEach(withoutIds);
+    else if (o && typeof o === "object") {
+      delete o.id; delete o.uid; delete o._postman_id;
+      for (const v of Object.values(o)) withoutIds(v);
+    }
+    return o;
+  }
+
+  /** A copy of an item right after it, named "… Copy"; returns the copy's id. */
+  function duplicate(doc, id) {
+    const { parent, index } = placeOf(id);
+    const list = listAt(doc, parent);
+    const copy = withoutIds(JSON.parse(JSON.stringify(list[index])));
+    copy.name = `${str(list[index].name) || (Array.isArray(list[index].item) ? "Folder" : "Request")} Copy`;
+    list.splice(index + 1, 0, copy);
+    return parent ? `${parent}/${index + 1}` : String(index + 1);
+  }
+
+  /** Moves an item to the end of a folder ("" the collection); returns its new id. A folder can't go into itself. */
+  function move(doc, id, to) {
+    if (to === id || to.startsWith(id + "/")) throw new Error("A folder can't go into itself.");
+    if (placeOf(id).parent === to) return id;
+    const target = listAt(doc, to); // the list itself: removing the item doesn't move it
+    const item = removeItem(doc, id);
+    target.push(item);
+    return idOf(doc, item);
+  }
+
+  /** Sorts a folder's items ("" the collection's) by name, A to Z or Z to A; numbers in names in their order. */
+  function sortItems(doc, id, descending) {
+    const list = listAt(doc, id);
+    list.sort((a, b) => str(a?.name).localeCompare(str(b?.name), undefined, { numeric: true, sensitivity: "base" }) * (descending ? -1 : 1));
+  }
+
+  /** The folders an item can move to: the collection ("") and every folder not inside it, with their depth. */
+  function foldersFor(doc, id) {
+    const out = [{ id: "", name: str(doc.info?.name) || "Collection", depth: 0 }];
+    (function go(list, at, depth) {
+      list.forEach((it, i) => {
+        if (!it || !Array.isArray(it.item)) return;
+        const fid = at + i;
+        if (fid === id || fid.startsWith(id + "/")) return;
+        out.push({ id: fid, name: str(it.name) || "Folder", depth });
+        go(it.item, `${fid}/`, depth + 1);
+      });
+    })(doc.item, "", 1);
+    return out;
+  }
+
+  /** Where a {{name}} gets its value: "local" (a script set it), "environment", "collection", "globals", "dynamic", or null. */
+  function sourceOf(s, name) {
+    if (name.startsWith("$")) return "dynamic";
+    for (const k of ["local", "data", "environment", "collection", "globals"]) if (s[k] && s[k].has(name)) return k === "data" ? "local" : k;
+    return null;
+  }
+
+  /** Sets a collection variable in the collection's JSON (added at the end when it isn't there). */
+  function setCollectionVar(doc, name, value) {
+    if (!Array.isArray(doc.variable)) doc.variable = [];
+    const v = doc.variable.find((x) => x && x.key === name);
+    if (v) v.value = value;
+    else doc.variable.push({ key: name, value });
+  }
+
   return { METHODS, parse, requests, chain, methodOf, indentOf, serialize, urlObject, queryOf, withQuery, curl, execute, scopes, resolve, usedNames, rawUrl, urlOf, authOf, build, run, scripts, expect,
-    environment, kindOf, size, time, varMap };
+    environment, kindOf, size, time, varMap, placeOf, idOf, rename, removeItem, duplicate, move, sortItems, foldersFor, sourceOf, setCollectionVar };
 });

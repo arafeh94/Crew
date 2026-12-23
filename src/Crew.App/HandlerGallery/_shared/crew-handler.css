@@ -97,3 +97,31 @@ a{color:var(--crew-accent-text,#ff9a66)}
 /* Dragging with the middle button: the hand everywhere. Windows' own hand: Crew's web views show only Windows'
    cursors, and grab / grabbing (the open and closed hands) came out as the arrow. */
 .crew-panning, .crew-panning * { cursor: pointer !important; }
+
+/* Crew's menu (crew-menu.js): right-click and the menu key in every viewer, its confirm in its place */
+.crew-menu{position:fixed;z-index:60;min-width:210px;max-width:320px;padding:4px;border-radius:8px;box-sizing:border-box;outline:0;
+  background:var(--crew-card2,#2b2b2b);border:1px solid var(--crew-border,#343434);
+  box-shadow:0 8px 24px color-mix(in srgb,var(--crew-page,#1a1a1a) 70%,transparent)}
+.crew-menu .mh{padding:6px 10px 4px;font-size:11px;font-weight:600;color:var(--crew-text2,#a3a3a3)}
+.crew-menu .ml{height:1px;margin:4px 6px;background:var(--crew-border,#343434)}
+.crew-menu .mi{display:flex;align-items:center;gap:10px;width:100%;height:30px;padding:0 10px;border:0;border-radius:5px;box-sizing:border-box;
+  background:transparent;color:var(--crew-text1,#ededed);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.crew-menu button.mi:hover:not([disabled]),.crew-menu button.mi:focus-visible{background:color-mix(in srgb,var(--crew-text1,#ededed) 8%,transparent);outline:0}
+.crew-menu .mi[disabled]{color:var(--crew-text3,#737373);cursor:default}
+.crew-menu .mi .crew-ico{width:16px;font-size:13px;color:var(--crew-text2,#a3a3a3)}
+.crew-menu .mi[disabled] .crew-ico{color:inherit}
+.crew-menu .mi.danger:not([disabled]),.crew-menu .mi.danger:not([disabled]) .crew-ico{color:var(--crew-critical-text,#fca5a5)}
+.crew-menu .mi .l{flex:1}
+.crew-menu .mi .k{font-size:11px;color:var(--crew-text2,#a3a3a3)}
+.crew-menu .fm{cursor:default}
+.crew-menu .fmts{display:flex;gap:2px}
+.crew-menu .fmts button{height:22px;padding:0 7px;border:1px solid var(--crew-border,#343434);border-radius:4px;background:transparent;
+  color:var(--crew-text2,#a3a3a3);font:inherit;font-size:11px;font-weight:600;cursor:pointer}
+.crew-menu .fmts button:hover,.crew-menu .fmts button:focus-visible{color:var(--crew-text1,#ededed);border-color:var(--crew-accent,#c2410c);outline:0}
+.crew-menu .mc{padding:8px 8px 6px;max-width:280px}
+.crew-menu .mc p{margin:0 0 6px;font-size:13px;color:var(--crew-text1,#ededed)}
+.crew-menu .mc .note{font-size:12px;font-weight:600;color:var(--crew-critical-text,#fca5a5)}
+.crew-menu .mc .btns{display:flex;gap:6px;margin-top:10px}
+.crew-menu .mi.on .crew-ico{color:var(--crew-accent-text,var(--crew-accent,#c2410c))}
+.crew-menu .mi .k.crew-ico{width:auto;font-size:10px}
+.crew-btn.danger{background:var(--crew-critical,#ef4444);border-color:var(--crew-critical,#ef4444);color:var(--crew-on-accent,#fff)}

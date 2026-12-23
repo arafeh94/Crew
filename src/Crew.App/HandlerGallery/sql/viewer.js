@@ -235,77 +235,29 @@
 
   // ---------------------------------------------------------------- the tables' menu
 
-  const menuEl = $("tmenu");
   const pickedTables = () => [...picked.keys].map((k) => byKey.get(k)).filter(Boolean);
 
-  /** The menu for the tables picked, at the pointer (kept inside the page). */
+  /** The menu for the tables picked, at the pointer (Crew's shared menu, crew-menu.js). */
   function openMenu(x, y) {
     const list = pickedTables();
     if (!list.length) return;
-    const head = list.length > 1 ? `<div class="mh">${list.length} tables</div>` : "";
-    menuEl.innerHTML = head + T.menu(list, info).map((it) => {
-      if (it === "-") return `<div class="ml" role="separator"></div>`;
-      const ico = `<span class="crew-ico" aria-hidden="true">${it.icon}</span>`;
-      if (it.formats) {
-        return `<div class="mi fm" role="none">${ico}<span class="l">${esc(it.label)}</span><span class="fmts">`
-          + it.formats.map((f) => `<button type="button" role="menuitem" data-id="export" data-fmt="${f}">${f.toUpperCase()}</button>`).join("") + `</span></div>`;
-      }
-      return `<button type="button" class="mi${it.danger ? " danger" : ""}" role="menuitem" data-id="${it.id}"${it.disabled ? " disabled" : ""}>`
-        + `${ico}<span class="l">${esc(it.label)}</span>${it.id === "rename" ? `<span class="k">F2</span>` : ""}</button>`;
-    }).join("");
-    place(x, y);
+    const items = T.menu(list, info).map((it) => (it === "-" ? it : { ...it, key: it.id === "rename" ? "F2" : "" }));
+    CrewMenu.open(x, y, items, {
+      label: "Tables",
+      head: list.length > 1 ? `${list.length} tables` : "",
+      pick: act,
+      close: () => {
+        const on = rowsEl.get([...picked.keys][0]);
+        if (on && document.activeElement === document.body) on.focus();
+      },
+    });
   }
 
-  function place(x, y) {
-    menuEl.hidden = false;
-    menuEl.style.left = "0px";
-    menuEl.style.top = "0px";
-    const r = menuEl.getBoundingClientRect();
-    menuEl.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
-    menuEl.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
-    menuEl.dataset.x = x;
-    menuEl.dataset.y = y;
-    (menuEl.querySelector("button:not([disabled])") || menuEl).focus();
-  }
-
-  function closeMenu() {
-    if (menuEl.hidden) return;
-    menuEl.hidden = true;
-    menuEl.innerHTML = "";
-    const on = rowsEl.get([...picked.keys][0]);
-    if (on && document.activeElement === document.body) on.focus();
-  }
-
-  menuEl.addEventListener("click", (e) => {
-    const b = e.target.closest("button");
-    if (!b || b.disabled) return;
-    if (b.dataset.confirm) { const run = menuEl._run; closeMenu(); if (run) run(); return; }
-    if (b.dataset.keep !== undefined) { closeMenu(); return; }
-    act(b.dataset.id, b.dataset.fmt);
-  });
-  menuEl.addEventListener("keydown", (e) => {
-    const items = [...menuEl.querySelectorAll("button:not([disabled])")];
-    const i = items.indexOf(document.activeElement);
-    if (e.key === "Escape") { e.preventDefault(); closeMenu(); }
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const n = items.length;
-      if (n) items[(i + (e.key === "ArrowDown" ? 1 : n - 1) + n) % n].focus();
-    }
-  });
-  document.addEventListener("pointerdown", (e) => { if (!menuEl.hidden && !menuEl.contains(e.target)) closeMenu(); }, true);
-  window.addEventListener("blur", closeMenu);
+  const closeMenu = () => CrewMenu.close();
   $("list").addEventListener("scroll", closeMenu);
 
-  /** The menu turned into its own confirm, where it was: the action's words, then it and Keep. */
-  function confirmIn(c, run) {
-    menuEl.innerHTML = `<div class="mc"><p>${esc(c.text)}</p>${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}`
-      + `<div class="btns"><button type="button" class="crew-btn ${c.danger ? "danger" : "primary"}" data-confirm="1">${esc(c.button)}</button>`
-      + `<button type="button" class="crew-btn" data-keep>Keep</button></div></div>`;
-    menuEl._run = run;
-    place(+menuEl.dataset.x, +menuEl.dataset.y);
-    menuEl.querySelector("[data-keep]").focus();
-  }
+  /** The menu turned into its own confirm, where it was. */
+  const confirmIn = (c, run) => CrewMenu.confirm(c, run);
 
   async function act(id, fmt) {
     const list = pickedTables();

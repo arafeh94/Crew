@@ -114,6 +114,31 @@ pre.out{margin:0;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--
 .run .r{text-align:right;font-variant-numeric:tabular-nums;color:var(--crew-text2,#a3a3a3)}
 .run-more{padding:4px 0 8px 52px}
 .sum{display:flex;gap:14px;align-items:center;font-size:13px;margin-bottom:10px}
+/* renaming in the tree */
+.t .n input{width:100%;height:22px;padding:0 6px;border-radius:4px;border:1px solid var(--crew-accent,#c2410c);background:var(--crew-card,#222);
+  color:var(--crew-text1,#ededed);font:inherit;font-size:13px;outline:0}
+#tree:focus{outline:0}
+/* {{variables}}: tinted where they're written, a box with the value on hover or click */
+.vwrap{position:relative;flex:1;min-width:0;display:flex}
+.vwrap > input,.vwrap > textarea{flex:1;min-width:0}
+.vlayer{position:absolute;inset:0;overflow:hidden;pointer-events:none;color:transparent;border-style:solid;border-color:transparent}
+.vlayer > div{white-space:pre}
+.vlayer mark{color:transparent;border-radius:3px;background:color-mix(in srgb,var(--crew-accent,#c2410c) 24%,transparent)}
+.vlayer mark.unset{background:color-mix(in srgb,var(--crew-warning,#eab308) 28%,transparent)}
+#vpop{position:fixed;z-index:55;width:340px;max-width:calc(100vw - 8px);padding:8px;border-radius:8px;background:var(--crew-card2,#2b2b2b);
+  border:1px solid var(--crew-border,#343434);box-shadow:0 8px 24px color-mix(in srgb,var(--crew-page,#1a1a1a) 70%,transparent)}
+#vpop input{width:100%;height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--crew-border,#343434);background:var(--crew-card,#222);
+  color:var(--crew-text1,#ededed);font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;outline:0}
+#vpop input:focus{border-color:var(--crew-accent,#c2410c)}
+#vpop input[readonly]{color:var(--crew-text2,#a3a3a3)}
+#vpop .vf{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--crew-text2,#a3a3a3)}
+#vpop .vb{width:18px;height:18px;flex:none;border-radius:4px;display:inline-grid;place-items:center;font-size:10px;font-weight:700;
+  color:var(--crew-page,#1a1a1a)}
+#vpop .vb.collection{background:var(--crew-warning,#eab308)}#vpop .vb.environment{background:var(--crew-success,#22c55e)}
+#vpop .vb.globals{background:var(--crew-info,#3b82f6)}#vpop .vb.local,#vpop .vb.dynamic{background:var(--crew-review,#a855f7)}
+#vpop .vb.unset{background:var(--crew-text2,#a3a3a3)}
+#vpop .vall{margin-left:auto;border:0;background:transparent;color:var(--crew-text2,#a3a3a3);font:inherit;font-size:12px;cursor:pointer;padding:2px 4px;border-radius:4px}
+#vpop .vall:hover,#vpop .vall:focus-visible{color:var(--crew-text1,#ededed);outline:0}
 </style>
 </head>
 <body>
@@ -125,16 +150,18 @@ pre.out{margin:0;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--
   <select id="env" aria-label="Environment"><option value="">No environment</option></select>
   <button class="crew-btn" id="runAll"><span class="crew-ico">&#xE768;</span>Run all</button>
 </div>
+<div id="vpop" hidden><input id="vval" type="text" spellcheck="false" aria-label="Value">
+  <div class="vf"><span class="vb" id="vbadge"></span><span id="vscope"></span><button type="button" class="vall" id="vall">All variables &#x2192;</button></div></div>
 <div id="main">
   <aside id="side">
     <label class="crew-search"><span class="crew-ico">&#xE721;</span><input id="find" type="search" placeholder="Find" spellcheck="false"></label>
-    <div id="tree" role="tree"></div>
+    <div id="tree" role="tree" tabindex="0" aria-label="Requests"></div>
   </aside>
   <section id="work">
     <div id="top">
       <div id="line">
         <select id="method" aria-label="Method"></select>
-        <input id="url" type="text" spellcheck="false" placeholder="https://… or {{baseUrl}}/path" aria-label="URL">
+        <span class="vwrap"><input id="url" type="text" spellcheck="false" placeholder="https://… or {{baseUrl}}/path" aria-label="URL"></span>
         <button class="crew-btn primary" id="send"><span class="crew-ico">&#xE724;</span>Send</button>
       </div>
       <div id="resolved"></div>
@@ -150,6 +177,7 @@ pre.out{margin:0;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--
   </section>
 </div>
 <script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-menu.js"></script>
 <script src="postman.js"></script>
 <script>
 "use strict";
@@ -831,6 +859,361 @@ CrewHandler.onFile(async (file, info) => {
   drawWork();
   if (!same) loadEnvironments();
 });
+
+// ---------------------------------------------------------------- the tree's menu (right-click, the menu key) and keys
+
+/** The path of names to an item, for people ("Auth / Log in"). */
+function pathName(it) {
+  const names = [];
+  for (let x = it; x; x = x.parent) names.unshift(x.name);
+  return names.join(" / ");
+}
+
+function menuItems(id) {
+  const it = byId.get(id);
+  const ro = CrewHandler.readOnly;
+  if (id === "") return [
+    { id: "run", label: "Run", icon: "&#xE768;" }, { id: "ask", label: "Ask AI", icon: "&#xE99A;" }, "-",
+    { id: "rename", label: "Rename", icon: "&#xE8AC;", key: "Ctrl+E", disabled: ro }, { id: "sort", label: "Sort", icon: "&#xE8CB;", more: true, disabled: ro || !col.items.length },
+  ];
+  if (it.folder) return [
+    { id: "run", label: "Run", icon: "&#xE768;" }, { id: "ask", label: "Ask AI", icon: "&#xE99A;" }, { id: "move", label: "Move", icon: "&#xE8DE;", more: true, disabled: ro }, "-",
+    { id: "rename", label: "Rename", icon: "&#xE8AC;", key: "Ctrl+E", disabled: ro }, { id: "duplicate", label: "Duplicate", icon: "&#xF413;", key: "Ctrl+D", disabled: ro },
+    { id: "sort", label: "Sort", icon: "&#xE8CB;", more: true, disabled: ro || !it.items.length }, { id: "delete", label: "Delete", icon: "&#xE74D;", key: "Del", danger: true, disabled: ro },
+  ];
+  return [
+    { id: "link", label: "Copy link", icon: "&#xE71B;" }, "-", { id: "ask", label: "Ask AI", icon: "&#xE99A;" }, "-",
+    { id: "rename", label: "Rename", icon: "&#xE8AC;", key: "Ctrl+E", disabled: ro }, { id: "copy", label: "Copy", icon: "&#xE8C8;", key: "Ctrl+C" },
+    { id: "duplicate", label: "Duplicate", icon: "&#xF413;", key: "Ctrl+D", disabled: ro }, { id: "delete", label: "Delete", icon: "&#xE74D;", key: "Del", danger: true, disabled: ro },
+  ];
+}
+
+/** The menu at a point: its picks go to the item's action, or to the submenu showing (Move, Sort). */
+function openMenu(id, x, y) {
+  if (!col || (id !== "" && !byId.has(id))) return;
+  if (selId !== id) select(id);
+  subPick = null;
+  CrewMenu.open(x, y, menuItems(id), {
+    label: byId.get(id)?.name ?? col.name,
+    pick: (what) => (subPick ? subPick(what) : act(id, what)),
+    close: () => { subPick = null; if (document.activeElement === document.body) $("tree").focus(); },
+  });
+}
+
+$("tree").addEventListener("contextmenu", (e) => {
+  const t = e.target.closest(".t");
+  if (!t || t.querySelector("input")) return;
+  e.preventDefault();
+  openMenu(t.dataset.id, e.clientX, e.clientY);
+});
+
+/** Edits that move items: the open folders, the picked item and the last answers follow the items, not their places. */
+function restructure(fn) {
+  const before = { open: [...open].filter(Boolean).map((id) => byId.get(id)?.raw), sel: byId.get(selId)?.raw,
+    responses: [...responses].map(([id, o]) => [byId.get(id)?.raw, o]) };
+  let result;
+  const ok = mutate((_, c) => {
+    result = fn(c.doc);
+    open.clear();
+    open.add("");
+    for (const r of before.open) { const id = r && P.idOf(c.doc, r); if (id != null) open.add(id); }
+    const sel = before.sel && P.idOf(c.doc, before.sel);
+    selId = sel ?? "";
+    responses.clear();
+    for (const [r, o] of before.responses) { const id = r && P.idOf(c.doc, r); if (id != null) responses.set(id, o); }
+  }, true);
+  return ok ? result : undefined;
+}
+
+function act(id, what) {
+  const it = byId.get(id);
+  const name = it ? it.name : col.name;
+  if (what === "run") { CrewMenu.close(); runFolder(id); return; }
+  if (what === "ask") {
+    CrewMenu.close();
+    const where = cur?.path ?? "this Postman collection";
+    CrewHandler.ask(!it ? `In the Postman collection ${where}: `
+      : it.folder ? `In the Postman collection ${where}, the folder "${pathName(it)}": `
+      : `In the Postman collection ${where}, the request "${pathName(it)}" (${P.methodOf(it.request)} ${P.rawUrl(it.request.url)}): `);
+    return;
+  }
+  if (what === "link") { CrewMenu.close(); copy(P.urlOf(it.request, session, [])); return; }
+  if (what === "copy") { CrewMenu.close(); copy(JSON.stringify(it.raw, null, 2)); return; }
+  if (what === "rename") { CrewMenu.close(); renameInRow(id); return; }
+  if (what === "duplicate") {
+    CrewMenu.close();
+    const made = restructure((doc) => P.duplicate(doc, id));
+    if (made != null) { select(made); CrewHandler.toast(`Duplicated ${name}.`); }
+    return;
+  }
+  if (what === "delete") {
+    const n = it.folder ? P.requests(it.items).length : 0;
+    CrewMenu.confirm({ text: it.folder ? `Delete the folder "${name}"?` : `Delete "${name}"?`, note: n ? `Its ${n} request${n === 1 ? "" : "s"} go with it.` : "", button: "Delete", danger: true }, () => {
+      const parentId = P.placeOf(id).parent; // a child going doesn't move its folder
+      const inside = selId === id || selId.startsWith(id + "/");
+      restructure((doc) => P.removeItem(doc, id));
+      select(inside ? parentId : byId.has(selId) ? selId : "");
+      CrewHandler.toast(`Deleted ${name}. Ctrl+Z in Code brings it back.`);
+    });
+    return;
+  }
+  if (what === "sort") {
+    CrewMenu.show([{ id: "back", label: "Sort", icon: "&#xE72B;" }, "-", { id: "az", label: "Name, A to Z", icon: "&#xE8CB;" }, { id: "za", label: "Name, Z to A", icon: "&#xE8CB;" }], name);
+    menuPick((choice) => {
+      if (choice === "back") { reopen(id); return; }
+      CrewMenu.close();
+      restructure((doc) => P.sortItems(doc, id, choice === "za"));
+      select(selId);
+    });
+    return;
+  }
+  if (what === "move") {
+    const here = P.placeOf(id).parent;
+    const targets = P.foldersFor(col.doc, id).map((f) => ({ id: "to:" + f.id, label: f.name, icon: f.id === "" ? "&#xE8F1;" : "&#xE8B7;", indent: f.depth, disabled: f.id === here, on: f.id === here }));
+    CrewMenu.show([{ id: "back", label: "Move to", icon: "&#xE72B;" }, "-", ...targets], name);
+    menuPick((choice) => {
+      if (choice === "back") { reopen(id); return; }
+      CrewMenu.close();
+      const to = choice.slice(3);
+      try {
+        restructure((doc) => P.move(doc, id, to));
+        if (to) open.add(to);
+        select(selId);
+        CrewHandler.toast(`Moved ${name} to ${to ? byId.get(to)?.name ?? "the folder" : col.name}.`);
+      } catch (e) { CrewHandler.toast(e.message); }
+    });
+  }
+}
+
+/** While a submenu shows, the menu's picks go to it. */
+let subPick = null;
+function menuPick(fn) { subPick = fn; }
+function reopen(id) {
+  subPick = null;
+  CrewMenu.show(menuItems(id));
+}
+/** The name turned into a box in its row: Enter or leaving it renames, Escape keeps the name. */
+function renameInRow(id) {
+  if (CrewHandler.readOnly) return;
+  const row = $("tree").querySelector(`.t[data-id="${CSS.escape(id)}"] .n`);
+  if (!row) return;
+  const was = id === "" ? col.name : byId.get(id).name;
+  row.innerHTML = `<input type="text" spellcheck="false" aria-label="Name">`;
+  const box = row.firstChild;
+  box.value = was;
+  box.focus();
+  box.select();
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    const name = box.value.trim();
+    if (keep && name && name !== was) restructure((doc) => P.rename(doc, id, name));
+    drawTree();
+    drawWork();
+    $("tree").focus();
+  };
+  box.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  box.addEventListener("blur", () => finish(true));
+  box.addEventListener("click", (e) => e.stopPropagation());
+}
+
+$("tree").addEventListener("keydown", (e) => {
+  if (e.target !== $("tree") || !col) return;
+  const it = byId.get(selId);
+  const ctrl = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    e.preventDefault();
+    const r = $("tree").querySelector(".t.on")?.getBoundingClientRect();
+    if (r) openMenu(selId, r.left + 24, r.bottom);
+  } else if (e.key === "F2" || (ctrl && key === "e")) { e.preventDefault(); act(selId, "rename"); }
+  else if (ctrl && key === "d" && it) { e.preventDefault(); act(selId, "duplicate"); }
+  else if (ctrl && key === "c" && it && !it.folder) { e.preventDefault(); act(selId, "copy"); }
+  else if (e.key === "Delete" && it && !CrewHandler.readOnly) {
+    e.preventDefault();
+    const r = $("tree").querySelector(".t.on")?.getBoundingClientRect();
+    if (r) { openMenu(selId, r.left + 24, r.bottom); act(selId, "delete"); }
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const rows = [...$("tree").querySelectorAll(".t")];
+    const i = rows.findIndex((r) => r.dataset.id === selId);
+    const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    if (next) { select(next.dataset.id); next.scrollIntoView({ block: "nearest" }); }
+  } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && (!it || it.folder)) {
+    e.preventDefault();
+    if (e.key === "ArrowRight") open.add(selId); else if (selId) open.delete(selId);
+    drawTree();
+  }
+});
+
+// ---------------------------------------------------------------- {{variables}}: tinted, and a box with the value on hover or click
+
+const SCOPES = { collection: ["C", "Collection"], environment: ["E", "Environment"], globals: ["G", "Globals"], local: ["S", "Set by a script"],
+  dynamic: ["$", "Dynamic: new each send"], unset: ["?", "Not set: typing adds it to the collection"] };
+
+/** A tint behind each {{name}} of a box (the URL, a body), kept in step with its text and scrolling. */
+function varLayer(box) {
+  if (!box || box._layer) return;
+  const host = box.parentElement;
+  const layer = document.createElement("div");
+  layer.className = "vlayer";
+  layer.setAttribute("aria-hidden", "true");
+  const inner = document.createElement("div");
+  layer.appendChild(inner);
+  host.style.position = host.style.position || "relative";
+  host.appendChild(layer);
+  box._layer = layer;
+  const sync = () => {
+    const cs = getComputedStyle(box);
+    layer.style.left = box.offsetLeft + "px";
+    layer.style.top = box.offsetTop + "px";
+    layer.style.width = box.offsetWidth + "px";
+    layer.style.height = box.offsetHeight + "px";
+    layer.style.right = layer.style.bottom = "auto";
+    for (const k of ["borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+      "fontFamily", "fontSize", "fontWeight", "letterSpacing", "tabSize", "borderRadius"]) layer.style[k] = cs[k];
+    layer.style.lineHeight = box.tagName === "INPUT" ? `${box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)}px` : cs.lineHeight;
+    inner.innerHTML = esc(box.value).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name) => {
+      const raw = name.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+      const src = session ? P.sourceOf(session, raw) : null;
+      return `<mark class="${src ? "" : "unset"}" data-v="${name}">${m}</mark>`;
+    });
+    inner.style.transform = `translate(${-box.scrollLeft}px,${-box.scrollTop}px)`;
+  };
+  box._sync = sync;
+  for (const ev of ["input", "scroll", "keyup", "select", "focus", "blur"]) box.addEventListener(ev, sync);
+  new ResizeObserver(sync).observe(box);
+  box.addEventListener("mousemove", (e) => hoverVar(box, e));
+  box.addEventListener("mouseleave", () => leaveVar());
+  sync();
+}
+
+/** The {{name}} under a point of a box's layer, with its box. */
+function varAt(box, x, y) {
+  if (!box._layer) return null;
+  for (const m of box._layer.querySelectorAll("mark")) {
+    for (const r of m.getClientRects()) if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return { name: m.textContent.replace(/^\{\{\s*|\s*\}\}$/g, ""), rect: r };
+  }
+  return null;
+}
+
+/** The {{name}} the caret is in, in any box. */
+function varAtCaret(box) {
+  const v = box.value, at = box.selectionStart ?? -1;
+  if (at < 0) return null;
+  const open = v.lastIndexOf("{{", at), close = v.lastIndexOf("}}", at - 1);
+  if (open < 0 || close > open) return null;
+  const end = v.indexOf("}}", open);
+  if (end < 0 || end + 2 < at) return null;
+  const name = v.slice(open + 2, end).trim();
+  return name && !name.includes("{") ? name : null;
+}
+
+let hoverTimer = 0, leaveTimer = 0, vpopFor = null;
+function hoverVar(box, e) {
+  clearTimeout(hoverTimer);
+  const hit = varAt(box, e.clientX, e.clientY);
+  if (!hit) { leaveVar(); return; }
+  clearTimeout(leaveTimer);
+  if (vpopFor === hit.name && !$("vpop").hidden) return;
+  hoverTimer = setTimeout(() => showVar(hit.name, hit.rect), 350);
+}
+function leaveVar() {
+  clearTimeout(hoverTimer);
+  clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => { if (!$("vpop").matches(":hover") && document.activeElement !== $("vval")) hideVar(); }, 300);
+}
+$("vpop").addEventListener("mouseenter", () => clearTimeout(leaveTimer));
+$("vpop").addEventListener("mouseleave", leaveVar);
+
+function showVar(name, rect) {
+  const src = P.sourceOf(session, name) || "unset";
+  const [badge, label] = SCOPES[src];
+  vpopFor = name;
+  const box = $("vval");
+  box.value = src === "dynamic" ? "" : src === "unset" ? "" : session.get(name) ?? "";
+  box.placeholder = src === "dynamic" ? name : "Value";
+  box.readOnly = src === "dynamic" || CrewHandler.readOnly;
+  $("vbadge").textContent = badge;
+  $("vbadge").className = `vb ${src}`;
+  $("vscope").textContent = src === "environment" ? `${label}: ${envs.find((e) => e.path === $("env").value)?.name ?? ""}` : label;
+  const pop = $("vpop");
+  pop.hidden = false;
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(4, Math.min(rect.left, innerWidth - w - 4)) + "px";
+  pop.style.top = (rect.bottom + 6 + h > innerHeight ? Math.max(4, rect.top - h - 6) : rect.bottom + 6) + "px";
+}
+function hideVar() {
+  $("vpop").hidden = true;
+  vpopFor = null;
+}
+
+/** A value typed in the box: a collection variable (or a new one) goes into the file; the others last this session. */
+let varTimer = 0;
+$("vval").addEventListener("input", () => {
+  const name = vpopFor;
+  if (!name) return;
+  const value = $("vval").value;
+  const src = P.sourceOf(session, name) || "unset";
+  clearTimeout(varTimer);
+  if (src === "collection" || src === "unset") {
+    session.collection.set(name, value);
+    session.collectionBase.set(name, value);
+    mutate((_, c) => P.setCollectionVar(c.doc, name, value));
+    if (src === "unset") { $("vbadge").textContent = "C"; $("vbadge").className = "vb collection"; $("vscope").textContent = "Collection"; }
+  } else {
+    session[src === "local" ? "local" : src].set(name, value);
+    $("vscope").textContent = `${SCOPES[src][1]}: this session`;
+  }
+  varTimer = setTimeout(refreshVars, 120);
+});
+$("vval").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); hideVar(); }
+});
+$("vval").addEventListener("blur", () => setTimeout(() => { if (!$("vpop").contains(document.activeElement)) hideVar(); }, 0));
+$("vall").addEventListener("click", () => {
+  hideVar();
+  tab = "vars";
+  select("");
+});
+document.addEventListener("pointerdown", (e) => { if (!$("vpop").hidden && !$("vpop").contains(e.target) && !e.target.closest(".vwrap")) hideVar(); }, true);
+
+/** What shows a variable's value follows a change: the resolved address, the tints, the cURL. */
+function refreshVars() {
+  drawResolved();
+  for (const b of document.querySelectorAll("input, textarea")) if (b._sync) b._sync();
+  if (tab === "curl" || tab === "headers") drawPane();
+}
+
+// A click in a {{name}} of any box shows its value at once.
+document.addEventListener("click", (e) => {
+  const box = e.target;
+  if (!(box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) || box.id === "vval" || box.id === "find" || !box.closest("#work")) return;
+  const name = varAtCaret(box);
+  if (!name) return;
+  const hit = box._layer && varAt(box, e.clientX, e.clientY);
+  clearTimeout(hoverTimer);
+  showVar(name, hit ? hit.rect : { left: e.clientX - 20, top: e.clientY - 10, bottom: e.clientY + 10 });
+});
+
+// The URL and the request's body show their variables tinted.
+varLayer($("url"));
+new MutationObserver(() => {
+  for (const b of $("pane").querySelectorAll("textarea[data-body]")) {
+    if (b._layer) continue;
+    const wrap = document.createElement("div");
+    wrap.className = "vwrap";
+    wrap.style.display = "block";
+    b.replaceWith(wrap);
+    wrap.appendChild(b);
+    varLayer(b);
+  }
+}).observe($("pane"), { childList: true, subtree: true });
 
 // The text changed under the page (Ctrl+Z in Crew, Code, an AI's edit): read again, the same request kept.
 let pendingText = null;

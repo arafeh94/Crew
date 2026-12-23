@@ -169,3 +169,68 @@ test("environments, response kinds, sizes and times", () => {
   assert.equal(P.size(1536), "1.5 KB");
   assert.equal(P.time(1234), "1.23 s");
 });
+
+test("the tree's edits: rename, duplicate, move, sort and delete, by place", () => {
+  const doc = {
+    info: { name: "API" },
+    item: [
+      { name: "Auth", id: "f1", item: [{ name: "Log in", id: "r1", request: { method: "POST", url: "{{baseUrl}}/login" } }] },
+      { name: "Users", item: [{ name: "b list", request: { method: "GET", url: "/u" } }, { name: "a get", request: { method: "GET", url: "/u/1" } }] },
+      { name: "Health", request: { method: "GET", url: "/health" } },
+    ],
+  };
+  P.rename(doc, "", "API v2");
+  P.rename(doc, "0/0", "Sign in");
+  assert.equal(doc.info.name, "API v2");
+  assert.equal(doc.item[0].item[0].name, "Sign in");
+
+  const copy = P.duplicate(doc, "0");
+  assert.equal(copy, "1");
+  assert.equal(doc.item[1].name, "Auth Copy");
+  assert.equal(doc.item[1].id, undefined); // a new item to Postman: its ids go
+  assert.equal(doc.item[1].item[0].id, undefined);
+  assert.equal(doc.item[0].id, "f1"); // the original keeps them
+  doc.item[1].item[0].name = "changed";
+  assert.equal(doc.item[0].item[0].name, "Sign in"); // a copy, not the same object
+
+  assert.equal(P.duplicate(doc, "0/0"), "0/1");
+  assert.equal(doc.item[0].item[1].name, "Sign in Copy");
+
+  const health = doc.item[3];
+  assert.equal(P.move(doc, "3", "2"), "2/2"); // Health into Users
+  assert.equal(doc.item[2].item[2], health);
+  assert.throws(() => P.move(doc, "2", "2"), /itself/);
+  assert.throws(() => P.move(doc, "0", "0/1"), /itself/);
+  assert.equal(P.move(doc, "2/2", ""), "3"); // back to the top
+
+  P.sortItems(doc, "2", false);
+  assert.deepEqual(doc.item[2].item.map((x) => x.name), ["a get", "b list"]);
+  P.sortItems(doc, "", true);
+  assert.deepEqual(doc.item.map((x) => x.name), ["Users", "Health", "Auth Copy", "Auth"]);
+
+  assert.equal(P.removeItem(doc, "1"), health);
+  assert.equal(P.idOf(doc, doc.item[2].item[1]), "2/1");
+  assert.equal(P.idOf(doc, health), null);
+  assert.deepEqual(P.foldersFor(doc, "2").map((f) => [f.id, f.depth]), [["", 0], ["0", 1], ["1", 1]]); // not into itself
+  assert.deepEqual(P.placeOf("2/1"), { parent: "2", index: 1 });
+  assert.deepEqual(P.placeOf("3"), { parent: "", index: 3 });
+});
+
+test("a variable's source is the first scope that has it; a typed one goes into the collection", () => {
+  const s = P.scopes({ environment: new Map([["baseUrl", "https://dev"]]), collection: new Map([["baseUrl", "https://c"], ["accessKey", "k"]]), globals: new Map([["g", "1"]]) });
+  assert.equal(P.sourceOf(s, "baseUrl"), "environment");
+  assert.equal(P.sourceOf(s, "accessKey"), "collection");
+  assert.equal(P.sourceOf(s, "g"), "globals");
+  assert.equal(P.sourceOf(s, "$guid"), "dynamic");
+  assert.equal(P.sourceOf(s, "nope"), null);
+  s.local.set("accessKey", "from a script");
+  assert.equal(P.sourceOf(s, "accessKey"), "local");
+
+  const doc = { info: { name: "x" }, item: [], variable: [{ key: "accessKey", value: "old" }] };
+  P.setCollectionVar(doc, "accessKey", "new");
+  P.setCollectionVar(doc, "accessCode", "c");
+  assert.deepEqual(doc.variable, [{ key: "accessKey", value: "new" }, { key: "accessCode", value: "c" }]);
+  const bare = { info: { name: "x" }, item: [] };
+  P.setCollectionVar(bare, "a", "1");
+  assert.deepEqual(bare.variable, [{ key: "a", value: "1" }]);
+});
