@@ -388,18 +388,25 @@ internal sealed class ProjectSettingsView : ITabPage
         _fills.Add(() => pickShell(_edit.RunProgram));
         rows.Add(Row("Runs in", "Where ▶ runs it", shells).Root);
 
-        var (browser, pickBrowser) = SettingsKit.Segmented([("", "Auto"), (ProjectSettings.On, "On"), (ProjectSettings.Off, "Off")], _edit.RunBrowser, v =>
+        var (browser, pickBrowser) = SettingsKit.Segmented([("", "Auto"), (ProjectSettings.On, "Crew"), (ProjectSettings.System, "System"), (ProjectSettings.Off, "Off")], _edit.RunBrowser, v =>
         {
             if (_filling || v == _edit.RunBrowser) return;
             _edit.RunBrowser = v;
             Changed();
             Fill();
-        }, hint: v => v == "" ? "Web apps" : null);
-        var browserRow = Row("Browser", "Opens it in Crew's browser", browser);
+        }, hint: v => v switch { "" => "Web apps in Crew", ProjectSettings.System => "Your own browser", _ => null });
+        var browserRow = Row("Browser", "Where ▶ opens it", browser);
         _fills.Add(() =>
         {
             pickBrowser(_edit.RunBrowser);
-            browserRow.Help.Text = _edit.RunBrowser == "" && _guessRun is { Web: true } g ? $"{g.Framework}: opens in Crew's browser" : "Opens it in Crew's browser";
+            browserRow.Help.Text = _edit.RunBrowser switch
+            {
+                "" when _guessRun is { Web: true } g => $"{g.Framework}: opens in Crew, beside the files",
+                "" => "Not a web app: no browser",
+                ProjectSettings.On => "Opens in Crew, beside the files",
+                ProjectSettings.System => "Opens in your own browser",
+                _ => "No browser",
+            };
         });
         rows.Add(browserRow.Root);
 

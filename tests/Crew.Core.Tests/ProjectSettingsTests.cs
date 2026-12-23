@@ -397,6 +397,7 @@ public class ProjectSettingsTests
         Assert.Equal(("make serve", "powershell", true), ProjectRuns.RunOf(new ProjectSettings { RunCommand = " make serve ", RunProgram = "powershell" }, vite));
         Assert.Equal(("npm run dev", "terminal", false), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.Off, RunProgram = "powershell" }, vite));
         Assert.Equal(("", "terminal", true), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.On }, null));
+        Assert.Equal(("", "terminal", true), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.System }, null));
     }
 
     [Theory]

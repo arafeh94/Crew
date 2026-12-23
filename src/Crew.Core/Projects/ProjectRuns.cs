@@ -277,7 +277,7 @@ public static class ProjectRuns
         var own = s.RunCommand.Trim();
         var command = own.Length > 0 ? own : guess?.Command ?? "";
         var program = own.Length > 0 && s.RunProgram.Trim() is { Length: > 0 } p ? p : "terminal";
-        var browser = s.RunBrowser switch { ProjectSettings.On => true, ProjectSettings.Off => false, _ => guess?.Web == true };
+        var browser = s.RunBrowser switch { ProjectSettings.On or ProjectSettings.System => true, ProjectSettings.Off => false, _ => guess?.Web == true };
         return (command, program, browser);
     }
 

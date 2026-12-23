@@ -24,14 +24,17 @@ public sealed class ProjectVariable
 /// </summary>
 public sealed class ProjectSettings
 {
-    public const string On = "on", Off = "off";
+    public const string On = "on", Off = "off", System = "system";
 
     // ---- Run ----
     /// <summary>What ▶ runs ("" what its framework runs: <see cref="ProjectRuns.GuessRun"/>).</summary>
     public string RunCommand { get; set; } = "";
     /// <summary>Where <see cref="RunCommand"/> runs: "" a terminal, "powershell", or an agent of Settings → Commands' programs.</summary>
     public string RunProgram { get; set; } = "";
-    /// <summary>▶ opens the app in Crew's browser: <see cref="On"/>, <see cref="Off"/>, or "" when it's a web app.</summary>
+    /// <summary>
+    /// Where ▶ opens the app: <see cref="On"/> Crew's browser (a tab beside the Git tab's files), <see cref="System"/>
+    /// the computer's own browser, <see cref="Off"/> nowhere, "" Crew's browser when it's a web app.
+    /// </summary>
     public string RunBrowser { get; set; } = "";
     /// <summary>The address it opens ("" the first local address the run prints).</summary>
     public string RunAddress { get; set; } = "";
