@@ -57,7 +57,9 @@ internal sealed class CalendarPage : ICalendarView
     private readonly DayAgenda _todayAgenda = new();
     private bool _readingToday;
     private readonly Grid _dayView = new() { ColumnSpacing = 24, Visibility = Visibility.Collapsed };
-    private readonly DayAgenda _dayAgenda = new();
+    private readonly DayAgenda _dayAgenda;
+    /// <summary>The day the Day view last picked a meeting for (its now or next, once per day shown).</summary>
+    private DateOnly? _pickedFor;
     private readonly MiniMonth _month = new();
     private readonly TextBlock _daySummaryHead;
     private readonly TextBlock _daySummary;
@@ -83,6 +85,7 @@ internal sealed class CalendarPage : ICalendarView
     public CalendarPage()
     {
         var t = Theme.Current;
+        _dayAgenda = new DayAgenda(e => Select(e.Id));
 
         // The bar: Today, previous / next, what's shown, then a date and Day / Week.
         var today = CrewButton(CalendarGlyphs.Today, "Today");
@@ -101,7 +104,8 @@ internal sealed class CalendarPage : ICalendarView
         _spans.Root.Width = 190;
         _spans.Select(1);
         _spans.Picked += _ => Go(_day);
-        var bar = new Grid { ColumnSpacing = 6, Margin = new Thickness(0, 0, 0, 12) };
+        // Above the page and its side panels: Day / Week stays where it is whatever opens beside.
+        var bar = new Grid { ColumnSpacing = 6, Margin = new Thickness(20, 16, 16, 12) };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -195,7 +199,7 @@ internal sealed class CalendarPage : ICalendarView
         for (var i = 0; i < 4; i++) _skeleton.Children.Add(SkeletonLines(2, 12, 0.5));
         _failed = new CalendarFailed(() => ShowAsync(opening: true));
 
-        var main = new Grid { Padding = new Thickness(20, 16, 12, 0) };
+        var main = new Grid { Padding = new Thickness(20, 0, 12, 0) };
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -214,7 +218,7 @@ internal sealed class CalendarPage : ICalendarView
         var left = new StackPanel { Width = 250, Spacing = 20, Children = { _month.Root, summary } };
         var agenda = new ScrollViewer
         {
-            Content = new Border { MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 0, 12, 16), Child = _dayAgenda.Root },
+            Content = new Border { Padding = new Thickness(0, 0, 12, 16), Child = _dayAgenda.Root },
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
@@ -230,7 +234,6 @@ internal sealed class CalendarPage : ICalendarView
         Grid.SetRow(_scroll, 3);
         Grid.SetRow(_skeleton, 3);
         Grid.SetRow(_failed.Root, 3);
-        main.Children.Add(bar);
         main.Children.Add(_heads);
         main.Children.Add(_allDay);
         main.Children.Add(_scroll);
@@ -284,7 +287,13 @@ internal sealed class CalendarPage : ICalendarView
         Put(_columns, _detailsRule, 1);
         Put(_columns, _detailsColumn, 2);
         Put(_columns, _todayColumn, 2);
-        _root.Children.Add(_columns);
+        var page = new Grid();
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(_columns, 1);
+        page.Children.Add(bar);
+        page.Children.Add(_columns);
+        _root.Children.Add(page);
         _root.Children.Add(_connect.Root);
         Header = new TextBlock { Text = "Calendar" };
         _clock.Tick += (_, _) => Tick();
@@ -576,10 +585,10 @@ internal sealed class CalendarPage : ICalendarView
         return bar;
     }
 
-    /// <summary>Beside the week: the meeting picked, else today's agenda; nothing beside the day view.</summary>
+    /// <summary>Beside the week: the meeting picked, else today's agenda. Beside the day: the meeting picked.</summary>
     private void ShowSide()
     {
-        var details = Week && Find(_selected) is not null;
+        var details = Find(_selected) is not null;
         var today = Week && !details;
         _detailsColumn.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
         _todayColumn.Visibility = today ? Visibility.Visible : Visibility.Collapsed;
@@ -621,6 +630,20 @@ internal sealed class CalendarPage : ICalendarView
         var today = CalendarRange.Today(now, zone);
         _month.Show(_day, today);
         _dayAgenda.Show(_day, _events, now);
+        // A day shown the first time: its meeting on now, else the next, else its first, in the side panel.
+        var shown = _dayAgenda.Shown;
+        if (_pickedFor != _day && _events.Count > 0)
+        {
+            _pickedFor = _day;
+            if (!shown.Any(e => e.Id == _selected))
+            {
+                _selected = (shown.FirstOrDefault(e => e.InProgress(now) && CalendarAgenda.Counts(e))
+                    ?? shown.FirstOrDefault(e => e.Start > now && CalendarAgenda.Counts(e))
+                    ?? shown.FirstOrDefault(CalendarAgenda.Counts) ?? shown.FirstOrDefault())?.Id;
+                ShowSide();
+            }
+        }
+        _dayAgenda.Picked(_selected);
         var timed = CalendarLayout.Blocks(_events, _day, zone).Select(b => b.Event).ToList();
         var counted = timed.Where(CalendarAgenda.Counts).ToList();
         var minutes = (int)counted.Sum(e => (e.End - e.Start).TotalMinutes);

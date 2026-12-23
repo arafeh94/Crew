@@ -473,6 +473,8 @@ internal sealed class MeetingRow
     private readonly StackPanel _answer = MeetingText.Answer();
     private readonly Button _join = ChatSession.JoinButton(small: true);
     private readonly Border _detailsHolder = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(62, 4, 4, 6) };
+    // The shared picked look, under the row's content (its card's padding covered).
+    private readonly Grid _picked = PickedMark(radius: 6, inset: 8);
     private MeetingDetails? _details;
     private DateTimeOffset _linkClicked;
 
@@ -498,6 +500,7 @@ internal sealed class MeetingRow
         grid.Children.Add(time);
         grid.Children.Add(middle);
         grid.Children.Add(_join);
+        _picked.Margin = new Thickness(-10, -8, -10, -8);
         _card = new Border
         {
             Background = Theme.B(t.Card),
@@ -505,7 +508,7 @@ internal sealed class MeetingRow
             BorderBrush = Theme.B(t.Card),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 8, 10, 8),
-            Child = grid,
+            Child = new Grid { Children = { _picked, grid } },
         };
         Pressable(_card, () =>
         {
@@ -535,6 +538,9 @@ internal sealed class MeetingRow
         _detailsHolder.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(_card, Event.Title + (on ? ", details open" : ""));
     }
+
+    /// <summary>Picked for the side panel beside the agenda (the Calendar tab's Day view).</summary>
+    public void Picked(bool on) => _picked.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>The next meeting of the day: outlined in the accent (the Calendar tab's agenda).</summary>
     public void Mark(bool next) => _card.BorderBrush = Theme.B(next ? Theme.Current.Accent : Theme.Current.Card);
