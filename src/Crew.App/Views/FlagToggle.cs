@@ -6,7 +6,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A command row's flag (Project settings → Commands' Merge: offered on the merge button of the project's pull requests): its icon is the
+/// A command row's flag (Settings → Projects → Commands' Merge: offered on the merge button of the project's pull requests): its icon is the
 /// toggle, tinted in the accent when on, grey when off. A click flips it.
 /// </summary>
 internal sealed class FlagToggle

@@ -628,33 +628,34 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The Run popup: projects on the left, that project's commands on the right (its Project settings → Run →
+    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Projects →
     /// Commands), and Run. An agent command opens the agent with it; a shell command runs in the project folder.
     /// </summary>
     private void OpenRunCommand(Button anchor)
     {
         var s = _host.Settings;
-        var byProject = s.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(p => (Project: p, Commands: _host.Runs.For(p).Project.Commands.Where(c => c.Runnable).Select(c => c.In(p)).ToList()))
-            .Where(x => x.Commands.Count > 0).ToList();
+        var commands = s.ProjectCommands.Where(c => c.Runnable).ToList();
         var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
-        if (byProject.Count == 0)
+        if (commands.Count == 0)
         {
-            var go = CrewButton("\uE8AB", "Git");
-            go.Click += (_, _) => { flyout.Hide(); OpenGitTab(); };
+            var go = CrewButton("\uE713", "Settings");
+            go.Click += (_, _) => { flyout.Hide(); OpenSettingsTab(); };
             flyout.Content = new StackPanel
             {
                 Spacing = 12,
                 MaxWidth = 360,
-                Children = { Text("No commands yet. Add them in a project's settings: Git → Files → Project settings → Run.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)), go },
+                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)), go },
             };
             flyout.ShowAt(anchor);
             return;
         }
         static string Folder(string p) => System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : p;
-        var commands = byProject.SelectMany(x => x.Commands).ToList();
-        var projects = byProject.Select(x => x.Project).ToList();
-        bool For(ProjectCommand c, string? project) => string.Equals(c.Project, project, StringComparison.OrdinalIgnoreCase);
+        // "Any project" commands show under every project; the project picked on the left is where they run.
+        var anyCurrent = commands.Any(c => c.ForCurrentProject);
+        var projects = commands.Where(c => !c.ForCurrentProject).Select(c => c.Project)
+            .Concat(anyCurrent ? s.ProjectPaths : [])
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        bool For(ProjectCommand c, string? project) => c.ForCurrentProject || string.Equals(c.Project, project, StringComparison.OrdinalIgnoreCase);
         var projectList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
         foreach (var p in projects)
         {
@@ -671,7 +672,7 @@ public sealed partial class MainWindow : Window
         {
             commandList.Items.Clear();
             var project = (projectList.SelectedItem as ListViewItem)?.Tag as string;
-            shown = commands.Where(c => For(c, project)).ToList();
+            shown = commands.Where(c => For(c, project)).Select(c => c.ForCurrentProject && project is not null ? c.In(project) : c).ToList();
             for (var i = 0; i < shown.Count; i++)
             {
                 var c = shown[i];

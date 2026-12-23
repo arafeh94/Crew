@@ -104,6 +104,8 @@ public sealed partial class SettingsPage
     private readonly TextBox _baseBranches = new() { Header = "Base branches for new work branches (comma separated, in order)", PlaceholderText = "app, uat, dev" };
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
+    private readonly StackPanel _commandRows = new() { Spacing = 8 };
+    private readonly List<(string Id, ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, UIElement Row)> _commands = [];
     private readonly ListView _terminalList = SettingsKit.ReorderList(6);
     private readonly Grid _terminalHead = TerminalGrid(new Border(),
         ColumnHead("Name"), ColumnHead("Command"), ColumnHead("Folder"), ColumnHead("Crew tools"), ColumnHead("Default"), new Border());
@@ -327,6 +329,7 @@ public sealed partial class SettingsPage
         _agentRunner.Text = _s.AgentRunner;
         _baseBranches.Text = string.Join(", ", _s.BaseBranches);
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
+        foreach (var c in _s.ProjectCommands) AddCommandRow(c);
         foreach (var p in Terminals.Profiles(_s)) AddTerminalRow(p);
         _rulesEditor?.Load(_s.InboxRules);
         // New or removed folders show up in the commands' project lists.
@@ -799,6 +802,7 @@ public sealed partial class SettingsPage
             .ToDictionary(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase);
         _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
         _s.AgentRunner = _agentRunner.Text.Trim();
+        _s.ProjectCommands = CommandsNow();
         _s.TerminalProfiles = TerminalsNow();
         if (_rulesEditor is not null) _s.InboxRules = _rulesEditor.Rules(); // saved as they changed; the same here
         var bases = SplitList(_baseBranches.Text);
@@ -849,6 +853,19 @@ public sealed partial class SettingsPage
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
         return true;
     }
+
+    private List<ProjectCommand> CommandsNow() => _commands
+        .Select(c => new ProjectCommand
+        {
+            Id = c.Id, // the row's command: saving merges the list by id (SettingsEdit)
+            Program = (c.Program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal",
+            Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
+            Title = c.Title.Text.Trim(),
+            Command = c.Command.Text.Trim(),
+            Merge = c.Merge.IsChecked == true,
+        })
+        .Where(c => c.Runnable)
+        .ToList();
 
     /// <summary>The terminals as saved, in the list's order (rows can be dragged).</summary>
     private List<TerminalProfile> TerminalsNow()
@@ -1013,7 +1030,67 @@ public sealed partial class SettingsPage
         box.SelectedItem ??= current;
     }
 
-    /// <summary>One command: program, project, title and the command, with a remove button.</summary>
+    private Button AddCommandButton()
+    {
+        var add = CrewButton("\uE710", "Add command");
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        add.Click += (_, _) => AddCommandRow(null);
+        return add;
+    }
+
+    /// <summary>One command: program, project, title and the command, with Merge and a remove button.</summary>
+    private void AddCommandRow(ProjectCommand? c)
+    {
+        var program = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var (id, label) in CommandRunner.Programs)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = id };
+            program.Items.Add(item);
+            if (id == (c?.Program ?? "terminal")) program.SelectedItem = item;
+        }
+        program.SelectedItem ??= program.Items[0];
+        var project = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        FillProjects(project, c?.Project);
+        var title = new TextBox { PlaceholderText = "Run tests", Text = c?.Title ?? "" };
+        var command = new TextBox { Text = c?.Command ?? "", FontFamily = SettingsKit.Mono };
+        // An agent's text is its first message, and can be left out (it then just starts); a shell's is required.
+        void Hint() => command.PlaceholderText = CommandRunner.IsAgent((program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal") ? "First message (optional)" : "pytest -q";
+        Hint();
+        program.SelectionChanged += (_, _) => Hint();
+        var merge = new FlagToggle(MergeDialog.Glyph, "Offer on the merge button", c?.Merge == true);
+        MentionPopup.AttachPlaceholders(command, () => CommandRunner.Placeholders(merge.IsChecked == true));
+        var remove = IconButton("\uE74D", "Remove command");
+        remove.VerticalAlignment = VerticalAlignment.Center;
+
+        // A table: the column names once above the rows, every row on the same columns.
+        if (_commandRows.Children.Count == 0)
+            _commandRows.Children.Add(CommandGrid(
+                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Merge")));
+        // The last column: the merge toggle, then the bin.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { merge.Root, remove } };
+        var row = CommandGrid(program, project, title, command, actions);
+        var entry = (c?.Id ?? ProjectCommand.NewId(), program, project, title, command, merge, (UIElement)row);
+        _commands.Add(entry);
+        _commandRows.Children.Add(row);
+        remove.Click += (_, _) =>
+        {
+            _commands.Remove(entry);
+            _commandRows.Children.Remove(row);
+            if (_commands.Count == 0) _commandRows.Children.Clear(); // no rows: no header either
+        };
+    }
+
+    /// <summary>The last column's name, centred over its controls.</summary>
+    private static TextBlock EndHead(string text)
+    {
+        var t = ColumnHead(text);
+        t.HorizontalAlignment = HorizontalAlignment.Center;
+        return t;
+    }
+
+    private static Grid CommandGrid(params FrameworkElement[] cells) =>
+        TableRow([new GridLength(120), new GridLength(155), new GridLength(120), new GridLength(1, GridUnitType.Star), new GridLength(96)], cells); // the command gets the room; the last: merge, bin
+
     /// <summary>What "{" offers in the report prompt (MonthReports fills them).</summary>
     private static readonly IReadOnlyList<(string, string)> ReportPlaceholders =
     [
@@ -1024,7 +1101,7 @@ public sealed partial class SettingsPage
         ("hours", "their hours on the Teams time clock"),
     ];
 
-    /// <summary>One row of a settings table (Terminals): fixed columns, cells centred vertically.</summary>
+    /// <summary>One row of a settings table (Commands, Terminals): fixed columns, cells centred vertically.</summary>
     private static Grid TableRow(GridLength[] widths, FrameworkElement[] cells)
     {
         var row = new Grid { ColumnSpacing = 12 };

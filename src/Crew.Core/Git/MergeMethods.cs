@@ -5,7 +5,7 @@ namespace Crew.Core.Git;
 
 /// <summary>
 /// What the merge button offers for a pull request: GitHub's methods the repo allows, then the project's commands
-/// ticked "Merge" in its Project settings (Run → Commands). A command runs with the pull request filled into its placeholders:
+/// ticked "Merge" in Settings → Projects → Commands. A command runs with the pull request filled into its placeholders:
 /// {pr}, {title}, {head}, {base}, {url}, {repo} (owner/name) and {issue} (the Jira key, or empty), in any case. Other
 /// "{…}" are asked like any project command's (<see cref="CommandInputs"/>).
 /// </summary>
@@ -28,9 +28,12 @@ public static partial class MergeMethods
     /// </summary>
     public static string Id(ProjectCommand c) => "cmd:" + (string.IsNullOrWhiteSpace(c.Title) ? c.Command.Trim() : c.Title.Trim());
 
-    /// <summary>The project's commands ticked as merge methods (<paramref name="commands"/>: its Project settings'), in their order, set to run in <paramref name="repo"/>.</summary>
+    /// <summary>
+    /// The commands ticked as merge methods for the project in <paramref name="repo"/> (Settings' commands: its own and
+    /// the "Any project" ones), in Settings order, set to run in <paramref name="repo"/>.
+    /// </summary>
     public static IReadOnlyList<ProjectCommand> For(IEnumerable<ProjectCommand> commands, string repo) =>
-        commands.Where(c => c.Merge && c.Runnable).Select(c => c.In(repo)).ToList();
+        commands.Where(c => c.Merge && c.Runnable && (c.ForCurrentProject || SameFolder(c.Project, repo))).Select(c => c.In(repo)).ToList();
 
     public static IReadOnlyList<Option> Options(IReadOnlySet<string> allowed, IReadOnlyList<ProjectCommand> commands) =>
     [

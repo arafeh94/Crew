@@ -41,7 +41,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log")); // every AI call, for the AI log page
         ReloadSettings();
         MoveRuns();
-        MoveCommands();
+        MoveCommandsBack();
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
         Issues.Changed += SaveJiraCopy;
@@ -69,22 +69,23 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     }
 
     /// <summary>
-    /// Once: Settings → Commands into each project's own settings (<see cref="Crew.Core.Projects.ProjectRuns.MoveCommands"/>),
-    /// then out of Settings. Settings keep them if a project's settings couldn't be written, so nothing is lost.
+    /// Once: commands kept in projects' own settings back into Settings → Projects → Commands
+    /// (<see cref="Crew.Core.Projects.ProjectRuns.MoveCommandsBack"/>), Settings saved first, then the projects emptied.
     /// </summary>
-    private void MoveCommands()
+    private void MoveCommandsBack()
     {
         try
         {
-            if (Settings.ProjectCommands.Count == 0) return;
+            var repos = Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+            if (!repos.Any(r => Runs.For(r).Project.Commands.Count > 0)) return;
             var list = Settings.ProjectCommands.ToList();
-            var moved = Crew.Core.Projects.ProjectRuns.MoveCommands(list, Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)), r => Runs.For(r).Project);
-            var failed = moved.Where(r => !Runs.Save(r)).ToList();
-            if (failed.Count > 0) { Log.Write($"settings: commands not moved: {failed.Count} project(s)' settings couldn't be written"); return; }
-            SaveProjectEdits(s => s.ProjectCommands.Clear());
-            Log.Write($"settings: moved the commands into {moved.Count} project(s)' settings");
+            var changed = Crew.Core.Projects.ProjectRuns.MoveCommandsBack(list, repos, r => Runs.For(r).Project);
+            var added = list.Count - Settings.ProjectCommands.Count;
+            SaveProjectEdits(s => s.ProjectCommands = list.Select(c => c.In(c.Project)).ToList());
+            var failed = changed.Count(r => !Runs.Save(r));
+            Log.Write($"settings: moved {added} command(s) back into Settings from {changed.Count} project(s)" + (failed > 0 ? $"; {failed} project(s)' settings couldn't be written" : ""));
         }
-        catch (Exception ex) { Log.Error("settings: moving the commands into the projects", ex); }
+        catch (Exception ex) { Log.Error("settings: moving the commands back into Settings", ex); }
     }
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
@@ -634,9 +635,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             var manager = Crew.Core.Projects.ProjectRuns.Manager(repo, settings, File.Exists, Read(Path.Combine(repo, "package.json")));
             var run = Crew.Core.Projects.ProjectRuns.GuessRun(repo, info, Read, manager,
                 info.Is(Crew.Core.Projects.ProjectKinds.DotNet) ? Crew.Core.Projects.ProjectRuns.DotNetProjects(repo) : null);
-            var test = Crew.Core.Projects.ProjectRuns.GuessTest(repo, info, Read, manager);
-            return new Crew.Core.Projects.ProjectRunCall.Found(run, test,
-                Crew.Core.Projects.ProjectRuns.FoundCommands(repo, info, Read, manager, settings.RunCommand.Length > 0 ? settings.RunCommand : run?.Command ?? "", settings.TestCommand.Length > 0 ? settings.TestCommand : test));
+            return new Crew.Core.Projects.ProjectRunCall.Found(run, Crew.Core.Projects.ProjectRuns.GuessTest(repo, info, Read, manager));
         }, ct);
         OnUi(() =>
         {

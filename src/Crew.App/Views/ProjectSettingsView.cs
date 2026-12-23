@@ -58,8 +58,6 @@ internal sealed class ProjectSettingsView : ITabPage
     private ProjectInfo _info = new(ProjectKinds.None, "project");
     private IReadOnlyList<(string Path, string Label)> _pythons = [];
     private IReadOnlyList<(string Name, string Command)> _scripts = [];
-    /// <summary>Commands the project's files offer (package.json scripts, Makefile targets…), for Found.</summary>
-    private IReadOnlyList<(string Title, string Command)> _foundCommands = [];
     private string _guessManager = NodeProject.Npm;
     private string _guessTest = "";
     private RunGuess? _guessRun;
@@ -258,16 +256,13 @@ internal sealed class ProjectSettingsView : ITabPage
                     : [];
                 var test = ProjectRuns.GuessTest(repo, info, Read, manager);
                 var run = ProjectRuns.GuessRun(repo, info, Read, manager, info.Is(ProjectKinds.DotNet) ? ProjectRuns.DotNetProjects(repo) : null);
-                var found = ProjectRuns.FoundCommands(repo, info, Read, manager,
-                    settings.RunCommand.Trim().Length > 0 ? settings.RunCommand : run?.Command ?? "", settings.TestCommand.Trim().Length > 0 ? settings.TestCommand : test);
-                return (Info: info, Guess: guess, Pythons: pythons, Scripts: NodeProject.Scripts(package), Found: found,
+                return (Info: info, Guess: guess, Pythons: pythons, Scripts: NodeProject.Scripts(package),
                     Test: test, Env: ProjectDetector.EnvFiles(repo), Run: run,
                     Idea: GitPage.SourceRoots(repo), Suggest: ProjectDetector.HideSuggestions(repo, info, hidden),
                     Venv: ProjectRuns.Tools(repo, settings, f => File.Exists(f) || Directory.Exists(f)).Venv);
             });
             (_info, _guessManager, _pythons, _scripts, _guessTest, _envFound, _ideaRoots, _suggest, _venv, _guessRun) =
                 (look.Info, look.Guess, look.Pythons, look.Scripts, look.Test, look.Env, look.Idea, look.Suggest, look.Venv, look.Run);
-            _foundCommands = look.Found;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("project settings: look: " + ex.Message); }
         Build();
@@ -313,7 +308,6 @@ internal sealed class ProjectSettingsView : ITabPage
         }
 
         Section("\uE768", "Run", RunRows(node));
-        Section("\uE945", "Commands", CommandsRows());
         if (python || node) Section("\uE943", "Defaults", DefaultRows(python, node));
         Section("\uE81E", "Environment", EnvironmentRows());
         Section("\uE756", "Terminal", TerminalRow());
@@ -469,143 +463,16 @@ internal sealed class ProjectSettingsView : ITabPage
 
         var test = Box("Test command", BoxWidth, () => _edit.TestCommand, v => _edit.TestCommand = v, () => _guessTest.Length > 0 ? _guessTest : "None");
         rows.Add(Row("Tests", "Files ⋯ → Run tests", test, Gutter()).Root);
-        return [.. rows];
-    }
-
-    // ---- Commands ----------------------------------------------------------------------------------------------------
-
-    // One row per command, kept by its id: Fill adds, removes and re-orders rows, and puts saved text in a box only
-    // when it changed, so typing in one never redraws the others.
-    private readonly StackPanel _commandList = new() { Spacing = 8 };
-    private readonly Dictionary<string, (Grid Row, TextBox Title, TextBox Command, SearchPicker Program, FlagToggle Merge)> _commandRows = new(StringComparer.Ordinal);
-
-    private ProjectCommand? CommandOf(string id) => _edit.Commands.FirstOrDefault(c => c.Id == id);
-
-    private UIElement[] CommandsRows()
-    {
-        var add = CrewButton("\uE710", "Add", text: true);
-        add.Click += (_, _) =>
-        {
-            var c = new ProjectCommand();
-            _edit.Commands.Add(c);
-            Changed();
-            Fill();
-            if (_commandRows.TryGetValue(c.Id, out var row)) row.Title.Focus(FocusState.Programmatic);
-        };
-
-        // Found: what the project's files offer, picked one at a time (or all), each added once.
-        var found = CrewButton("\uE721", "Found", text: true);
-        Hint(found, "From the project's files");
-        found.Click += (_, _) =>
-        {
-            var menu = new MenuFlyout();
-            var left = FoundLeft();
-            if (left.Count > 1)
-            {
-                menu.Items.Add(MenuItem("Add all", "\uE710", () => AddFound(left), left.Count.ToString()));
-                menu.Items.Add(new MenuFlyoutSeparator());
-            }
-            foreach (var f in left) menu.Items.Add(MenuItem(f.Title, "\uE756", () => AddFound([f]), f.Command));
-            menu.ShowAt(found);
-        };
-        _fills.Add(() => found.Visibility = FoundLeft().Count > 0 ? Visibility.Visible : Visibility.Collapsed);
 
         // The AI sets them up: the words go in the Git tab's Ask Claude box (not sent); it uses project_run.
         var ask = CrewButton("\uE99A", "Ask Claude", text: true);
-        Hint(ask, "Sets up ▶, tests and commands");
+        Hint(ask, "Sets up ▶ and tests");
         ask.Click += (_, _) => _host.Ask(
             $"Set up how {_name} runs in Crew. Read the project, then use Crew's project_run tool (get first) to set what ▶ runs " +
-            "and where it opens, the test command, and the commands I'd use here (build, lint, migrate, deploy…; merge ones if the " +
-            "project merges pull requests in a special way). Keep what's already right, and tell me what you set.");
-
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(-14, 0, 0, 0), Children = { add, found, ask } };
-        _fills.Add(SyncCommands);
-        return [new StackPanel { Padding = new Thickness(18, 14, 18, 10), Spacing = 8, Children = { _commandList, bar } }];
-    }
-
-    /// <summary>What the project's files offer that isn't here yet.</summary>
-    private List<(string Title, string Command)> FoundLeft() =>
-        _foundCommands.Where(f => !_edit.Commands.Any(c => c.Command.Trim() == f.Command)).ToList();
-
-    private void AddFound(IEnumerable<(string Title, string Command)> picked)
-    {
-        foreach (var (title, command) in picked)
-            if (!_edit.Commands.Any(c => c.Command.Trim() == command)) _edit.Commands.Add(new ProjectCommand { Title = title, Command = command });
-        Changed();
-        Fill();
-    }
-
-    private void SyncCommands()
-    {
-        var ids = _edit.Commands.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var gone in _commandRows.Keys.Where(k => !ids.Contains(k)).ToList())
-        {
-            _commandList.Children.Remove(_commandRows[gone].Row);
-            _commandRows.Remove(gone);
-        }
-        for (var i = 0; i < _edit.Commands.Count; i++)
-        {
-            var c = _edit.Commands[i];
-            if (!_commandRows.TryGetValue(c.Id, out var row)) _commandRows[c.Id] = row = CommandRow(c.Id);
-            if (row.Title.Text != c.Title) row.Title.Text = c.Title;
-            if (row.Command.Text != c.Command) row.Command.Text = c.Command;
-            if (row.Program.Selected != c.Program) row.Program.Set(Programs(), c.Program);
-            if (row.Merge.IsChecked != c.Merge) row.Merge.IsChecked = c.Merge;
-            var at = _commandList.Children.IndexOf(row.Row);
-            if (at == i) continue;
-            if (at >= 0) _commandList.Children.RemoveAt(at);
-            _commandList.Children.Insert(i, row.Row);
-        }
-    }
-
-    private static List<SearchPicker.Choice> Programs() =>
-        CommandRunner.Programs.Select(p => new SearchPicker.Choice(p.Id, p.Label)).ToList();
-
-    /// <summary>A command: its name, its text ("{" offers the inputs), where it runs, Merge, and a bin.</summary>
-    private (Grid Row, TextBox Title, TextBox Command, SearchPicker Program, FlagToggle Merge) CommandRow(string id)
-    {
-        var title = new TextBox { PlaceholderText = "Name" };
-        Named(title, "Command name");
-        var command = new TextBox { PlaceholderText = "Command", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") };
-        Named(command, "Command");
-        var program = new SearchPicker("\uE756", "Search") { Placeholder = "Runs in", GroupInLabel = false };
-        program.Set(Programs(), CommandOf(id)?.Program ?? "terminal");
-        var programBox = (FrameworkElement)program.Root;
-        programBox.Width = 150;
-        var merge = new FlagToggle(MergeDialog.Glyph, "Offer on the merge button", CommandOf(id)?.Merge == true);
-        MentionPopup.AttachPlaceholders(command, () => CommandRunner.Placeholders(merge.IsChecked == true));
-        var remove = IconButton("\uE74D", "Remove");
-
-        title.TextChanged += (_, _) => { if (!_filling && CommandOf(id) is { } c && c.Title != title.Text) { c.Title = title.Text; Changed(); } };
-        command.TextChanged += (_, _) => { if (!_filling && CommandOf(id) is { } c && c.Command != command.Text) { c.Command = command.Text; Changed(); } };
-        void Hint() => command.PlaceholderText = CommandRunner.IsAgent(program.Selected) ? "First message (optional)" : "Command";
-        program.Changed += v =>
-        {
-            Hint();
-            if (_filling || CommandOf(id) is not { } c || c.Program == v) return;
-            c.Program = v;
-            Changed();
-        };
-        Hint();
-        merge.Toggled += on => { if (CommandOf(id) is { } c) { c.Merge = on; Changed(); } };
-        remove.Click += (_, _) =>
-        {
-            _edit.Commands.RemoveAll(c => c.Id == id);
-            Changed();
-            Fill();
-        };
-
-        var row = new Grid { ColumnSpacing = 8 };
-        foreach (var w in new[] { new GridLength(150), new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        FrameworkElement[] cells = [title, command, programBox, merge.Root, remove];
-        for (var i = 0; i < cells.Length; i++)
-        {
-            cells[i].VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(cells[i], i);
-            row.Children.Add(cells[i]);
-        }
-        return (row, title, command, program, merge);
+            "and where it opens, and the test command. Keep what's already right, and tell me what you set.");
+        ask.Margin = new Thickness(-14, 0, 0, 0); // its icon under the rows' text, not its padding
+        rows.Add(new StackPanel { Padding = new Thickness(18, 4, 18, 10), Children = { ask } });
+        return [.. rows];
     }
 
     // ---- Defaults for new run configurations ---------------------------------------------------------------------

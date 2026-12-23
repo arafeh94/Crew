@@ -537,9 +537,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 return host.TerminalTail(t.Id, 400_000) is { } output ? Terminal.TerminalOutput.Read(t, output, lines, filter) : $"{t.Title} closed.";
             });
         yield return Tool("project_run", "A project's run settings in Crew (its Project settings → Run): what ▶ runs and where it opens, " +
-            "the test command, and its other commands (Home's Run button, and the merge button for those marked merge). get: them, with " +
-            "what Crew found in the project (framework, package.json scripts, Makefile targets…). set: change only the fields given " +
-            "(commands replaces the whole list: get first). Help the developer set them up: read the project, then set what fits.",
+            "and the test command. get: them, with what Crew found in the project (framework, its run and test guesses). set: change " +
+            "only the fields given. Help the developer set them up: read the project, then set what fits.",
             async ([Description("get or set")] string action,
                    [Description("Project folder or name")] string repo,
                    [Description("set: what ▶ runs (empty: what Crew found)")] string? run_command = null,
@@ -547,9 +546,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                    [Description("set: where ▶ opens a web app: " + Projects.ProjectRunCall.Browsers)] string? browser = null,
                    [Description("set: the address the browser opens (empty: the first local one the run prints)")] string? address = null,
                    [Description("set: what Run tests runs (empty: what Crew found)")] string? test_command = null,
-                   [Description("set: every command, in order: [{title, command, runsIn, merge}]")] Projects.ProjectRunCommand[]? commands = null,
                    CancellationToken ct = default) =>
-                await host.ProjectRunAsync(new Projects.ProjectRunCall(action, repo, run_command, runs_in, browser, address, test_command, commands), ct));
+                await host.ProjectRunAsync(new Projects.ProjectRunCall(action, repo, run_command, runs_in, browser, address, test_command), ct));
     }
 
     /// <summary>current_tab: the host's answer, with the issue read from Jira when the tab is one.</summary>

@@ -10,25 +10,27 @@ public class MergeMethodsTests
         new(861, title, "INSTRUCT-12-fix", "dev", url, "sam", false);
 
     [Fact]
-    public void For_TakesTheProjectsCommandsTickedMerge_SetToRunInIt()
+    public void For_TakesTheProjectsAndAnyProjectCommandsTickedMerge_SetToRunInIt()
     {
-        List<ProjectCommand> own =
+        List<ProjectCommand> saved =
         [
-            new ProjectCommand { Title = "Skill", Command = "/merge {pr}", Merge = true },
-            new ProjectCommand { Title = "Tests", Command = "pytest", Merge = false },
-            new ProjectCommand { Title = "Empty", Command = " ", Merge = true },
+            new ProjectCommand { Project = @"c:\repo\", Title = "Skill", Command = "/merge {pr}", Merge = true },
+            new ProjectCommand { Project = ProjectCommand.CurrentProject, Title = "Any", Command = "/merge {pr}", Merge = true },
+            new ProjectCommand { Project = @"C:\Other", Title = "Other", Command = "/merge {pr}", Merge = true },
+            new ProjectCommand { Project = @"C:\Repo", Title = "Tests", Command = "pytest", Merge = false },
+            new ProjectCommand { Project = @"C:\Repo", Title = "Empty", Command = " ", Merge = true },
         ];
-        var found = MergeMethods.For(own, @"C:\Repo");
-        Assert.Equal(["Skill"], found.Select(c => c.Title));
-        Assert.Equal(@"C:\Repo", found[0].Project);
-        Assert.Equal(own[0].Id, found[0].Id);
+        var found = MergeMethods.For(saved, @"C:\Repo");
+        Assert.Equal(["Skill", "Any"], found.Select(c => c.Title));
+        Assert.All(found, c => Assert.Equal(@"C:\Repo", c.Project));
+        Assert.Equal(saved[0].Id, found[0].Id);
     }
 
     [Fact]
     public void Options_OfSeveralProjects_OfferACommandOfTheSameNameOnce()
     {
-        var a = MergeMethods.For([new ProjectCommand { Title = "Deploy", Command = "x {pr}", Merge = true }], @"C:\A");
-        var b = MergeMethods.For([new ProjectCommand { Title = "Deploy", Command = "y {pr}", Merge = true }], @"C:\B");
+        var a = MergeMethods.For([new ProjectCommand { Project = @"C:\A", Title = "Deploy", Command = "x {pr}", Merge = true }], @"C:\A");
+        var b = MergeMethods.For([new ProjectCommand { Project = @"C:\B", Title = "Deploy", Command = "y {pr}", Merge = true }], @"C:\B");
         var options = MergeMethods.Options(new HashSet<string>(), [.. a, .. b]);
         Assert.Equal(["cmd:Deploy"], options.Select(o => o.Id));
     }

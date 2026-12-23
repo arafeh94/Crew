@@ -39,8 +39,8 @@ public sealed class ProjectSettings
     /// <summary>The address it opens ("" the first local address the run prints).</summary>
     public string RunAddress { get; set; } = "";
     /// <summary>
-    /// The project's other commands (build, lint, deploy, a script…): Home's Run button lists them, and one marked Merge
-    /// is offered on the merge button of the project's pull requests. Their Project is unused (they're this project's).
+    /// Legacy: commands kept here for a while (they're Settings → Projects → Commands). Read once at start and moved back
+    /// there (<see cref="ProjectRuns.MoveCommandsBack"/>); empty after that.
     /// </summary>
     public List<Settings.ProjectCommand> Commands { get; set; } = [];
     /// <summary>A node project's package manager for its scripts (npm, pnpm, yarn, bun; "" guessed from the lock file).</summary>

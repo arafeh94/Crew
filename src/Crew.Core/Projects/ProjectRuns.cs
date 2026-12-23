@@ -329,77 +329,31 @@ public static class ProjectRuns
     }
 
     /// <summary>
-    /// Moves Settings → Commands into the projects' own settings (once, from before commands were each project's): one
-    /// for a project goes to that project, one for any project to every project. A project that already has the same
-    /// title and command isn't given it twice. The Settings list is emptied.
+    /// Project settings' commands back into Settings → Projects → Commands (for a while they were each project's own):
+    /// one alike in every project becomes one for any project, the rest their project's, none twice. Each project's
+    /// list empties. The projects whose list changed, to save.
     /// </summary>
-    /// <returns>The projects whose settings changed.</returns>
-    public static IReadOnlyList<string> MoveCommands(List<ProjectCommand> commands, IEnumerable<string> repos, Func<string, ProjectSettings> project)
+    public static IReadOnlyList<string> MoveCommandsBack(List<ProjectCommand> into, IReadOnlyList<string> repos, Func<string, ProjectSettings> project)
     {
-        var moved = new List<string>();
-        var all = repos.Where(r => !string.IsNullOrWhiteSpace(r)).ToList();
-        foreach (var c in commands.Where(c => c.Runnable))
-        {
-            var targets = c.ForCurrentProject ? all : [all.FirstOrDefault(r => SamePath(r, c.Project)) ?? c.Project];
-            foreach (var repo in targets.Where(r => !string.IsNullOrWhiteSpace(r)))
+        static string Key(ProjectCommand c) => $"{c.Program}\n{c.Title.Trim()}\n{c.Command.Trim()}\n{c.Merge}";
+        var all = repos.Where(r => !string.IsNullOrWhiteSpace(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var lists = all.Select(r => (Repo: r, Commands: project(r).Commands.Where(c => c.Runnable).ToList())).ToList();
+        var changed = all.Where(r => project(r).Commands.Count > 0).ToList();
+        bool Has(ProjectCommand c, string folder) => into.Any(x => Key(x) == Key(c)
+            && (x.ForCurrentProject || string.Equals(x.Project.Trim().TrimEnd('\\', '/'), folder.Trim().TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)));
+        foreach (var (repo, commands) in lists)
+            foreach (var c in commands)
             {
-                var s = project(repo);
-                if (s.Commands.Any(x => x.Title.Trim() == c.Title.Trim() && x.Command.Trim() == c.Command.Trim())) continue;
-                var own = c.In("");
-                own.Run = false;
-                if (c.ForCurrentProject) own.Id = ProjectCommand.NewId(); // a copy per project: its own id
-                s.Commands.Add(own);
-                if (!moved.Contains(repo, StringComparer.OrdinalIgnoreCase)) moved.Add(repo);
+                var everywhere = all.Count > 1 && lists.All(l => l.Commands.Any(x => Key(x) == Key(c)));
+                var folder = everywhere ? ProjectCommand.CurrentProject : repo;
+                if (Has(c, folder)) continue;
+                var back = c.In(folder);
+                back.Run = false;
+                if (into.Any(x => x.Id == back.Id)) back.Id = ProjectCommand.NewId();
+                into.Add(back);
             }
-        }
-        commands.Clear();
-        return moved;
-    }
-
-    /// <summary>
-    /// Commands the project's own files offer, for Project settings' Add found: its package.json scripts (with its
-    /// package manager), its Makefile's and justfile's targets, docker compose, and its kind's usual build, test and
-    /// lint. Title, command; none the project's ▶ or Tests already run.
-    /// </summary>
-    public static IReadOnlyList<(string Title, string Command)> FoundCommands(string repo, ProjectInfo info, Func<string, string?> read, string manager,
-        string run = "", string test = "")
-    {
-        var found = new List<(string, string)>();
-        void Add(string title, string command)
-        {
-            if (command == run.Trim() || command == test.Trim() || found.Any(f => f.Item2 == command)) return;
-            found.Add((title, command));
-        }
-        static string Title(string name) => name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name[1..].Replace('-', ' ').Replace('_', ' ').Replace(':', ' ');
-
-        if (read(Path.Combine(repo, "package.json")) is { } package)
-            foreach (var (name, _) in NodeProject.Scripts(package))
-                Add(Title(name), NodeProject.ScriptCommand(manager, name));
-        foreach (var make in new[] { "Makefile", "makefile", "GNUmakefile" })
-            if (read(Path.Combine(repo, make)) is { } text)
-            {
-                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, @"^([A-Za-z][\w.-]*)\s*:(?!=)", System.Text.RegularExpressions.RegexOptions.Multiline))
-                    Add(Title(m.Groups[1].Value), "make " + m.Groups[1].Value);
-                break;
-            }
-        if ((read(Path.Combine(repo, "justfile")) ?? read(Path.Combine(repo, "Justfile"))) is { } just)
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(just, @"^([A-Za-z][\w-]*)(?:\s+[^:=\n]*)?:(?!=)", System.Text.RegularExpressions.RegexOptions.Multiline))
-                Add(Title(m.Groups[1].Value), "just " + m.Groups[1].Value);
-        if (new[] { "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml" }.Any(f => read(Path.Combine(repo, f)) is not null))
-        {
-            Add("Compose up", "docker compose up -d");
-            Add("Compose down", "docker compose down");
-        }
-        if (info.Is(ProjectKinds.DotNet)) { Add("Build", "dotnet build"); Add("Test", "dotnet test"); Add("Format", "dotnet format"); }
-        if (info.Is(ProjectKinds.Rust)) { Add("Build", "cargo build"); Add("Test", "cargo test"); Add("Lint", "cargo clippy"); }
-        if (info.Is(ProjectKinds.Go)) { Add("Build", "go build ./..."); Add("Test", "go test ./..."); Add("Vet", "go vet ./..."); }
-        if (info.Is(ProjectKinds.Python))
-        {
-            if (read(Path.Combine(repo, "requirements.txt")) is not null) Add("Install", "python -m pip install -r requirements.txt");
-            else if (read(Path.Combine(repo, "pyproject.toml")) is not null) Add("Install", "python -m pip install -e .");
-            if (read(Path.Combine(repo, "manage.py")) is not null) Add("Migrate", "python manage.py migrate");
-        }
-        return found;
+        foreach (var r in changed) project(r).Commands.Clear();
+        return changed;
     }
 
     // ---- Paths ---------------------------------------------------------------------------------------------------

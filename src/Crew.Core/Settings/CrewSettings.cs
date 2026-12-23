@@ -562,10 +562,7 @@ public class CrewSettings
             InboxRules.Add(new InboxRule(InboxRule.NotAboutMe, InboxRule.Ignore));
     }
 
-    /// <summary>
-    /// Legacy: commands per project from before they were each project's own (<see cref="Projects.ProjectSettings.Commands"/>).
-    /// Read once at start and moved there (<see cref="Projects.ProjectRuns.MoveCommands"/>); empty after that.
-    /// </summary>
+    /// <summary>Saved commands per project, run from the home page's Run button and, marked Merge, offered on the merge button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
 
     /// <summary>

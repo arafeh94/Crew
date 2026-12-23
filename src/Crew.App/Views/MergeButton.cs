@@ -118,8 +118,8 @@ public sealed class MergeButton
 
     private static CrewSettings Settings => AppHost.Instance.Settings;
 
-    /// <summary>The project's commands offered on the merge button (its Project settings' Commands ticked Merge).</summary>
-    private static IReadOnlyList<ProjectCommand> CommandsOf(string repo) => MergeMethods.For(AppHost.Instance.Runs.For(repo).Project.Commands, repo);
+    /// <summary>The project's commands offered on the merge button (Settings → Projects → Commands ticked Merge).</summary>
+    private static IReadOnlyList<ProjectCommand> CommandsOf(string repo) => MergeMethods.For(Settings.ProjectCommands, repo);
 
     /// <summary>
     /// Shows the method a click would run for these projects: the remembered one when they offer it, else the first
