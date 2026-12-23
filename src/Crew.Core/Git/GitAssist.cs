@@ -78,6 +78,7 @@ public static class GitAssist
         b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
         b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
         b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
+        if (changes) b.AppendLine(GitAgent.RunGuide);
         b.AppendLine(GitAgent.CodeGuide);
         b.AppendLine(GitAgent.NextGuide);
         b.AppendLine();
@@ -130,7 +131,8 @@ public static class GitAssist
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
-            b.AppendLine("branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches." + (changes ? " A change goes in the plan." : ""));
+            b.AppendLine("branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches yourself."
+                + (changes ? " A change goes in the plan, a command to run in \"run\"." : ""));
         }
         if (history.Count > 0)
         {
@@ -220,7 +222,7 @@ public static class GitAssist
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);
         return ok is { } r
-            ? ((changes ? r.Parsed : r.Parsed with { Plan = null }) with { Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result) }, By(r.Result), null)
+            ? ((changes ? r.Parsed : r.Parsed with { Plan = null, Run = null }) with { Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result) }, By(r.Result), null)
             : (null, null, error);
     }
 

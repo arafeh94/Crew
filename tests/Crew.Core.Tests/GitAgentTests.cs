@@ -133,4 +133,26 @@ public class GitAgentTests
         Assert.Contains("- users (id, email)", prompt);
         Assert.DoesNotContain("The open .sql file's database", GitAssist.Prompt(s with { Database = null }, [], "q", DateTimeOffset.Now, reads: true));
     }
+
+    [Fact]
+    public void Commands_to_run_are_read_one_line_each_at_most_three()
+    {
+        var a = GitAgent.Parse(Json("""
+            {"answer":"Installing, then starting it.","run":[
+              {"title":"Install packages","command":"npm install"},
+              {"command":"npm run dev"},
+              {"title":"Two lines","command":"npm ci\nnpm test"},
+              {"title":"Again","command":"npm install"},
+              {"title":"A title far longer than forty characters for a button","command":"npm run build"},
+              {"title":"Fourth","command":"npm run lint"}]}
+            """), "dev", ["dev"])!;
+        Assert.Equal([("Install packages", "npm install"), ("npm run dev", "npm run dev")], a.Run!.Take(2).Select(r => (r.Title, r.Command)));
+        Assert.Equal(GitAgent.MaxRun, a.Run!.Count); // the two-line and repeated ones aren't offered; the fourth is past the limit
+        Assert.Equal("npm run build", a.Run[2].Command);
+        Assert.True(a.Run[2].Title.Length <= 40 && a.Run[2].Title.EndsWith('…'));
+        Assert.Null(a.Plan);
+        // Only commands: still an answer.
+        Assert.Equal("Ready to run.", GitAgent.Parse(Json("""{"answer":"","run":[{"command":"npm test"}]}"""), "dev", ["dev"])!.Text);
+        Assert.Null(GitAgent.Parse(Json("""{"answer":"No."}"""), "dev", ["dev"])!.Run);
+    }
 }

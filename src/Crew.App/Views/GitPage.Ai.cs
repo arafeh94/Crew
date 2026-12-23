@@ -709,6 +709,7 @@ internal sealed partial class GitPage
             var children = agents.Select(a => GitThread.New(a.Plan.From, DateTimeOffset.Now, parentId: id, task: a.Task, title: a.Title)).ToList();
             foreach (var child in children) cards.Add(new ChatTurn(AgentRole, child.Id, DateTimeOffset.Now));
             var working = cards.Count > 0;
+            if (!answeredReadOnly) cards.AddRange((answer?.Run ?? []).Select(RunTurn)); // shown with Run: nothing starts without the click
             Change(repo, id, t => t with
             {
                 Turns = [.. t.Turns, turn, .. cards],
@@ -774,6 +775,7 @@ internal sealed partial class GitPage
     {
         ChangeRole => _cards.GetValueOrDefault(t.Text)?.Note ?? (t.Plan is [_, { Length: > 0 } note, ..] ? note : ""),
         AgentRole => Thread(t.Text) is { } child ? $"(You started an agent: {child.Title}. {child.Status})" : "",
+        RunRole => $"(You offered to run: {t.Text})",
         ReportRole => $"(The agent \"{t.By}\" reported back: {t.Text})",
         TaskRole => "",
         FailedRole => t.Plan is { Count: > 4 } failed ? $"({t.Text} failed: {string.Join(", ", failed.Skip(4))})" : "",

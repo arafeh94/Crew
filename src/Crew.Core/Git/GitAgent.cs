@@ -11,6 +11,9 @@ namespace Crew.Core.Git;
 /// </summary>
 public sealed record GitPlan(string Branch, string From, IReadOnlyList<string> Steps, string Message);
 
+/// <summary>A command Ask Claude offers to run in the developer's own folder: Crew runs it in a terminal on a click.</summary>
+public sealed record GitCommand(string Title, string Command);
+
 /// <summary>How an agent's run ended: what it said, and "passed", "failed" or "not run" for its tests (null: it didn't say).</summary>
 public sealed record GitReport(string Text, string? Tests);
 
@@ -19,7 +22,7 @@ public sealed record GitReport(string Text, string? Tests);
 /// the work that can run beside it, and the follow-ups it offers.
 /// </summary>
 public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgentTask>? Agents = null, IReadOnlyList<string>? Next = null,
-    IReadOnlyList<CodeRef>? Open = null)
+    IReadOnlyList<CodeRef>? Open = null, IReadOnlyList<GitCommand>? Run = null)
 {
     /// <summary>How long it took and the tokens it used ("14 s · 3.2k in · 640 out"), when Relay said (spec 8).</summary>
     public string? Usage { get; init; }
@@ -65,6 +68,14 @@ public static partial class GitAgent
               }
             },
             "next": { "type": "array", "items": { "type": "string" } },
+            "run": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "title": { "type": "string" }, "command": { "type": "string" } },
+                "required": ["command"]
+              }
+            },
             "open": {
               "type": "array",
               "items": {
@@ -93,7 +104,19 @@ public static partial class GitAgent
         touch the same files as your plan or as each other; most changes need none.
         """;
 
-    /// <summary>The prompt's part that asks for follow-ups (every answer may offer them).</summary>
+    /// <summary>The prompt's part that lets Claude offer commands to run in the developer's own folder (Auto only).</summary>
+    public const string RunGuide = """
+        When they ask you to run something in their project (install dependencies, start the dev server, run the tests, a
+        build or a script), add "run": [{"title", "command"}], at most 3, in order: Crew shows each with a Run button
+        that starts it in a terminal in Crew, in the developer's own folder with the project's environment (a dev server
+        keeps running there). "command" is one shell line for that folder (npm install, npm run dev, dotnet test);
+        "title" is under 40 characters (Install packages). Don't make a plan for that, and don't say you can't run it.
+        Never offer a command that deletes, resets or overwrites their work (rm -rf, git reset --hard, git clean).
+        """;
+
+    /// <summary>The most commands one answer offers to run.</summary>
+    public const int MaxRun = 3;
+
     /// <summary>Files opened for the developer from one answer, at most.</summary>
     public const int MaxOpen = 5;
 
@@ -147,11 +170,35 @@ public static partial class GitAgent
             if (next.Count == 0 && inner?.Next is { } innerNext) next = [.. innerNext];
             var open = Opens(root);
             if (open.Count == 0 && inner?.Open is { } innerOpen) open = [.. innerOpen];
-            return answer.Length > 0 || plan is not null || agents.Count > 0 || open.Count > 0
-                ? new GitAnswer(answer.Length > 0 ? answer : open.Count > 0 ? "Opened." : "Working on it.", plan, agents.Count > 0 ? agents : null,
-                    next.Count > 0 ? next : null, open.Count > 0 ? open : null)
+            var run = Runs(root);
+            if (run.Count == 0 && inner?.Run is { } innerRun) run = [.. innerRun];
+            return answer.Length > 0 || plan is not null || agents.Count > 0 || open.Count > 0 || run.Count > 0
+                ? new GitAnswer(answer.Length > 0 ? answer : open.Count > 0 ? "Opened." : run.Count > 0 ? "Ready to run." : "Working on it.", plan,
+                    agents.Count > 0 ? agents : null, next.Count > 0 ? next : null, open.Count > 0 ? open : null, run.Count > 0 ? run : null)
                 : null;
         }
+    }
+
+    /// <summary>
+    /// The commands offered to run ("run": [{title, command}]), as many as <see cref="MaxRun"/>: one line each (a longer
+    /// one isn't offered), the title cut to 40 characters, else the command's first words.
+    /// </summary>
+    private static List<GitCommand> Runs(JsonElement root)
+    {
+        if (!root.TryGetProperty("run", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var runs = new List<GitCommand>();
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var command = DiffReview.S(item, "command").Trim();
+            if (command.Length is 0 or > 500 || command.Contains('\n') || command.Contains('\r')) continue;
+            var title = DiffReview.S(item, "title").Trim();
+            if (title.Length == 0) title = command;
+            if (title.Length > 40) title = title[..39].TrimEnd() + "…";
+            if (runs.All(r => r.Command != command)) runs.Add(new GitCommand(title, command));
+            if (runs.Count == MaxRun) break;
+        }
+        return runs;
     }
 
     /// <summary>The files to open for the developer ("open": [{path, line}]), as many as <see cref="MaxOpen"/>.</summary>

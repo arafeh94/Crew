@@ -30,6 +30,17 @@ public class GitAssistTests
     }
 
     [Fact]
+    public void Commands_to_run_are_offered_only_where_a_change_could_be()
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var auto = GitAssist.Prompt(state, [], "run them", Now, reads: true, changes: true);
+        Assert.Contains(GitAgent.RunGuide.Trim(), auto);
+        Assert.Contains("a command to run in \"run\"", auto);
+        var readOnly = GitAssist.Prompt(state, [], "run them", Now, reads: true, changes: false);
+        Assert.DoesNotContain("\"run\"", readOnly);
+    }
+
+    [Fact]
     public void Prompt_has_the_state_the_history_and_a_cut_diff()
     {
         var commit = new LogCommit("9c1f2b0aaaa", ["1e44d6a"], "Ahmad", Now.AddHours(-3), "FeedRow: refit");
