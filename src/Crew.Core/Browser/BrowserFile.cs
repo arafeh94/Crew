@@ -3,6 +3,26 @@ using System.Text.Json;
 
 namespace Crew.Core.Browser;
 
+/// <summary>
+/// Links to an app running on this PC (localhost, 127.x, [::1], a ▶ of plain pages at name.test): Crew opens them in
+/// its own browser, beside the code and reachable by Ask Claude, never in the system browser.
+/// </summary>
+public static class LocalLinks
+{
+    public static bool IsLocal(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https"
+        && (u.IsLoopback || u.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || u.Host.EndsWith(".test", StringComparison.OrdinalIgnoreCase) || u.Host == "0.0.0.0");
+
+    /// <summary>Whether two addresses are the same app (scheme, host and port; localhost and 127.0.0.1 count as one).</summary>
+    public static bool SameApp(string? a, string? b)
+    {
+        static string? Key(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https"
+            ? $"{u.Scheme}://{(u.IsLoopback || u.Host is "localhost" or "0.0.0.0" ? "localhost" : u.Host.ToLowerInvariant())}:{u.Port}" : null;
+        return Key(a) is { } ka && ka == Key(b);
+    }
+}
+
 /// <summary>A cookie a .browser file sets before its page opens. Domain null: the page's own host.</summary>
 public sealed record BrowserFileCookie(string Name, string Value, string? Domain, string Path, bool HttpOnly, bool Secure, double? Expires);
 

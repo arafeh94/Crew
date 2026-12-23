@@ -343,7 +343,7 @@ internal sealed class MeetingDetails
         _outlook.HorizontalAlignment = HorizontalAlignment.Left;
         _outlook.Click += async (_, _) =>
         {
-            if (Event?.WebLink is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri)) await OpenInBrowserAsync(uri);
+            if (Event?.WebLink is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri)) await OpenLinkAsync(uri);
             else Toast(_root, "Outlook gave no link for this meeting.", error: true);
         };
 

@@ -89,4 +89,24 @@ public sealed class BrowserFileTests
         Assert.True(BrowserFile.Is("tools/admin.BROWSER"));
         Assert.False(BrowserFile.Is("browser.json"));
     }
+
+    [Theory]
+    [InlineData("http://localhost:3000/", true)]
+    [InlineData("http://127.0.0.1:8000/api", true)]
+    [InlineData("http://[::1]:5173", true)]
+    [InlineData("https://shop.test/index.html", true)]
+    [InlineData("http://app.localhost:3000", true)]
+    [InlineData("https://github.com/x", false)]
+    [InlineData("mailto:a@b.c", false)]
+    [InlineData("file:///c:/x", false)]
+    public void A_local_link_is_an_app_on_this_pc(string url, bool local) => Assert.Equal(local, LocalLinks.IsLocal(url));
+
+    [Fact]
+    public void The_same_app_is_scheme_host_and_port_with_localhost_and_127_as_one()
+    {
+        Assert.True(LocalLinks.SameApp("http://localhost:3000/a", "http://127.0.0.1:3000/b?x"));
+        Assert.False(LocalLinks.SameApp("http://localhost:3000/", "http://localhost:3001/"));
+        Assert.False(LocalLinks.SameApp("http://localhost:3000/", "https://localhost:3000/"));
+        Assert.False(LocalLinks.SameApp(null, "http://localhost:3000/"));
+    }
 }

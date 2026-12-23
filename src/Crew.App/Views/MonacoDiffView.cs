@@ -704,7 +704,7 @@ internal sealed class MonacoDiffView
                         ? fs.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Take(20).ToList() : []);
                     break;
                 case "link" when Uri.TryCreate(S("href"), UriKind.Absolute, out var link) && link.Scheme is "https" or "http" or "mailto":
-                    _ = Windows.System.Launcher.LaunchUriAsync(link);
+                    _ = WindowHelpers.OpenLinkAsync(link); // in Crew's browser; Ctrl+click the default one
                     break;
                 case "position": Position?.Invoke(I("at"), I("count")); break;
                 case "reply": Reply?.Invoke(S("thread"), S("text")); break;

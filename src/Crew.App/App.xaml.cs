@@ -383,6 +383,29 @@ public partial class App : Application
     /// <summary>Crew's browser, in front, at <paramref name="url"/>, in a Browser tab (a project's ▶ opens beside its files instead).</summary>
     public static void OpenInBrowser(string url) => RunOnUi(() => { ShowMain(); _main!.OpenBrowserTab(url); });
 
+    /// <summary>
+    /// A link clicked in Crew (an answer's, a terminal's, a viewer's): in Crew's browser. One to an app on this PC
+    /// (localhost) goes to the page already showing that app (a project's ▶ beside its files, a Browser tab), brought to
+    /// the front; anything else, or a local app with no page yet, opens a Browser tab.
+    /// </summary>
+    public static void OpenWebPage(string url) => RunOnUi(() =>
+    {
+        var open = Crew.Core.Browser.LocalLinks.IsLocal(url)
+            ? Views.BrowserPages.All.Where(p => !p.Closed && Crew.Core.Browser.LocalLinks.SameApp(p.Core?.Source ?? p.Start, url)).ToList()
+            : [];
+        var page = open.FirstOrDefault(p => p == Views.BrowserPages.Front) ?? open.FirstOrDefault(p => p.Opener is null) ?? open.FirstOrDefault();
+        if (page?.Host is { } host)
+        {
+            ShowMain();
+            host.Show(page);
+            page.Go(url);
+            Views.BrowserPages.Use(page);
+            return;
+        }
+        ShowMain();
+        _main!.OpenBrowserTab(url);
+    });
+
     /// <summary>An agent's action in Crew's browser, on the UI thread (the MCP tool "browser").</summary>
     public static Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
     {

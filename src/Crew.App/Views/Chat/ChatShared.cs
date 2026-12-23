@@ -339,7 +339,7 @@ internal static class ChatFileChip
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, "Open " + file.Name);
         return Pressable(chip, () =>
         {
-            if (Uri.TryCreate(file.Url, UriKind.Absolute, out var uri)) _ = OpenInBrowserAsync(uri);
+            if (Uri.TryCreate(file.Url, UriKind.Absolute, out var uri)) _ = OpenLinkAsync(uri);
         });
     }
 }

@@ -164,17 +164,38 @@ internal static partial class WindowHelpers
         CrewToast.Show(anyInWindow, text, error, action is { } a ? [new CrewToast.Button(a.Label, a.Run)] : []);
 
     /// <summary>
-    /// Opens a link: an issue on this Jira site (or crew://open/KEY) in a Crew tab, anything else in the browser.
+    /// Opens a link, every link Crew shows (answers, issues, chats, terminals, viewers): an issue on this Jira site (or
+    /// crew://open/KEY) in a Crew tab, a web page in Crew's browser (<see cref="App.OpenWebPage"/>). Ctrl held: the
+    /// default browser instead. Anything not a web page (mailto:, an app's own link) goes to its app.
     /// </summary>
     public static async Task OpenLinkAsync(Uri uri)
     {
+        if (CtrlHeld() && uri.Scheme is "http" or "https")
+        {
+            await OpenInBrowserAsync(uri);
+            return;
+        }
         if (Crew.Core.Issues.IssueLinks.Key(uri.ToString(), Crew.App.Services.AppHost.Instance.Settings.JiraBaseUrl) is { } key)
         {
             App.OpenIssue(key);
             return;
         }
+        if (uri.Scheme is "http" or "https")
+        {
+            App.OpenWebPage(uri.ToString());
+            return;
+        }
         await Windows.System.Launcher.LaunchUriAsync(uri);
     }
+
+    /// <summary>
+    /// Whether Ctrl is down now (the click that opened a link): read from the keyboard itself, so it's right for a click
+    /// in a WebView2 page (an answer's viewer, the terminal) as well as in WinUI's own text.
+    /// </summary>
+    public static bool CtrlHeld() => (GetAsyncKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
 
     /// <summary>Opens a page in the browser, even a Jira issue (marked so the browser extension keeps it there).</summary>
     public static async Task OpenInBrowserAsync(Uri uri)

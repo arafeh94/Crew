@@ -190,7 +190,7 @@ internal sealed class TerminalView
                 break;
             case "open":
                 if (Uri.TryCreate(Str("url"), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-                    _ = Windows.System.Launcher.LaunchUriAsync(uri);
+                    _ = WindowHelpers.OpenLinkAsync(uri); // in Crew's browser (a dev server's to its page); Ctrl+click the default one
                 break;
         }
     }
