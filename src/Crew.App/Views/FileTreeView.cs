@@ -47,9 +47,9 @@ internal sealed class ChangedFileRow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FileIcons.Width) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = Lead, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
-        var icon = FileIcons.Icon(f.Path);
-        var label = Label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12.5, Width = Lead, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
+        var icon = FileIcons.Icon(f.Path, 14);
+        var label = Label = new TextBlock { Text = name, FontSize = 14, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.Status == "D") label.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         AutomationProperties.SetName(label, f.Path);
         var counts = Counts(f.Added, f.Removed, 11.5);
@@ -75,7 +75,7 @@ internal sealed class ChangedFileRow
         var chevron = new FontIcon { Glyph = closed ? "\uE76C" : "\uE70D", FontSize = 10, Width = Lead, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         // As wide as a file's icon column, so a folder's name starts where its sibling files' names do.
         var icon = FolderIcon(closed);
-        var label = Label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = Label = new TextBlock { Text = name, FontSize = 14, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(label, name);
         Grid.SetColumn(icon, 1);
         Grid.SetColumn(label, 2);
@@ -91,15 +91,15 @@ internal sealed class ChangedFileRow
     {
         var p = Theme.Current;
         if (closed)
-            return new FontIcon { Glyph = "\uE8D5", FontSize = 13, Width = FileIcons.Width, Foreground = Theme.B(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
+            return new FontIcon { Glyph = "\uE8D5", FontSize = 14, Width = FileIcons.Width, Foreground = Theme.B(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
         return new Grid
         {
             Width = FileIcons.Width,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new FontIcon { Glyph = "\uE8D5", FontSize = 13, Foreground = Theme.B(p.AccentText), Opacity = 0.4 },
-                new FontIcon { Glyph = "\uE838", FontSize = 13, Foreground = Theme.B(p.AccentText) },
+                new FontIcon { Glyph = "\uE8D5", FontSize = 14, Foreground = Theme.B(p.AccentText), Opacity = 0.4 },
+                new FontIcon { Glyph = "\uE838", FontSize = 14, Foreground = Theme.B(p.AccentText) },
             },
         };
     }
@@ -349,14 +349,19 @@ internal sealed class FileTreeView<T> where T : class
         Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PrepareSome);
     }
 
-    /// <summary>Rows built ahead in one go: small enough that a click or a scroll never waits behind them.</summary>
-    private const int AheadAtOnce = 10;
+    /// <summary>
+    /// How long one go of building ahead may hold the UI thread: a scroll or a click waits at most this long. It was ten
+    /// rows a go, but a row can take 2 to 12 ms (after the first load most), so a go took up to 120 ms: the tree stuttered.
+    /// </summary>
+    private const double AheadMs = 6;
     /// <summary>Rows built ahead for one list at most (a folder of thousands is built as it shows).</summary>
     private const int MaxAhead = 600;
 
     private void PrepareSome()
     {
-        for (var i = 0; i < AheadAtOnce && _ahead.Count > 0; i++) Row(_ahead.Dequeue());
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        do Row(_ahead.Dequeue());
+        while (_ahead.Count > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds < AheadMs);
         if (_ahead.Count > 0) Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PrepareSome);
         else _preparing = false;
     }
