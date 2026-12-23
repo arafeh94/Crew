@@ -116,6 +116,18 @@ public class FileHandlerTests : IDisposable
     }
 
     [Fact]
+    public void A_retired_viewer_is_uninstalled_at_start()
+    {
+        var store = new HandlerStore(_installed);
+        store.Sync(_gallery);
+        Directory.CreateDirectory(Path.Combine(_installed, "react"));
+        File.WriteAllText(Path.Combine(_installed, "react", "meta.json"), """{"name":"React preview","type":"viewer","extensions":[".tsx"]}""");
+        Assert.Contains("react", store.Sync(_gallery));
+        Assert.False(Directory.Exists(Path.Combine(_installed, "react")));
+        Assert.DoesNotContain("react", store.Sync(_gallery)); // gone once
+    }
+
+    [Fact]
     public void A_newer_gallery_copy_replaces_an_installed_one_and_its_shared_files()
     {
         var store = new HandlerStore(_installed);

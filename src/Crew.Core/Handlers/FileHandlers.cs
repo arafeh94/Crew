@@ -224,9 +224,12 @@ public sealed class HandlerStore(string root)
         }
     }
 
+    /// <summary>Viewers taken out of the gallery, uninstalled at start: React preview (▶ runs the app in Crew's browser instead).</summary>
+    public static readonly IReadOnlyList<string> Retired = ["react"];
+
     /// <summary>
-    /// At start: the gallery's _shared, newer copies of installed handlers, and the preinstalled ones never put in before.
-    /// Returns the slugs that changed.
+    /// At start: the gallery's _shared, newer copies of installed handlers, the preinstalled ones never put in before,
+    /// and retired ones (<see cref="Retired"/>) uninstalled. Returns the slugs that changed.
     /// </summary>
     public IReadOnlyList<string> Sync(string galleryRoot)
     {
@@ -247,6 +250,15 @@ public sealed class HandlerStore(string root)
                     changed.Add(item.Slug);
                 }
                 if (item.Preinstalled && !state.Seeded.Contains(item.Slug)) state.Seeded.Add(item.Slug);
+            }
+            // A viewer taken out of the gallery goes from where it was installed too.
+            foreach (var slug in Retired)
+            {
+                var dir = Path.Combine(root, slug);
+                if (!Directory.Exists(dir)) continue;
+                Directory.Delete(dir, recursive: true);
+                state.Installed.Remove(slug);
+                changed.Add(slug);
             }
             CopyShared(galleryRoot);
             Save(state);
