@@ -183,17 +183,24 @@ internal sealed partial class GitPage
         NewFileByKey();
     }
 
-    /// <summary>A new file from Ctrl+N (the window's key, or the editor's page saying so): its box in the middle of the page.</summary>
+    /// <summary>A new file from Ctrl+N (the window's key, or the editor's page saying so): in the tree, else its box in the middle of the page.</summary>
     private void NewFileByKey()
     {
         if (!FilesShown || FindOpen || _newByKey) return;
         NewItem(NewTarget(), folder: false, at: null);
     }
 
+    /// <summary>
+    /// A new file or folder. With the tree on screen it's made at once with a default name (a file: the time,
+    /// 2026-12-21_14-32-05.txt; a folder: New folder) and its name turns into a box in its row, the whole name picked, as
+    /// Explorer and VS Code do: Enter renames it, Esc keeps the default. A file then opens in a tab. Without the tree
+    /// (the column folded) the name box asks first.
+    /// </summary>
     /// <param name="at">The button or row that asked; null: a key did (Ctrl+N), and the box opens in the middle of the page.</param>
     private void NewItem(string into, bool folder, FrameworkElement? at)
     {
         if (_repo.Length == 0) return;
+        if (FilesShown && _leftPanel.Visibility == Visibility.Visible) { _ = NewInTreeAsync(into, folder); return; }
         var repo = _repo;
         var box = new NameBox(folder ? "New folder" : "New file", folder ? "Folder name" : "File name", "Create", RepoFileOps.NameProblem)
         {
@@ -228,15 +235,48 @@ internal sealed partial class GitPage
         box.ShowCentred(_root);
     }
 
+    private async Task NewInTreeAsync(string into, bool folder)
+    {
+        var repo = _repo;
+        bool Taken(string name) => RepoFileOps.Full(repo, RepoFileOps.Join(into, name)) is var full && (File.Exists(full) || Directory.Exists(full));
+        var rel = RepoFileOps.Join(into, folder ? RepoFileOps.NewFolderName(Taken) : RepoFileOps.NewFileName("", DateTime.Now, Taken));
+        try
+        {
+            var made = await Task.Run(() => folder ? RepoFileOps.NewFolder(repo, rel) : RepoFileOps.NewFile(repo, rel));
+            _undo.Push([made]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Toast(_root, First(ex.Message), error: true);
+            return;
+        }
+        if (repo != _repo) return;
+        OpenParents(rel);
+        await LoadDirAsync();
+        if (repo != _repo) return;
+        Rename(rel, wholeName: true, ended: named => { if (!folder && repo == _repo) _ = OpenTabAsync(named, focus: true); });
+    }
+
     /// <summary>
     /// Renames a file or folder in place, in its row (F2, the right-click menu, a file tab's menu): its folders opened
     /// and the row scrolled into view first, a filter that leaves it out cleared. When the row can't show (hidden by
     /// hand, ignored under Hide ignored, the branches column folded) the name box asks, at <paramref name="from"/>.
     /// </summary>
-    private void Rename(string path, FrameworkElement? from = null)
+    /// <param name="wholeName">The whole name picked, extension too (a new file or folder, named for the first time).</param>
+    /// <param name="ended">Once it's over, with the path it has then (renamed or not).</param>
+    private void Rename(string path, FrameworkElement? from = null, bool wholeName = false, Action<string>? ended = null)
     {
         if (_repo.Length == 0) return;
         var repo = _repo;
+        var now = path;
+        async Task<bool> To(string typed)
+        {
+            if (!await RenameAsync(repo, path, typed)) return false;
+            now = RepoFileOps.Join(RepoFileOps.Parent(path), typed);
+            return true;
+        }
+        var over = false;
+        void End() { if (over) return; over = true; ended?.Invoke(now); }
         if (FilesShown && _leftPanel.Visibility == Visibility.Visible)
         {
             if (!_dirTree.Order.Any(o => o.Path == path))
@@ -247,12 +287,15 @@ internal sealed partial class GitPage
             }
             Pick([path]);
             _anchor = path;
-            if (_dirTree.Rename(path, typed => RenameAsync(repo, path, typed), RenameProblem, _dirScroll)) return;
+            if (_dirTree.Rename(path, To, RenameProblem, _dirScroll, wholeName, End)) return;
         }
         var name = RepoFileOps.NameOf(path);
         var box = new NameBox("Rename", "New name", "Rename", RenameProblem);
-        box.Done = async typed => { if (InPlaceName.Typed(name, typed) is { } to) await RenameAsync(repo, path, to); };
-        box.ShowAt(from ?? _dirTree.ElementOf(path) ?? (FrameworkElement)_dirScroll, name, InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
+        var doing = false;
+        box.Done = async typed => { doing = true; if (InPlaceName.Typed(name, typed) is { } to) await To(to); End(); };
+        if (ended is not null) box.Flyout.Closed += (_, _) => AfterPointerEvent(() => { if (!doing) End(); });
+        box.ShowAt(from ?? _dirTree.ElementOf(path) ?? (FrameworkElement)_dirScroll, name,
+            wholeName ? (0, name.Length) : InPlaceName.Pick(name, keepExtension: !IsFolder(path)));
     }
 
     private static string? RenameProblem(string name) => name.Contains('/') ? "No / in a name." : RepoFileOps.NameProblem(name);

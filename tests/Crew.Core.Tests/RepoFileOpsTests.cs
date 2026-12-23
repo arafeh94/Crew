@@ -133,6 +133,8 @@ public class RepoFileOpsTests : IDisposable
     {
         var taken = new HashSet<string> { "2026-12-21_14-32-05.txt", "2026-12-21_14-32-05-2.txt" };
         Assert.Equal("2026-12-21_14-32-05-3.txt", RepoFileOps.NewFileName("", At, taken.Contains));
+        Assert.Equal("New folder", RepoFileOps.NewFolderName(_ => false));
+        Assert.Equal("New folder (3)", RepoFileOps.NewFolderName(new HashSet<string> { "New folder", "New folder (2)" }.Contains));
 
         // In a folder on disk, as Files asks: the name of a folder counts too.
         File.WriteAllText(F("docs/2026-12-21_14-32-05.txt"), "");

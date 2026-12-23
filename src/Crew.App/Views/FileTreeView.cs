@@ -501,18 +501,22 @@ internal sealed class FileTreeView<T> where T : class
     /// list (filtered out, or in a folded folder). While the box is open the list waits (the folder read again, the file
     /// watcher), so its row and box stay; it's set once the box closes, or at once when the row's file is gone.
     /// </summary>
-    public bool Rename(string path, Func<string, Task<bool>> commit, Func<string, string?>? problem, Control? focusAfter)
+    /// <param name="wholeName">The whole name picked, extension too (a new file, named for the first time).</param>
+    /// <param name="ended">The box closed: renamed, or left as it was (Esc, a click away).</param>
+    public bool Rename(string path, Func<string, Task<bool>> commit, Func<string, string?>? problem, Control? focusAfter,
+        bool wholeName = false, Action? ended = null)
     {
         _edit?.Cancel();
         var at = _list.ToList().FindIndex(r => Key(r) == path);
         if (at < 0) return false;
         BringIntoView(path, center: false);
         if (!_rows.TryGetValue(path, out var row)) return false;
-        var edit = InlineRename.Start(row.Label, commit, keepExtension: _list[at] is FileTree<T>.FileRow, problem, focusAfter, name: RepoFileOps.NameOf(path));
+        var edit = InlineRename.Start(row.Label, commit, keepExtension: !wholeName && _list[at] is FileTree<T>.FileRow, problem, focusAfter, name: RepoFileOps.NameOf(path));
         if (edit is null) return false;
         (_edit, _editPath) = (edit, path);
         edit.Ended += () =>
         {
+            ended?.Invoke();
             if (_edit != edit) return;
             (_edit, _editPath) = (null, null);
             if (!_listWaiting) return;

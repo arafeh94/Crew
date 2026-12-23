@@ -139,6 +139,14 @@ public static class RepoFileOps
         return name;
     }
 
+    /// <summary>A new folder's name before it's named, as Windows gives it: "New folder", then "New folder (2)" …</summary>
+    public static string NewFolderName(Func<string, bool> taken)
+    {
+        var name = "New folder";
+        for (var i = 2; taken(name); i++) name = $"New folder ({i})";
+        return name;
+    }
+
     /// <summary>Makes an empty file (and the folders on the way); refuses a name that's there already.</summary>
     public static FileChange NewFile(string repo, string rel)
     {

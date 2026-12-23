@@ -17,7 +17,8 @@ namespace Crew.App.Views;
 /// name that won't do, or a rename that failed, says why in one toast: after Enter the box stays open with the text, to
 /// fix it; after a click away (the focus gone elsewhere) the old name comes back, and the focus stays where it went.
 /// The one rename for anything shown in a list or tree (the Git tab's Files, Pull Requests' saved filters);
-/// <see cref="NameBox"/> asks for a name where there's no row yet (New branch, New file, Save view).
+/// Files' New file and New folder make the item first, then name it here. <see cref="NameBox"/> asks for a name where
+/// there's no row yet (New branch, Save view).
 /// </summary>
 internal sealed class InlineRename
 {
