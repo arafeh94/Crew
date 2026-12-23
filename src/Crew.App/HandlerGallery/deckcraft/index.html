@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeckCraft</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<link rel="stylesheet" href="../_shared/design/design-viewer.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script src="../_shared/design/design-zip.js"></script>
+<script src="../_shared/design/design-core.js"></script>
+<script src="../_shared/design/design-render.js"></script>
+<script src="deck-pptx.js"></script>
+<script src="deck-loader.js"></script>
+<script src="../_shared/design/design-viewer.js"></script>
+<script>
+"use strict";
+// A presentation (DeckCraft's .deckcraft or PowerPoint's .pptx) to look at and inspect, drawn by Crew alone: every slide
+// a frame on one page, top to bottom, with its layers in the Layers panel and Inspect on the right, as the FigCraft
+// viewer shows a design. Read-only: nothing is written back (no comments option).
+CrewDesignViewer.mount({
+  format: "DeckCraft",
+  load: async (bytes) => (await CrewDeck.load(bytes)).model,
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "VectorCraft",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "\uEE56",
+  "color": "warning",
+  "description": "VectorCraft illustrations to look at and inspect: artboards, layers, paths, gradients, type, colours, CSS and exports.",
+  "extensions": [
+    ".vectorcraft"
+  ],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

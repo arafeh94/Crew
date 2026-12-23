@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VectorCraft</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<link rel="stylesheet" href="../_shared/design/design-viewer.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script src="../_shared/design/design-zip.js"></script>
+<script src="../_shared/design/design-core.js"></script>
+<script src="../_shared/design/design-render.js"></script>
+<script src="vectorcraft-loader.js"></script>
+<script src="../_shared/design/design-viewer.js"></script>
+<script>
+"use strict";
+// A VectorCraft illustration (.vectorcraft): its artboards, layers and objects to look at and inspect, drawn by Crew
+// (VectorCraft needn't be installed). Nothing is written: VectorCraft files have no comments.
+CrewDesignViewer.mount({
+  format: "VectorCraft",
+  load: async (bytes) => (await CrewVectorcraft.load(bytes)).model,
+});
+</script>
+</body>
+</html>

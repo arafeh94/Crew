@@ -286,7 +286,8 @@
       const reach = deviceBox(view, localDrawn(model, n));
       if (clip && !intersect(reach, clip)) return;
       if (needsLayer(n, model)) return layered(ctx, model, n, m, reach, clip, backdrop);
-      body(ctx, model, n, m, clip, backdrop, 1);
+      // Not layered: its own opacity goes on its one paint (a layer with children or several paints is layered above).
+      body(ctx, model, n, m, clip, backdrop, n.opacity == null ? 1 : n.opacity);
     }
 
     /** What a node draws, in its parent's space (its drawn bounds brought back from the page). */
