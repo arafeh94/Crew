@@ -256,10 +256,11 @@ public partial class App : Application
     }
 
     /// <summary>Shows the main window with the issue open in a tab.</summary>
-    public static void OpenIssue(string issueKey)
+    /// <param name="select">False: a tab behind the one on screen (a middle click, as a browser's new tab).</param>
+    public static void OpenIssue(string issueKey, bool select = true)
     {
         ShowMain();
-        _main!.OpenIssueTab(issueKey);
+        _main!.OpenIssueTab(issueKey, select);
     }
 
     /// <summary>Shows the main window with its Teams chats open (at a chat when given).</summary>

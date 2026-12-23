@@ -513,7 +513,8 @@ public sealed partial class IssuePage
 
     /// <summary>
     /// One issue as a row, shared by Sub-tasks and Linked work items: its type icon, key, title (struck through when
-    /// done) and status, with a button at the end (the sub-task's person, the link's ✕); a click opens it in a tab.
+    /// done) and status, with a button at the end (the sub-task's person, the link's ✕). A click opens it in a dropdown
+    /// at the row (<see cref="IssueDialog"/>: the whole issue, every edit); a middle click in a tab behind this one.
     /// </summary>
     /// <param name="endOnHover">The end button shows only while the mouse is over the row.</param>
     private static FrameworkElement IssueRow(string issueKey, string summary, string? type, string? status, bool done, Button end, bool endOnHover = false)
@@ -553,7 +554,8 @@ public sealed partial class IssuePage
             Show(false);
             Hover(row, () => Show(true), () => Show(false));
         }
-        return Pressable(row, () => App.OpenIssue(issueKey), end);
+        OnMiddleClick(row, () => App.OpenIssue(issueKey, select: false));
+        return Pressable(row, () => IssueDialog.Show(row, issueKey), end);
     }
 
     // ---------------------------------------------------------------- Linked work items

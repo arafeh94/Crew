@@ -1535,6 +1535,18 @@ internal static partial class WindowHelpers
             && VisualTreeHelper.FindElementsInHostCoordinates(a.GetCurrentPoint(null).Position, e).Any();
     }
 
+    /// <summary>
+    /// A middle click anywhere on the element (on its buttons too) runs <paramref name="action"/>, as a browser opens a
+    /// link in a new tab: an issue or a pull request in a tab of its own.
+    /// </summary>
+    public static void OnMiddleClick(UIElement e, Action action) =>
+        e.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) =>
+        {
+            if (!args.GetCurrentPoint(e).Properties.IsMiddleButtonPressed) return;
+            args.Handled = true;
+            action();
+        }), handledEventsToo: true);
+
     public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
         var rest = card.Background;

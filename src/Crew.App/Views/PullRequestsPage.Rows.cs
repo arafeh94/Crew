@@ -107,12 +107,7 @@ public sealed partial class PullRequestsPage
         // A click anywhere but on a button opens the diff beside the list; right-click (or the menu key) has the rest.
         g.Tapped += (_, e) => { if (!OnButton(e.OriginalSource as DependencyObject, g)) ShowPanel(pr); };
         // A middle click opens the PR's diff in a tab of its own, as a browser opens a link in a new tab.
-        g.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
-        {
-            if (!e.GetCurrentPoint(g).Properties.IsMiddleButtonPressed) return;
-            e.Handled = true;
-            OpenTab(pr);
-        }), handledEventsToo: true); // on the title and other buttons too
+        OnMiddleClick(g, () => OpenTab(pr)); // on the title and other buttons too
         // The menu is made when it's asked for: a list of 80 made 80 menus nobody opened.
         g.ContextRequested += (_, e) =>
         {

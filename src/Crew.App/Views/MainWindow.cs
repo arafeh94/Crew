@@ -2977,12 +2977,7 @@ public sealed partial class MainWindow : Window
         };
         link.Click += (_, _) => ShowTaskPanel(parts.Row.Key, new IssuePreview(parts.Row.Summary, parts.Row.Type, parts.Row.Status, parts.Row.InStatus, parts.Row.Priority, Due: parts.Row.Due));
         // Middle click: open in a background tab (the AI starts working on it right away).
-        link.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
-        {
-            if (!e.GetCurrentPoint(link).Properties.IsMiddleButtonPressed) return;
-            OpenIssueTab(t.Key, select: false);
-            e.Handled = true;
-        }), handledEventsToo: true);
+        OnMiddleClick(link, () => OpenIssueTab(t.Key, select: false));
         // Highlight layer behind the row, invisible until RevealTask flashes it.
         var accent = Theme.Parse(Theme.Current.Accent);
         var layer = new Border

@@ -1508,7 +1508,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                     }
                 }
                 var drawn = DescriptionView.Build(blocks, new DescriptionView.Context(
-                    s => FormattedText(s, i.Attachments ?? [], unnamed, unnamedFiles, cursor, highlight: true, refs: refs), App.OpenIssue, LinkPill, Check));
+                    s => FormattedText(s, i.Attachments ?? [], unnamed, unnamedFiles, cursor, highlight: true, refs: refs), k => App.OpenIssue(k), LinkPill, Check));
                 var shown = Clamp(drawn, _panel ? 420 : 640);
                 var jira = CrewButton("\uE943", "Jira text", text: true);
                 jira.Click += (_, _) =>
