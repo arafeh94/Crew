@@ -276,6 +276,7 @@ internal sealed partial class GitPage
             where.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         var number = new TextBlock { Text = "#" + pr.Pr.Number, FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var into = MergeDialog.BranchPill(pr.Pr.Base, pr.Pr.Base);
+        into.MaxWidth = 150; // a long target ends in "…" and leaves room for the branch it comes from
         var arrow = new FontIcon { Glyph = "\uE72B", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(into, 1);
         Grid.SetColumn(arrow, 2);

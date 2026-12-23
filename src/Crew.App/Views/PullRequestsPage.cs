@@ -999,9 +999,25 @@ public sealed partial class PullRequestsPage
             var s = Shrink < Children.Count ? Children[Shrink] : null;
             if (s is not null && s.Visibility == Visibility.Visible) shown++;
             used += Spacing * Math.Max(0, shown - 1);
+            // The others alone wider than the row (a very long target branch): each takes what's left, in order, and
+            // ends in "…" instead of running past the edge.
+            if (!double.IsInfinity(available.Width) && used > available.Width)
+            {
+                var room = available.Width;
+                used = height = 0;
+                for (var i = 0; i < Children.Count; i++)
+                {
+                    if (i == Shrink || Children[i].Visibility != Visibility.Visible) continue;
+                    Children[i].Measure(new Size(Math.Max(0, room), available.Height));
+                    room -= Children[i].DesiredSize.Width + Spacing;
+                    used += Children[i].DesiredSize.Width + Spacing;
+                    height = Math.Max(height, Children[i].DesiredSize.Height);
+                }
+            }
             var left = double.IsInfinity(available.Width) ? double.PositiveInfinity : Math.Max(0, available.Width - used);
             s?.Measure(new Size(left, available.Height));
-            if (s is not null)
+            // Squeezed to nothing, it isn't shown: its height (a wrapping text stands a letter a line) doesn't count.
+            if (s is not null && left > 0)
             {
                 used += s.DesiredSize.Width;
                 height = Math.Max(height, s.DesiredSize.Height);
@@ -1025,7 +1041,7 @@ public sealed partial class PullRequestsPage
             {
                 var c = Children[i];
                 if (c.Visibility != Visibility.Visible) { c.Arrange(new Rect(0, 0, 0, 0)); continue; }
-                var w = i == Shrink ? Math.Max(0, Math.Min(c.DesiredSize.Width, final.Width - others)) : c.DesiredSize.Width;
+                var w = i == Shrink ? Math.Max(0, Math.Min(c.DesiredSize.Width, final.Width - others)) : Math.Min(c.DesiredSize.Width, Math.Max(0, final.Width - x));
                 c.Arrange(new Rect(x, (final.Height - c.DesiredSize.Height) / 2, w, c.DesiredSize.Height));
                 x += w + Spacing;
             }

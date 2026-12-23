@@ -327,6 +327,9 @@ public static class MergeDialog
         t.FontSize = 12;
         t.FontWeight = FontWeights.Bold;
         t.CharacterSpacing = 0;
+        // A branch longer than its place ends in "…" (one line): cut off at the card's edge, or pushing a row out, before.
+        t.TextWrapping = TextWrapping.NoWrap;
+        t.TextTrimming = TextTrimming.CharacterEllipsis;
         pill.Padding = new Thickness(8, 2, 8, 3);
         return pill;
     }

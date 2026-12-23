@@ -431,6 +431,7 @@ public sealed partial class DiffPage
         head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {g.Count} file{(g.Count == 1 ? "" : "s")}", Foreground = Theme.B(Theme.Current.Text3), FontSize = 12 });
         var name = Text(_pr?.Pr.Head ?? g.Range.Branch, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
         name.TextTrimming = TextTrimming.CharacterEllipsis;
+        name.TextWrapping = TextWrapping.NoWrap; // the caption style wraps: squeezed to nothing, it stood a letter a line
         name.VerticalAlignment = VerticalAlignment.Center;
         // The branch's name gives way (ending in "…"); where it goes always shows whole.
         var branch = new PullRequestsPage.ShrinkRow { Shrink = 0, Spacing = 6, Margin = new Thickness(6, 0, 6, 6), Children = { name, MergeDialog.BranchPill(g.Range.BaseName) } };
