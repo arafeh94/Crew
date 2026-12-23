@@ -1,16 +1,19 @@
 {
   "name": "FigCraft",
-  "version": "1.6",
+  "version": "2.0",
   "type": "viewer",
   "icon": "",
   "color": "review",
-  "description": "FigCraft designs to look at and inspect: pages, layers, components, styles, variables, CSS, exports and comments.",
+  "description": "Design files (.figcraft, .fig, .figma, .xfig) opened as FigCraft designs: pages, layers, components, styles, variables, CSS, exports and comments.",
   "extensions": [
-    ".figcraft"
+    ".figcraft",
+    ".fig",
+    ".figma",
+    ".xfig"
   ],
   "filenames": [],
   "prefixes": [],
   "preinstalled": true,
   "mode": "binary",
-  "writes": "self"
+  "writes": "self sidecar"
 }

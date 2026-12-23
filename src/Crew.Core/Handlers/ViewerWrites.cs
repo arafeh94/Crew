@@ -19,18 +19,29 @@ public static partial class ViewerWrites
     /// <summary>meta.json "writes": the viewer may write only the file beside its own, named after it (a .fig's comments).</summary>
     public const string Sidecar = "sidecar";
 
-    /// <summary>What a meta.json's "writes" declares: <see cref="Self"/>, <see cref="Sidecar"/>, or null (absent or anything else: neither).</summary>
+    /// <summary>One kind of write: <see cref="Self"/>, <see cref="Sidecar"/>, or null (anything else).</summary>
     public static string? KindOf(string? declared) => declared is Self or Sidecar ? declared : null;
 
+    /// <summary>
+    /// What a meta.json's "writes" declares: "self", "sidecar" or both ("self sidecar": FigCraft keeps a FigCraft
+    /// document's comments inside it and a Figma file's beside it), in that order; null when it names neither.
+    /// </summary>
+    public static string? Declared(string? declared)
+    {
+        var words = (declared ?? "").Split([' ', ',', '+'], StringSplitOptions.RemoveEmptyEntries);
+        var kinds = new[] { Self, Sidecar }.Where(k => words.Contains(k)).ToList();
+        return kinds.Count == 0 ? null : string.Join(" ", kinds);
+    }
+
     /// <summary>Whether the viewer may write anything at all (crew:file's "write", the page's CrewHandler.canWrite).</summary>
-    public static bool CanWrite(FileHandler? viewer) => viewer is { IsViewer: true } && KindOf(viewer.Writes) is not null;
+    public static bool CanWrite(FileHandler? viewer) => viewer is { IsViewer: true } && Declared(viewer.Writes) is not null;
 
     /// <summary>
     /// Whether the viewer may make a write of this kind (<see cref="Self"/> for saveBytes, <see cref="Sidecar"/> for
     /// writeSidecar): only the kind its meta.json declares, so a sidecar viewer can't replace the file and the other way round.
     /// </summary>
     public static bool Allows(FileHandler? viewer, string kind) =>
-        viewer is { IsViewer: true } && KindOf(kind) is { } k && KindOf(viewer.Writes) == k;
+        viewer is { IsViewer: true } && KindOf(kind) is { } k && (Declared(viewer.Writes)?.Split(' ').Contains(k) ?? false);
 
     /// <summary>What the page is told when a write isn't allowed.</summary>
     public static string Refused(string kind) =>

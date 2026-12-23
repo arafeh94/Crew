@@ -1,4 +1,12 @@
-# FigCraft designs (.figcraft)
+# FigCraft designs (.figcraft, .fig, .figma, .xfig)
+
+Crew opens every design file as a FigCraft design: `.figcraft`, `.fig`, `.figma` and `.xfig`. What's inside decides
+how it reads, not the name: a FigCraft document (below), or a Figma file (Figma's "Save local copy": a ZIP holding
+`canvas.fig`, or bytes starting `fig-kiwi`). A Figma file can't be written: its comments live beside it in
+`<name>.comments.json`, and to change the design make a `.figcraft` from it (`figcraft-cli convert design.fig
+design.figcraft`) and say so in one line. Read a Figma file with `figcraft-cli info design.fig` or `figcraft-cli
+convert design.fig design.json` (outside the repository); never decode its bytes yourself. A text file starting
+`#FIG 3.2` is an Xfig drawing, an unrelated old format: Crew can't show it.
 
 A `.figcraft` file is a **ZIP archive** holding `document.json` (and, when FigCraft saves it, `thumbnail.png` and
 `images/<hash>`). A plain JSON file named `.figcraft` doesn't open: neither in Crew nor in FigCraft. Never invent your

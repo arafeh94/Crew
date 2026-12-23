@@ -15,7 +15,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// A file's icon by its type, as an IDE's file icons: the languages people know by their mark get it, drawn in its own
 /// colours (Python's snakes, the TS and JS squares, React's atom for TSX and JSX, C#'s hexagon, JSON's braces, the HTML
-/// and CSS shields, Markdown's M↓, pseudocode's Ψ, Figma's five shapes for .fig, a design frame for .figcraft:
+/// and CSS shields, Markdown's M↓, pseudocode's Ψ, FigCraft's design frame for every design file (.figcraft, .fig, .figma, .xfig):
 /// <see cref="Mark"/>); documents a letter badge in their colour (PDF, W,
 /// P, X, J2: Segoe has no such marks); the rest a Segoe Fluent glyph in the colour that tells the type at a glance. The
 /// marks' colours are the languages' own (Ψ and the .figcraft frame take the theme's), the one exception to the theme's palette besides the
@@ -125,8 +125,7 @@ internal static class FileIcons
             ".scss" or ".sass" or ".less" => Shield("#CD6799", Hash),
             ".md" or ".markdown" => MarkdownMark(dark ? "#5AA9F0" : "#2F74C0"),
             ".psu" => Psi(Theme.Current.ReviewText),
-            ".fig" => FigmaMark(),
-            ".figcraft" => FrameMark(Theme.Current.ReviewText),
+            ".figcraft" or ".fig" or ".figma" or ".xfig" => FrameMark(Theme.Current.ReviewText),
             _ => null,
         };
         if (art is null) return null;
@@ -239,15 +238,7 @@ internal static class FileIcons
         At(new Rectangle { Width = 22, Height = 22, RadiusX = 4, RadiusY = 4, Fill = Theme.Soft(color) }, 1, 1),
         Stroke("M6.6 6 V9.6 C6.6 12.9 9 14.8 12 14.8 C15 14.8 17.4 12.9 17.4 9.6 V6 M12 4 V20", color, 2.3));
 
-    /// <summary>Figma's mark (.fig): its five shapes in its own colours.</summary>
-    private static Canvas FigmaMark() => Art(
-        Fill("M12 2.4 V8.8 H8.8 A3.2 3.2 0 0 1 8.8 2.4 Z", "#F24E1E"),
-        Fill("M12 2.4 H15.2 A3.2 3.2 0 0 1 15.2 8.8 H12 Z", "#FF7262"),
-        Fill("M12 8.8 V15.2 H8.8 A3.2 3.2 0 0 1 8.8 8.8 Z", "#A259FF"),
-        Fill("M12 15.2 H8.8 A3.2 3.2 0 0 0 8.8 21.6 A3.2 3.2 0 0 0 12 18.4 Z", "#0ACF83"),
-        Dot(15.2, 12, 3.2, "#1ABCFE"));
-
-    /// <summary>A design file's frame (.figcraft): the frame tool's # on a soft tile, in the theme's colour.</summary>
+    /// <summary>A design file's frame (.figcraft, .fig, .figma, .xfig): the frame tool's # on a soft tile, in the theme's colour.</summary>
     private static Canvas FrameMark(string color) => Art(
         At(new Rectangle { Width = 22, Height = 22, RadiusX = 4, RadiusY = 4, Fill = Theme.Soft(color) }, 1, 1),
         Stroke("M9 5 V19 M15 5 V19 M5 9 H19 M5 15 H19", color, 2));

@@ -6,7 +6,7 @@
 // variables come from the file's internal canvas.
 // A .fig has no room for Crew's comments: they live beside it, in "<name>.fig.comments.json" (format "crew-comments",
 // version 1), which changeSidecar() writes (only the change it's asked for: other threads and fields stay as written).
-// Loaded by the Figma viewer page (window.CrewFigLoader) and by the node tests (module.exports).
+// Loaded by the FigCraft viewer page for .fig files (window.CrewFigLoader) and by the node tests (module.exports).
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(require("./fig-kiwi.js"), require("../_shared/design/design-core.js"));
   else root.CrewFigLoader = make(root.CrewFigKiwi, root.CrewDesign);

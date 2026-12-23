@@ -29,7 +29,7 @@ test("the gallery has the handlers Crew expects", () => {
 // at most 16000 characters of one (FileSkills.MaxText).
 test("every skill.md is a short Markdown guide with a title", () => {
   const withSkill = slugs.filter((s) => fs.existsSync(path.join(GALLERY, s, "skill.md")));
-  for (const s of ["figcraft", "figma", "sql", "mermaid", "graphviz", "drawio", "postman", "vectorcraft", "deckcraft", "spreadsheet", "word", "pdf"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
+  for (const s of ["figcraft", "sql", "mermaid", "graphviz", "drawio", "postman", "vectorcraft", "deckcraft", "spreadsheet", "word", "pdf"]) assert.ok(withSkill.includes(s), `${s} has a skill`);
   for (const s of withSkill) {
     const text = read(s, "skill.md");
     assert.match(text, /^# \S/, `${s}: starts with a title`);
@@ -38,10 +38,13 @@ test("every skill.md is a short Markdown guide with a title", () => {
   }
 });
 
-test("every meta.json's writes is self, sidecar or absent; only the design viewers write", () => {
-  for (const slug of slugs) assert.ok([undefined, "self", "sidecar"].includes(metas[slug].writes), `${slug}: writes ${JSON.stringify(metas[slug].writes)}`);
+test("every meta.json's writes is self, sidecar, both or absent; only the design viewer writes", () => {
+  for (const slug of slugs) assert.ok([undefined, "self", "sidecar", "self sidecar"].includes(metas[slug].writes), `${slug}: writes ${JSON.stringify(metas[slug].writes)}`);
   const writers = Object.fromEntries(slugs.filter((s) => metas[s].writes !== undefined).map((s) => [s, metas[s].writes]));
-  assert.deepEqual(writers, { figcraft: "self", figma: "sidecar" });
+  // FigCraft: a FigCraft document's comments inside it, a Figma file's beside it.
+  assert.deepEqual(writers, { figcraft: "self sidecar" });
+  assert.ok(!slugs.includes("figma"), "every design file opens in FigCraft");
+  for (const ext of [".figcraft", ".fig", ".figma", ".xfig"]) assert.ok(metas.figcraft.extensions.includes(ext), `FigCraft opens ${ext}`);
 });
 
 for (const slug of slugs) {
@@ -75,7 +78,7 @@ for (const slug of slugs) {
       }
       // What the viewer may write, checked by Crew on each write (ViewerWrites.Allows): its own file, or the file
       // beside it. None declared: it writes nothing (an export through the user's picker is always allowed).
-      if (m.writes !== undefined) assert.ok(["self", "sidecar"].includes(m.writes), `writes ${JSON.stringify(m.writes)} is "self" or "sidecar"`);
+      if (m.writes !== undefined) assert.ok(["self", "sidecar", "self sidecar"].includes(m.writes), `writes ${JSON.stringify(m.writes)} is "self", "sidecar" or both`);
       // A database viewer (its file's database through Crew: the SQL package), its commands in Crew's menus, and a
       // script of its own folder the code view loads for its language's suggestions (FileHandlers.cs reads the same).
       if (m.database !== undefined) {

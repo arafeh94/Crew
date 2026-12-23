@@ -112,7 +112,7 @@ public static class HandlerGallery
                 Binary: binary, Preview: Str("start") == "preview", Preinstalled: Flag("preinstalled"),
                 Color: Meta.Color(meta), Version: Meta.Version(meta),
                 Editor: kind == HandlerKinds.Viewer && !binary ? EditorPage(dir, Str("editor")) : null,
-                Writes: kind == HandlerKinds.Viewer ? ViewerWrites.KindOf(Str("writes")) : null,
+                Writes: kind == HandlerKinds.Viewer ? ViewerWrites.Declared(Str("writes")) : null,
                 Database: kind == HandlerKinds.Viewer && !binary && Flag("database"),
                 Commands: kind == HandlerKinds.Viewer ? CommandsOf(r) : null,
                 Completion: kind == HandlerKinds.Viewer && !binary ? OwnFile(dir, Str("completion"), ".js") : null,
@@ -225,7 +225,7 @@ public sealed class HandlerStore(string root)
     }
 
     /// <summary>Viewers taken out of the gallery, uninstalled at start: React preview (▶ runs the app in Crew's browser instead).</summary>
-    public static readonly IReadOnlyList<string> Retired = ["react"];
+    public static readonly IReadOnlyList<string> Retired = ["react", "figma"];
 
     /// <summary>
     /// At start: the gallery's _shared, newer copies of installed handlers, the preinstalled ones never put in before,

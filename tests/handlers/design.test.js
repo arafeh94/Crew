@@ -13,8 +13,8 @@ const GALLERY = path.join(__dirname, "..", "..", "src", "Crew.App", "HandlerGall
 const D = require(path.join(GALLERY, "_shared", "design", "design-core.js"));
 const Zip = require(path.join(GALLERY, "_shared", "design", "design-zip.js"));
 const FC = require(path.join(GALLERY, "figcraft", "figcraft-loader.js"));
-const K = require(path.join(GALLERY, "figma", "fig-kiwi.js"));
-const F = require(path.join(GALLERY, "figma", "fig-loader.js"));
+const K = require(path.join(GALLERY, "figcraft", "fig-kiwi.js"));
+const F = require(path.join(GALLERY, "figcraft", "fig-loader.js"));
 
 const FIGCRAFT = fs.readFileSync(path.join(__dirname, "fixtures", "design-small.figcraft"));
 const FIG = fs.readFileSync(path.join(__dirname, "fixtures", "design-small.fig"));
@@ -379,8 +379,8 @@ test("a .fig opens with the comments beside it", async () => {
   assert.ok(broken.warnings.some((w) => /isn't valid JSON/.test(w)));
 });
 
-test("the two viewers' pages load the shared design viewer and their own loaders", () => {
-  for (const [slug, scripts] of [["figcraft", ["figcraft-loader.js"]], ["figma", ["../_shared/vendor/fzstd.min.js", "fig-kiwi.js", "fig-loader.js"]]]) {
+test("the FigCraft viewer's page loads the shared design viewer and both loaders (FigCraft and Figma files)", () => {
+  for (const [slug, scripts] of [["figcraft", ["figcraft-loader.js", "../_shared/vendor/fzstd.min.js", "fig-kiwi.js", "fig-loader.js"]]]) {
     const html = fs.readFileSync(path.join(GALLERY, slug, "index.html"), "utf8");
     for (const s of ["../_shared/design/design-core.js", "../_shared/design/design-render.js", "../_shared/design/design-viewer.js", ...scripts]) {
       assert.ok(html.includes(`<script src="${s}"></script>`), `${slug} loads ${s}`);

@@ -37,6 +37,22 @@ public sealed class ViewerWritesTests : IDisposable
         Assert.Equal(ok ? full + suffix : null, ViewerWrites.SidecarOf(full, suffix));
     }
 
+    [Theory]
+    [InlineData("self", "self")]
+    [InlineData("sidecar", "sidecar")]
+    [InlineData("self sidecar", "self sidecar")]
+    [InlineData("sidecar, self", "self sidecar")]
+    [InlineData("everything", null)]
+    [InlineData(null, null)]
+    public void A_viewer_declares_self_sidecar_or_both(string? declared, string? expected)
+    {
+        Assert.Equal(expected, ViewerWrites.Declared(declared));
+        var viewer = new FileHandler("v", "V", "", "", _dir, HandlerKinds.Viewer, [".fig"], [], [], Writes: ViewerWrites.Declared(declared));
+        Assert.Equal(expected?.Contains("self") ?? false, ViewerWrites.Allows(viewer, ViewerWrites.Self));
+        Assert.Equal(expected?.Contains("sidecar") ?? false, ViewerWrites.Allows(viewer, ViewerWrites.Sidecar));
+        Assert.False(ViewerWrites.Allows(viewer, "self sidecar")); // one kind per write
+    }
+
     [Fact]
     public void A_sidecar_stays_beside_its_file()
     {

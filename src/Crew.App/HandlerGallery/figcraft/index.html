@@ -10,24 +10,75 @@
 <body>
 <script src="../_shared/crew-handler.js"></script>
 <script src="../_shared/crew-zoom.js"></script>
+<script src="../_shared/vendor/fzstd.min.js"></script>
 <script src="../_shared/design/design-zip.js"></script>
 <script src="../_shared/design/design-core.js"></script>
 <script src="../_shared/design/design-render.js"></script>
 <script src="figcraft-loader.js"></script>
+<script src="fig-kiwi.js"></script>
+<script src="fig-loader.js"></script>
 <script src="../_shared/design/design-viewer.js"></script>
 <script>
 "use strict";
-// A FigCraft design (.figcraft): pages, layers, components, styles and variables to look at and inspect, as Figma's
-// view-only and Dev Mode show them. Comments are FigCraft's own, written into the file (FigCraft shows them too); only
-// the comments change, every other byte of the file stays as it was.
+// Every design file opens here as a FigCraft design (.figcraft, .fig, .figma, .xfig): pages, layers, components,
+// styles and variables to look at and inspect. What's inside decides how it's read, not the name: a FigCraft document
+// (a ZIP with document.json) or a Figma file (a ZIP with canvas.fig, or bytes starting "fig-kiwi").
+// Comments: a FigCraft document keeps them inside (only they change, every other byte stays as it was); a Figma file
+// has no room for them, so they live beside it in "<name>.comments.json" and the file itself is never changed.
+const SUFFIX = ".comments.json";
+
+/** Whether the bytes are a FigCraft document (a ZIP holding document.json); otherwise they're read as a Figma file. */
+function isFigcraft(bytes) {
+  if (!CrewZip.isZip(bytes)) return false;
+  try { return CrewZip.directory(bytes).entries.some((e) => e.name === "document.json"); } catch { return false; }
+}
+
+/** The comments file beside a Figma file as it is now: { text, bytes }, or null when there's none. */
+async function sidecar(of) {
+  const f = of || CrewHandler.file;
+  if (!f || !f.url) return null;
+  const r = await fetch(f.url + SUFFIX, { cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`The comments couldn't be read (${r.status}).`);
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return { bytes, text: new TextDecoder().decode(bytes) };
+}
+
+let figma = false; // the open file is a Figma file: comments beside it
 const viewer = CrewDesignViewer.mount({
   format: "FigCraft",
   savedOverBy: "FigCraft",
-  load: async (bytes) => (await CrewFigcraft.load(bytes)).model,
+  load: async (bytes, file) => {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    figma = !isFigcraft(b);
+    if (!figma) return (await CrewFigcraft.load(b)).model;
+    let side = null;
+    try { side = await sidecar(file); } catch { side = null; }
+    return CrewFigLoader.load(b, { sidecar: side && side.text });
+  },
   comments: {
     canWrite: () => CrewHandler.canWrite,
+    async read() {
+      if (!figma) return null;
+      const side = await sidecar();
+      return CrewFigLoader.readSidecar(side && side.text).threads;
+    },
     async write(op) {
       const of = CrewHandler.file;
+      if (figma) {
+        for (let tries = 0; ; tries++) {
+          // The comments file as it is now: the change goes into that, written only while it's still that copy.
+          const side = await sidecar(of);
+          const r = CrewFigLoader.changeSidecar(side && side.text, op, of && of.name);
+          try {
+            await CrewHandler.writeSidecar(SUFFIX, r.text, of, { base: side ? side.bytes : null });
+            return { threads: r.threads, id: r.id };
+          } catch (err) {
+            if (err && err.code === "changed" && tries === 0) continue;
+            throw err;
+          }
+        }
+      }
       for (let tries = 0; ; tries++) {
         // The file as it is now (FigCraft may have saved since it was opened): the comment goes into that, and Crew
         // writes it only while the file is still that copy.

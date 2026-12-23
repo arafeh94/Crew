@@ -200,10 +200,15 @@ public class FileHandlerTests : IDisposable
         Assert.Equal(folders.Count, listed.Count);
         Assert.All(listed, h => Assert.True(h.Extensions.Count + h.Filenames.Count + h.Prefixes.Count > 0, h.Slug + " takes no file"));
         Assert.Equal("index.html", listed.Single(h => h.Slug == "env").Editor); // the .env table's Editor view
-        // Only the design viewers write: FigCraft its own file (its comments), Figma the comments file beside the .fig.
-        Assert.Equal(ViewerWrites.Self, listed.Single(h => h.Slug == "figcraft").Writes);
-        Assert.Equal(ViewerWrites.Sidecar, listed.Single(h => h.Slug == "figma").Writes);
-        Assert.All(listed.Where(h => h.Slug is not ("figcraft" or "figma")), h => Assert.Null(h.Writes));
+        // Only the design viewer writes: FigCraft a FigCraft document's comments inside it, a Figma file's beside it.
+        var figcraft = listed.Single(h => h.Slug == "figcraft");
+        Assert.Equal("self sidecar", figcraft.Writes);
+        Assert.True(ViewerWrites.Allows(figcraft, ViewerWrites.Self) && ViewerWrites.Allows(figcraft, ViewerWrites.Sidecar));
+        Assert.All(listed.Where(h => h.Slug != "figcraft"), h => Assert.Null(h.Writes));
+        // Every design file opens as a FigCraft design; the Figma viewer is gone (and uninstalled at start).
+        Assert.Equal([".figcraft", ".fig", ".figma", ".xfig"], figcraft.Extensions);
+        Assert.DoesNotContain(listed, h => h.Slug == "figma");
+        Assert.Contains("figma", HandlerStore.Retired);
     }
 
     [Fact]
