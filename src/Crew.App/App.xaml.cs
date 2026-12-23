@@ -234,6 +234,21 @@ public partial class App : Application
         _main?.RaiseWindowEvent();
     }
 
+    /// <summary>
+    /// The main window for an agent's work (its browser tool): shown if it was in the tray, but never brought to the
+    /// front or given focus. ShowMain's way forward (joining the foreground app's input to take focus) froze Crew's
+    /// window when an agent outside Crew drove the browser, and it would pull Crew over what the user is typing in.
+    /// </summary>
+    private static void MainWithoutFocus()
+    {
+        if (_main is null)
+        {
+            if (_widget is not null) { _widget.Close(); _widget = null; }
+            _main = new MainWindow();
+        }
+        if (!_main.AppWindow.IsVisible) _main.AppWindow.Show(activateWindow: false);
+    }
+
     public static void ShowMain()
     {
         if (_widget is not null) { _widget.Close(); _widget = null; }
@@ -372,7 +387,7 @@ public partial class App : Application
         {
             try
             {
-                ShowMain();
+                MainWithoutFocus();
                 done.TrySetResult(await _main!.BrowserAsync(call, ct));
             }
             catch (Exception ex) { done.TrySetException(ex); }
