@@ -113,4 +113,15 @@ public class ChatTextTests
     [InlineData(null)]
     public void Any_other_link_is_never_opened(string? link) =>
         Assert.Equal("", ChatText.SafeJoinLink(link));
+
+    [Fact]
+    public void A_code_block_is_the_copiable_text_exactly_as_written()
+    {
+        var html = "<p><b>Self-evaluation</b> · Aya</p><codeblock class=\"Json\"><code>{\n  \"name\": \"A &amp; B &lt;x&gt;\",\n\n  \"n\": 1\n}</code></codeblock>";
+        Assert.Equal("{\n  \"name\": \"A & B <x>\",\n\n  \"n\": 1\n}", ChatText.CodeBlocks(html));
+        Assert.Equal("a\nb\n\nc", ChatText.CodeBlocks("<pre>a<br>b</pre><p>x</p><PRE class=\"y\">c</PRE>"));
+        Assert.Null(ChatText.CodeBlocks("<p>Just words</p>"));
+        Assert.Null(ChatText.CodeBlocks("<pre>  </pre>"));
+        Assert.Null(ChatText.CodeBlocks(null));
+    }
 }

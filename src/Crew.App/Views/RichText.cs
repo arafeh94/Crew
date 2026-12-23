@@ -596,8 +596,9 @@ public static class RichText
 
     /// <summary>
     /// A code block's Copy, in its top right corner: copies the code as it is (no fences), and shows a tick for a moment.
+    /// Also a copiable Teams message's (<see cref="ChatMessageView"/>).
     /// </summary>
-    private static Button CopyCode(string text)
+    internal static Button CopyCode(string text)
     {
         var icon = new FontIcon { Glyph = "\uE8C8", FontSize = 13 };
         var copy = ToolButton(icon, "Copy");

@@ -42,7 +42,7 @@ public enum ChatKind { OneOnOne, Group }
 /// </summary>
 public record ChatPost(string Id, string ChatId, string FromId, string FromName, DateTimeOffset At, string Text, bool Mine,
     DateTimeOffset Modified, IReadOnlyList<ChatFile> Files, IReadOnlyList<ChatMention> Mentions, bool MentionsMe = false,
-    ChatMeeting? Meeting = null, bool Edited = false, bool Deleted = false);
+    ChatMeeting? Meeting = null, bool Edited = false, bool Deleted = false, string? Copy = null);
 
 /// <summary>
 /// One of Teams' own events in a chat, in words: a call or meeting that ended (with how long), started, someone added
@@ -554,12 +554,14 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
             .ToList();
         var content = Str(message?["body"]?["content"]);
         var text = deleted ? "" : ChatText.Plain(content, !IsText(message?["body"]));
+        // A copiable message: its code blocks, exactly as written (a Copy button takes them).
+        var copy = deleted || IsText(message?["body"]) ? null : ChatText.CodeBlocks(content);
         var link = deleted ? null : ChatText.MeetingLinks(content).Concat(attachments.SelectMany(a => ChatText.MeetingLinks(Str(a?["content"])))).FirstOrDefault();
         var modified = Time(message?["lastModifiedDateTime"]) ?? at.Value;
         var edited = Time(message?["lastEditedDateTime"]) is not null;
         return new ChatPost(id, Str(message?["chatId"]) ?? chatId, fromId, fromName, at.Value, text, fromId.Length > 0 && fromId == myUserId,
             modified, files, mentions, mentions.Any(m => m.UserId == myUserId),
-            link is null ? null : new ChatMeeting(link, fromId, fromName, at.Value), edited, deleted);
+            link is null ? null : new ChatMeeting(link, fromId, fromName, at.Value), edited, deleted, copy);
     }
 
     /// <summary>

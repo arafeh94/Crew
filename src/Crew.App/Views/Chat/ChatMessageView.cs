@@ -12,12 +12,16 @@ namespace Crew.App.Views;
 /// One message in a conversation, built once and changed in place: the bubble (the user's in the accent on the right,
 /// others' on the raised colour on the left), @mentions bold, issue keys and links clickable, the files sent with it,
 /// a card for each issue it names, and the time under the last message of a run. In a group, the sender's face and
-/// first name open each of their runs.
+/// first name open each of their runs. A copiable message (one with a code block, <see cref="ChatPost.Copy"/>) has a
+/// Copy in its corner that takes the code exactly, and folds past <see cref="FoldLines"/> lines with Show more.
 /// </summary>
 internal sealed class ChatMessageView
 {
     /// <summary>Issue cards under a message: at most this many (the rest stay keys in the text).</summary>
     private const int MaxCards = 3;
+
+    /// <summary>A copiable message longer than this many lines shows folded.</summary>
+    private const int FoldLines = 12;
 
     private readonly bool _group;
     private readonly Grid _root = new() { ColumnSpacing = 8 };
@@ -26,6 +30,10 @@ internal sealed class ChatMessageView
     private readonly TextBlock? _sender;
     private readonly Border _bubble;
     private readonly TextBlock _text;
+    private readonly Grid _body = new() { ColumnSpacing = 6 };
+    private Button? _copy;
+    private string? _copyText;
+    private ShowMore? _more;
     private readonly StackPanel _extras = new() { Spacing = 6 };
     private readonly TextBlock _meta;
     private readonly Func<ChatPost, FrameworkElement?>? _special;
@@ -66,8 +74,11 @@ internal sealed class ChatMessageView
             MinWidth = 36,
             MaxWidth = maxWidth,
             HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Child = _text,
+            Child = _body,
         };
+        _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _body.Children.Add(_text);
         _meta = new TextBlock
         {
             FontSize = 11,
@@ -120,6 +131,7 @@ internal sealed class ChatMessageView
         {
             if (_specialShown is not null) { _column.Children.Remove(_specialShown); _specialShown = null; }
             Fill(post);
+            ShowCopy(post);
             _bubble.Visibility = _text.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         _meta.Text = ChatView.Meta(post, group: !_group); // a group names the sender over the run, a one-to-one chat here
@@ -200,6 +212,51 @@ internal sealed class ChatMessageView
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// A copiable message's Copy (in the bubble's corner, the code exactly) and its fold; none for any other. Built
+    /// again only when the code changed (an edit).
+    /// </summary>
+    private void ShowCopy(ChatPost post)
+    {
+        var code = post.Deleted ? null : post.Copy;
+        if (code != _copyText)
+        {
+            _copyText = code;
+            if (_copy is not null) _body.Children.Remove(_copy);
+            _copy = null;
+            if (code is not null)
+            {
+                _copy = RichText.CopyCode(code);
+                _copy.Margin = new Thickness(0, -2, -6, 0);
+                if (_copy.Content is FontIcon icon) icon.Foreground = Theme.B(post.Mine ? Theme.Current.OnAccent : Theme.Current.Text2);
+                Grid.SetColumn(_copy, 1);
+                _body.Children.Add(_copy);
+            }
+        }
+        var lines = post.Text.Count(c => c == '\n') + 1;
+        var fold = code is not null && lines > FoldLines;
+        if (fold && _more is null)
+        {
+            _more = new ShowMore(_bubble);
+            _more.Toggled += _ => Folded();
+            _column.Children.Insert(_column.Children.IndexOf(_bubble) + 1, _more.Button);
+        }
+        if (_more is not null)
+        {
+            _more.Long = fold;
+            _more.Button.HorizontalAlignment = post.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        }
+        Folded();
+    }
+
+    /// <summary>The text cut at <see cref="FoldLines"/> while folded, whole when open or short.</summary>
+    private void Folded()
+    {
+        var cut = _more is { Long: true, Open: false };
+        _text.MaxLines = cut ? FoldLines : 0;
+        _text.TextTrimming = cut ? TextTrimming.CharacterEllipsis : TextTrimming.None;
     }
 
     /// <summary>Files and issue cards under the bubble: built again only when they changed.</summary>

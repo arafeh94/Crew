@@ -82,6 +82,27 @@ public static partial class ChatText
         return Tidy(sb.ToString());
     }
 
+    /// <summary>
+    /// The text of a message's code blocks (Teams' &lt;codeblock&gt;, or &lt;pre&gt;), each exactly as written: tags
+    /// inside dropped, &lt;br&gt; as line breaks, entities decoded, spaces and empty lines kept. Several are joined by an
+    /// empty line. Null when the message has none: what a copiable message's Copy takes.
+    /// </summary>
+    public static string? CodeBlocks(string? html)
+    {
+        if (string.IsNullOrEmpty(html)) return null;
+        var blocks = CodeBlock().Matches(Comments().Replace(html, ""))
+            .Select(m => WebUtility.HtmlDecode(Tag().Replace(LineBreak().Replace(m.Groups[2].Value, "\n"), "")).Replace('\u00A0', ' ').Replace("\r\n", "\n").Trim('\n'))
+            .Where(b => b.Trim().Length > 0)
+            .ToList();
+        return blocks.Count == 0 ? null : string.Join("\n\n", blocks);
+    }
+
+    [GeneratedRegex(@"<(codeblock|pre)\b[^>]*>(.*?)</\1\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex CodeBlock();
+
+    [GeneratedRegex(@"<br\s*/?>", RegexOptions.IgnoreCase)]
+    private static partial Regex LineBreak();
+
     /// <summary>A piece of text between tags: entities decoded, runs of spaces as one (kept as they are in &lt;pre&gt;).</summary>
     private static void Text(StringBuilder sb, string raw, bool pre)
     {
