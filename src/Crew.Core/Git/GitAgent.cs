@@ -121,7 +121,7 @@ public static partial class GitAgent
 
     /// <summary>The prompt's part that points Claude at Crew's browser to check web work (Auto only).</summary>
     public const string BrowserGuide = """
-        For a web app, check your work where the developer sees it: Crew's browser tool (browser, from Crew's tools) drives
+        For a web app, check your work where the developer sees it: when you have Crew's tools, their browser tool drives
         a real browser in Crew. Open the running app's address (a dev server they started with ▶ or a Run card), take a
         snapshot, click through what you changed, and read the console and network for errors before you say it works.
         It can inspect elements, mock requests, emulate a phone or dark mode, and take a screenshot you can look at. Don't

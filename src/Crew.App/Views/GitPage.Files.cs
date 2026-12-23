@@ -279,8 +279,10 @@ internal sealed partial class GitPage
         {
             if (guess?.Page is { } page && s.RunCommand.Trim().Length == 0)
             {
-                App.OpenFolderInBrowser(folder, page);
-                Log.Write($"git files: opened {Name(repo)}'s {page} in the browser");
+                // Plain pages: served from the folder in a tab of Crew's browser beside the files, or the system's browser.
+                if (s.RunBrowser == ProjectSettings.System) _ = Windows.System.Launcher.LaunchUriAsync(new Uri(Path.Combine(folder, page)));
+                else _ = OpenRunPageAsync(repo, "", folder, page);
+                Log.Write($"git files: opened {Name(repo)}'s {page} in {(s.RunBrowser == ProjectSettings.System ? "the system's" : "Crew's")} browser");
                 return;
             }
             Toast(_root, $"Nothing to run in {Name(repo)} yet", error: true, ("Set", () => _ = OpenProjectTabAsync(repo, "Run")));
@@ -295,10 +297,12 @@ internal sealed partial class GitPage
             run.Project = folder; // Project settings' working folder, else the repo
             var terminal = Terminals.NewId();
             MainWindow.OpenDocked(terminal);
-            if (CommandRunner.Run(run, _host.Settings, terminal, ProjectEnv(repo)) is { } error) return error;
+            var system = s.RunBrowser == ProjectSettings.System;
+            var env = browser && !system ? ProjectRuns.NoOwnBrowser(ProjectEnv(repo)) : ProjectEnv(repo); // Crew's browser opens it, not the server
+            if (CommandRunner.Run(run, _host.Settings, terminal, env) is { } error) return error;
             Log.Write($"git files: ran {title} ({guess?.Framework ?? "own"}){(browser ? ", for the browser" : "")}");
             OfferFix(terminal, repo, title, command);
-            if (browser) OpenWhenUp(terminal, s.RunAddress.Trim(), system: s.RunBrowser == ProjectSettings.System);
+            if (browser) OpenWhenUp(repo, terminal, s.RunAddress.Trim(), system);
             return null;
         }
         var inputs = CommandInputs.Parse(command);
@@ -321,10 +325,11 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Opens the run's app in Crew's browser once it's up: at the first local address its terminal prints, or at
-    /// <paramref name="address"/> once it prints one (or after 20 s). Stops when the run ends or after 3 minutes.
+    /// Opens the run's app once it's up, in a tab of Crew's browser beside the files (or the <paramref name="system"/>'s
+    /// browser): at the first local address its terminal prints, or at <paramref name="address"/> once it prints one (or
+    /// after 20 s). Stops when the run ends or after 3 minutes.
     /// </summary>
-    private void OpenWhenUp(string terminal, string address, bool system)
+    private void OpenWhenUp(string repo, string terminal, string address, bool system)
     {
         var started = DateTime.UtcNow;
         var timer = _root.DispatcherQueue.CreateTimer();
@@ -343,7 +348,7 @@ internal sealed partial class GitPage
             if (url is null) return;
             timer.Stop();
             if (system) _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url));
-            else App.OpenInBrowser(url);
+            else _ = OpenRunPageAsync(repo, url);
             Log.Write($"git files: run is up, opened {(system ? "the system" : "Crew's")} browser after {waited.TotalSeconds:0.#} s");
         };
         timer.Start();

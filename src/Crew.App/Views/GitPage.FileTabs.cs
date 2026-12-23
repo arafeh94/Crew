@@ -82,7 +82,7 @@ internal sealed partial class GitPage
         public (string Left, string Right, string Old, string New)? Sides { get; set; }
         /// <summary>A local conflict's view over the diff (Resolve's decision bars), read each time it shows.</summary>
         public Func<object?>? Conflict { get; set; }
-        public string? Title { get; init; }
+        public string? Title { get; set; }
         public bool Diff => DiffKey is not null;
         /// <summary>The file's run configurations, for a Run configuration tab (null: a file or a diff).</summary>
         public RunConfigView? Configs { get; init; }
@@ -90,12 +90,14 @@ internal sealed partial class GitPage
         /// <summary>The repo's Project settings, for its Project settings tab (its <see cref="Path"/> is "").</summary>
         public ProjectSettingsView? Project { get; init; }
         /// <summary>The page a tab that isn't a file shows over the editor (null: a file or a diff).</summary>
-        public ITabPage? Page => (ITabPage?)Configs ?? Project;
-        public FrameworkElement? PageRoot => Configs?.Root ?? (FrameworkElement?)Project?.Root;
+        /// <summary>A page of Crew's browser (a project's run), for its tab (its <see cref="Path"/> is "").</summary>
+        public WebTab? Web { get; init; }
+        public ITabPage? Page => (ITabPage?)Configs ?? (ITabPage?)Project ?? Web;
+        public FrameworkElement? PageRoot => Configs?.Root ?? (FrameworkElement?)Project?.Root ?? Web?.Page.Root as FrameworkElement;
         /// <summary>A file of the repo, in the editor or a viewer (not a diff or a page).</summary>
         public bool IsFile => !Diff && Page is null;
         /// <summary>The page's name for the file: its full path with "/" (two repos can't mix up their docs/a.md).</summary>
-        public string Key => DiffKey ?? (Runs ? "runs:" : Project is not null ? "project:" : "") + (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/');
+        public string Key => DiffKey ?? (Web is not null ? "web:" + Web.Page.Id : (Runs ? "runs:" : Project is not null ? "project:" : "") + (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/'));
         public bool Loaded, Dirty;
         public string View = "code";
         public FileHandler? Viewer;
@@ -314,7 +316,7 @@ internal sealed partial class GitPage
 
     /// <summary>A tab's icon: the file's own, a diff's or run configurations' (tinted by <see cref="PaintTab"/>).</summary>
     private static FrameworkElement TabIcon(FileTab t) =>
-        t.IsFile ? FileIcons.Icon(t.Path) : new FontIcon { Glyph = t.Runs ? RunConfigView.Glyph : t.Project is not null ? ProjectSettingsView.Glyph : "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        t.IsFile ? FileIcons.Icon(t.Path) : new FontIcon { Glyph = t.Runs ? RunConfigView.Glyph : t.Project is not null ? ProjectSettingsView.Glyph : t.Web is not null ? WebGlyph : "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
 
     private void BuildTab(FileTab t)
     {
@@ -433,6 +435,7 @@ internal sealed partial class GitPage
     private void FillTabMenu(MenuFlyout menu, FileTab t, bool full)
     {
         menu.Items.Clear();
+        if (t.Web is not null) { FillWebTabMenu(menu, t); return; }
         var tabs = _tabsHere.Tabs;
         var at = tabs.IndexOf(t);
         void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
@@ -850,6 +853,7 @@ internal sealed partial class GitPage
     private void ShowFoot()
     {
         if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
+        if (t.Web is { } web) { _footPath.Text = web.Page.Core?.Source ?? web.Page.Start ?? ""; _footInfo.Text = "Crew's browser · " + web.Page.Id; return; }
         _footPath.Text = Name(t.Repo) + "/" + t.Path;
         if (t.Diff && t.Sides is { } s) { _footInfo.Text = $"{s.Left}  ↔  {s.Right}"; return; }
         if (t.Page is not null) { _footInfo.Text = t.Dirty ? "Unsaved" : ""; return; }
