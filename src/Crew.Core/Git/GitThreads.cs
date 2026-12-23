@@ -33,10 +33,14 @@ public sealed record GitThread(string Id, string Title, string Branch, DateTimeO
     /// <summary>The thread with <paramref name="mark"/> added (once).</summary>
     public GitThread Mark(string mark) => Marked(mark) ? this : this with { Marks = [.. Marks ?? [], mark] };
 
-    /// <summary>A new thread's title: the first line of what was asked, short.</summary>
+    /// <summary>
+    /// A new thread's title: the first line of what was asked, short, its spaces folded. Lines end at \r too: pasted
+    /// terminal output ends its lines with a lone \r, and its whole text became the title.
+    /// </summary>
     public static string TitleOf(string request)
     {
-        var line = Ai.AgentAttachments.Words(request).Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        var line = Ai.AgentAttachments.Words(request).Split(['\r', '\n'])
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+", " ").Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
         if (line.Length == 0) return "Images";
         return line.Length <= 60 ? line : line[..59].TrimEnd() + "…";
     }

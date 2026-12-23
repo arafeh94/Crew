@@ -56,8 +56,9 @@ internal sealed partial class GitPage
     private readonly Dictionary<string, (string Label, string Detail, DateTimeOffset Since, string? By)> _activity = [];
 
     // Header: the thread's title under its repo and branch; the threads list, a new thread, wider, fold.
-    private readonly TextBlock _crumb = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    // One line each: a title saved with line breaks in it (pasted terminal output) shows its first line.
+    private readonly TextBlock _crumb = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
     private Button _listButton = null!, _backButton = null!, _newThread = null!;
     private Border _agentChip = null!;
 

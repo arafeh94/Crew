@@ -91,6 +91,8 @@ public class GitThreadsTests : IDisposable
         Assert.Equal(60, GitThread.TitleOf(new string('x', 90)).Length);
         Assert.Equal("Images", GitThread.TitleOf(AgentAttachments.Heading + "\n- C:\\a.png"));
         Assert.Equal("Look", GitThread.TitleOf("Look\n\n" + AgentAttachments.Heading + "\n- C:\\a.png"));
+        // Pasted terminal output: lines end with a lone \r, and spaces line things up.
+        Assert.Equal("> my_ai_instructor_web@0.1.0 dev", GitThread.TitleOf("\r  > my_ai_instructor_web@0.1.0   dev\r  > vite\r\r  VITE v8.3.5  ready"));
     }
 
     [Fact]
