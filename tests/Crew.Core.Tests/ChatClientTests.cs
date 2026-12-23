@@ -128,6 +128,47 @@ public class ChatClientTests
         Assert.Null(ChatClient.ParseChat(ended, Me, Now)!.LiveMeeting);
     }
 
+    // Teams' own event as Graph sends it: an eventDetail of the given type, with its own fields (written with ' for ").
+    private static JsonNode Event(string detail, string fields = "", string initiator = Layla, string name = "Layla Hammoud") => JsonNode.Parse($$"""
+        {"id":"e1","messageType":"systemEventMessage","createdDateTime":"2026-12-21T08:30:00Z","from":null,"body":{"contentType":"html","content":"<systemEventMessage/>"},
+         "eventDetail":{"@odata.type":"#microsoft.graph.{{detail}}"{{fields.Replace('\'', '"')}},"initiator":{"user":{"id":"{{initiator}}","displayName":"{{name}}"} } } }
+        """)!;
+
+    [Fact]
+    public void Teams_events_read_as_short_lines_and_a_persons_message_is_no_event()
+    {
+        string? Text(JsonNode e) => ChatClient.ParseEvent(e, Me)?.Text;
+        Assert.Equal("Call · 12 min", Text(Event("callEndedEventMessageDetail", ",'callEventType':'call','callDuration':'PT12M3S'")));
+        Assert.Equal("Meeting ended · 1 h 5 min", Text(Event("callEndedEventMessageDetail", ",'callEventType':'meeting','callDuration':'PT1H5M'")));
+        Assert.Equal("Call · 45 s", Text(Event("callEndedEventMessageDetail", ",'callEventType':'call','callDuration':'PT45S'")));
+        Assert.Equal("Call ended", Text(Event("callEndedEventMessageDetail", ",'callEventType':'call'")));
+        Assert.Equal("Layla Hammoud started a meeting", Text(Event("callStartedEventMessageDetail", ",'callEventType':'meeting'")));
+        Assert.Equal("You started a call", Text(Event("callStartedEventMessageDetail", ",'callEventType':'call'", initiator: Me)));
+        Assert.Equal("Layla Hammoud added Tarek Saleh and you", Text(Event("membersAddedEventMessageDetail",
+            $",'members':[{{'id':'{Tarek}','displayName':'Tarek Saleh'}},{{'id':'{Me}','displayName':null}}]")));
+        Assert.Equal("Layla Hammoud added 3 people", Text(Event("membersAddedEventMessageDetail", ",'members':[{'id':'a'},{'id':'b'},{'id':'c'}]")));
+        Assert.Equal("Layla Hammoud renamed the chat to “Release”", Text(Event("chatRenamedEventMessageDetail", ",'chatDisplayName':'Release'")));
+        Assert.Null(Text(Event("teamDescriptionUpdatedEventMessageDetail")));
+        Assert.Null(ChatClient.ParseEvent(JsonNode.Parse(Preview("1", "2026-12-20T10:00:00Z", Layla, "Layla", "hi")), Me));
+    }
+
+    [Fact]
+    public void A_chat_whose_newest_item_is_a_call_that_ended_says_so_in_the_list_and_isnt_unread()
+    {
+        var json = JsonNode.Parse(Chat("19:n", "oneOnOne", MeMember + "," + Member(Layla, "Layla Hammoud", "l@x"),
+            """
+            {"id":"9","createdDateTime":"2026-12-21T08:30:00Z","isDeleted":false,"messageType":"systemEventMessage","body":{"contentType":"html","content":"<systemEventMessage/>"},"from":null,
+             "eventDetail":{"@odata.type":"#microsoft.graph.callEndedEventMessageDetail","callId":"c","callEventType":"call","callDuration":"PT3M"}}
+            """,
+            "2026-12-01T00:00:00Z"));
+        var chat = ChatClient.ParseChat(json, Me, Now)!;
+        Assert.Null(chat.Last);
+        Assert.False(chat.Unread);
+        Assert.Equal("Call · 3 min", chat.LastEvent?.Text);
+        Assert.Equal("Call · 3 min", ChatView.Preview(chat));
+        Assert.Equal("No messages yet", ChatView.Preview(chat with { LastEvent = null }));
+    }
+
     [Fact]
     public async Task Chats_follow_the_next_link_for_as_many_pages_as_asked()
     {

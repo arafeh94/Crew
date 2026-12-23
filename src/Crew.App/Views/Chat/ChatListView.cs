@@ -33,8 +33,9 @@ internal sealed class ChatListView
     private readonly TextBlock _pinnedHead = ChatSession.Caps("Pinned");
     /// <summary>The chats pinned to the top, Crew's own (Teams tells no app its pins): shared by every list.</summary>
     internal static readonly ChatPins Pins = new(System.IO.Path.Combine(Paths.LocalState, "chat-pins.json"));
-    /// <summary>All · Unread · People · Groups (the Chats tab's; none in the title bar's dropdown).</summary>
-    private readonly Segments? _chips;
+    /// <summary>All · Unread · People · Groups as round chips, the picked one lit (the Chats tab's; none in the title bar's dropdown).</summary>
+    private readonly StackPanel? _chips;
+    private readonly List<Button> _chipButtons = [];
     private ChatFilter _filter = ChatFilter.All;
     /// <summary>A chat was pinned or unpinned: every list puts it in its place.</summary>
     private static event Action? PinsChanged;
@@ -85,8 +86,21 @@ internal sealed class ChatListView
         PinsChanged += Render;
         if (chips)
         {
-            _chips = new Segments([("", "All"), ("", "Unread"), ("", "People"), ("", "Groups")], new Thickness(0));
-            _chips.Picked += i => { _filter = (ChatFilter)i; Render(); };
+            _chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            foreach (var (name, i) in new[] { "All", "Unread", "People", "Groups" }.Select((n, i) => (n, i)))
+            {
+                var chip = ComposerKit.Chip(name, small: true);
+                chip.Click += (_, _) =>
+                {
+                    if (_filter == (ChatFilter)i) return;
+                    _filter = (ChatFilter)i;
+                    PaintChips();
+                    Render();
+                };
+                _chipButtons.Add(chip);
+                _chips.Children.Add(chip);
+            }
+            PaintChips();
         }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search chats");
         var search = SearchField(_search);
@@ -112,14 +126,20 @@ internal sealed class ChatListView
         _root.Children.Add(search);
         if (_chips is not null)
         {
-            Grid.SetRow(_chips.Root, 1);
-            _root.Children.Add(_chips.Root);
+            Grid.SetRow(_chips, 1);
+            _root.Children.Add(_chips);
         }
         _root.Children.Add(scroll);
         ShowOnline();
     }
 
     public FrameworkElement Root => _root;
+
+    /// <summary>The picked filter's chip lit, the others outlined.</summary>
+    private void PaintChips()
+    {
+        for (var i = 0; i < _chipButtons.Count; i++) ComposerKit.PaintChip(_chipButtons[i], (int)_filter == i);
+    }
 
     /// <summary>The sections' headings sit in line with the rows' faces.</summary>
     private static readonly Thickness _recentPad = new(4, 0, 4, 0);
@@ -149,7 +169,7 @@ internal sealed class ChatListView
         var watch = Stopwatch.StartNew();
         var all = ChatView.Ordered(TeamsChat.Instance.Chats);
         var chats = ChatView.Search(ChatPins.Filter(all, _filter), _search.Text);
-        _chips?.SetLabel(1, all.Count(c => c.Unread) is var n and > 0 ? $"Unread {n}" : "Unread");
+        if (_chipButtons.Count > 1) ComposerKit.SetChip(_chipButtons[1], null, all.Count(c => c.Unread) is var n and > 0 ? $"Unread {n}" : "Unread");
         var (pinned, others) = ChatPins.Split(chats, Pins.Ids);
         var now = DateTimeOffset.Now;
         var built = 0;

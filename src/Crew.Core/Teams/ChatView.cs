@@ -125,12 +125,12 @@ public static partial class ChatView
     }
 
     /// <summary>
-    /// A chat's line in the list: its newest message, "You: …" when it's the user's, "Omar: …" in a group; "No
-    /// messages yet" for an empty chat.
+    /// A chat's line in the list: its newest message, "You: …" when it's the user's, "Omar: …" in a group; Teams' own
+    /// event when that is newest ("Call · 12 min"); "No messages yet" for an empty chat.
     /// </summary>
     public static string Preview(ChatThread chat)
     {
-        if (chat.Last is not { } last) return "No messages yet";
+        if (chat.Last is not { } last) return chat.LastEvent?.Text ?? "No messages yet";
         var text = Summary(last);
         if (last.Mine) return "You: " + text;
         return chat.Kind == ChatKind.Group && FirstName(last.FromName) is { Length: > 0 } name ? $"{name}: {text}" : text;

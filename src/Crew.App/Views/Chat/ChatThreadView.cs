@@ -29,8 +29,12 @@ internal sealed class ChatThreadView
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _back;
     private readonly ScrollViewer _scroll;
-    // The conversation in one column, at most ChatComposer.ChatThreadMax wide and centred, the box under it the same.
-    private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(4, 4, 4, 10), MaxWidth = ChatComposer.ChatThreadMax };
+    // The conversation the column's whole width, as the box under it and the header over it (bubbles keep their own most).
+    private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(4, 4, 4, 10) };
+    /// <summary>Teams' own events in the chat (a call, someone added), oldest first: quiet lines between the messages.</summary>
+    private readonly List<ChatEvent> _events = [];
+    private readonly Dictionary<string, TextBlock> _eventLines = [];
+    private readonly Button _call;
     private readonly StackPanel _skeleton;
     private readonly TextBlock _empty;
     private readonly Dictionary<string, ChatMessageView> _views = [];
@@ -70,7 +74,14 @@ internal sealed class ChatThreadView
         teams.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(teams, Chat?.WebUrl);
         _meet = ChatSession.HeaderButton(ChatGlyphs.Video, "Start meeting");
         _meet.Click += async (_, _) => await StartMeetingAsync();
+        // Call (one-to-one): Teams rings them, as the details pane's Call.
+        _call = ChatSession.HeaderButton(ChatGlyphs.Call, "Call");
+        _call.Click += async (_, _) =>
+        {
+            if (Chat?.With?.Email is { Length: > 0 } email) await ChatSession.OpenInTeamsAsync(_call, ChatView.CallLink(email, false), "Teams has no address for them.");
+        };
         _actions.Children.Add(_meet);
+        _actions.Children.Add(_call);
         _actions.Children.Add(teams);
         Special = MeetingCard;
         var header = _header = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 0, 0, 12) };
@@ -249,8 +260,9 @@ internal sealed class ChatThreadView
             return;
         }
         if (!same || _posts.Count == 0) _earlier = page.Value!.Earlier;
+        AddEvents(page.Value!.Events);
         Take(page.Value!.Messages, toEnd: !same);
-        Log.Write($"timing: chat opened ({_posts.Count} messages) in {watch.ElapsedMilliseconds} ms");
+        Log.Write($"timing: chat opened ({_posts.Count} messages, {_events.Count} events) in {watch.ElapsedMilliseconds} ms");
         ShowLive();
         ChatIssues.Ensure();
         if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chat.Id) is { Unread: true }) MarkRead();
@@ -387,6 +399,7 @@ internal sealed class ChatThreadView
             _faceHolder.Children.Add(face);
         }
         if (_title.Text != chat.Title) _title.Text = chat.Title;
+        _call.Visibility = chat.With?.Email is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         _composer.Placeholder = ChatView.ComposeHint(chat);
         foreach (var (button, showFor) in _shownFor) button.Visibility = showFor(chat) ? Visibility.Visible : Visibility.Collapsed;
         ShowPresence();
@@ -398,6 +411,8 @@ internal sealed class ChatThreadView
         _views.Clear();
         _days.Clear();
         _posts.Clear();
+        _events.Clear();
+        _eventLines.Clear();
         _meetings.Clear();
         SetBar(null);
         _list.Children.Clear();
@@ -440,13 +455,27 @@ internal sealed class ChatThreadView
         var watch = Stopwatch.StartNew();
         var group = Chat?.Kind == ChatKind.Group;
         var now = DateTimeOffset.Now;
-        var seq = new List<UIElement>(_posts.Count + 4);
+        var seq = new List<UIElement>(_posts.Count + _events.Count + 4);
         var built = 0;
         ChatPost? prev = null;
+        DateTimeOffset? shown = null; // the last thing placed, message or event: a day line comes before a new day
+        var e = 0;
+        void EventsUntil(DateTimeOffset? before)
+        {
+            for (; e < _events.Count && (before is null || _events[e].At <= before); e++)
+            {
+                var ev = _events[e];
+                if (ChatView.NewDay(shown, ev.At)) seq.Add(DayLine(ev.At, now));
+                seq.Add(EventLine(ev));
+                shown = ev.At;
+            }
+        }
         for (var i = 0; i < _posts.Count; i++)
         {
             var p = _posts[i];
-            if (ChatView.NewDay(prev?.At, p.At)) seq.Add(DayLine(p.At, now));
+            EventsUntil(p.At);
+            if (ChatView.NewDay(shown, p.At)) seq.Add(DayLine(p.At, now));
+            shown = p.At;
             if (!_views.TryGetValue(p.Id, out var view))
             {
                 view = new ChatMessageView(p, group, _bubbleMax, _background, Special);
@@ -458,8 +487,9 @@ internal sealed class ChatThreadView
             seq.Add(view.Root);
             prev = p;
         }
+        EventsUntil(null);
         Arrange(_list, seq);
-        _empty.Visibility = _posts.Count == 0 && _skeleton.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        _empty.Visibility = _posts.Count == 0 && _events.Count == 0 && _skeleton.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         if (built > 3) Log.Write($"timing: chat drew {built} messages in {watch.ElapsedMilliseconds} ms");
     }
 
@@ -480,6 +510,35 @@ internal sealed class ChatThreadView
         }
         kids.Clear();
         foreach (var e in seq) kids.Add(e);
+    }
+
+    /// <summary>Events read with a page: added in time order, once each (a page read again brings the same ones).</summary>
+    private void AddEvents(IReadOnlyList<ChatEvent>? events)
+    {
+        if (events is null || events.Count == 0) return;
+        var known = _events.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        var added = false;
+        foreach (var ev in events)
+            if (known.Add(ev.Id)) { _events.Add(ev); added = true; }
+        if (added) _events.Sort((a, b) => a.At.CompareTo(b.At));
+    }
+
+    /// <summary>An event's quiet line, centred like a day's ("Call · 12 min · 3:30 PM"), kept by its id.</summary>
+    private TextBlock EventLine(ChatEvent ev)
+    {
+        if (_eventLines.TryGetValue(ev.Id, out var line)) return line;
+        line = new TextBlock
+        {
+            Text = $"{ev.Text} · {ev.At.ToLocalTime():t}",
+            FontSize = 11.5,
+            Foreground = Theme.B(Theme.Current.Text3),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(24, 6, 24, 6),
+        };
+        _eventLines[ev.Id] = line;
+        return line;
     }
 
     private TextBlock DayLine(DateTimeOffset at, DateTimeOffset now)
@@ -538,6 +597,7 @@ internal sealed class ChatThreadView
             _earlier = page.Value!.Earlier;
             var height = _scroll.ExtentHeight;
             var offset = _scroll.VerticalOffset;
+            AddEvents(page.Value.Events);
             Take(page.Value.Messages, toEnd: false);
             _scroll.UpdateLayout();
             _scroll.ChangeView(null, offset + _scroll.ExtentHeight - height, null, true);

@@ -45,6 +45,13 @@ public record ChatPost(string Id, string ChatId, string FromId, string FromName,
     ChatMeeting? Meeting = null, bool Edited = false, bool Deleted = false);
 
 /// <summary>
+/// One of Teams' own events in a chat, in words: a call or meeting that ended (with how long), started, someone added
+/// or removed, the chat renamed, a message pinned (<see cref="ChatClient.ParseEvent"/>). Shown as a quiet line in the
+/// conversation and as the list's line when the chat has no message newer; never unread, never a notification.
+/// </summary>
+public record ChatEvent(string Id, DateTimeOffset At, string Text);
+
+/// <summary>
 /// A Teams chat, one-to-one or group: its topic (groups only, and only when someone named it), the other people in it
 /// (the signed-in user left out), the newest message (from Graph's preview), whether the user hasn't read it yet (the
 /// preview is newer than the user's own last read, <see cref="ReadUntil"/>, and isn't the user's: Graph gives only the
@@ -52,7 +59,8 @@ public record ChatPost(string Id, string ChatId, string FromId, string FromName,
 /// "call started" event (<see cref="LiveMeeting"/>).
 /// </summary>
 public record ChatThread(string Id, ChatKind Kind, string? Topic, IReadOnlyList<ChatPerson> Members, ChatPost? Last, bool Unread,
-    DateTimeOffset? ReadUntil, DateTimeOffset Updated, string? TenantId = null, string? WebUrl = null, ChatCall? LiveMeeting = null)
+    DateTimeOffset? ReadUntil, DateTimeOffset Updated, string? TenantId = null, string? WebUrl = null, ChatCall? LiveMeeting = null,
+    ChatEvent? LastEvent = null)
 {
     /// <summary>The other person of a one-to-one chat; null for a group.</summary>
     public ChatPerson? With => Kind == ChatKind.OneOnOne ? Members.FirstOrDefault() : null;
@@ -72,9 +80,10 @@ public record ChatThread(string Id, ChatKind Kind, string? Topic, IReadOnlyList<
 
 /// <summary>
 /// A page of a chat, newest first, where the page before it starts (null when there is none), and Teams' call events
-/// in it (for <see cref="ChatCalls.Live"/>).
+/// in it (for <see cref="ChatCalls.Live"/>), and Teams' events in it as words (<see cref="ChatEvent"/>, oldest first).
 /// </summary>
-public record MessagePage(IReadOnlyList<ChatPost> Messages, DateTimeOffset? Earlier, IReadOnlyList<ChatCallEvent> Calls);
+public record MessagePage(IReadOnlyList<ChatPost> Messages, DateTimeOffset? Earlier, IReadOnlyList<ChatCallEvent> Calls,
+    IReadOnlyList<ChatEvent>? Events = null);
 
 /// <summary>A chat's changes since a time (oldest first), Teams' call events among them, and the time to ask from next.</summary>
 public record ChatChanges(IReadOnlyList<ChatPost> Messages, DateTimeOffset Until, IReadOnlyList<ChatCallEvent> Calls);
@@ -311,7 +320,8 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
         // The next page starts before the oldest item read, events included, so a page of events alone still moves on.
         var oldest = items.Select(m => Time(m?["createdDateTime"])).OfType<DateTimeOffset>().DefaultIfEmpty().Min();
         var more = Str(json?["@odata.nextLink"]) is not null && items.Count > 0 && oldest != default;
-        return ChatResult<MessagePage>.Of(new MessagePage(messages, more ? oldest : null, CallEvents(items)));
+        var events = items.Select(m => ParseEvent(m, myUserId)).OfType<ChatEvent>().OrderBy(e => e.At).ToList();
+        return ChatResult<MessagePage>.Of(new MessagePage(messages, more ? oldest : null, CallEvents(items), events));
     }
 
     /// <summary>
@@ -499,7 +509,9 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
         var unread = last is { Mine: false } && readUntil is { } r && last.At > r;
         if (!keepHidden && !unread && chat?["viewpoint"]?["isHidden"] is JsonValue h && h.TryGetValue<bool>(out var hidden) && hidden) return null;
         var updated = last?.At ?? Time(preview?["createdDateTime"]) ?? Time(chat?["lastUpdatedDateTime"]) ?? Time(chat?["createdDateTime"]) ?? DateTimeOffset.MinValue;
-        return new ChatThread(id, kind.Value, Str(chat?["topic"]), members, last, unread, readUntil, updated, tenant, Str(chat?["webUrl"]), live);
+        // The newest thing is Teams' own (a call, someone added): the list says that, not "No messages yet".
+        var lastEvent = last is null ? ParseEvent(preview, myUserId) : null;
+        return new ChatThread(id, kind.Value, Str(chat?["topic"]), members, last, unread, readUntil, updated, tenant, Str(chat?["webUrl"]), live, lastEvent);
     }
 
     /// <summary>A chat's last-message preview as a message (null for Teams' own events and deleted messages).</summary>
@@ -548,6 +560,69 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
         return new ChatPost(id, Str(message?["chatId"]) ?? chatId, fromId, fromName, at.Value, text, fromId.Length > 0 && fromId == myUserId,
             modified, files, mentions, mentions.Any(m => m.UserId == myUserId),
             link is null ? null : new ChatMeeting(link, fromId, fromName, at.Value), edited, deleted);
+    }
+
+    /// <summary>
+    /// One of Teams' own events (a message, or a chat's preview, whose messageType isn't "message") in words: "Call ·
+    /// 12 min", "Meeting ended · 1 h 5 min", "Layla started a call", "You added Omar", "Layla renamed the chat to
+    /// “Release”", "Omar pinned a message". Null for a person's message and for events not worth a line.
+    /// https://learn.microsoft.com/graph/api/resources/eventmessagedetail
+    /// </summary>
+    public static ChatEvent? ParseEvent(JsonNode? message, string myUserId)
+    {
+        if (message is null || Str(message["messageType"]) is null or "message") return null;
+        var id = Str(message["id"]);
+        var at = Time(message["createdDateTime"]);
+        var detail = message["eventDetail"];
+        if (id is null || at is null || detail is null) return null;
+        var (byId, byName) = From(detail["initiator"]);
+        var who = byId.Length > 0 && byId == myUserId ? "You" : byName.Length > 0 ? byName : "Someone";
+        var kind = Str(detail["callEventType"]) switch { "meeting" => "meeting", "screenShare" => "screen share", _ => "call" };
+        var text = Str(detail["@odata.type"]) switch
+        {
+            "#microsoft.graph.callEndedEventMessageDetail" => Duration(Str(detail["callDuration"])) is { } took
+                ? (kind == "call" ? "Call · " : Capital(kind) + " ended · ") + took
+                : Capital(kind) + " ended",
+            "#microsoft.graph.callStartedEventMessageDetail" => $"{who} started a {kind}",
+            "#microsoft.graph.callRecordingEventMessageDetail" => "Recording ready",
+            "#microsoft.graph.callTranscriptEventMessageDetail" => "Transcript ready",
+            "#microsoft.graph.membersAddedEventMessageDetail" => $"{who} added {Names(detail["members"], myUserId)}",
+            "#microsoft.graph.membersDeletedEventMessageDetail" => $"{who} removed {Names(detail["members"], myUserId)}",
+            "#microsoft.graph.membersJoinedEventMessageDetail" => $"{Names(detail["members"], myUserId)} joined",
+            "#microsoft.graph.membersLeftEventMessageDetail" => $"{Names(detail["members"], myUserId)} left",
+            "#microsoft.graph.chatRenamedEventMessageDetail" when Str(detail["chatDisplayName"]) is { } topic => $"{who} renamed the chat to “{topic}”",
+            "#microsoft.graph.messagePinnedEventMessageDetail" => $"{who} pinned a message",
+            _ => null,
+        };
+        return text is null ? null : new ChatEvent(id, at.Value, text);
+
+        static string Capital(string s) => char.ToUpperInvariant(s[0]) + s[1..];
+    }
+
+    /// <summary>A call's length as people say it: "45 s", "12 min", "1 h 5 min"; null for none (or nothing).</summary>
+    internal static string? Duration(string? iso)
+    {
+        if (iso is null) return null;
+        TimeSpan took;
+        try { took = System.Xml.XmlConvert.ToTimeSpan(iso); }
+        catch (FormatException) { return null; }
+        if (took <= TimeSpan.Zero) return null;
+        if (took < TimeSpan.FromMinutes(1)) return $"{(int)took.TotalSeconds} s";
+        if (took < TimeSpan.FromHours(1)) return $"{(int)Math.Round(took.TotalMinutes, MidpointRounding.AwayFromZero)} min";
+        return took.Minutes == 0 ? $"{(int)took.TotalHours} h" : $"{(int)took.TotalHours} h {took.Minutes} min";
+    }
+
+    /// <summary>The people an event names: "Omar", "Omar and Aya", "Omar, Aya and 2 more"; "you" for the user.</summary>
+    private static string Names(JsonNode? members, string myUserId)
+    {
+        var names = (members as JsonArray ?? [])
+            .Select(m => Str(m?["id"]) == myUserId ? "you" : Str(m?["displayName"]))
+            .OfType<string>().ToList();
+        var count = (members as JsonArray)?.Count ?? 0;
+        if (names.Count == 0) return count == 1 ? "someone" : count > 1 ? $"{count} people" : "people";
+        if (names.Count == 1) return names[0] + (count > 1 ? $" and {count - 1} more" : "");
+        if (names.Count == 2 && count <= 2) return $"{names[0]} and {names[1]}";
+        return $"{names[0]}, {names[1]} and {Math.Max(count, names.Count) - 2} more";
     }
 
     /// <summary>Teams' call events among a page of messages, oldest first.</summary>

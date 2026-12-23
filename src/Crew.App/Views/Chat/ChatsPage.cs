@@ -220,13 +220,16 @@ internal sealed class ChatsPage : IChatView
         _badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void ShowDetails()
+    /// <param name="opening">The chat being opened: the conversation doesn't have it yet (it takes it as it opens), and
+    /// asking the conversation hid the pane for the first chat after Crew started.</param>
+    private void ShowDetails(ChatThread? opening = null)
     {
-        var on = _detailsOn && _thread.Chat is not null;
+        var chat = opening ?? _thread.Chat;
+        var on = _detailsOn && chat is not null;
         _detailsColumn.Visibility = _detailsRule.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (_detailsToggle.Content is FontIcon icon)
         {
-            icon.Glyph = _thread.Chat?.Kind == ChatKind.Group ? ChatGlyphs.People : ChatGlyphs.Details; // a group's: its members
+            icon.Glyph = chat?.Kind == ChatKind.Group ? ChatGlyphs.People : ChatGlyphs.Details; // a group's: its members
             icon.Foreground = Theme.B(_detailsOn ? Theme.Current.AccentText : Theme.Current.Text2);
         }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_detailsToggle, _detailsOn ? "Hide details" : "Show details");
@@ -277,7 +280,7 @@ internal sealed class ChatsPage : IChatView
         _thread.Root.Visibility = Visibility.Visible;
         _thread.Showing = _shown;
         _details.Show(chat);
-        ShowDetails();
+        ShowDetails(chat);
         var open = _thread.OpenAsync(chat);
         _thread.FocusBox();
         await open;
