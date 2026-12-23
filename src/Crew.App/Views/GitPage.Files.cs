@@ -246,7 +246,7 @@ internal sealed partial class GitPage
             ShowMenu(_dirScroll, e.GetPosition(_dirScroll), null);
         };
         // One drop target for the whole tree: the folder of the row under the drag (a file's own folder), else the top.
-        DropTarget(_dirScroll, e => _dirTree.RowAt(e.OriginalSource) is { } r ? (r.Folder ? r.Path : RepoFileOps.Parent(r.Path)) : "");
+        DropTarget(_dirScroll, e => (_dirTree.RowUnder(e.GetPosition(null)) ?? _dirTree.RowAt(e.OriginalSource)) is { } r ? (r.Folder ? r.Path : RepoFileOps.Parent(r.Path)) : "");
         _dirBody.Children.Add(_dirScroll);
         WorkPanelIn(_dirBody); // the Commit panel's Diff: the changed files, under the tree
 

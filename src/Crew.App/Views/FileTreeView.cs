@@ -345,6 +345,17 @@ internal sealed class FileTreeView<T> where T : class
         return tag is null ? null : (tag.Path, tag.Folder, tag.Row.Root);
     }
 
+    /// <summary>
+    /// The row under a point of the window (a drag's <c>GetPosition(null)</c>). Found by where it is, not by the event's
+    /// source: during a drag that is often the list itself, which put every drop at the top.
+    /// </summary>
+    public (string Path, bool Folder, FrameworkElement Element)? RowUnder(Windows.Foundation.Point inWindow)
+    {
+        foreach (var e in VisualTreeHelper.FindElementsInHostCoordinates(inWindow, Root, includeAllElements: true))
+            if (TagAt(e) is { } t) return (t.Path, t.Folder, t.Row.Root);
+        return null;
+    }
+
     private RowTag? TagAt(object? source)
     {
         for (var at = source as DependencyObject; at is not null && at != Root; at = VisualTreeHelper.GetParent(at))
