@@ -22,7 +22,10 @@ internal sealed class ChangedFileRow
     private const double Indent = 18;
     /// <summary>The chevron's column in a folder's row and the status letter's in a file's: the icons and names line up level by level.</summary>
     private const double Lead = 12;
-    private readonly Border _mark = new() { Background = Theme.Soft(Theme.Current.Accent), CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
+    /// <summary>Something dragged over the row would drop in it: an accent outline.</summary>
+    private readonly Border _mark = new() { CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
+    /// <summary>The picked row: the shared tint and bar.</summary>
+    private readonly Grid _picked = PickedMark(inset: 7);
 
     public Border Root { get; }
     /// <summary>The name shown: where a rename in place opens (<see cref="InlineRename"/>).</summary>
@@ -39,7 +42,7 @@ internal sealed class ChangedFileRow
     /// <param name="tintName">The name in its status's colour too (the Git tab's Files, as its tabs), not only the letter.</param>
     public ChangedFileRow(FileLook f, string name, int depth, bool selected, Action open, bool tintName = false)
     {
-        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 5, 8, 5) };
+        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 6, 8, 6) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FileIcons.Width) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -58,29 +61,62 @@ internal sealed class ChangedFileRow
         grid.Children.Add(icon);
         grid.Children.Add(label);
         grid.Children.Add(counts);
-        Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card, 0), Child = new Grid { Children = { _mark, grid } } }, open);
+        Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card, 0), Child = new Grid { Children = { _picked, Guides(depth), _mark, grid } } }, open);
         Selected = selected;
     }
 
     private ChangedFileRow(string name, int depth, bool closed, Action toggle)
     {
         var p = Theme.Current;
-        var line = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 5, 8, 5) };
+        var line = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 6, 8, 6) };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var chevron = new FontIcon { Glyph = closed ? "\uE76C" : "\uE70D", FontSize = 10, Width = Lead, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         // As wide as a file's icon column, so a folder's name starts where its sibling files' names do.
-        var icon = new FontIcon { Glyph = closed ? "\uE8B7" : "\uE838", FontSize = 12, Width = FileIcons.Width, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var label = Label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var icon = FolderIcon(closed);
+        var label = Label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(label, name);
         Grid.SetColumn(icon, 1);
         Grid.SetColumn(label, 2);
         line.Children.Add(chevron);
         line.Children.Add(icon);
         line.Children.Add(label);
-        Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { _mark, line } } }, toggle);
+        Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { _picked, Guides(depth), _mark, line } } }, toggle);
         Selected = false;
+    }
+
+    /// <summary>A folder: filled in the theme's warm colour while folded; open, its open shape in the accent over a faint fill.</summary>
+    private static FrameworkElement FolderIcon(bool closed)
+    {
+        var p = Theme.Current;
+        if (closed)
+            return new FontIcon { Glyph = "\uE8D5", FontSize = 13, Width = FileIcons.Width, Foreground = Theme.B(p.Warning), Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
+        return new Grid
+        {
+            Width = FileIcons.Width,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE8D5", FontSize = 13, Foreground = Theme.B(p.AccentText), Opacity = 0.4 },
+                new FontIcon { Glyph = "\uE838", FontSize = 13, Foreground = Theme.B(p.AccentText) },
+            },
+        };
+    }
+
+    /// <summary>A line down each level the row sits in, under its parent's chevron: deep paths read as columns.</summary>
+    private static UIElement Guides(int depth)
+    {
+        var lines = new Grid { IsHitTestVisible = false };
+        for (var level = 0; level < depth; level++)
+            lines.Children.Add(new Border
+            {
+                Width = 1,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(Left(level) + Lead / 2, 0, 0, 0),
+                Background = Theme.B(Theme.Current.Border),
+            });
+        return lines;
     }
 
     /// <summary>A folder's row: a click folds it, or opens it again.</summary>
@@ -91,8 +127,8 @@ internal sealed class ChangedFileRow
 
     private void Paint()
     {
-        _mark.Visibility = _selected || _target ? Visibility.Visible : Visibility.Collapsed;
-        _mark.Background = _selected ? Theme.Soft(Theme.Current.Accent) : null;
+        _picked.Visibility = _selected ? Visibility.Visible : Visibility.Collapsed;
+        _mark.Visibility = _target ? Visibility.Visible : Visibility.Collapsed;
         _mark.BorderBrush = _target ? Theme.B(Theme.Current.Accent) : null;
         _mark.BorderThickness = new Thickness(_target ? 1.5 : 0);
     }
@@ -148,7 +184,8 @@ internal sealed class FileTreeView<T> where T : class
     private string? _editPath;
     private bool _listWaiting;
 
-    public ItemsRepeater Root { get; } = new() { Layout = new StackLayout { Spacing = 2 } };
+    /// <summary>Rows touch (their padding keeps them apart) so the level guides run unbroken.</summary>
+    public ItemsRepeater Root { get; } = new() { Layout = new StackLayout { Spacing = 0 } };
 
     public FileTreeView(Func<T, FileLook> look, Action<T> open)
     {

@@ -388,7 +388,7 @@ public sealed partial class DiffPage
     /// The file list's rows (each branch's head, folders, files), built only where they are on screen: a pull request
     /// with thousands of files would freeze the page if every row were built at once.
     /// </summary>
-    private readonly ItemsRepeater _fileRepeater = new() { Layout = new StackLayout { Spacing = 2 } };
+    private readonly ItemsRepeater _fileRepeater = new() { Layout = new StackLayout { Spacing = 0 } };
     /// <summary>Each compared branch's files as a folder tree.</summary>
     private readonly List<(DiffRange Range, int Count, FileTree<DiffFile> Tree)> _groups = [];
 

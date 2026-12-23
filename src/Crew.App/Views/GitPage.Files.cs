@@ -39,7 +39,7 @@ internal sealed partial class GitPage
     /// <summary>The folder as last read, for the repo in <see cref="_dirRepo"/>: its files and its folders with none in them.</summary>
     private IReadOnlyList<RepoFile> _dirFiles = [];
     private IReadOnlyList<string> _dirFolders = [];
-    /// <summary>What git ignores (.env, a whole .venv/ as one folder), listed dimmed; an ignored folder's contents, read from disk once it's opened.</summary>
+    /// <summary>What git ignores (.env, a whole .venv/ as one folder), listed as the rest; an ignored folder's contents, read from disk once it's opened.</summary>
     private IReadOnlyList<RepoFile> _ignoredFiles = [];
     private IReadOnlyList<string> _ignoredFolders = [];
     private HashSet<string> _ignoredRoots = new(StringComparer.Ordinal);
@@ -340,7 +340,7 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// The list for the filter: every folder open while filtering, else the ones opened by hand. What git ignores is
-    /// listed too, dimmed (not under Changed only).
+    /// listed too (not under Changed only).
     /// </summary>
     private void ShowDir()
     {
@@ -365,8 +365,9 @@ internal sealed partial class GitPage
         _folderPaths = new HashSet<string>(_dirTree.FolderPaths(), StringComparer.Ordinal);
         _sel.RemoveAll(s => !_folderPaths.Contains(s) && !shown.Any(f => f.Path == s));
         _dirTree.Select(_sel);
-        _dirTree.Dim(CutRels().Concat(shown.Where(f => f.Ignored).Select(f => f.Path)).Concat(_folderPaths.Where(IsIgnoredFolder))
-            .Concat(_hidden.Count == 0 ? [] : shown.Select(f => f.Path).Concat(_folderPaths).Where(HiddenByHand)));
+        // What git ignores looks like the rest of the files; cut rows and the ones hidden by hand
+        // (shown by Show hidden) still are.
+        _dirTree.Dim(CutRels().Concat(_hidden.Count == 0 ? [] : shown.Select(f => f.Path).Concat(_folderPaths).Where(HiddenByHand)));
         if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
         else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
