@@ -42,6 +42,11 @@ internal sealed partial class GitPage
     private readonly ItemsRepeater _commitList = new() { Layout = new StackLayout { Spacing = 1 } };
     private readonly TextBlock _commitEmpty = new() { Text = "No changes to commit.", FontSize = 13, Margin = new Thickness(4, 6, 4, 6), Visibility = Visibility.Collapsed };
     private readonly TextBox _commitSummary = new() { PlaceholderText = "Summary" };
+    /// <summary>
+    /// The summary Crew wrote (<see cref="CommitSummary.Default"/>, the ticked files): while the box still holds it, it
+    /// follows the ticks; once something else is typed it's left alone. "" when the box was emptied by Crew.
+    /// </summary>
+    private string _commitAuto = "";
     private readonly TextBox _commitBody = new() { PlaceholderText = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 76 };
     private readonly Button _commitButton = CrewButton("\uE73E", "Commit", primary: true);
     private readonly Button _commitPush = CrewButton("\uE898", "Commit & push");
@@ -128,7 +133,11 @@ internal sealed partial class GitPage
             Spacing = 10,
             Children = { head, list, _commitSummary, _commitBody, buttons },
         };
-        _commitFlyout.Opened += (_, _) => _commitSummary.Focus(FocusState.Programmatic);
+        _commitFlyout.Opened += (_, _) =>
+        {
+            _commitSummary.Focus(FocusState.Programmatic);
+            if (_commitSummary.Text == _commitAuto) _commitSummary.SelectAll(); // typing replaces the default
+        };
         ShowCommit();
         return _commitCell;
     }
@@ -215,6 +224,7 @@ internal sealed partial class GitPage
         _commitOff.Clear();
         _commitRows.Clear();
         _commitList.ItemsSource = null;
+        _commitAuto = "";
         _commitSummary.Text = "";
         _commitBody.Text = "";
         CloseWorkPanel();
@@ -244,6 +254,15 @@ internal sealed partial class GitPage
         _commitAll.IsChecked = ticked == total && total > 0 ? true : ticked == 0 ? false : null;
         _commitAll.IsEnabled = total > 0;
         _commitEmpty.Visibility = total == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_commitSummary.Text == _commitAuto)
+        {
+            var wrote = CommitSummary.Default([.. _changes.Where(c => !_commitOff.Contains(c.Path))]);
+            if (wrote != _commitAuto)
+            {
+                _commitAuto = wrote; // first: the box's TextChanged comes back here and finds it Crew's
+                _commitSummary.Text = wrote;
+            }
+        }
         var can = ticked > 0 && _commitSummary.Text.Trim().Length > 0 && !_busy;
         _commitButton.IsEnabled = can;
         _commitPush.IsEnabled = can && _current.Length > 0;
@@ -263,6 +282,7 @@ internal sealed partial class GitPage
         {
             var hash = await Task.Run(() => _git.CommitAsync(repo, message, picked, ct));
             Log.Write($"git: {Name(repo)} committed {hash} ({picked.Count} files) on {branch}");
+            _commitAuto = "";
             _commitSummary.Text = "";
             _commitBody.Text = "";
             _commitOff.Clear();
