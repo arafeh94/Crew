@@ -94,6 +94,9 @@ public sealed class BrowserToolsTests
         Assert.Equal("""{"latitude":48.85,"longitude":2.35,"accuracy":50}""", calls[0].Params);
         Assert.NotNull(emu.Geolocation);
 
+        Assert.False(emu.Cleared);
+        emu.Apply(J("""{"color_scheme":"none"}"""));
+        Assert.True(emu.Cleared); // the page keeps a media query it read until it reloads
         (calls, _) = emu.Apply(J("""{"reset":true}"""));
         Assert.Contains(calls, c => c.Method == "Emulation.clearDeviceMetricsOverride");
         Assert.False(emu.Any);

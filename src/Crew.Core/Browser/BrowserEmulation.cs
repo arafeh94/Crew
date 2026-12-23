@@ -50,6 +50,12 @@ public sealed class BrowserEmulation
     private (bool Offline, double Latency, double Down, double Up) _net = (false, 0, -1, -1);
     public double Cpu { get; private set; } = 1;
 
+    /// <summary>
+    /// The last Apply took an override away (reset, or "none"): DevTools drops it for the next document, so a page that
+    /// already read it (a media query) keeps it until it reloads.
+    /// </summary>
+    public bool Cleared { get; private set; }
+
     public bool Any => Screen is not null || Touch || UserAgent is not null || Media is not null || Features.Count > 0 || Timezone is not null
         || Locale is not null || Geolocation is not null || Network is not null || Cpu != 1;
 
@@ -63,9 +69,10 @@ public sealed class BrowserEmulation
     public (List<(string Method, string Params)> Calls, string? Error) Apply(JsonElement options)
     {
         var calls = new List<(string, string)>();
+        Cleared = false;
         if (options.ValueKind != JsonValueKind.Object) return (calls, "Give options: an object, e.g. {\"device\": \"iphone\"} or {\"color_scheme\": \"dark\"}.");
         var o = JsonNode.Parse(options.GetRawText())!.AsObject();
-        if (o["reset"]?.GetValueKind() == JsonValueKind.True) return (Reset(), null);
+        if (o["reset"]?.GetValueKind() == JsonValueKind.True) { Cleared = true; return (Reset(), null); }
 
         // Check everything first: a bad option changes nothing.
         Device? device = null;
@@ -127,6 +134,12 @@ public sealed class BrowserEmulation
             Touch = t;
             calls.Add(("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = t, ["maxTouchPoints"] = t ? 5 : 1 }.ToJsonString()));
         }
+        // Before the user agent: its Accept-Language follows the locale.
+        if (o.ContainsKey("locale"))
+        {
+            Locale = Str(o, "locale") is { Length: > 0 } l && l != "none" ? l : null;
+            calls.Add(("Emulation.setLocaleOverride", Locale is null ? "{}" : new JsonObject { ["locale"] = Locale }.ToJsonString()));
+        }
         var ua = o.ContainsKey("user_agent") ? Str(o, "user_agent") ?? "" : device is { UserAgent.Length: > 0 } ? device.UserAgent : device is not null ? "" : null;
         if (ua is not null)
         {
@@ -146,11 +159,6 @@ public sealed class BrowserEmulation
         {
             Timezone = Str(o, "timezone") is { Length: > 0 } tz && tz != "none" ? tz : null;
             calls.Add(("Emulation.setTimezoneOverride", new JsonObject { ["timezoneId"] = Timezone ?? "" }.ToJsonString()));
-        }
-        if (o.ContainsKey("locale"))
-        {
-            Locale = Str(o, "locale") is { Length: > 0 } l && l != "none" ? l : null;
-            calls.Add(("Emulation.setLocaleOverride", Locale is null ? "{}" : new JsonObject { ["locale"] = Locale }.ToJsonString()));
         }
         if (geo is { } at)
         {
@@ -178,7 +186,7 @@ public sealed class BrowserEmulation
 
         void Set(string feature, string value)
         {
-            if (value is "none" or "") Features.Remove(feature);
+            if (value is "none" or "") Cleared |= Features.Remove(feature);
             else Features[feature] = value;
         }
     }

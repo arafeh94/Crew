@@ -315,7 +315,9 @@ public static class BrowserControl
                 var (calls, error) = page.Emulation.Apply(options);
                 if (error is not null) return new(error);
                 foreach (var (method, args) in calls) await core.CallDevToolsProtocolMethodAsync(method, args);
-                return new(page.Emulation.Text() + (options.TryGetProperty("user_agent", out _) || options.TryGetProperty("device", out _) ? " Reload for the server to see the new user agent." : ""));
+                var reload = options.TryGetProperty("user_agent", out _) || options.TryGetProperty("device", out _) ? " Reload for the server to see the new user agent."
+                    : page.Emulation.Cleared ? " Reload for the page to drop what it already read." : "";
+                return new(page.Emulation.Text() + reload);
             }
             case "performance":
             {
