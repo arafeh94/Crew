@@ -253,6 +253,16 @@ public sealed partial class MainWindow : Window
         _titleWidgets.Changed += SizeTitleDrag;
         // Git, just before the widget launcher: opens the Git page in place (a hidden tab, as Inbox and Settings).
         _gitButton.Click += (_, _) => OpenGitTab();
+        // Building the Git page is most of a first click's wait: it's built ahead, a few seconds after the button shows.
+        _gitButton.Loaded += (_, _) =>
+        {
+            if (_gitPage is not null) return;
+            var wait = DispatcherQueue.CreateTimer();
+            wait.Interval = TimeSpan.FromSeconds(6);
+            wait.IsRepeating = false;
+            wait.Tick += (_, _) => { if (_host.Settings.GitUi && _gitPage is null) GitPageReady(); };
+            wait.Start();
+        };
         _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_aiButton);
         _gitBadge = new TitleBadge(_gitButton, "Git");
@@ -816,23 +826,37 @@ public sealed partial class MainWindow : Window
         if (working == 0 && waiting > 0) badge.SetMark($"{waiting} waiting");
     }
 
+    /// <summary>The Git page built ahead (<see cref="GitPageReady"/>) and not shown yet: its first open reads nothing again.</summary>
+    private bool _gitBuiltAhead;
+
+    /// <summary>The Git page, one for the window's life, built the first time it's wanted (or ahead, while idle).</summary>
+    private GitPage GitPageReady()
+    {
+        if (_gitPage is not null) return _gitPage;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        _gitPage = new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
+        _gitPage.ThreadsAtWork += ShowGitThreads;
+        _gitHolder ??= Page(_gitPage.Root); // a kept holder (as the Pull Requests tab: re-parenting threw)
+        _gitBuiltAhead = _gitTab is null;
+        Log.Write($"timing: git page built in {watch.ElapsedMilliseconds} ms{(_gitBuiltAhead ? " (ahead)" : "")}");
+        return _gitPage;
+    }
+
     public void OpenGitTab(bool select = true)
     {
         if (!_host.Settings.GitUi) return;
         if (_gitTab is null || !_tabs.TabItems.Contains(_gitTab))
         {
-            // One page for the window's life, in a kept holder (as the Pull Requests tab: re-parenting threw).
             var fresh = _gitPage is null;
-            _gitPage ??= new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
-            if (fresh) _gitPage.ThreadsAtWork += ShowGitThreads;
-            _gitHolder ??= Page(_gitPage.Root);
-            if (!fresh) _gitPage.Reopened();
+            var page = GitPageReady();
+            if (!fresh && !_gitBuiltAhead) page.Reopened(); // built ahead: it has just read the repo
+            _gitBuiltAhead = false;
             _gitTab = new TabViewItem
             {
                 Header = TabTitle("Git"),
                 IsClosable = false, // hidden: its title-bar button shows it's open (UpdateGuards)
                 IconSource = new FontIconSource { Glyph = "\uE943" }, // a font icon: a PathIconSource crashed the PR tab
-                Content = Opening(_gitHolder),
+                Content = Opening(_gitHolder!), // GitPageReady made it
                 Visibility = Visibility.Collapsed, // no tab: Git opens in place from the title bar
             };
             _tabs.TabItems.Add(_gitTab);
