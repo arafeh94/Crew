@@ -604,6 +604,33 @@ function openDoc(m) {
     const lines = d.model?.getLineCount() ?? 0;
     send({ type: 'docTiming', text: `${m.path.slice(m.path.lastIndexOf('/') + 1)} ${lines} lines: model ${modelMs.toFixed(0)} ms, shown ${shownMs.toFixed(0)} ms, first frame ${frame.toFixed(0)} ms` });
   }));
+  setTimeout(() => reportColouring(m.path, d.model), 1500);
+}
+
+/**
+ * For crew.log, once per file a Marketplace language pack colours: the language it got, and its first lines' colouring
+ * as shown (code, comment or string) beside the same text coloured afresh. They differ when the colouring went wrong.
+ */
+function reportColouring(path, model) {
+  try {
+    if (!model || model.isDisposed()) return;
+    const lang = model.getLanguageId();
+    const ext = path.slice(path.lastIndexOf('.')).toLowerCase();
+    if (!packLanguages.has(lang) && !packs.exts.has(ext)) return;
+    const kinds = ['code', 'comment', 'string', 'regex'];
+    const out = [];
+    for (let n = 1; n <= model.getLineCount() && out.length < 4; n++) {
+      const text = model.getLineContent(n);
+      if (!text.trim()) continue;
+      model.tokenization.forceTokenization(n);
+      const live = model.tokenization.getLineTokens(n);
+      const fresh = monaco.editor.tokenize(text, lang)[0] ?? [];
+      out.push(`L${n} "${text.trim().slice(0, 16)}" shown ${kinds[live.getStandardTokenType(0)] ?? '?'}, afresh ${fresh[0]?.type || '(none)'}`);
+    }
+    send({ type: 'docTiming', text: `${path.slice(path.lastIndexOf('/') + 1)} coloured as ${lang} (pack for ${ext}: ${packs.exts.get(ext) ?? 'none'}): ${out.join('; ')}` });
+  } catch (err) {
+    send({ type: 'docTiming', text: `${path.slice(path.lastIndexOf('/') + 1)} colouring not read: ${err?.message ?? err}` });
+  }
 }
 
 function showDoc(path, view, at) {
