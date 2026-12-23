@@ -45,6 +45,24 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Scroll_test_runs_the_apps_scroll_and_is_absent_without_one()
+    {
+        var was = CrewApi.ScrollTest;
+        try
+        {
+            CrewApi.ScrollTest = null;
+            Assert.Equal(404, (await Call("POST", "/api/test/scroll", body: "{\"kind\":\"jump\"}")).Status);
+            string? got = null;
+            CrewApi.ScrollTest = b => { got = b; return "jump scroll of Files starting"; };
+            var (status, body) = await Call("POST", "/api/test/scroll", body: "{\"kind\":\"jump\"}");
+            Assert.Equal(200, status);
+            Assert.Equal("jump scroll of Files starting", body.GetProperty("started").GetString());
+            Assert.Equal("{\"kind\":\"jump\"}", got);
+        }
+        finally { CrewApi.ScrollTest = was; }
+    }
+
+    [Fact]
     public async Task Board_ListsEveryMember_WithTasks()
     {
         var (status, body) = await Call("GET", "/api/board");

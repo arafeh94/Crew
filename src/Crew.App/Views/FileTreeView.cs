@@ -41,6 +41,13 @@ internal sealed class ChangedFileRow
     private FontIcon? _chevron;
     private Grid? _guides;
     private string? _iconKey;
+    /// <summary>
+    /// The icons this row has shown, by key, all kept in its icon cell (the one shown visible): a row filled again with
+    /// another type of file shows the one it has instead of making a new element. New elements on every refill were
+    /// WinUI objects .NET holds, and WinUI asked .NET for a full garbage collection every few seconds of scrolling.
+    /// </summary>
+    private readonly Dictionary<string, FrameworkElement> _icons = new(StringComparer.Ordinal);
+    private Palette? _iconsIn;
     private Action _click;
 
     public Border Root { get; }
@@ -109,7 +116,7 @@ internal sealed class ChangedFileRow
         _status.Text = f.Status;
         _status.Foreground = Theme.Shared(StatusColor(f.Status));
         var key = FileIcons.KeyOf(f.Path);
-        if (key != _iconKey) Icon(FileIcons.Icon(f.Path, 14), key);
+        if (key != _iconKey) Icon(key, () => FileIcons.Icon(f.Path, 14));
         Name(name, f.Path, Theme.Shared(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), f.Status == "D");
         Count(ref _binary, f.Added < 0 ? "binary" : null, Theme.Current.Text3);
         Count(ref _added, f.Added > 0 ? "+" + f.Added : null, Theme.Current.SuccessText);
@@ -129,19 +136,30 @@ internal sealed class ChangedFileRow
         _chevron.Visibility = Visibility.Visible;
         _chevron.Glyph = closed ? "\uE76C" : "\uE70D";
         var key = closed ? "folder|closed" : "folder|open";
-        if (key != _iconKey) Icon(FolderIcon(closed), key);
+        if (key != _iconKey) Icon(key, () => FolderIcon(closed));
         Name(name, name, Theme.Shared(Theme.Current.Text1), struck: false);
         Count(ref _binary, null, "");
         Count(ref _added, null, "");
         Count(ref _removed, null, "");
     }
 
-    private void Icon(FrameworkElement icon, string key)
+    private void Icon(string key, Func<FrameworkElement> make)
     {
+        if (!ReferenceEquals(_iconsIn, Theme.Current)) { _icons.Clear(); _icon.Children.Clear(); _iconsIn = Theme.Current; } // the theme's colours
+        if (_iconKey is { } was && _icons.TryGetValue(was, out var shown)) shown.Visibility = Visibility.Collapsed;
+        if (_unkept is not null) { _icon.Children.Remove(_unkept); _unkept = null; }
         _iconKey = key;
-        _icon.Children.Clear();
+        if (_icons.TryGetValue(key, out var kept)) { kept.Visibility = Visibility.Visible; return; }
+        var icon = make();
+        // A language's mark not yet taken as a picture is drawn (a Viewbox of shapes): not kept, so the picture shows
+        // the next time; everything else (pictures, glyphs, badges, folders) is kept.
         _icon.Children.Add(icon);
+        if (icon is Grid { Children: [Viewbox] }) { _iconKey = null; _unkept = icon; return; }
+        _icons[key] = icon;
     }
+
+    /// <summary>A drawn mark shown once: taken out again when the row shows another icon (<see cref="Icon"/>).</summary>
+    private FrameworkElement? _unkept;
 
     private void Name(string name, string spoken, Microsoft.UI.Xaml.Media.Brush colour, bool struck)
     {
@@ -310,7 +328,15 @@ internal sealed class FileTreeView<T> where T : class
     public Action<FrameworkElement, string, PointerRoutedEventArgs>? RowPointerMoved { get; set; }
 
     /// <summary>What each row's element is: its path, whether it's a folder, and the row (on the element's Tag).</summary>
-    private sealed record RowTag(string Path, bool Folder, ChangedFileRow Row);
+    /// <summary>One per row, kept on it and filled again with the row (a new one each fill was an object WinUI tracked).</summary>
+    private sealed class RowTag(ChangedFileRow row)
+    {
+        public string Path { get; set; } = "";
+        public bool Folder { get; set; }
+        public ChangedFileRow Row { get; } = row;
+        /// <summary>Showing a line now (false: off screen, free for another).</summary>
+        public bool Live { get; set; }
+    }
 
     /// <summary>The row an event came from (a pointer's, a drag's OriginalSource), or null over no row.</summary>
     public (string Path, bool Folder, FrameworkElement Element)? RowAt(object? source)
@@ -322,7 +348,7 @@ internal sealed class FileTreeView<T> where T : class
     private RowTag? TagAt(object? source)
     {
         for (var at = source as DependencyObject; at is not null && at != Root; at = VisualTreeHelper.GetParent(at))
-            if (at is FrameworkElement { Tag: RowTag t }) return t;
+            if (at is FrameworkElement { Tag: RowTag t }) return t.Live ? t : null;
         return null;
     }
 
@@ -342,7 +368,7 @@ internal sealed class FileTreeView<T> where T : class
         {
             // A move inside the same element is the same row (unless the row was filled with another line since): no
             // walk up the tree each time.
-            if (!ReferenceEquals(e.OriginalSource, _lastSource) || _lastTag is { } seen && !ReferenceEquals(seen.Row.Root.Tag, seen))
+            if (!ReferenceEquals(e.OriginalSource, _lastSource) || _lastTag is { Live: false })
                 (_lastSource, _lastTag) = (e.OriginalSource, TagAt(e.OriginalSource));
             var tag = _lastTag;
             HoverOn(tag?.Row);
@@ -567,7 +593,8 @@ internal sealed class FileTreeView<T> where T : class
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var fresh = _pool.Count == 0;
         var row = fresh ? ChangedFileRow.ForList() : _pool.Pop();
-        if (item is not FileTree<T>.Row r) { row.Root.Tag = null; return row.Root; }
+        var tag = row.Root.Tag as RowTag ?? (RowTag)(row.Root.Tag = new RowTag(row));
+        if (item is not FileTree<T>.Row r) { tag.Live = false; return row.Root; }
         var path = Key(r);
         var folder = r is FileTree<T>.FolderRow;
         switch (r)
@@ -582,7 +609,7 @@ internal sealed class FileTreeView<T> where T : class
                 row.OnClick = () => { if (_now.GetValueOrDefault(path) is FileTree<T>.FileRow now) _open(now.File); };
                 break;
         }
-        row.Root.Tag = new RowTag(path, folder, row);
+        (tag.Path, tag.Folder, tag.Live) = (path, folder, true);
         _rows[path] = row;
         row.Selected = _selected.Contains(path);
         row.Dim = _dimmed.Contains(path);
@@ -594,8 +621,8 @@ internal sealed class FileTreeView<T> where T : class
     /// <summary>A row gone off screen: free for another line.</summary>
     private void Free(UIElement element)
     {
-        if (element is not FrameworkElement { Tag: RowTag t } e) return;
-        e.Tag = null;
+        if (element is not FrameworkElement { Tag: RowTag { Live: true } t }) return;
+        t.Live = false;
         if (_rows.TryGetValue(t.Path, out var shown) && shown == t.Row) _rows.Remove(t.Path);
         if (_hover == t.Row) { _hover = null; HoverWatch.Left(Root); }
         if (_down == t.Row) _down = null;

@@ -253,6 +253,7 @@ public sealed partial class MainWindow : Window
         _titleWidgets.Changed += SizeTitleDrag;
         // Git, just before the widget launcher: opens the Git page in place (a hidden tab, as Inbox and Settings).
         _gitButton.Click += (_, _) => OpenGitTab();
+        Crew.Core.Api.CrewApi.ScrollTest = ScrollTest;
         // Building the Git page is most of a first click's wait: it's built ahead, a few seconds after the button shows.
         _gitButton.Loaded += (_, _) =>
         {
@@ -800,6 +801,25 @@ public sealed partial class MainWindow : Window
 
     private TabViewItem? _gitTab;
     private GitPage? _gitPage;
+
+    /// <summary>POST /api/test/scroll: the Git tab's Files scrolled in code (see <see cref="GitPage.ScrollTest"/>).</summary>
+    private string ScrollTest(string? body)
+    {
+        var kind = body?.Contains("jump", StringComparison.Ordinal) == true ? "jump" : "wheel";
+        var said = "no Git page";
+        var done = new ManualResetEventSlim();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                OpenGitTab();
+                said = _gitPage?.ScrollTest(kind) ?? "no Git page";
+            }
+            finally { done.Set(); }
+        });
+        done.Wait(TimeSpan.FromSeconds(5));
+        return said;
+    }
     private UIElement? _gitHolder;
 
     /// <summary>Opens the Git tab (a git client for the project repos, with AI help) or switches to it.</summary>

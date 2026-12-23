@@ -85,6 +85,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "POST /api/issues/{key}/comments   {\"text\": \"@sam what is left here?\"}",
         "POST /api/refresh",
         "POST /api/open   {\"url\": \"https://site.atlassian.net/browse/PROJ-24\"} or {\"key\": \"PROJ-24\"}",
+        "POST /api/test/scroll   {\"kind\": \"wheel\"} or {\"kind\": \"jump\"}: the Git tab's Files scrolled in code, timed in crew.log",
     ];
 
     public async Task<ApiResponse> HandleAsync(string method, string path, NameValueCollection query, CancellationToken ct, string? body = null)
@@ -121,6 +122,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             "/api/issues" when post => await CreateIssueAsync(body, ct),
             "/api/refresh" when post => await RefreshAsync(ct),
             "/api/open" when post => Open(body),
+            "/api/test/scroll" when post => ScrollTest is { } test ? Ok(new { started = test(body) }) : new ApiResponse(404, new { error = "No scroll test in this build" }),
             "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/actions/done" or "/api/unassigned" or "/api/cache/clear" or "/api/mentions"
                 or "/api/issues/draft" or "/api/issues" or "/api/refresh" or "/api/open" or "/" or "/api" =>
                 new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints }),
@@ -401,6 +403,12 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
     }
 
     private sealed record OpenRequest(string? Url, string? Key);
+
+    /// <summary>
+    /// A scripted scroll of a list in the app, to measure it without anyone at the mouse (the app sets it): takes the
+    /// request's body ({"kind":"wheel"|"jump"}), says what it started; its numbers go to crew.log.
+    /// </summary>
+    public static Func<string?, string>? ScrollTest { get; set; }
 
     /// <summary>Opens a Jira link (of this site) or key in Crew; 404 for other links, which stay in the browser.</summary>
     private ApiResponse Open(string? body)

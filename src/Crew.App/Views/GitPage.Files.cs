@@ -68,6 +68,66 @@ internal sealed partial class GitPage
     private bool _showHidden;
     private bool _follow;
 
+    /// <summary>
+    /// Scrolls Files in code, a step a frame, for <c>POST /api/test/scroll</c>: "wheel" 120 px a frame for 3 s (a fast
+    /// wheel), "jump" a page and a half a frame down then up (the scrollbar's thumb dragged). The scroll's probe logs it.
+    /// </summary>
+    public string ScrollTest(string kind)
+    {
+        // Files brought in front first (a moment to lay out), then the scroll.
+        _scrollTestWait ??= _root.DispatcherQueue.CreateTimer();
+        _scrollTestWait.Interval = TimeSpan.FromMilliseconds(FilesShown && _dirScroll.XamlRoot is not null ? 50 : 1500);
+        _scrollTestWait.IsRepeating = false;
+        _scrollTestWait.Tick -= ScrollTestTick;
+        _scrollTestWait.Tick += ScrollTestTick;
+        if (!FilesShown) _tabs.Select(FilesTab);
+        _scrollTestKind = kind;
+        _scrollTestWait.Stop();
+        _scrollTestWait.Start();
+        return $"{kind} scroll of Files starting";
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _scrollTestWait;
+    private string _scrollTestKind = "wheel";
+    private bool _scrollTestExpanded;
+    private void ScrollTestTick(Microsoft.UI.Dispatching.DispatcherQueueTimer t, object e) => RunScrollTest();
+
+    private void RunScrollTest()
+    {
+        var kind = _scrollTestKind;
+        if (_dirScroll.XamlRoot is null) { Log.Write("scroll test: Files isn't on screen"); return; }
+        if (_dirScroll.ScrollableHeight < _dirScroll.ViewportHeight * 10 && !_scrollTestExpanded)
+        {
+            // A short list: every folder opened (as Expand all), then the scroll once it's laid out.
+            _scrollTestExpanded = true;
+            Log.Write($"scroll test: {_dirTree.Order.Count} rows, opening every folder first");
+            ExpandAll();
+            _scrollTestWait!.Interval = TimeSpan.FromMilliseconds(1500);
+            _scrollTestWait.Start();
+            return;
+        }
+        _scrollTestExpanded = false;
+        if (_dirScroll.ScrollableHeight <= 0) { Log.Write("scroll test: nothing to scroll"); return; }
+        var step = kind == "jump" ? _dirScroll.ViewportHeight * 1.5 : 120;
+        var started = Stopwatch.GetTimestamp();
+        var down = true;
+        _dirScroll.ChangeView(null, 0, null, disableAnimation: true);
+        bool Step()
+        {
+            var at = _dirScroll.VerticalOffset;
+            if (down && at >= _dirScroll.ScrollableHeight - 1) down = false;
+            if (Stopwatch.GetElapsedTime(started).TotalSeconds > 6 || !down && at <= 0)
+            {
+                return false;
+            }
+            _dirScroll.ChangeView(null, Math.Clamp(at + (down ? step : -step), 0, _dirScroll.ScrollableHeight), null, disableAnimation: true);
+            return true;
+        }
+        void Frame(object? _, object __) { if (!Step()) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Frame; }
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Frame;
+        Log.Write($"scroll test: {kind}, {step:0} px a frame over {_dirTree.Order.Count} rows ({_dirScroll.ScrollableHeight:0} px)");
+    }
+
     /// <summary>The Files tab's head (toolbar, filter or search) and its list, put in the left column's cells.</summary>
     private void DirColumn(Grid col)
     {
