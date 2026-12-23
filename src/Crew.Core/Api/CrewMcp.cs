@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Crew.Core.Browser;
 
 namespace Crew.Core.Api;
 
@@ -37,6 +38,9 @@ public interface ICrewMcpHost : ICrewApiHost
 
     /// <summary>The file handlers installed from the Marketplace, for their skills (get_file_skill).</summary>
     IReadOnlyList<Handlers.FileHandler> InstalledHandlers { get; }
+
+    /// <summary>Carries out one action in Crew's Browser tab (opened when needed): the tool "browser".</summary>
+    Task<Browser.BrowserReply> BrowserAsync(Browser.BrowserCall call, CancellationToken ct);
 }
 
 /// <summary>
@@ -47,7 +51,7 @@ public interface ICrewMcpHost : ICrewApiHost
 public sealed record CrewTab(string Kind, string Title, string Place, string? IssueKey = null, string? Text = null, bool Cut = false, object? Details = null);
 
 /// <summary>
-/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 25 tools,
+/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 26 tools,
 /// kept few on purpose (each one's schema costs context in every session; a new need is an option on a tool before it
 /// is a tool): show in Crew, Jira read and write (full rights, as the user Crew signs in as; history, workflow, many
 /// issues at once), what Crew knows, pull requests. A failure answers with its own text (Jira's words), not the SDK's
@@ -63,6 +67,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "a browser or curl. projects lists the user's projects (their code folders, where the work happens, and the Jira " +
         "projects Crew watches); board, activity and team are what Crew already knows about the team, without a Jira search. " +
         "current_tab is what the user has open in Crew: use it when they say \"this issue\", \"this tab\" or \"what I'm looking at\". " +
+        "browser drives Crew's own browser, which the user watches: open their app (a dev server's address), click and type, read its " +
+        "console and network, run scripts in it, set cookies, take screenshots. Use it to test and debug web pages instead of guessing. " +
         "Run from a Crew terminal, open_diff shows the diff over that terminal; the user closes it to come back.";
 
     /// <summary>
@@ -146,8 +152,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 if (issue_key is { Length: > 0 } k) return await host.OpenDiffAsync(Key(k), term, ct) ?? "opened the diff of " + Key(k) + where;
                 return "Give issue_key, repo and pr, or repo and branch (and base).";
             });
-        yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, git, reports or settings.",
-            ([Description("inbox, pull_requests, git, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, git, reports or settings.");
+        yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, git, reports, settings or browser.",
+            ([Description("inbox, pull_requests, git, reports, settings or browser")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, git, reports, settings or browser.");
         yield return Tool("get_file_skill", "How to read, create or change a kind of file, from the Crew file handler that " +
             "takes it (FigCraft designs, the SQL viewer's database …). Read it before making or editing such a file: a format guessed " +
             "from the name won't open in Crew. With no file: the kinds that have a skill.",
@@ -164,6 +170,44 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                     return $"No installed file handler has a skill for {file}. Kinds with one: " +
                         (string.Join(", ", Handlers.FileSkills.List(installed).Select(s => s.Name)) is { Length: > 0 } names ? names : "none");
                 return Handlers.FileSkills.Text(skill) is { } text ? $"{skill.Name} ({string.Join(", ", skill.Takes)}):\n\n{text}" : $"{skill.Name}'s skill couldn't be read.";
+            });
+        yield return Tool("browser", "Crew's browser: a real Chromium in a Crew tab the developer sees, with its own profile kept between " +
+            "runs (cookies, local storage, sign-ins). Use it to open and test their app (a dev server's localhost address), debug it, and do " +
+            "anything a person can in a browser. action: open (url; new: true for another page is not needed, it reuses the tab), snapshot " +
+            "(address, title, the elements you can act on, each with a ref such as e12, and the page's text; take one before acting), click " +
+            "(target: a ref, a CSS selector or text=Label; or x and y in the page), type (target and text: replaces what's there; submit: " +
+            "true presses Enter), press (key: Enter, Tab, Escape, ArrowDown, Control+A…), scroll (y pixels, negative is up), hover (target), " +
+            "wait (ms, or target to wait for it to appear, up to 15 s), eval (script: JavaScript run in the page, awaited; returns its value " +
+            "as JSON: read or change anything, inject code), console (the page's console and uncaught errors; clear: true empties it after), " +
+            "network (its requests with status; full: false lists only failures and errors), cookies (url or domain to filter), set_cookie " +
+            "(name, value, url or domain, path, http_only, secure, expires in Unix seconds), delete_cookies (name, url or domain; none: all), " +
+            "clear_storage (url's origin: its local storage, IndexedDB, cache and cookies), screenshot (full: true for the whole page; " +
+            "returns a PNG's path: read it to see the page), back, forward, reload, devtools (opens DevTools for the developer).",
+            async ([Description(BrowserCall.Actions)] string action,
+                   [Description("open, set_cookie, cookies, delete_cookies, clear_storage: the address")] string? url = null,
+                   [Description("click, type, hover, wait: a ref from snapshot (e12), a CSS selector, or text=Label")] string? target = null,
+                   [Description("click at a point of the page (CSS pixels), with y")] double? x = null,
+                   [Description("click at a point, with x; scroll: pixels down (negative: up)")] double? y = null,
+                   [Description("type: the text to type")] string? text = null,
+                   [Description("press: a key or a chord (Enter, Control+A)")] string? key = null,
+                   [Description("eval: JavaScript to run in the page")] string? script = null,
+                   [Description("type: press Enter after")] bool submit = false,
+                   [Description("wait: milliseconds")] int? ms = null,
+                   [Description("set_cookie, delete_cookies: the cookie's name")] string? name = null,
+                   [Description("set_cookie: its value")] string? value = null,
+                   [Description("cookies, set_cookie, delete_cookies: the domain")] string? domain = null,
+                   [Description("set_cookie: its path (default /)")] string? path = null,
+                   [Description("set_cookie: HttpOnly")] bool http_only = false,
+                   [Description("set_cookie: Secure")] bool secure = false,
+                   [Description("set_cookie: when it expires, Unix seconds (default: the session)")] double? expires = null,
+                   [Description("console, network: empty it after reading")] bool clear = false,
+                   [Description("screenshot: the whole page; network: every request, not only failures (default true)")] bool? full = null,
+                   CancellationToken ct = default) =>
+            {
+                var call = new BrowserCall(action.Trim().ToLowerInvariant(), url, target, x, y, text, key, script, submit, ms, name, value, domain, path,
+                    http_only, secure, expires, clear, full ?? action.Trim().Equals("network", StringComparison.OrdinalIgnoreCase));
+                var reply = await host.BrowserAsync(call, ct);
+                return reply.Image is { } png ? $"{reply.Text}\nScreenshot: {png}" : reply.Text;
             });
         yield return Tool("current_tab", "What the user has open in Crew: the tab in its main area (above the bottom panel; when that is a " +
             "terminal, the tab they had open before it) and what it shows: an issue with its fields and comments, a diff's changed lines, " +

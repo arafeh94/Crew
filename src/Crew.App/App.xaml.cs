@@ -357,7 +357,24 @@ public partial class App : Application
             case "git": _main!.OpenGitTab(); break;
             case "reports": _main!.OpenReportsTab(); break;
             case "settings": _main!.OpenSettingsTab(); break;
+            case "browser": _main!.OpenBrowserTab(); break;
         }
+    }
+
+    /// <summary>An agent's action in Crew's browser, on the UI thread (the MCP tool "browser").</summary>
+    public static Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
+    {
+        var done = new TaskCompletionSource<Crew.Core.Browser.BrowserReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RunOnUi(async () =>
+        {
+            try
+            {
+                ShowMain();
+                done.TrySetResult(await _main!.BrowserAsync(call, ct));
+            }
+            catch (Exception ex) { done.TrySetException(ex); }
+        });
+        return done.Task;
     }
 
     /// <summary>An issue's Start plan in the Git tab (see <see cref="Views.MainWindow.PlanInGit"/>); false when the Git tab can't show the repo.</summary>

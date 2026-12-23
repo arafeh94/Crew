@@ -293,7 +293,7 @@ public sealed class CrewApiTests : IDisposable
 
     private static readonly string[] McpTools =
     [
-        "open_issue", "open_diff", "open_tab", "get_file_skill", "current_tab",
+        "open_issue", "open_diff", "open_tab", "get_file_skill", "browser", "current_tab",
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
@@ -381,6 +381,16 @@ public sealed class CrewApiTests : IDisposable
         }
         finally { Directory.Delete(skillDir, true); }
 
+        // The browser: one tool, its action and fields passed on; a screenshot's file named for the agent to read.
+        var clicked = await Post("secret-key", """{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"browser","arguments":{"action":"Click","target":"e12"}}}""");
+        Assert.Contains("done click", clicked.Body);
+        Assert.Equal(("click", "e12"), (_host.Browsed[^1].Action, _host.Browsed[^1].Target));
+        var shot = await Post("secret-key", """{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"browser","arguments":{"action":"screenshot","full":true}}}""");
+        Assert.Contains("Screenshot: C:/shots/1.png", shot.Body);
+        Assert.True(_host.Browsed[^1].Full);
+        await Post("secret-key", """{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"browser","arguments":{"action":"network"}}}""");
+        Assert.True(_host.Browsed[^1].Full); // every request unless only failures are asked for
+
         var projects = await Post("secret-key", """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"projects","arguments":{}}}""");
         Assert.Contains("PROJ", projects.Body); // the Jira projects Crew watches (the fake Jira gives the key as the name)
     }
@@ -409,6 +419,12 @@ public sealed class CrewApiTests : IDisposable
         public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
         public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");
         public IReadOnlyList<Crew.Core.Handlers.FileHandler> InstalledHandlers { get; set; } = [];
+        public List<Crew.Core.Browser.BrowserCall> Browsed { get; } = [];
+        public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
+        {
+            Browsed.Add(call);
+            return Task.FromResult(new Crew.Core.Browser.BrowserReply("done " + call.Action, call.Action == "screenshot" ? "C:/shots/1.png" : null));
+        }
 
         public CrewSettings Settings { get; } = TestSettings();
         public StateStore State { get; } = state;

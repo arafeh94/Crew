@@ -519,10 +519,12 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     public Task<Crew.Core.Api.CrewTab> CurrentTabAsync(CancellationToken ct) => App.CurrentTabAsync(ct);
 
+    public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct) => App.BrowserAsync(call, ct);
+
     public bool OpenTab(string name)
     {
         var page = name.Trim().ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
-        if (page is not ("inbox" or "pull_requests" or "git" or "reports" or "settings")) return false;
+        if (page is not ("inbox" or "pull_requests" or "git" or "reports" or "settings" or "browser")) return false;
         App.RunOnUi(() => App.OpenPage(page));
         return true;
     }

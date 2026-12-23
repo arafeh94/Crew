@@ -119,6 +119,7 @@ public sealed partial class MainWindow
                     () => OpenTerminalProfile(profile, button, dock), p.Default ? "Default" : ""));
             }
             menu.Items.Add(new MenuFlyoutSeparator());
+            if (!dock) menu.Items.Add(MenuItem("Browser", "\uE774", () => OpenBrowserTab()));
             menu.Items.Add(MenuItem("Terminal settings…", "", () => OpenSettingsTab("Terminals")));
         };
         button.Flyout = menu;

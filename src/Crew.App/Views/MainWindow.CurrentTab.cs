@@ -36,6 +36,12 @@ public sealed partial class MainWindow
             return new CrewTab("terminal", title, place, Text: text, Cut: cut, Details: new { running = term.Session.Running, exit_code = term.Session.ExitCode });
         }
         if (tab.Tag is string key && _issuePages.ContainsKey(key)) return new CrewTab("issue", title, place, IssueKey: key);
+        if (BrowserOf(tab) is { Core: { } web } browser)
+        {
+            var (text, cut) = Cap(await PageTextAsync(browser.Web));
+            return new CrewTab("browser", title, place, Text: text, Cut: cut,
+                Details: new { url = web.Source, title = web.DocumentTitle, errors = browser.Log.Errors, hint = "Act on it with the browser tool." });
+        }
         if (_diffPages.TryGetValue(tab, out var diff))
         {
             var (text, cut, details) = await diff.ContentAsync(TabTextMax);
