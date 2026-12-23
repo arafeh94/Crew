@@ -323,3 +323,55 @@ test("format lays SQL out by clause and changes nothing but whitespace and keywo
   const body = "create function f() returns int as $$ begin return 1; end $$ language plpgsql;";
   assert.ok(S.format(body, "postgresql").includes("$$ begin return 1;"));
 });
+
+// ---------------------------------------------------------------- the table list's menu (tables.js)
+
+const TB = require(path.join(dir, "tables.js"));
+
+test("tables: a click picks one, Ctrl adds or takes away, Shift picks the run from the last click", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  let p = TB.pick(null, "b", {}, order);
+  assert.deepEqual([...p.keys], ["b"]);
+  p = TB.pick(p, "d", { ctrl: true }, order);
+  assert.deepEqual([...p.keys].sort(), ["b", "d"]);
+  p = TB.pick(p, "b", { ctrl: true }, order);
+  assert.deepEqual([...p.keys], ["d"]);
+  // Shift runs from the last row clicked, as Explorer does: b, taken away just now.
+  p = TB.pick(p, "a", { shift: true }, order);
+  assert.deepEqual([...p.keys], ["a", "b"]);
+  assert.equal(p.anchor, "b");
+  assert.deepEqual([...TB.pick(TB.pick(null, "b", {}, order), "d", { shift: true }, order).keys], ["b", "c", "d"]);
+  p = TB.pick(TB.pick(null, "a", {}, order), "e", { ctrl: true }, order);
+  assert.deepEqual([...TB.pick(p, "c", { ctrl: true, shift: true }, order).keys].sort(), ["a", "c", "d", "e"]);
+});
+
+test("tables: a copy's name is free, quoted names and a first SELECT are written for the engine", () => {
+  assert.equal(TB.freeName(["users", "users_copy", "Users_Copy_2"], "users"), "users_copy_3");
+  assert.equal(TB.selectSql("MySql", { schema: "shop", name: "course group" }), "SELECT * FROM `course group` LIMIT 100;");
+  assert.equal(TB.selectSql("SqlServer", { schema: "dbo", name: "Users" }), "SELECT TOP 100 * FROM dbo.[Users];");
+  assert.equal(TB.selectSql("PostgreSql", { schema: "public", name: "users" }), "SELECT * FROM users LIMIT 100;");
+  assert.equal(TB.selectSql("PostgreSql", { schema: "ops", name: "audit" }), "SELECT * FROM ops.audit LIMIT 100;");
+});
+
+test("tables: the menu turns off changes on a read-only database and copies of views; several drop the one-table items", () => {
+  const ids = (items, on) => items.filter((i) => i !== "-" && (on === undefined || !i.disabled === on)).map((i) => i.id);
+  const t = { name: "users" }, v = { name: "adults", view: true };
+  assert.deepEqual(ids(TB.menu([t], {})), ["data", "structure", "copyName", "copySelect", "export", "duplicate", "duplicate-empty", "rename", "truncate", "drop"]);
+  assert.deepEqual(ids(TB.menu([t], { readOnly: true }), false), ["duplicate", "duplicate-empty", "rename", "truncate", "drop"]);
+  assert.deepEqual(ids(TB.menu([t, v], {}), false), ["duplicate", "duplicate-empty", "truncate"]);
+  assert.deepEqual(ids(TB.menu([t, v], {})).includes("rename"), false);
+  assert.equal(TB.menu([t, v], {}).find((i) => i.id === "copyName").label, "Copy names");
+});
+
+test("tables: truncate and drop always confirm, every change confirms on Prod, the toast says what happened", () => {
+  const two = [{ name: "a" }, { name: "b" }];
+  assert.equal(TB.confirmOf("drop", two, {}).text, "Drop 2 tables? It can't be undone.");
+  assert.equal(TB.confirmOf("truncate", [{ name: "users" }], {}).button, "Truncate");
+  assert.equal(TB.confirmOf("duplicate", two, {}), null);
+  assert.equal(TB.confirmOf("duplicate", two, { prod: true, name: "RDS" }).note, "Runs on Prod · RDS");
+  assert.equal(TB.confirmOf("rename", [{ name: "a" }], { prod: true, name: "RDS" }).button, "Rename");
+  assert.deepEqual(TB.summary("drop", two, { done: 2, failed: [] }), { text: "Dropped 2 tables.", error: false });
+  assert.deepEqual(TB.summary("rename", [{ name: "a", to: "b" }], { done: 1, failed: [] }), { text: "Renamed to b.", error: false });
+  assert.deepEqual(TB.summary("truncate", two, { done: 1, failed: [{ table: "b", error: "held by a key" }] }),
+    { text: "Emptied 1 table; 1 failed. b: held by a key", error: true });
+});

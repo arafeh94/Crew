@@ -70,7 +70,7 @@ public static partial class SqlExport
         return list;
     }
 
-    private static void Value(Utf8JsonWriter w, SqlValueKind kind, string? v)
+    internal static void Value(Utf8JsonWriter w, SqlValueKind kind, string? v)
     {
         if (v is null) { w.WriteNullValue(); return; }
         if (kind == SqlValueKind.Bool && v is "true" or "false") { w.WriteBooleanValue(v == "true"); return; }

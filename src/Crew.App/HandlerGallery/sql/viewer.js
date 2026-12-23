@@ -17,6 +17,9 @@
   let tab = "data";
   let loadedFor = "";     // the file the page loaded for
   const rowsEl = new Map(); // table key → its element in the list
+  const byKey = new Map();  // table key → the table
+  const T = CrewSqlTables;
+  let picked = { keys: new Set(), anchor: null }; // the tables the menu acts on (Ctrl/Shift+click picks several)
 
   // ---------------------------------------------------------------- start
 
@@ -91,10 +94,16 @@
 
   // ---------------------------------------------------------------- the list of tables
 
+  /**
+   * The list, one element per table kept by its key: read again (a refresh, a table duplicated or dropped), a kept row
+   * only has its count changed, a new table gets a row of its own, a gone one leaves, and the rest are put in order.
+   */
   function buildList() {
     const list = $("list");
-    list.textContent = "";
+    const old = new Map(rowsEl);
     rowsEl.clear();
+    byKey.clear();
+    const nodes = [];
     const schemas = new Set(tables.map((t) => t.schema || ""));
     let last = null;
     for (const t of tables) {
@@ -103,22 +112,82 @@
         g.className = "group";
         g.textContent = t.schema || "default";
         g.dataset.schema = t.schema || "";
-        list.append(g);
+        nodes.push(g);
         last = t.schema;
       }
-      const el = document.createElement("div");
-      el.className = "t" + (t.view ? " view" : "");
-      el.setAttribute("role", "option");
-      el.tabIndex = -1;
-      const cols = (t.detail && t.detail.length) || (t.columns || []).length;
-      el.innerHTML = `<span class="crew-ico" aria-hidden="true">${t.view ? "&#xE8A1;" : "&#xEE94;"}</span><span class="n">${esc(t.name)}</span><span class="c">${cols}</span>`;
-      el.addEventListener("click", () => pick(t));
-      el.addEventListener("dblclick", () => { pick(t); setTab("data"); });
-      list.append(el);
-      rowsEl.set(keyOf(t), el);
+      const key = keyOf(t);
+      const cols = String((t.detail && t.detail.length) || (t.columns || []).length);
+      let el = old.get(key);
+      if (el && el.classList.contains("view") === !!t.view) {
+        const c = el.querySelector(".c");
+        if (c.textContent !== cols) c.textContent = cols;
+      } else {
+        el = document.createElement("div");
+        el.className = "t" + (t.view ? " view" : "");
+        el.setAttribute("role", "option");
+        el.tabIndex = -1;
+        el.dataset.key = key;
+        el.innerHTML = `<span class="crew-ico" aria-hidden="true">${t.view ? "&#xE8A1;" : "&#xEE94;"}</span><span class="n">${esc(t.name)}</span><span class="c">${cols}</span>`;
+      }
+      nodes.push(el);
+      rowsEl.set(key, el);
+      byKey.set(key, t);
     }
     if (!tables.length) list.innerHTML = `<div class="crew-empty"><p class="crew-empty-title">No tables</p></div>`;
+    else list.replaceChildren(...nodes);
+    picked.keys = new Set([...picked.keys].filter((k) => byKey.has(k)));
+    paintPicked();
     filterList();
+  }
+
+  const rowOf = (e) => e.target.closest && e.target.closest("#list .t");
+  $("list").addEventListener("click", (e) => {
+    const el = rowOf(e);
+    if (!el || el.querySelector(".rn")) return;
+    const key = el.dataset.key;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      picked = T.pick(picked, key, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, shownKeys());
+      paintPicked();
+      return;
+    }
+    pick(byKey.get(key));
+  });
+  $("list").addEventListener("dblclick", (e) => {
+    const el = rowOf(e);
+    if (!el || e.ctrlKey || e.shiftKey || el.querySelector(".rn")) return;
+    pick(byKey.get(el.dataset.key));
+    setTab("data");
+  });
+  $("list").addEventListener("contextmenu", (e) => {
+    const el = rowOf(e);
+    if (!el) return;
+    e.preventDefault();
+    if (!picked.keys.has(el.dataset.key)) { picked = T.pick(null, el.dataset.key, {}, []); paintPicked(); }
+    openMenu(e.clientX, e.clientY);
+  });
+  $("list").addEventListener("keydown", (e) => {
+    const el = rowOf(e);
+    if (!el || e.target.closest(".rn")) return;
+    if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+      e.preventDefault();
+      if (!picked.keys.has(el.dataset.key)) { picked = T.pick(null, el.dataset.key, {}, []); paintPicked(); }
+      const r = el.getBoundingClientRect();
+      openMenu(r.left + 24, r.bottom);
+    } else if (e.key === "F2" && picked.keys.size === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      act("rename");
+    }
+  });
+
+  /** The keys as the list shows them now (filtered): Shift+click's range runs over these. */
+  const shownKeys = () => tables.filter((t) => !rowsEl.get(keyOf(t)).hidden).map(keyOf);
+
+  /** The tables the menu is for, tinted (the table on screen alone is marked already). */
+  function paintPicked() {
+    const shown = current ? keyOf(current) : null;
+    const onlyShown = picked.keys.size === 1 && picked.keys.has(shown);
+    for (const [k, el] of rowsEl) el.classList.toggle("sel", !onlyShown && picked.keys.has(k));
   }
 
   function matches(t, q) {
@@ -155,12 +224,178 @@
     }
     const was = current;
     current = t;
+    if (t) { picked = T.pick(null, keyOf(t), {}, []); paintPicked(); }
     for (const [k, el] of rowsEl) el.classList.toggle("on", !!t && k === keyOf(t));
     if (t) rowsEl.get(keyOf(t))?.scrollIntoView({ block: "nearest" });
     if (t !== was || !(opts && opts.keepPage)) { page = { offset: 0, order: [], desc: false, where: "" }; $("where").value = ""; }
     if (tab === "data") loadRows();
     if (tab === "structure") drawStructure();
     if (tab === "uml") focusUml(t);
+  }
+
+  // ---------------------------------------------------------------- the tables' menu
+
+  const menuEl = $("tmenu");
+  const pickedTables = () => [...picked.keys].map((k) => byKey.get(k)).filter(Boolean);
+
+  /** The menu for the tables picked, at the pointer (kept inside the page). */
+  function openMenu(x, y) {
+    const list = pickedTables();
+    if (!list.length) return;
+    const head = list.length > 1 ? `<div class="mh">${list.length} tables</div>` : "";
+    menuEl.innerHTML = head + T.menu(list, info).map((it) => {
+      if (it === "-") return `<div class="ml" role="separator"></div>`;
+      const ico = `<span class="crew-ico" aria-hidden="true">${it.icon}</span>`;
+      if (it.formats) {
+        return `<div class="mi fm" role="none">${ico}<span class="l">${esc(it.label)}</span><span class="fmts">`
+          + it.formats.map((f) => `<button type="button" role="menuitem" data-id="export" data-fmt="${f}">${f.toUpperCase()}</button>`).join("") + `</span></div>`;
+      }
+      return `<button type="button" class="mi${it.danger ? " danger" : ""}" role="menuitem" data-id="${it.id}"${it.disabled ? " disabled" : ""}>`
+        + `${ico}<span class="l">${esc(it.label)}</span>${it.id === "rename" ? `<span class="k">F2</span>` : ""}</button>`;
+    }).join("");
+    place(x, y);
+  }
+
+  function place(x, y) {
+    menuEl.hidden = false;
+    menuEl.style.left = "0px";
+    menuEl.style.top = "0px";
+    const r = menuEl.getBoundingClientRect();
+    menuEl.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
+    menuEl.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+    menuEl.dataset.x = x;
+    menuEl.dataset.y = y;
+    (menuEl.querySelector("button:not([disabled])") || menuEl).focus();
+  }
+
+  function closeMenu() {
+    if (menuEl.hidden) return;
+    menuEl.hidden = true;
+    menuEl.innerHTML = "";
+    const on = rowsEl.get([...picked.keys][0]);
+    if (on && document.activeElement === document.body) on.focus();
+  }
+
+  menuEl.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.disabled) return;
+    if (b.dataset.confirm) { const run = menuEl._run; closeMenu(); if (run) run(); return; }
+    if (b.dataset.keep !== undefined) { closeMenu(); return; }
+    act(b.dataset.id, b.dataset.fmt);
+  });
+  menuEl.addEventListener("keydown", (e) => {
+    const items = [...menuEl.querySelectorAll("button:not([disabled])")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = items.length;
+      if (n) items[(i + (e.key === "ArrowDown" ? 1 : n - 1) + n) % n].focus();
+    }
+  });
+  document.addEventListener("pointerdown", (e) => { if (!menuEl.hidden && !menuEl.contains(e.target)) closeMenu(); }, true);
+  window.addEventListener("blur", closeMenu);
+  $("list").addEventListener("scroll", closeMenu);
+
+  /** The menu turned into its own confirm, where it was: the action's words, then it and Keep. */
+  function confirmIn(c, run) {
+    menuEl.innerHTML = `<div class="mc"><p>${esc(c.text)}</p>${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}`
+      + `<div class="btns"><button type="button" class="crew-btn ${c.danger ? "danger" : "primary"}" data-confirm="1">${esc(c.button)}</button>`
+      + `<button type="button" class="crew-btn" data-keep>Keep</button></div></div>`;
+    menuEl._run = run;
+    place(+menuEl.dataset.x, +menuEl.dataset.y);
+    menuEl.querySelector("[data-keep]").focus();
+  }
+
+  async function act(id, fmt) {
+    const list = pickedTables();
+    if (!list.length) return;
+    const one = list[0];
+    if (id === "data" || id === "structure") { closeMenu(); pick(one); setTab(id); return; }
+    if (id === "copyName") { closeMenu(); copy(list.map((t) => t.name).join("\n"), list.length === 1 ? "Name copied." : `${list.length} names copied.`); return; }
+    if (id === "copySelect") { closeMenu(); copy(T.selectSql(info.engine, one), "SELECT copied."); return; }
+    if (id === "export") { closeMenu(); exportTables(list, fmt); return; }
+    if (!guard()) { closeMenu(); return; }
+    const go = () => (id === "rename" ? renameInRow(one) : change(id, list));
+    const c = T.confirmOf(id, list, info);
+    if (c) confirmIn(c, go);
+    else { closeMenu(); go(); }
+  }
+
+  async function copy(text, done) {
+    try {
+      await navigator.clipboard.writeText(text);
+      H.toast(done);
+    } catch (err) {
+      H.toast("Couldn't copy.", true);
+    }
+  }
+
+  async function exportTables(list, format) {
+    try {
+      const r = await H.sql("export", { tables: list.map((t) => ({ schema: t.schema || "", name: t.name })), format });
+      if (!r || !r.files) return; // the save was cancelled
+      const rows = `${r.rows.toLocaleString()} ${r.rows === 1 ? "row" : "rows"}`;
+      H.toast(r.files === 1 ? `Saved ${r.name} · ${rows}.` : `Saved ${r.files} files in ${r.name} · ${rows}.`);
+    } catch (err) {
+      H.toast(err.message, true);
+    }
+  }
+
+  /** Duplicate, truncate or drop the tables picked (rename comes through its row's box); then the list is read again. */
+  async function change(action, list, renamed) {
+    const taken = new Set(tables.map((t) => t.name));
+    const refs = list.map((t) => {
+      const to = renamed || (action.startsWith("duplicate") ? T.freeName(taken, t.name) : undefined);
+      if (to) taken.add(to);
+      return { schema: t.schema || "", name: t.name, view: !!t.view, to };
+    });
+    try {
+      const r = await H.sql("tables", { action, tables: refs, prod: !!info.prod });
+      const s = T.summary(action, refs, r);
+      H.toast(s.text, s.error);
+      if (action === "rename" && r.done && current && keyOf(current) === keyOf(list[0])) current = { schema: list[0].schema, name: renamed };
+      await loadSchema(true);
+      if (action.startsWith("duplicate") && r.done) {
+        const made = refs.map((x) => find(x.schema, x.to)).filter(Boolean);
+        picked = { keys: new Set(made.map(keyOf)), anchor: made.length ? keyOf(made[0]) : null };
+        paintPicked();
+        rowsEl.get(picked.anchor)?.scrollIntoView({ block: "nearest" });
+      }
+    } catch (err) {
+      H.toast(err.message, true);
+    }
+  }
+
+  /** The table's name turned into a box in its row: Enter renames, Esc or leaving it keeps the name. */
+  function renameInRow(t) {
+    const el = rowsEl.get(keyOf(t));
+    if (!el) return;
+    const n = el.querySelector(".n");
+    const box = document.createElement("input");
+    box.className = "rn";
+    box.value = t.name;
+    box.spellcheck = false;
+    box.setAttribute("aria-label", "New name");
+    n.hidden = true;
+    n.after(box);
+    box.focus();
+    box.select();
+    let done = false;
+    const end = (to) => {
+      if (done) return;
+      done = true;
+      box.remove();
+      n.hidden = false;
+      el.focus();
+      if (to && to !== t.name) change("rename", [t], to);
+    };
+    box.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); end(box.value.trim()); }
+      else if (e.key === "Escape") { e.preventDefault(); end(null); }
+    });
+    box.addEventListener("blur", () => end(null));
   }
 
   // ---------------------------------------------------------------- tabs

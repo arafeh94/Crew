@@ -317,7 +317,7 @@ public static class SqlRunner
         return list;
     }
 
-    private static SqlValueKind KindOf(Type? t, string typeName)
+    internal static SqlValueKind KindOf(Type? t, string typeName)
     {
         t = t is null ? null : Nullable.GetUnderlyingType(t) ?? t;
         if (t == typeof(bool)) return SqlValueKind.Bool;
