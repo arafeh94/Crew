@@ -310,7 +310,7 @@ internal static class FileIcons
             ".ppt" or ".pptx" or ".odp" => "\uE8A1",
             ".json" or ".yaml" or ".yml" or ".toml" or ".xml" or ".ini" or ".cfg" or ".conf" or ".config" or ".props" or ".csproj" or ".sln" => "\uE713",
             ".ttf" or ".otf" or ".woff" or ".woff2" => "\uE8D2",
-            ".html" or ".htm" => "\uE774",
+            ".html" or ".htm" or ".browser" => "\uE774",
             ".exe" or ".dll" or ".so" or ".dylib" or ".bin" => "\uE7B8",
             ".sh" or ".bash" or ".zsh" or ".ps1" or ".psm1" or ".bat" or ".cmd" => "\uE756",
             "" => "\uE8A5",
@@ -332,6 +332,7 @@ internal static class FileIcons
             ".ipynb" => p.InfoText,
             ".vue" or ".svelte" => p.WarningText,
             ".css" or ".scss" or ".sass" or ".less" => p.CriticalText,
+            ".browser" => p.AccentText,
             ".json" or ".yaml" or ".yml" or ".toml" or ".xml" or ".ini" or ".cfg" or ".conf" or ".config" or ".props" or ".csproj" or ".sln" or ".lock" => p.AccentText,
             ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp" or ".ico" or ".svg" or ".tif" or ".tiff" or ".avif"
                 or ".sh" or ".bash" or ".zsh" or ".ps1" or ".psm1" or ".bat" or ".cmd" => p.SuccessText,

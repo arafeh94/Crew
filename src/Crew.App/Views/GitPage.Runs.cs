@@ -44,6 +44,14 @@ internal sealed partial class GitPage
     /// </summary>
     private void AddRunItems(IList<MenuFlyoutItemBase> items, string rel, Action? leaving = null)
     {
+        // A .browser file: open its link in Crew's browser (with the file as it is now), or edit it.
+        if (Crew.Core.Browser.BrowserFile.Is(rel))
+        {
+            if (items.Count > 0 && items[^1] is not MenuFlyoutSeparator) items.Add(new MenuFlyoutSeparator());
+            items.Add(MenuItem("Open in browser", "\uE774", () => { leaving?.Invoke(); _ = LaunchBrowserFileAsync(rel); }));
+            items.Add(MenuItem("Edit", "\uE70F", () => { leaving?.Invoke(); _ = OpenTabAsync(rel, focus: true, edit: true); }));
+            items.Add(new MenuFlyoutSeparator());
+        }
         // The file's viewer's own commands (the SQL package's Browse tables, Show UML) and Run: one group, set apart.
         var commands = FileHandlerHost.ViewerFor(rel)?.Commands ?? [];
         var label = RunLabel(rel);

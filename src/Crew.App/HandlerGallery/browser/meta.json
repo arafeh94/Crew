@@ -1,0 +1,12 @@
+{
+  "name": "Browser links",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "accent",
+  "description": "Opens .browser files in Crew's browser: a link with its headers, cookies and storage. Colours them as JSON.",
+  "extensions": [".browser"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true
+}

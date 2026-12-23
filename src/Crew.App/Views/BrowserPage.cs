@@ -435,6 +435,63 @@ public sealed class BrowserPage
         return await Task.WhenAny(done.Task, Task.Delay(limit)) == done.Task ? done.Task.Result : null;
     }
 
+    /// <summary>The .browser file this page was opened from (its full path), or null.</summary>
+    public string? FromFile { get; set; }
+
+    /// <summary>The .browser file whose headers the page's requests get now (the last one launched here).</summary>
+    private BrowserFile? _launched;
+
+    /// <summary>The origins whose requests WebResourceRequested sees already (added once each).</summary>
+    private readonly HashSet<string> _headerFilters = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Opens a .browser file's link with what it sets: its cookies first, its local and session storage put in as the
+    /// first document on its origin is created, and its headers on every request to its own origin and headerOrigins
+    /// (never to the other sites the page loads from). Launching again (the file changed) uses the file as it is now.
+    /// </summary>
+    public async Task LaunchAsync(BrowserFile file)
+    {
+        await Ready;
+        if (Core is not { } core) return;
+        _launched = file;
+        foreach (var origin in file.Headers.Count > 0 ? file.HeaderTargets : [])
+        {
+            if (!_headerFilters.Add(origin)) continue;
+            if (_headerFilters.Count == 1) core.WebResourceRequested += (_, e) => Guard("launch headers", () =>
+            {
+                if (_launched is not { } f || !f.SendsHeadersTo(e.Request.Uri)) return;
+                foreach (var (name, value) in f.Headers) e.Request.Headers.SetHeader(name, value);
+            });
+            core.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.All);
+        }
+        var host = new Uri(file.Url).Host;
+        foreach (var c in file.Cookies)
+        {
+            try
+            {
+                var cookie = core.CookieManager.CreateCookie(c.Name, c.Value, c.Domain ?? host, c.Path);
+                cookie.IsHttpOnly = c.HttpOnly;
+                cookie.IsSecure = c.Secure;
+                if (c.Expires is { } at) cookie.Expires = at;
+                core.CookieManager.AddOrUpdateCookie(cookie);
+            }
+            catch (ArgumentException) { Services.Log.Write($"browser {Id}: a .browser cookie was refused (its name or domain)"); }
+        }
+        if (file.StorageScript() is { } script)
+        {
+            var id = await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
+            void Loaded(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs e)
+            {
+                if (sender.Source.StartsWith("about:", StringComparison.Ordinal)) return;
+                sender.NavigationCompleted -= Loaded;
+                Guard("launch storage", () => sender.RemoveScriptToExecuteOnDocumentCreated(id));
+            }
+            core.NavigationCompleted += Loaded;
+        }
+        Services.Log.Write($"browser {Id}: launched {Path.GetFileName(FromFile ?? "a .browser file")}{(file.Summary() is { Length: > 0 } sum ? " (" + sum + ")" : "")}");
+        Go(file.Url);
+    }
+
     /// <summary>
     /// Opens a folder of web pages as a site (▶ of plain pages): served at https://&lt;name&gt;.test/ from the folder as it
     /// is, so modules, fetch and relative links work as on a server, with no server to start.

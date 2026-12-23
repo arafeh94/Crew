@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Browser;
+using Crew.Core.Git;
 using Microsoft.UI.Xaml;
 using static Crew.App.Views.WindowHelpers;
 
@@ -57,6 +58,41 @@ internal sealed partial class GitPage : IBrowserHost
             else t.Web!.Page.Go(url);
         }
         BrowserPages.Use(t.Web!.Page);
+    }
+
+    /// <summary>
+    /// A .browser file opened from Files: its link in a page of Crew's browser, as a tab beside the files, with its
+    /// headers, cookies and storage (<see cref="BrowserFile"/>). Opened again, the same tab takes the file as it is now.
+    /// A file that can't be read (empty, not JSON, no url) opens as text to fix, and a toast says what's wrong.
+    /// </summary>
+    private async Task LaunchBrowserFileAsync(string rel)
+    {
+        var full = RepoFileOps.Full(_repo, rel);
+        string text;
+        try { text = await File.ReadAllTextAsync(full); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast(_root, "Couldn't read " + RepoFileOps.NameOf(rel) + ": " + First(ex.Message), error: true);
+            return;
+        }
+        var (file, error) = BrowserFile.Parse(text);
+        if (file is null)
+        {
+            Toast(_root, error!, error: true);
+            await OpenTabAsync(rel, edit: true);
+            return;
+        }
+        var t = _tabsHere.Tabs.FirstOrDefault(o => o.Web is { Page.Closed: false } w && string.Equals(w.Page.FromFile, full, StringComparison.OrdinalIgnoreCase));
+        if (t is null)
+        {
+            var browser = new BrowserPage(null, project: _repo) { FromFile = full };
+            t = WebTabOf(browser, _repo);
+            t.Title = file.Title ?? System.IO.Path.GetFileNameWithoutExtension(rel);
+            AddTab(t);
+        }
+        await ShowTabAsync(t, null);
+        BrowserPages.Use(t.Web!.Page);
+        await t.Web.Page.LaunchAsync(file);
     }
 
     /// <summary>A file tab for a page of the browser: its title on the tab, the globe its icon.</summary>

@@ -491,10 +491,18 @@ internal sealed partial class GitPage
 
     // ---- Opening, showing, closing -----------------------------------------------------------------------------------
 
-    /// <summary>Opens a file of the repo in a tab (or picks its tab), at a place in it if given (a search result).</summary>
-    private async Task OpenTabAsync(string rel, bool focus = false, (int Line, int Col, int Len)? at = null)
+    /// <summary>
+    /// Opens a file of the repo in a tab (or picks its tab), at a place in it if given (a search result). A .browser
+    /// file opens its link in Crew's browser instead, unless <paramref name="edit"/> (its menu's Edit) or a place in it is given.
+    /// </summary>
+    private async Task OpenTabAsync(string rel, bool focus = false, (int Line, int Col, int Len)? at = null, bool edit = false)
     {
         if (_repo.Length == 0) return;
+        if (!edit && at is null && Crew.Core.Browser.BrowserFile.Is(rel) && !_tabsHere.Tabs.Any(o => o.IsFile && o.Path == rel))
+        {
+            await LaunchBrowserFileAsync(rel);
+            return;
+        }
         var t = _tabsHere.Tabs.FirstOrDefault(o => o.IsFile && o.Path == rel);
         if (t is null)
         {
