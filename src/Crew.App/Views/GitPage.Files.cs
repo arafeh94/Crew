@@ -79,6 +79,7 @@ internal sealed partial class GitPage
             Built = BuiltRow,
             TintNames = true, // a changed file's name in its status colour, as its tab's
         };
+        WireRows();
         _dirTree.Folded += (path, closed) =>
         {
             if (!Filtering) // a filter opens every folder for a moment: not kept
@@ -185,7 +186,8 @@ internal sealed partial class GitPage
             Pick([]);
             ShowMenu(_dirScroll, e.GetPosition(_dirScroll), null);
         };
-        DropTarget(_dirScroll, () => "");
+        // One drop target for the whole tree: the folder of the row under the drag (a file's own folder), else the top.
+        DropTarget(_dirScroll, e => _dirTree.RowAt(e.OriginalSource) is { } r ? (r.Folder ? r.Path : RepoFileOps.Parent(r.Path)) : "");
         _dirBody.Children.Add(_dirScroll);
         WorkPanelIn(_dirBody); // the Commit panel's Diff: the changed files, under the tree
 

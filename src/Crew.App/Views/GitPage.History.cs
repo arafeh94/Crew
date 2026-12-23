@@ -136,14 +136,9 @@ internal sealed partial class GitPage
         _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); })
         {
             // Right-click a file: View in Files (the branch on screen's, else the one checked out), Copy path.
-            Built = (row, path, folder) =>
+            RowRightTapped = (row, path, folder, at) =>
             {
-                if (folder) return;
-                row.RightTapped += (_, e) =>
-                {
-                    e.Handled = true;
-                    ShowChangedFileMenu(row, e.GetPosition(row), path, () => _ = ViewInFilesAsync(_repo, path, _selBranch ?? _current));
-                };
+                if (!folder) ShowChangedFileMenu(row, at, path, () => _ = ViewInFilesAsync(_repo, path, _selBranch ?? _current));
             },
         };
         var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _files.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };

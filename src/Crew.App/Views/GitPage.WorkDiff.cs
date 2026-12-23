@@ -87,7 +87,13 @@ internal sealed partial class GitPage
         _workTree = new FileTreeView<WorkChange>(c => new FileLook(c.Path, c.Untracked ? "A" : c.Status, 0, 0), ClickWorkFile)
         {
             FolderClick = ClickWorkFolder,
-            Built = WorkRowBuilt,
+            Built = (row, path, _) => _workRowEls[path] = row,
+            // The right-click is the list's, once for all rows (hooked on each row, it slowed building them).
+            RowRightTapped = (row, path, _, at) =>
+            {
+                if (!_workSel.Contains(path)) { WorkPick([path]); _workAnchor = path; }
+                ShowChangeMenu(row, at, [.. _workSel], IsWorkFolder);
+            },
         };
         _workList.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 8), Children = { _workTree.Root } };
         _workList.PreviewKeyDown += (_, e) =>
@@ -124,17 +130,6 @@ internal sealed partial class GitPage
     }
 
     /// <summary>A row as it's built: its right-click menu acts on the picked rows (this one picked first if it wasn't).</summary>
-    private void WorkRowBuilt(FrameworkElement row, string path, bool folder)
-    {
-        _workRowEls[path] = row;
-        row.RightTapped += (_, e) =>
-        {
-            e.Handled = true;
-            if (!_workSel.Contains(path)) { WorkPick([path]); _workAnchor = path; }
-            ShowChangeMenu(row, e.GetPosition(row), [.. _workSel], IsWorkFolder);
-        };
-    }
-
     private bool IsWorkFolder(string path) => _workTree.FolderPaths().Contains(path);
 
     /// <summary>A file clicked: Ctrl adds it to the picked ones (or takes it out), Shift picks the range; else its diff shows.</summary>
