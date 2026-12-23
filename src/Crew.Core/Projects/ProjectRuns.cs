@@ -282,6 +282,17 @@ public static class ProjectRuns
     }
 
     /// <summary>
+    /// A run Crew opens in its own browser: the dev server mustn't open the system's too. BROWSER=none is what Create
+    /// React App, Vite and the tools built on the "open" package read for that; a BROWSER the project sets itself wins.
+    /// </summary>
+    public static Dictionary<string, string> NoOwnBrowser(IReadOnlyDictionary<string, string> env)
+    {
+        var d = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
+        d.TryAdd("BROWSER", "none");
+        return d;
+    }
+
+    /// <summary>
     /// The first local address a dev server printed ("Local: http://localhost:5173/", "Running on http://127.0.0.1:5000"),
     /// its colours stripped; 0.0.0.0 and [::] are opened as localhost. Null when there's none yet.
     /// </summary>

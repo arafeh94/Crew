@@ -72,7 +72,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "projects Crew watches); board, activity and team are what Crew already knows about the team, without a Jira search. " +
         "current_tab is what the user has open in Crew: use it when they say \"this issue\", \"this tab\" or \"what I'm looking at\". " +
         "browser drives Crew's own browser, which the user watches: open their app (a dev server's address), click and type, read its " +
-        "console and network, run scripts in it, set cookies, take screenshots. Use it to test and debug web pages instead of guessing. " +
+        "console and network (bodies too), run and inject scripts, mock requests, set cookies and storage, emulate devices, take screenshots. " +
+        "Use it to test and debug web pages instead of guessing; tabs lists its pages (a project's run is one). " +
         "Run from a Crew terminal, open_diff shows the diff over that terminal; the user closes it to come back.";
 
     /// <summary>
@@ -290,30 +291,42 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                         (string.Join(", ", Handlers.FileSkills.List(installed).Select(s => s.Name)) is { Length: > 0 } names ? names : "none");
                 return Handlers.FileSkills.Text(skill) is { } text ? $"{skill.Name} ({string.Join(", ", skill.Takes)}):\n\n{text}" : $"{skill.Name}'s skill couldn't be read.";
             });
-        yield return Tool("browser", "Crew's browser: a real Chromium in a Crew tab the developer sees, with its own profile kept between " +
-            "runs (cookies, local storage, sign-ins). Use it to open and test their app (a dev server's localhost address), debug it, and do " +
-            "anything a person can in a browser. action: open (url; new: true for another page is not needed, it reuses the tab), snapshot " +
-            "(address, title, the elements you can act on, each with a ref such as e12, and the page's text; take one before acting), click " +
-            "(target: a ref, a CSS selector or text=Label; or x and y in the page), type (target and text: replaces what's there; submit: " +
-            "true presses Enter), press (key: Enter, Tab, Escape, ArrowDown, Control+A…), scroll (y pixels, negative is up), hover (target), " +
-            "wait (ms, or target to wait for it to appear, up to 15 s), eval (script: JavaScript run in the page, awaited; returns its value " +
-            "as JSON: read or change anything, inject code), console (the page's console and uncaught errors; clear: true empties it after), " +
-            "network (its requests with status; full: false lists only failures and errors), cookies (url or domain to filter), set_cookie " +
-            "(name, value, url or domain, path, http_only, secure, expires in Unix seconds), delete_cookies (name, url or domain; none: all), " +
-            "clear_storage (url's origin: its local storage, IndexedDB, cache and cookies), screenshot (full: true for the whole page; " +
-            "returns a PNG's path: read it to see the page), back, forward, reload, devtools (opens DevTools for the developer).",
+        yield return Tool("browser", "Crew's browser: a real Chromium in Crew the developer sees, with a profile kept between runs " +
+            "(cookies, storage, IndexedDB, sign-ins), in tabs: Crew's Browser tabs, and a project's run (▶) beside the Git tab's files. Use it " +
+            "to open, test and debug their app (a dev server's localhost address) and to do anything a person can. Every action takes tab (t2; " +
+            "default: the one in front); a reply says when a tab, a dialog or errors appeared. Elements (target, to): a ref from snapshot (e12), " +
+            "a CSS selector, or text=Label. action: " +
+            "open (url) · snapshot (address, title, elements with refs, text; take one before acting) · click, double_click, right_click " +
+            "(target, or x and y; key holds Shift/Control) · type (target, text: replaces; submit: Enter) · press (key: Enter, Control+A…) · " +
+            "select (target, value: an option's value or label) · check, uncheck (target) · upload (target, files: paths) · drag (target, to) · " +
+            "scroll (y px, negative up) · hover (target) · wait (target to appear, text on the page, url to contain, idle: network quiet, " +
+            "else ms; up to 30 s) · find (text: count, scroll to it) · eval (script: JavaScript in the page, awaited; returns JSON) · inspect " +
+            "(target: attributes, box, computed styles, HTML; name: styles, comma separated) · console (levels, places, stacks; text: filter; " +
+            "clear) · network (requests with ids, status, time, size; full: false only failures; text: filter by address; clear) · request " +
+            "(id: headers both ways, the body sent and the response's) · route (url pattern with *; block: true, or status/body/headers to " +
+            "answer it yourself, or headers alone to add to the request; returns its id) · unroute (id; none: all) · routes · add_script " +
+            "(script: runs first in every new document of the tab; returns its id) · remove_script (id; none: all) · storage (name: a key; " +
+            "session: sessionStorage) · set_storage (name, value; no value removes) · cookies (url or domain) · set_cookie (name, value, " +
+            "url or domain, path, http_only, secure, expires: Unix s) · delete_cookies (name, url or domain; none: all) · clear_storage (url's " +
+            "origin: all its data) · dialog (accept: true or false, text: a prompt's answer) · emulate (options: {device: iphone|pixel|ipad…, " +
+            "width, height, scale, mobile, touch, user_agent, color_scheme: dark|light, reduced_motion, media: print, timezone, locale, " +
+            "geolocation: {latitude, longitude}, network: offline|slow-3g|fast-3g|4g|none, cpu: 4, reset: true}; none: what's on) · " +
+            "performance (timings, paints, slow resources, heap) · downloads · screenshot (full: whole page; target: one element; returns a " +
+            "PNG path: read it to see) · tabs · new_tab (url) · switch_tab (tab) · close_tab (tab) · back · forward · reload · devtools.",
             async ([Description(BrowserCall.Actions)] string action,
-                   [Description("open, set_cookie, cookies, delete_cookies, clear_storage: the address")] string? url = null,
-                   [Description("click, type, hover, wait: a ref from snapshot (e12), a CSS selector, or text=Label")] string? target = null,
+                   [Description("The tab to act on (t2, from tabs); default: the one in front")] string? tab = null,
+                   [Description("open, new_tab, cookies…: the address; route: a pattern (* any); wait: text the address should contain")] string? url = null,
+                   [Description("The element: a ref from snapshot (e12), a CSS selector, or text=Label")] string? target = null,
+                   [Description("drag: where to drop it (as target)")] string? to = null,
                    [Description("click at a point of the page (CSS pixels), with y")] double? x = null,
                    [Description("click at a point, with x; scroll: pixels down (negative: up)")] double? y = null,
-                   [Description("type: the text to type")] string? text = null,
-                   [Description("press: a key or a chord (Enter, Control+A)")] string? key = null,
-                   [Description("eval: JavaScript to run in the page")] string? script = null,
+                   [Description("type: the text; wait, find: text on the page; console, network: a filter; dialog: a prompt's answer")] string? text = null,
+                   [Description("press: a key or a chord (Enter, Control+A); click: a modifier to hold")] string? key = null,
+                   [Description("eval, add_script: JavaScript")] string? script = null,
                    [Description("type: press Enter after")] bool submit = false,
-                   [Description("wait: milliseconds")] int? ms = null,
-                   [Description("set_cookie, delete_cookies: the cookie's name")] string? name = null,
-                   [Description("set_cookie: its value")] string? value = null,
+                   [Description("wait: milliseconds (or the longest to wait for a target, text, url or idle)")] int? ms = null,
+                   [Description("cookie or storage key; inspect: style names, comma separated")] string? name = null,
+                   [Description("set_cookie, set_storage: the value; select: the option")] string? value = null,
                    [Description("cookies, set_cookie, delete_cookies: the domain")] string? domain = null,
                    [Description("set_cookie: its path (default /)")] string? path = null,
                    [Description("set_cookie: HttpOnly")] bool http_only = false,
@@ -321,10 +334,26 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                    [Description("set_cookie: when it expires, Unix seconds (default: the session)")] double? expires = null,
                    [Description("console, network: empty it after reading")] bool clear = false,
                    [Description("screenshot: the whole page; network: every request, not only failures (default true)")] bool? full = null,
+                   [Description("request: a request's id; unroute, remove_script: a route's or script's id")] string? id = null,
+                   [Description("upload: the files' full paths")] string[]? files = null,
+                   [Description("dialog: true accepts (OK), false dismisses (Cancel)")] bool? accept = null,
+                   [Description("route: the HTTP status to answer with")] int? status = null,
+                   [Description("route: the body to answer with")] string? body = null,
+                   [Description("route: headers, {\"name\": \"value\"}: the answer's, or added to the request when it isn't answered")] JsonElement? headers = null,
+                   [Description("route: fail the requests")] bool block = false,
+                   [Description("emulate: what to pretend, e.g. {\"device\": \"iphone\", \"color_scheme\": \"dark\"}")] JsonElement? options = null,
+                   [Description("storage, set_storage: sessionStorage instead of localStorage")] bool session = false,
+                   [Description("wait: until the network is quiet")] bool idle = false,
                    CancellationToken ct = default) =>
             {
-                var call = new BrowserCall(action.Trim().ToLowerInvariant(), url, target, x, y, text, key, script, submit, ms, name, value, domain, path,
-                    http_only, secure, expires, clear, full ?? action.Trim().Equals("network", StringComparison.OrdinalIgnoreCase));
+                var act = action.Trim().ToLowerInvariant();
+                var call = new BrowserCall(act)
+                {
+                    Tab = tab, Url = url, Target = target, To = to, X = x, Y = y, Text = text, Key = key, Script = script, Submit = submit, Ms = ms,
+                    Name = name, Value = value, Domain = domain, Path = path, HttpOnly = http_only, Secure = secure, Expires = expires, Clear = clear,
+                    Full = full ?? act == "network", Id = id, Files = files, Accept = accept, Status = status, Body = body, Headers = headers,
+                    Block = block, Options = options, Session = session, Idle = idle,
+                };
                 var reply = await host.BrowserAsync(call, ct);
                 return reply.Image is { } png ? $"{reply.Text}\nScreenshot: {png}" : reply.Text;
             });

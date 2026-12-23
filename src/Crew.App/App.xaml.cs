@@ -361,11 +361,8 @@ public partial class App : Application
         }
     }
 
-    /// <summary>Crew's browser, in front, at <paramref name="url"/> (▶ of a web app once it's up).</summary>
+    /// <summary>Crew's browser, in front, at <paramref name="url"/>, in a Browser tab (a project's ▶ opens beside its files instead).</summary>
     public static void OpenInBrowser(string url) => RunOnUi(() => { ShowMain(); _main!.OpenBrowserTab(url); });
-
-    /// <summary>Crew's browser, in front, on a folder of web pages served as they are (▶ of plain pages).</summary>
-    public static void OpenFolderInBrowser(string folder, string page) => RunOnUi(() => { ShowMain(); _ = _main!.OpenBrowserTab(select: true).OpenFolderAsync(folder, page); });
 
     /// <summary>An agent's action in Crew's browser, on the UI thread (the MCP tool "browser").</summary>
     public static Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
@@ -381,6 +378,16 @@ public partial class App : Application
             catch (Exception ex) { done.TrySetException(ex); }
         });
         return done.Task;
+    }
+
+    /// <summary>
+    /// Crew's browser hands a page to Ask Claude: the Git tab in front, on <paramref name="project"/> when given, its box
+    /// holding <paramref name="text"/> (not sent). Why it can't, or null.
+    /// </summary>
+    public static string? AskClaudeAbout(string text, string? project)
+    {
+        ShowMain();
+        return _main!.AskClaudeAbout(text, project);
     }
 
     /// <summary>An issue's Start plan in the Git tab (see <see cref="Views.MainWindow.PlanInGit"/>); false when the Git tab can't show the repo.</summary>

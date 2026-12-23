@@ -620,11 +620,12 @@ internal sealed partial class GitPage
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
             state = state with { OpenFile = open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
-            var tabs = OpenTabs(t => !t.Diff && t.Project is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
+            var tabs = OpenTabs(t => !t.Diff && t.Project is null && t.Web is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
             state = state with
             {
                 OpenTabs = tabs.Count > 0 ? tabs : null,
                 OpenLine = commit is null && _activeTab is { Diff: false } on && on.Path == open ? on.Cursor.Line : 0,
+                Browser = BrowserOfRepo(repo),
             };
             // A .sql file: its run configuration's database (Crew keeps it, not the repository), tables and keys.
             if (commit is null && open is { } sqlFile && sqlFile.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))

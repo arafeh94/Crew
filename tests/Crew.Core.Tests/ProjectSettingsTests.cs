@@ -396,6 +396,9 @@ public class ProjectSettingsTests
         Assert.Equal(("npm run dev", "terminal", true), ProjectRuns.RunOf(new ProjectSettings(), vite));
         Assert.Equal(("make serve", "powershell", true), ProjectRuns.RunOf(new ProjectSettings { RunCommand = " make serve ", RunProgram = "powershell" }, vite));
         Assert.Equal(("npm run dev", "terminal", false), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.Off, RunProgram = "powershell" }, vite));
+        // Opened in Crew's browser, the dev server doesn't open the system's too (unless the project says otherwise).
+        Assert.Equal("none", ProjectRuns.NoOwnBrowser(new Dictionary<string, string> { ["PATH"] = "x" })["BROWSER"]);
+        Assert.Equal("chrome", ProjectRuns.NoOwnBrowser(new Dictionary<string, string> { ["browser"] = "chrome" })["BROWSER"]);
         Assert.Equal(("", "terminal", true), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.On }, null));
         Assert.Equal(("", "terminal", true), ProjectRuns.RunOf(new ProjectSettings { RunBrowser = ProjectSettings.System }, null));
     }

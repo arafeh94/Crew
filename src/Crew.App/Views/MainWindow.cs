@@ -94,6 +94,7 @@ public sealed partial class MainWindow : Window
             _clockButton?.Unhook();
             DetachTerminals();
             DetachSql();
+            DetachBrowser();
         };
         Render();
         _ = LoadWatchedAsync(); // the first poll ran before this window, and the next can be 15 minutes away
@@ -201,7 +202,7 @@ public sealed partial class MainWindow : Window
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
             if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab) || ReferenceEquals(e.Tab, _gitTab) || ReferenceEquals(e.Tab, _prTab)) return; // hidden tabs never close here
-            if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab) && CloseSqlTab(e.Tab)) _tabs.TabItems.Remove(e.Tab);
+            if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab) && CloseSqlTab(e.Tab) && CloseBrowserTab(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
         _tabs.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings));
@@ -895,6 +896,18 @@ public sealed partial class MainWindow : Window
         OpenGitTab();
         _ = _gitPage!.PlanAsync(repo, branch, question, title, issueKey);
         return true;
+    }
+
+    /// <summary>
+    /// Ask Claude about something seen elsewhere in Crew (a page of its browser): the Git tab in front, on the project
+    /// (or the repo it shows), the text in its box to read and send. Why it can't, or null.
+    /// </summary>
+    public string? AskClaudeAbout(string text, string? repo)
+    {
+        if (!_host.Settings.GitUi) return "Ask Claude is in the Git tab: turn it on in Settings";
+        if (repo is not null && !_host.Settings.GitRepos().Contains(repo)) repo = null;
+        OpenGitTab();
+        return _gitPage!.AskAbout(text, repo);
     }
 
     /// <summary>An issue's Open thread: the Git tab in front with the issue's thread on screen. False when the Git tab can't show the repo.</summary>
