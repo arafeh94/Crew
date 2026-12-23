@@ -112,7 +112,7 @@ internal static class GalleryCards
     internal static bool IsHandler(GalleryItem item) => item.Slug.StartsWith(HandlerPrefix, StringComparison.Ordinal);
 
     /// <summary>A file handler as a Marketplace item: its type is its kind (viewer, language).</summary>
-    internal static GalleryItem ItemOf(FileHandler h) => new(HandlerPrefix + h.Slug, h.Name, h.Icon, h.Description, h.Dir, h.Color, h.Version, h.Kind);
+    internal static GalleryItem ItemOf(FileHandler h) => new(HandlerPrefix + h.Slug, h.Name, h.Icon, h.Description, h.Dir, h.Color, h.Version, h.Kind, Skill: h.Skill is not null);
 
     internal static bool IsInstalled(GalleryItem item) =>
         IsHandler(item) ? FileHandlerHost.IsInstalled(item.Slug[HandlerPrefix.Length..]) : WidgetHost.Instance.Store.Installed(item) is not null;
@@ -308,11 +308,20 @@ internal static class GalleryCards
         return row;
     }
 
-    /// <summary>The tags beside a widget's name: FEATURED (in its card colour, else the accent), then its type.</summary>
+    /// <summary>
+    /// The tags beside a widget's name: FEATURED (in its card colour, else the accent), then its type, then SKILL for a
+    /// file handler that tells Ask Claude how to read and make its files.
+    /// </summary>
     internal static IEnumerable<Border> Tags(GalleryItem item)
     {
         if (item.Featured is not null) yield return Tag("Featured", Hex(item.Color) ?? Theme.Current.Accent);
         if (item.Type is { } type) yield return Tag(type, TypeHex(type));
+        if (item.Skill)
+        {
+            var skill = Tag("Skill", Theme.Current.Review);
+            Hint(skill, "Guides Ask Claude");
+            yield return skill;
+        }
     }
 
     /// <summary>An accent text link ("Open Marketplace").</summary>

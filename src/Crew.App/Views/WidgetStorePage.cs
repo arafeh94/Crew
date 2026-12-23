@@ -313,6 +313,7 @@ internal sealed class WidgetStorePage
             h.IsViewer ? h.Editor is null ? "Shows these files in the Git tab's Files, with Code beside Preview for text"
                     : "Shows these files in the Git tab's Files, with Code and its Editor beside Preview"
                 : "Colours these files in Files, diffs and pull requests"));
+        if (h.Skill is not null) body.Children.Add(UseLine("\uE99A", "Tells Ask Claude how to read and make these files"));
         _details.Children.Add(body);
     }
 
