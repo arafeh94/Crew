@@ -36,6 +36,8 @@ internal sealed class TitleBarPanelButton
     private bool _openedOnce;
     /// <summary>The content while it's laid out ahead of the first open (<see cref="Warm"/>); null otherwise.</summary>
     private Popup? _warming;
+    /// <summary>The wait before <see cref="Warm"/>, kept: a timer only a local held was collected before it fired.</summary>
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _warmWait;
 
     /// <param name="glyph">The button's Segoe Fluent glyph.</param>
     /// <param name="name">Its name (the hint and screen readers): "Chats".</param>
@@ -77,12 +79,12 @@ internal sealed class TitleBarPanelButton
         // is done ahead, a few seconds after the button shows, while Crew is idle.
         _button.Loaded += (_, _) =>
         {
-            if (_openedOnce || _warming is not null) return;
-            var wait = _button.DispatcherQueue.CreateTimer();
-            wait.Interval = TimeSpan.FromSeconds(4);
-            wait.IsRepeating = false;
-            wait.Tick += (_, _) => Warm();
-            wait.Start();
+            if (_openedOnce || _warming is not null || _warmWait is not null) return;
+            _warmWait = _button.DispatcherQueue.CreateTimer();
+            _warmWait.Interval = TimeSpan.FromSeconds(4);
+            _warmWait.IsRepeating = false;
+            _warmWait.Tick += (_, _) => Warm();
+            _warmWait.Start();
         };
         _flyout.Closed += (_, _) =>
         {
@@ -125,7 +127,8 @@ internal sealed class TitleBarPanelButton
     /// </summary>
     private void Warm()
     {
-        if (_openedOnce || _flyout.IsOpen || _warming is not null || _button.XamlRoot is null) return;
+        if (_openedOnce || _flyout.IsOpen || _warming is not null) return;
+        if (_button.XamlRoot is null) { Log.Write($"timing: {_name} dropdown not laid out ahead (its button isn't on screen)"); return; }
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         _flyout.Content = null;
         _warming = new Popup

@@ -256,12 +256,12 @@ public sealed partial class MainWindow : Window
         // Building the Git page is most of a first click's wait: it's built ahead, a few seconds after the button shows.
         _gitButton.Loaded += (_, _) =>
         {
-            if (_gitPage is not null) return;
-            var wait = DispatcherQueue.CreateTimer();
-            wait.Interval = TimeSpan.FromSeconds(6);
-            wait.IsRepeating = false;
-            wait.Tick += (_, _) => { if (_host.Settings.GitUi && _gitPage is null) GitPageReady(); };
-            wait.Start();
+            if (_gitPage is not null || _gitWait is not null) return;
+            _gitWait = DispatcherQueue.CreateTimer(); // kept in a field: a timer only a local held could be collected first
+            _gitWait.Interval = TimeSpan.FromSeconds(6);
+            _gitWait.IsRepeating = false;
+            _gitWait.Tick += (_, _) => { if (_host.Settings.GitUi && _gitPage is null) GitPageReady(); };
+            _gitWait.Start();
         };
         _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_aiButton);
@@ -828,6 +828,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>The Git page built ahead (<see cref="GitPageReady"/>) and not shown yet: its first open reads nothing again.</summary>
     private bool _gitBuiltAhead;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _gitWait;
 
     /// <summary>The Git page, one for the window's life, built the first time it's wanted (or ahead, while idle).</summary>
     private GitPage GitPageReady()
