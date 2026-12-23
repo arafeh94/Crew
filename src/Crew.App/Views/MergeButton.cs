@@ -118,6 +118,9 @@ public sealed class MergeButton
 
     private static CrewSettings Settings => AppHost.Instance.Settings;
 
+    /// <summary>The project's commands offered on the merge button (its Project settings' Commands ticked Merge).</summary>
+    private static IReadOnlyList<ProjectCommand> CommandsOf(string repo) => MergeMethods.For(AppHost.Instance.Runs.For(repo).Project.Commands, repo);
+
     /// <summary>
     /// Shows the method a click would run for these projects: the remembered one when they offer it, else the first
     /// they offer (another project's command never shows). Call it when the pull request it merges changes.
@@ -133,7 +136,7 @@ public sealed class MergeButton
             else if (!asked.IsCompleted && _waitingFor.Add(asked)) // again once GitHub answers: once, however often it's asked meanwhile
                 _ = asked.ContinueWith(_ => App.RunOnUi(() => { _waitingFor.Remove(asked); Refresh(); }), TaskScheduler.Default);
         }
-        var options = MergeMethods.Options(allowed, repos.SelectMany(r => MergeMethods.For(Settings, r)).Distinct().ToList());
+        var options = MergeMethods.Options(allowed, repos.SelectMany(CommandsOf).ToList());
         var chosen = MergeMethods.Chosen(Settings.MergeMethod, options);
         SetLabel(options.FirstOrDefault(o => o.Id == chosen)?.Label ?? "Merge");
     }
@@ -216,7 +219,7 @@ public sealed class MergeButton
             try { allowed = allowed.Intersect(await MergeDialog.AllowedOf(repo)).ToHashSet(); }
             catch (Exception ex) { Log.Write($"merge {repo}: allowed methods: {ex.Message}"); } // gh refuses a forbidden one
         }
-        var commands = repos.SelectMany(r => MergeMethods.For(Settings, r)).Distinct().ToList();
+        var commands = repos.SelectMany(CommandsOf).ToList();
         return MergeMethods.Options(allowed, commands);
     }
 
@@ -284,7 +287,7 @@ public sealed class MergeButton
         if (chosen is null) { Toast(_main, "GitHub allows no merge method here", error: true); return; }
         SetLabel(chosen.Label);
         if (chosen.Command is not { } command) { MergeDialog.Show(_main, prs, chosen.Id, _merged); return; }
-        RunCommand(prs.Where(p => MergeMethods.For(Settings, p.Repo).Contains(command)).ToList(), command, chosen.Label);
+        RunCommand(prs.Where(p => CommandsOf(p.Repo).Any(c => MergeMethods.Id(c) == chosen.Id)).ToList(), command, chosen.Label);
     }
 
     /// <summary>

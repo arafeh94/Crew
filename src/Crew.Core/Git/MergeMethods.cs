@@ -5,7 +5,7 @@ namespace Crew.Core.Git;
 
 /// <summary>
 /// What the merge button offers for a pull request: GitHub's methods the repo allows, then the project's commands
-/// ticked "Merge" in Settings → Projects → Commands. A command runs with the pull request filled into its placeholders:
+/// ticked "Merge" in its Project settings (Run → Commands). A command runs with the pull request filled into its placeholders:
 /// {pr}, {title}, {head}, {base}, {url}, {repo} (owner/name) and {issue} (the Jira key, or empty), in any case. Other
 /// "{…}" are asked like any project command's (<see cref="CommandInputs"/>).
 /// </summary>
@@ -22,18 +22,20 @@ public static partial class MergeMethods
     [GeneratedRegex(@"^https?://github\.com/([^/]+/[^/]+)/pull/", RegexOptions.IgnoreCase)]
     private static partial Regex GitHubPull();
 
-    /// <summary>The id the button remembers for a command (Settings' MergeMethod).</summary>
-    public static string Id(ProjectCommand c) => "cmd:" + c.Project + "|" + c.Title;
+    /// <summary>
+    /// The id the button remembers for a command (Settings' MergeMethod): its title, so projects with a command of the
+    /// same name share the pick, and pull requests of several projects get one choice for it.
+    /// </summary>
+    public static string Id(ProjectCommand c) => "cmd:" + (string.IsNullOrWhiteSpace(c.Title) ? c.Command.Trim() : c.Title.Trim());
 
-    /// <summary>The commands ticked as merge methods for the project in <paramref name="repo"/> (its own, and the
-    /// "Any project" ones), in Settings order.</summary>
-    public static IReadOnlyList<ProjectCommand> For(CrewSettings s, string repo) =>
-        s.ProjectCommands.Where(c => c.Merge && c.Runnable && (c.ForCurrentProject || SameFolder(c.Project, repo))).ToList();
+    /// <summary>The project's commands ticked as merge methods (<paramref name="commands"/>: its Project settings'), in their order, set to run in <paramref name="repo"/>.</summary>
+    public static IReadOnlyList<ProjectCommand> For(IEnumerable<ProjectCommand> commands, string repo) =>
+        commands.Where(c => c.Merge && c.Runnable).Select(c => c.In(repo)).ToList();
 
     public static IReadOnlyList<Option> Options(IReadOnlySet<string> allowed, IReadOnlyList<ProjectCommand> commands) =>
     [
         .. PullRequests.Methods.Where(m => allowed.Contains(m.Id)).Select(m => new Option(m.Id, m.Label, null)),
-        .. commands.Select(c => new Option(Id(c), string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title, c)),
+        .. commands.DistinctBy(Id).Select(c => new Option(Id(c), string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title, c)),
     ];
 
     /// <summary>The remembered choice when it's offered, else the first one offered.</summary>

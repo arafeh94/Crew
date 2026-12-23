@@ -172,7 +172,7 @@ internal sealed partial class GitPage
             tools.Children.Add(b);
             return b;
         }
-        var run = ToolButton("\uE768", "Run"); // the project's Run command (Settings → Commands, ▶)
+        var run = ToolButton("\uE768", "Run"); // the project's ▶ (Project settings → Run)
         run.Click += (_, _) => RunProject(run);
         if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
         // Run file: the file shown in the tab, with its default configuration (Ctrl+Shift+F10): ▶ with a small file.

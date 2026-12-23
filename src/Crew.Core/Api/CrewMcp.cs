@@ -36,6 +36,9 @@ public interface ICrewMcpHost : ICrewApiHost
     /// <summary>Merges on GitHub (merge, squash, rebase), then Crew's usual follow-up. What happened, for the agent.</summary>
     Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct);
 
+    /// <summary>A project's run settings (project_run): read, or set then read. JSON-able, or an error string.</summary>
+    Task<object> ProjectRunAsync(Projects.ProjectRunCall call, CancellationToken ct);
+
     /// <summary>The file handlers installed from the Marketplace, for their skills (get_file_skill).</summary>
     IReadOnlyList<Handlers.FileHandler> InstalledHandlers { get; }
 
@@ -371,6 +374,22 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         yield return Tool("merge_pr", "Merge a pull request on GitHub with merge, squash or rebase; Crew then does its usual follow-up (task to QA, notification).",
             async ([Description("Project folder or repo name")] string repo, int number, [Description("merge, squash or rebase")] string method = "merge", CancellationToken ct = default) =>
                 await host.MergePrAsync(repo, number, method, ct));
+
+        // Projects' run settings
+        yield return Tool("project_run", "A project's run settings in Crew (its Project settings → Run): what ▶ runs and where it opens, " +
+            "the test command, and its other commands (Home's Run button, and the merge button for those marked merge). get: them, with " +
+            "what Crew found in the project (framework, package.json scripts, Makefile targets…). set: change only the fields given " +
+            "(commands replaces the whole list: get first). Help the developer set them up: read the project, then set what fits.",
+            async ([Description("get or set")] string action,
+                   [Description("Project folder or name")] string repo,
+                   [Description("set: what ▶ runs (empty: what Crew found)")] string? run_command = null,
+                   [Description("set: where ▶ runs: terminal, powershell or an agent")] string? runs_in = null,
+                   [Description("set: where ▶ opens a web app: " + Projects.ProjectRunCall.Browsers)] string? browser = null,
+                   [Description("set: the address the browser opens (empty: the first local one the run prints)")] string? address = null,
+                   [Description("set: what Run tests runs (empty: what Crew found)")] string? test_command = null,
+                   [Description("set: every command, in order: [{title, command, runsIn, merge}]")] Projects.ProjectRunCommand[]? commands = null,
+                   CancellationToken ct = default) =>
+                await host.ProjectRunAsync(new Projects.ProjectRunCall(action, repo, run_command, runs_in, browser, address, test_command, commands), ct));
     }
 
     /// <summary>current_tab: the host's answer, with the issue read from Jira when the tab is one.</summary>

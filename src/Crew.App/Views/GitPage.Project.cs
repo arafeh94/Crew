@@ -57,6 +57,7 @@ internal sealed partial class GitPage
                 Hidden = () => HiddenOf(repo),
                 SetHidden = folders => SetHiddenOf(repo, folders),
                 Saved = () => ProjectSaved(repo),
+                Ask = ViewerAsk,
             });
             t = new FileTab { Repo = repo, Path = "", Project = view };
             var tab = t;

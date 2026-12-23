@@ -41,6 +41,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log")); // every AI call, for the AI log page
         ReloadSettings();
         MoveRuns();
+        MoveCommands();
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
         Issues.Changed += SaveJiraCopy;
@@ -65,6 +66,25 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             Log.Write($"settings: moved ▶ into {moved.Count} project(s)' settings");
         }
         catch (Exception ex) { Log.Error("settings: moving ▶ into the projects", ex); }
+    }
+
+    /// <summary>
+    /// Once: Settings → Commands into each project's own settings (<see cref="Crew.Core.Projects.ProjectRuns.MoveCommands"/>),
+    /// then out of Settings. Settings keep them if a project's settings couldn't be written, so nothing is lost.
+    /// </summary>
+    private void MoveCommands()
+    {
+        try
+        {
+            if (Settings.ProjectCommands.Count == 0) return;
+            var list = Settings.ProjectCommands.ToList();
+            var moved = Crew.Core.Projects.ProjectRuns.MoveCommands(list, Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)), r => Runs.For(r).Project);
+            var failed = moved.Where(r => !Runs.Save(r)).ToList();
+            if (failed.Count > 0) { Log.Write($"settings: commands not moved: {failed.Count} project(s)' settings couldn't be written"); return; }
+            SaveProjectEdits(s => s.ProjectCommands.Clear());
+            Log.Write($"settings: moved the commands into {moved.Count} project(s)' settings");
+        }
+        catch (Exception ex) { Log.Error("settings: moving the commands into the projects", ex); }
     }
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
@@ -580,6 +600,47 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
         return await Views.MergeDialog.MergeForAgentAsync(pr, method);
+    }
+
+    public async Task<object> ProjectRunAsync(Crew.Core.Projects.ProjectRunCall call, CancellationToken ct)
+    {
+        var action = call.Action.Trim().ToLowerInvariant();
+        if (action is not ("get" or "set")) return "action must be get or set.";
+        var projects = Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        var want = call.Repo.Trim().TrimEnd('\\', '/');
+        var repo = projects.FirstOrDefault(p => string.Equals(p.Trim().TrimEnd('\\', '/'), want, StringComparison.OrdinalIgnoreCase))
+            ?? projects.FirstOrDefault(p => string.Equals(Folder(p), want, StringComparison.OrdinalIgnoreCase));
+        if (repo is null) return $"No project {call.Repo}. Projects: {string.Join(", ", projects.Select(Folder))}.";
+
+        // The store is the UI's: read and write it there; what the project's files offer is read off it.
+        var ui = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnUi(Func<object> f) => App.RunOnUi(() => { try { ui.TrySetResult(f()); } catch (Exception ex) { ui.TrySetException(ex); } });
+        var before = new TaskCompletionSource<Crew.Core.Projects.ProjectSettings>(TaskCreationOptions.RunContinuationsAsynchronously);
+        App.RunOnUi(() => before.TrySetResult(Runs.For(repo).Project.Copy()));
+        var settings = await before.Task.WaitAsync(ct);
+        var found = await Task.Run(() =>
+        {
+            static string? Read(string f) { try { return File.Exists(f) ? File.ReadAllText(f) : null; } catch (IOException) { return null; } }
+            var info = Crew.Core.Projects.ProjectDetector.Detect(repo);
+            var manager = Crew.Core.Projects.ProjectRuns.Manager(repo, settings, File.Exists, Read(Path.Combine(repo, "package.json")));
+            var run = Crew.Core.Projects.ProjectRuns.GuessRun(repo, info, Read, manager,
+                info.Is(Crew.Core.Projects.ProjectKinds.DotNet) ? Crew.Core.Projects.ProjectRuns.DotNetProjects(repo) : null);
+            var test = Crew.Core.Projects.ProjectRuns.GuessTest(repo, info, Read, manager);
+            return new Crew.Core.Projects.ProjectRunCall.Found(run, test,
+                Crew.Core.Projects.ProjectRuns.FoundCommands(repo, info, Read, manager, settings.RunCommand.Length > 0 ? settings.RunCommand : run?.Command ?? "", settings.TestCommand.Length > 0 ? settings.TestCommand : test));
+        }, ct);
+        OnUi(() =>
+        {
+            var s = Runs.For(repo).Project;
+            if (action == "set")
+            {
+                if (Crew.Core.Projects.ProjectRunCall.Apply(s, call, CommandRunner.Programs.Select(p => p.Id).ToList()) is { } error) return error;
+                if (!Runs.Save(repo)) return $"{Folder(repo)}'s settings couldn't be written.";
+                Log.Write($"project_run: an agent set {Folder(repo)}'s run settings");
+            }
+            return Crew.Core.Projects.ProjectRunCall.Describe(repo, s, found);
+        });
+        return await ui.Task.WaitAsync(ct);
     }
 
     public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false)

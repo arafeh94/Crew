@@ -297,7 +297,7 @@ public sealed class CrewApiTests : IDisposable
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
-        "list_prs", "merge_pr",
+        "list_prs", "merge_pr", "project_run",
     ];
 
     [Fact]
@@ -418,6 +418,7 @@ public sealed class CrewApiTests : IDisposable
         public bool OpenTab(string name) => name == "inbox";
         public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
         public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");
+        public Task<object> ProjectRunAsync(Crew.Core.Projects.ProjectRunCall call, CancellationToken ct) => Task.FromResult<object>("ok");
         public IReadOnlyList<Crew.Core.Handlers.FileHandler> InstalledHandlers { get; set; } = [];
         public List<Crew.Core.Browser.BrowserCall> Browsed { get; } = [];
         public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
