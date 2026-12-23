@@ -119,6 +119,15 @@ public static partial class GitAgent
         that deletes, resets or overwrites their work (rm -rf, git reset --hard, git clean).
         """;
 
+    /// <summary>The prompt's part that points Claude at Crew's browser to check web work (Auto only).</summary>
+    public const string BrowserGuide = """
+        For a web app, check your work where the developer sees it: Crew's browser tool (browser, from Crew's tools) drives
+        a real browser in Crew. Open the running app's address (a dev server they started with ▶ or a Run card), take a
+        snapshot, click through what you changed, and read the console and network for errors before you say it works.
+        It can inspect elements, mock requests, emulate a phone or dark mode, and take a screenshot you can look at. Don't
+        start a dev server to do it; if none is running, offer one in "run".
+        """;
+
     /// <summary>The most commands one answer offers to run.</summary>
     public const int MaxRun = 3;
 

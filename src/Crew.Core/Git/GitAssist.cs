@@ -13,7 +13,8 @@ public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnly
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
     IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null, IReadOnlyList<string>? Notes = null,
-    IReadOnlyList<Handlers.FileSkill>? Skills = null, Handlers.FileSkill? OpenSkill = null, string? OpenSkillText = null);
+    IReadOnlyList<Handlers.FileSkill>? Skills = null, Handlers.FileSkill? OpenSkill = null, string? OpenSkillText = null,
+    IReadOnlyList<Browser.BrowserTabInfo>? Browser = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -79,6 +80,7 @@ public static class GitAssist
         b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
         b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
         if (changes) b.AppendLine(GitAgent.RunGuide);
+        if (changes) b.AppendLine(GitAgent.BrowserGuide);
         b.AppendLine(GitAgent.CodeGuide);
         b.AppendLine(GitAgent.NextGuide);
         b.AppendLine();
@@ -120,6 +122,12 @@ public static class GitAssist
         }
         if (s.OpenTabs is { Count: > 0 } tabs)
             b.AppendLine("Open in Files' tabs: " + string.Join(", ", tabs.Take(20)) + (tabs.Count > 20 ? $", and {tabs.Count - 20} more" : ""));
+        // The project's pages in Crew's browser (its ▶ run, a page opened for it): the browser tool reaches them.
+        if (s.Browser is { Count: > 0 } pages)
+        {
+            b.AppendLine("Open in Crew's browser for this project (the browser tool's tab field takes the id):");
+            foreach (var page in pages.Take(5)) b.AppendLine($"- {page.Id}: {page.Url}{(page.Errors > 0 ? $" ({page.Errors} console or network errors)" : "")}");
+        }
         if (s.Database is { Length: > 0 } database)
         {
             // A .sql file's run configuration lives in Crew, not the repository: its database, so SQL fits it.
