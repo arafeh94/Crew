@@ -15,10 +15,10 @@
   const calls = window.mockCalls = [], from = { uat: 5, app: 7, main: 7 };
   window.crew = {
     storage: { get: async k => store[k] ?? null, set: async (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); } },
-    context: async () => ({ repos: q.has("empty") ? [] : ["C:\\Work\\schools_backend", "C:\\Work\\artifactor", "C:\\Work\\notes"] }), jiraProjects: async () => [{ key: "SCHOOLS", name: "Schools" }],
+    context: async () => ({ repos: q.has("empty") ? [] : ["C:\\Work\\schools_backend", "C:\\Work\\file_store", "C:\\Work\\notes"] }), jiraProjects: async () => [{ key: "SCHOOLS", name: "Schools" }],
     git: {
-      branches: async (r, o) => { calls.push(["branches", r, o]); await later(); if (q.has("offline")) throw new Error("fatal: not a git repository"); const b = (name, n, h) => ({ name, sha: sha(n), at: at(h), author: "Rami K", subject: "Work" }); return { fetched: true, branches: r.includes("notes") ? [b("main", 9, 200)] : r.includes("artifactor") ? [b("dev", 1, 3), b("main", 1, 3)] : [b("dev", 1, 1), b("fix/x", 77, 2), b("uat", 6, 26), b("app", 8, 80), b("main", 8, 81)] }; },
-      log: async (r, o) => { calls.push(["log", r, o]); await later(); if (!o.missingFrom) return log.slice(o.on === "dev" ? 0 : 7); return r.includes("artifactor") ? [] : log.slice(0, from[o.missingFrom]); },
+      branches: async (r, o) => { calls.push(["branches", r, o]); await later(); if (q.has("offline")) throw new Error("fatal: not a git repository"); const b = (name, n, h) => ({ name, sha: sha(n), at: at(h), author: "Rami K", subject: "Work" }); return { fetched: true, branches: r.includes("notes") ? [b("main", 9, 200)] : r.includes("file_store") ? [b("dev", 1, 3), b("main", 1, 3)] : [b("dev", 1, 1), b("fix/x", 77, 2), b("uat", 6, 26), b("app", 8, 80), b("main", 8, 81)] }; },
+      log: async (r, o) => { calls.push(["log", r, o]); await later(); if (!o.missingFrom) return log.slice(o.on === "dev" ? 0 : 7); return r.includes("file_store") ? [] : log.slice(0, from[o.missingFrom]); },
     },
     jira: async (m, p, body) => { calls.push([m, p]); await later(); return { status: 200, body: { issues: body.issueIdsOrKeys.filter(k => T[k]).map(k => ({ key: k, fields: { summary: T[k][0], status: { name: T[k][1], statusCategory: { key: T[k][2] } }, assignee: { displayName: T[k][3] } } })) } }; },
     on: () => {}, openIssue: k => { window.mockOpened = k; }, ready: () => { window.mockReady = true; },
