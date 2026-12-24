@@ -71,10 +71,23 @@ public static class FileSkills
     // Handlers whose name is an everyday word: only their extension, or the name with its capital, asks for them.
     private static readonly HashSet<string> Everyday = new(StringComparer.OrdinalIgnoreCase) { "browser", "word" };
 
-    // Asking for a design rarely says "FigCraft".
-    private static readonly Regex DesignWords = new(@"\b(designs?|redesign|mock-?ups?|wireframes?|figma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // What people call a kind of file without naming its handler ("a login design", "put it in Excel"), by slug. Words
+    // common in code ("icon", "graph", "table") stay out: each match sends a page or two.
+    private static readonly Dictionary<string, Regex> Words = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["figcraft"] = Any(@"designs?|redesign|mock-?ups?|wireframes?|figma"),
+        ["deckcraft"] = Any(@"presentations?(?! (layer|component|logic))|slides|slide ?decks?|pitch decks?|power ?point"),
+        ["vectorcraft"] = Any(@"logos?|illustrations?|vector (art|drawing|graphic)s?"),
+        ["mermaid"] = Any(@"diagrams?|flow ?charts?"),
+        ["drawio"] = Any(@"diagrams?|flow ?charts?"),
+        ["spreadsheet"] = Any(@"excel|spreadsheets?|workbooks?"),
+        ["word"] = Any(@"(ms|microsoft) word|word (doc|docs|document|documents|file|files)"),
+        ["postman"] = Any(@"api collections?"),
+    };
 
-    /// <summary>The skills a request is about: it names the handler ("use figcraft") or a file it takes ("login.figcraft"), or asks for a design.</summary>
+    private static Regex Any(string words) => new(@"\b(" + words + @")\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The skills a request is about: it names the handler ("use figcraft") a file it takes ("login.figcraft") or what people call its files ("a design").</summary>
     public static IReadOnlyList<FileSkill> Asked(IReadOnlyList<FileSkill> skills, string request)
     {
         bool Has(string word, bool exact = false) => Regex.IsMatch(request, @"(?<!\w)" + Regex.Escape(word) + @"(?!\w)",
@@ -82,8 +95,8 @@ public static class FileSkills
         bool Named(FileSkill s) => Everyday.Contains(s.Slug) || Everyday.Contains(s.Name) ? Has(s.Name, exact: true) : Has(s.Name) || Has(s.Slug);
         bool Takes(FileSkill s) => s.Takes.Any(t => t.StartsWith('.') && !t.EndsWith('…')
             && Regex.IsMatch(request, Regex.Escape(t) + @"(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
-        bool Design(FileSkill s) => s.Slug.Equals("figcraft", StringComparison.OrdinalIgnoreCase) && DesignWords.IsMatch(request);
-        return skills.Select(s => (Skill: s, Rank: Named(s) ? 0 : Takes(s) ? 1 : Design(s) ? 2 : 3))
+        bool Called(FileSkill s) => Words.TryGetValue(s.Slug, out var words) && words.IsMatch(request);
+        return skills.Select(s => (Skill: s, Rank: Named(s) ? 0 : Takes(s) ? 1 : Called(s) ? 2 : 3))
             .Where(x => x.Rank < 3).OrderBy(x => x.Rank).Take(MaxAsked).Select(x => x.Skill).ToList();
     }
 

@@ -125,6 +125,23 @@ public class FileSkillsTests : IDisposable
     public void A_request_brings_the_skills_it_is_about(string request, string slugs) =>
         Assert.Equal(slugs, string.Join(",", FileSkills.Asked(FileSkills.List(All), request).Select(s => s.Slug)));
 
+    [Theory]
+    [InlineData("make a diagram of the login flow", "drawio,mermaid")]
+    [InlineData("make a mermaid diagram", "mermaid,drawio")] // the one named first
+    [InlineData("make a presentation about the release", "deckcraft")]
+    [InlineData("move this out of the presentation layer", "")]
+    [InlineData("put this in an Excel file", "spreadsheet")]
+    [InlineData("draw a logo", "vectorcraft")]
+    [InlineData("write it as a word document", "word")]
+    [InlineData("rename this word and fix the icon", "")]
+    public void Everyday_words_bring_the_gallerys_skills(string request, string slugs)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Crew.sln")) && !Directory.Exists(Path.Combine(dir.FullName, "src", "Crew.App", "HandlerGallery"))) dir = dir.Parent;
+        var gallery = FileSkills.List(HandlerGallery.List(Path.Combine(dir!.FullName, "src", "Crew.App", "HandlerGallery")));
+        Assert.Equal(slugs, string.Join(",", FileSkills.Asked(gallery, request).Select(s => s.Slug)));
+    }
+
     [Fact]
     public void A_request_for_a_design_carries_the_skill_itself_since_its_file_may_be_out_of_the_agents_reach()
     {
