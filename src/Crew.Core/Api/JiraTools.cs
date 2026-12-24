@@ -281,6 +281,39 @@ public static class JiraTools
         return new { done = all.Count - failed, failed, results };
     }
 
+    /// <summary>The most files one attach_files call takes.</summary>
+    public const int AttachMax = 20;
+
+    /// <summary>
+    /// Files on this PC attached to an issue; with <paramref name="comment"/>, in a comment that shows them. Every file is
+    /// checked before any is sent, so a wrong path attaches nothing. A .env file is refused: its values are secrets.
+    /// </summary>
+    public static async Task<object> AttachAsync(IJiraClient jira, IReadOnlyList<Settings.TeamMember> team, string key, IReadOnlyList<string> files,
+        string? comment, CancellationToken ct)
+    {
+        var paths = files.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().Trim('"')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (paths.Count == 0) throw new ArgumentException("Give files: the full path of each one.");
+        if (paths.Count > AttachMax) throw new ArgumentException($"At most {AttachMax} files a call; {paths.Count} given.");
+        foreach (var p in paths)
+        {
+            var name = Path.GetFileName(p);
+            if (!Path.IsPathFullyQualified(p)) throw new ArgumentException($"{p} isn't a full path.");
+            if (!File.Exists(p)) throw new ArgumentException($"There's no file {p}.");
+            if (name.StartsWith(".env", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException($"{name} holds secrets: it isn't attached.");
+            if (new FileInfo(p).Length > Issues.CommentService.MaxImageBytes)
+                throw new ArgumentException($"{name} is larger than {Issues.CommentService.MaxImageBytes / 1024 / 1024} MB.");
+        }
+        var upload = new List<UploadFile>();
+        foreach (var p in paths)
+            upload.Add(new UploadFile(Path.GetFileName(p), await File.ReadAllBytesAsync(p, ct), Widgets.FolderServe.ContentType(p).Split(';')[0]));
+        if (!string.IsNullOrWhiteSpace(comment))
+        {
+            var posted = await new Issues.CommentService(jira).PostAsync(key, comment, team, ct, upload);
+            return new { key, attached = upload.Select(f => f.FileName), comment = posted.Url };
+        }
+        return new { key, attached = (await jira.AddAttachmentsAsync(key, upload, ct)).Select(a => a.FileName) };
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /// <summary>Throws with Jira's own words when the answer isn't a success.</summary>

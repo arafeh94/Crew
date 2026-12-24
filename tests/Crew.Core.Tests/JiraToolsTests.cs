@@ -18,6 +18,29 @@ public sealed class JiraToolsTests
     private static JsonElement Json(object o) => JsonDocument.Parse(JsonSerializer.Serialize(o)).RootElement;
 
     [Fact]
+    public async Task Files_are_attached_and_a_wrong_one_stops_them_all()
+    {
+        var dir = Directory.CreateTempSubdirectory("crew-attach-").FullName;
+        try
+        {
+            string Make(string name) { var p = Path.Combine(dir, name); File.WriteAllText(p, name); return p; }
+            var shot = Make("shot.png");
+            var done = Json(await JiraTools.AttachAsync(_jira, [], "P-1", [shot, shot], null, _ct));
+            Assert.Equal("shot.png", Assert.Single(done.GetProperty("attached").EnumerateArray()).GetString());
+            var (key, file) = Assert.Single(_jira.Uploaded);
+            Assert.Equal(("P-1", "image/png", "shot.png"), (key, file.ContentType, System.Text.Encoding.UTF8.GetString(file.Data)));
+
+            foreach (var bad in new[] { Path.Combine(dir, "gone.png"), "shot.png", Make(".env.local") })
+                await Assert.ThrowsAsync<ArgumentException>(() => JiraTools.AttachAsync(_jira, [], "P-1", [shot, bad], null, _ct));
+            Assert.Single(_jira.Uploaded);
+
+            await JiraTools.AttachAsync(_jira, [], "P-1", [shot], "Here", _ct); // in a comment
+            Assert.Equal(2, _jira.Uploaded.Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public async Task The_changelog_says_who_changed_what_oldest_first_and_can_keep_some_fields()
     {
         var me = new JiraUser("a1", "Sara");

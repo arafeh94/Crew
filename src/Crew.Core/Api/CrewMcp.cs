@@ -59,7 +59,7 @@ public interface ICrewMcpHost : ICrewApiHost
 public sealed record CrewTab(string Kind, string Title, string Place, string? IssueKey = null, string? Text = null, bool Cut = false, object? Details = null);
 
 /// <summary>
-/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 26 tools,
+/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 29 tools,
 /// kept few on purpose (each one's schema costs context in every session; a new need is an option on a tool before it
 /// is a tool): show in Crew, Jira read and write (full rights, as the user Crew signs in as; history, workflow, many
 /// issues at once), what Crew knows, pull requests. A failure answers with its own text (Jira's words), not the SDK's
@@ -105,7 +105,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "Crew is the user's Jira and git companion app, running on this PC. Its tools load when you need them: " +
         "crew_find_tools (a few words: the tools that fit, each with one line), crew_describe_tool (one tool's description " +
         "and arguments), crew_call_tool (runs it with those arguments). They cover: Jira (search, read, create, edit, " +
-        "comment, move, assign issues), the team's board and activity, the user's projects and pull requests (list, merge), " +
+        "comment, attach files, move, assign issues), the team's board and activity, the user's projects and pull requests (list, merge), " +
         "what the user has open in Crew, showing an issue or a diff in Crew, a file kind's skill, each project's run " +
         "settings (what ▶ runs, tests, commands), each project's terminals (a ▶ run's server log), and Crew's own browser, which the user watches: open their app, click, " +
         "type, read its console and network, run scripts, set cookies, take screenshots. Use them instead of guessing. " +
@@ -455,6 +455,11 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             });
         yield return Tool("add_comment", "Comment on an issue as the user. @handle of a team member becomes a real mention.",
             async ([Description("Issue key")] string key, string text, CancellationToken ct = default) => (object)await host.PostCommentAsync(Key(key), text, ct));
+        yield return Tool("attach_files", "Attach files from this PC to an issue (screenshots, logs, documents), as the user. With comment, " +
+            "they're posted in a comment, pictures shown in it. Returns the attachments' names.",
+            async ([Description("Issue key")] string key, [Description("The files' full paths")] string[] files,
+                   [Description("A comment to show them in; @handle mentions a team member")] string? comment = null, CancellationToken ct = default) =>
+                await JiraTools.AttachAsync(jira(), host.Settings.Team, Key(key), files, comment, ct));
         yield return Tool("edit_comment", "Replace a comment's text (wiki markup). Ids come from get_issue.",
             async ([Description("Issue key")] string key, [Description("Comment id")] string id, string text, CancellationToken ct = default) =>
                 await RawAsync("PUT", $"/rest/api/2/issue/{Uri.EscapeDataString(Key(key))}/comment/{Uri.EscapeDataString(id)}", new { body = text }, ct));

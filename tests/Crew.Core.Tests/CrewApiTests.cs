@@ -295,7 +295,7 @@ public sealed class CrewApiTests : IDisposable
     [
         "open_issue", "open_diff", "open_tab", "get_file_skill", "browser", "current_tab",
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
-        "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
+        "create_issue", "update_issue", "add_comment", "attach_files", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
         "list_prs", "merge_pr", "terminal_output", "project_run",
     ];
