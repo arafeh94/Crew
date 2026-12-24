@@ -113,6 +113,32 @@ public class FileSkillsTests : IDisposable
         Assert.DoesNotContain("File skills", GitAssist.Prompt(new GitState("Notes", "master", false, [], []), [], "q", DateTimeOffset.Now));
     }
 
+    [Theory]
+    [InlineData("use figcraft crew", "figcraft")]
+    [InlineData("make a login design", "figcraft")]
+    [InlineData("a mockup of the login page", "figcraft")]
+    [InlineData("change login.figcraft", "figcraft")]
+    [InlineData("why is dev.sql slow, and design a page for it", "sql,sqllang")] // two at most, the files named first
+    [InlineData("fix the 12 console errors", "")]
+    [InlineData("the designer's branch", "")]
+    [InlineData("open it in the browser and reword it", "")]
+    public void A_request_brings_the_skills_it_is_about(string request, string slugs) =>
+        Assert.Equal(slugs, string.Join(",", FileSkills.Asked(FileSkills.List(All), request).Select(s => s.Slug)));
+
+    [Fact]
+    public void A_request_for_a_design_carries_the_skill_itself_since_its_file_may_be_out_of_the_agents_reach()
+    {
+        var state = new GitState("Notes", "master", false, [], [], Skills: FileSkills.List(All));
+        Assert.Contains("A ZIP with document.json.", GitAssist.Prompt(state, [], "make a login design", DateTimeOffset.Now, reads: true));
+        // "Go on" after it is still about the design.
+        Assert.Contains("A ZIP with document.json.", GitAssist.Prompt(state, [(true, "make a login design"), (false, "Which page?")], "the first", DateTimeOffset.Now, reads: true));
+        // The open file's skill isn't given twice.
+        var open = FileSkills.For(All, "des.figcraft")!;
+        var prompt = GitAssist.Prompt(state with { OpenFile = "des.figcraft", OpenSkill = open, OpenSkillText = FileSkills.Text(open) }, [], "change this design", DateTimeOffset.Now, reads: true);
+        Assert.Equal(2, prompt.Split("A ZIP with document.json.").Length);
+        Assert.Contains("A ZIP with document.json.", GitAgent.TaskPrompt("Notes", new GitPlan("claude/x", "master", ["Draw it"], "X"), "make a login design", FileSkills.List(All)));
+    }
+
     [Fact]
     public void The_coding_agents_task_lists_the_skills_too()
     {

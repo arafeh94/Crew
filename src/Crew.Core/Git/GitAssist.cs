@@ -137,7 +137,8 @@ public static class GitAssist
             b.AppendLine(database);
             b.AppendLine("Write SQL for that engine with those tables, columns and foreign keys.");
         }
-        Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile);
+        Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile,
+            string.Join("\n", history.TakeLast(Turns).Where(t => t.Mine).Select(t => t.Text).Append(question))); // "go on" is still about the design
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");

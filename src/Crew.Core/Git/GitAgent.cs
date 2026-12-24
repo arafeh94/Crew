@@ -411,7 +411,7 @@ public static partial class GitAgent
         b.AppendLine();
         if (skills is { Count: > 0 })
         {
-            Handlers.FileSkills.Append(b, skills);
+            Handlers.FileSkills.Append(b, skills, request: request + "\n" + string.Join("\n", plan.Steps));
             b.AppendLine();
         }
         b.AppendLine("Follow the repository's conventions. Run the tests that cover your change if they run quickly.");

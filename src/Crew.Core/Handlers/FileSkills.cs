@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Crew.Core.Handlers;
 
@@ -8,8 +9,9 @@ public sealed record FileSkill(string Slug, string Name, IReadOnlyList<string> T
 /// <summary>
 /// File skills: a Marketplace handler can ship a skill.md beside its meta.json that tells an AI agent how to read,
 /// create and change its kind of file (FigCraft's document format, the SQL viewer's database). Only installed handlers
-/// count, so a skill comes and goes with its handler. Ask Claude's prompt lists them with their paths (any agent that
-/// reads files can open one) and carries the open file's in full; Crew's MCP tool get_file_skill gives them too.
+/// count, so a skill comes and goes with its handler. Ask Claude's prompt lists them and carries in full the open file's
+/// and those the request is about: the files are outside the repository, where an agent may not be allowed to read.
+/// Crew's MCP tool get_file_skill gives any of them.
 /// </summary>
 public static class FileSkills
 {
@@ -63,20 +65,51 @@ public static class FileSkills
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    /// <summary>The most skills a request brings in full, beside the open file's.</summary>
+    public const int MaxAsked = 2;
+
+    // Handlers whose name is an everyday word: only their extension, or the name with its capital, asks for them.
+    private static readonly HashSet<string> Everyday = new(StringComparer.OrdinalIgnoreCase) { "browser", "word" };
+
+    // Asking for a design rarely says "FigCraft".
+    private static readonly Regex DesignWords = new(@"\b(designs?|redesign|mock-?ups?|wireframes?|figma)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The skills a request is about: it names the handler ("use figcraft") or a file it takes ("login.figcraft"), or asks for a design.</summary>
+    public static IReadOnlyList<FileSkill> Asked(IReadOnlyList<FileSkill> skills, string request)
+    {
+        bool Has(string word, bool exact = false) => Regex.IsMatch(request, @"(?<!\w)" + Regex.Escape(word) + @"(?!\w)",
+            RegexOptions.CultureInvariant | (exact ? RegexOptions.None : RegexOptions.IgnoreCase));
+        bool Named(FileSkill s) => Everyday.Contains(s.Slug) || Everyday.Contains(s.Name) ? Has(s.Name, exact: true) : Has(s.Name) || Has(s.Slug);
+        bool Takes(FileSkill s) => s.Takes.Any(t => t.StartsWith('.') && !t.EndsWith('…')
+            && Regex.IsMatch(request, Regex.Escape(t) + @"(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+        bool Design(FileSkill s) => s.Slug.Equals("figcraft", StringComparison.OrdinalIgnoreCase) && DesignWords.IsMatch(request);
+        return skills.Select(s => (Skill: s, Rank: Named(s) ? 0 : Takes(s) ? 1 : Design(s) ? 2 : 3))
+            .Where(x => x.Rank < 3).OrderBy(x => x.Rank).Take(MaxAsked).Select(x => x.Skill).ToList();
+    }
+
     /// <summary>
-    /// The prompt's part about skills: the list with each one's path, and the open (or attached) file's skill in full.
-    /// Nothing when there are none.
+    /// The prompt's part about skills: the list with each one's path, then in full the open (or attached) file's and
+    /// those <paramref name="request"/> (what the developer asked) is about. Nothing when there are none.
     /// </summary>
-    public static void Append(StringBuilder b, IReadOnlyList<FileSkill>? skills, FileSkill? open = null, string? openText = null, string? openFile = null)
+    public static void Append(StringBuilder b, IReadOnlyList<FileSkill>? skills, FileSkill? open = null, string? openText = null, string? openFile = null, string? request = null)
     {
         if (skills is not { Count: > 0 }) return;
         b.AppendLine("File skills: Crew's file handlers say how to read, create and change these kinds of file. Before you read, create or");
-        b.AppendLine("change one, read its skill file (a format guessed from its name won't open in Crew):");
+        b.AppendLine("change one, read its skill (a format guessed from its name won't open in Crew): given below, else from Crew's tool");
+        b.AppendLine("get_file_skill, else the file here. They're outside the repository: if you can't read one, use the tool, and don't");
+        b.AppendLine("ask the developer to change their permissions for it.");
         foreach (var s in skills) b.AppendLine($"- {s.Name} ({string.Join(", ", s.Takes)}): {s.Path}");
         if (open is not null && openText is { Length: > 0 })
         {
             b.AppendLine($"The skill for {(openFile is { Length: > 0 } f ? f : "the open file")} ({open.Name}), so you needn't read it:");
             b.AppendLine(openText);
+        }
+        if (request is not { Length: > 0 }) return;
+        foreach (var s in Asked(skills, request))
+        {
+            if ((openText is { Length: > 0 } && s.Path == open?.Path) || Text(s) is not { } text) continue;
+            b.AppendLine($"The skill for {s.Name} files, so you needn't read it:");
+            b.AppendLine(text);
         }
     }
 }
