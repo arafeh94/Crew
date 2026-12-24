@@ -5,7 +5,8 @@ namespace Crew.Core.Tests;
 
 public class LocalResolveTests
 {
-    private const string Marked = """
+    // Its lines end in \n whatever git checked this file out with (GitHub's Windows machines: \r\n).
+    private static readonly string Marked = """
         using X;
         <<<<<<< HEAD
         var tax = 0.2m;
@@ -22,7 +23,7 @@ public class LocalResolveTests
         >>>>>>> dev
         end
 
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Fact]
     public void Reads_each_conflict_with_its_ancestor_and_the_lines_between()

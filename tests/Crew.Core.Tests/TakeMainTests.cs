@@ -82,7 +82,9 @@ public sealed class TakeMainTests : IDisposable
         Write(Clone, "a.txt", "mine");
         Commit(Clone, "mine");
         Git(Clone, "fetch", "-q");
-        Assert.ThrowsAny<Exception>(() => Git(Clone, "merge", "-q", "origin/main")); // conflicts
+        // Conflicts. With a user of its own: without one git stops before the merge starts, as on GitHub's machines.
+        Assert.ThrowsAny<Exception>(() => Git(Clone, "-c", "user.name=T", "-c", "user.email=t@localhost", "merge", "-q", "origin/main"));
+        Assert.True(File.Exists(Path.Combine(Clone, ".git", "MERGE_HEAD")));
         Take();
         Assert.Contains("mine", Git(Clone, "show", "stash@{0}:a.txt"));
     }
