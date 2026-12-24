@@ -266,7 +266,7 @@
     $("cards").replaceChildren(...made.map(m => m.b)); hud();
   }
   function press(K) { const q = B.w.players[B.me].q; $("view").focus(); if (K.b && q.base && q.base.k === K.k && q.base.ready) return mode({ place: K.k }); const no = S.blocked(B.w, B.me, K.k); if (no) return note(no); say({ t: "make", k: K.k }); }
-  const ABOUT = { power: "Gives 100 power", refinery: "Turns ore into money. Comes with a harvester", barracks: "Trains troops", factory: "Makes tanks, and repairs them", turret: "Guards the ground around it. Needs power", hq: "A second one keeps you in the battle", rifle: "Cheap. Strong against troops", rocket: "Strong against tanks and buildings", engineer: "Takes over a building that is down to half", light: "Fast. Strong against riflemen", heavy: "Slow, tough and strong", artillery: "Reaches furthest, breaks easily", harvester: "Brings ore to the refinery" };
+  const ABOUT = { power: "Gives 100 power", refinery: "Turns ore into money. Comes with a harvester", barracks: "Trains troops. Each extra one adds 50% speed", factory: "Makes and repairs tanks. Each extra one adds 50% speed", turret: "Guards the ground around it. Needs power", hq: "A second one keeps you in the battle", rifle: "Cheap. Strong against troops", rocket: "Strong against tanks and buildings", engineer: "Takes over a building that is down to half", light: "Fast. Strong against riflemen", heavy: "Slow, tough and strong", artillery: "Reaches furthest, breaks easily", harvester: "Brings ore to the refinery" };
   function hud() {
     if (!B) return; const w = B.w, p = w.players[B.me], q = p.q; $("hPower").textContent = `${p.used} of ${p.made}`; $("hud").classList.toggle("low", S.low(p)); $("hTime").textContent = time(w.tick);
     for (const { K, b, line, n } of made) {
@@ -274,7 +274,7 @@
       b.classList.toggle("no", !!no && !list.length); b.classList.toggle("on", !!on && !ready); b.classList.toggle("ready", !!ready); line.hidden = !on || ready; if (on) line.style.setProperty("--p", 1 - now.left / now.time); n.hidden = !ready && (K.b || !list.length); n.textContent = ready ? "Place" : list.length;
     }
     let a = "", s = ""; if (B.about) { const no = S.blocked(w, B.me, B.about.k); a = no || `${B.about.name}, ${number(B.about.cost)}`; s = ABOUT[B.about.k] + "."; }
-    else { const b = q.base, t = q.troops[0] || q.tanks[0], f = x => `${S.KINDS[x.k].name}, ${Math.ceil(x.left / S.TICKS / (S.low(p) ? .4 : 1))} s left`; a = b ? b.ready ? `${S.KINDS[b.k].name} is ready to place` : `Building ${f(b)}` : t ? `Making ${f(t)}` : "Nothing being made"; s = S.low(p) ? "Not enough power: everything is slow and turrets are off." : b && t ? `Making ${f(t)}` : p.alive ? "Right click a card to cancel one." : "Your base is gone."; }
+    else { const b = q.base, t = q.troops[0] || q.tanks[0], f = x => `${S.KINDS[x.k].name}, ${Math.ceil(x.left * B.ms / 1000 / (S.low(p) ? .4 : 1) / (S.KINDS[x.k].b ? 1 : S.pace(p.has[S.KINDS[x.k].tank ? "factory" : "barracks"] || 1)))} s left`; a = b ? b.ready ? `${S.KINDS[b.k].name} is ready to place` : `Building ${f(b)}` : t ? `Making ${f(t)}` : "Nothing being made"; s = S.low(p) ? "Not enough power: everything is slow and turrets are off." : b && t ? `Making ${f(t)}` : p.alive ? "Right click a card to cancel one." : "Your base is gone."; }
     $("say1").textContent = a; $("say2").textContent = s;
     for (const id of [...B.pick]) if (!w.by.has(id) || !shows(w.by.get(id))) B.pick.delete(id); actions();
   }

@@ -111,3 +111,9 @@ test("everything that can be made has a model, whole and inside its picture", ()
     assert.equal(out, 0, `${k} ${part}: ${out} corners outside its picture`);
   }
 });
+
+test("more factories make tanks faster: half as fast again for each", () => {
+  const time = n => { const w = battle({ ore: 10000 }), P = w.players[0]; const own1 = w.list.find(e => e.p === 0 && e.k === "hq"); for (let i = 0; i < n; i++) { const f = { ...own1, id: w.next++, k: "factory", x: 20, y: 2 + i * 5, w: 4, h: 3, hp: 1600 }; w.list.push(f); w.by.set(f.id, f); } const p = { ...own1, id: w.next++, k: "power", x: 26, y: 2, w: 3, h: 2, hp: 800 }; for (let i = 0; i < 2; i++) w.list.push({ ...p, id: w.next++ }); S.count(w);
+    S.command(w, 0, { t: "make", k: "heavy" }); let t = 0; while (P.q.tanks.length && t < 999) { S.tick(w, []); t++; } return t; };
+  assert.deepEqual([time(1), time(2), time(3)], [160, 107, 80]);
+});

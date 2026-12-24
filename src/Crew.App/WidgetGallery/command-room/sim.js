@@ -90,6 +90,8 @@
     }
     return near;
   }
+  /** How fast n barracks or factories work together: each one more adds half. */
+  const pace = n => 1 + (Math.max(1, n) - 1) * .5;
   function produce(w) {
     for (const p of w.players) {
       if (!p.alive) continue;
@@ -98,7 +100,7 @@
       for (const tab of ["troops", "tanks"]) {
         const q = p.q[tab], from = tab === "troops" ? "barracks" : "factory", n = p.has[from] || 0;
         if (!q.length || !n) continue;
-        q[0].left -= slow * (1 + (n - 1) * .5);
+        q[0].left -= slow * pace(n);
         if (q[0].left > 0) continue;
         const home = w.list.find(e => e.b && e.p === p.i && e.k === from), spot = home && exit(w, home);
         if (!spot) { q[0].left = 1; continue; }                       // no room to come out: it waits
@@ -348,5 +350,5 @@
     for (const p of w.players) add(p.ore * 16); for (const e of w.list) { add(e.id); add(e.hp * 16); add(e.x * 1024); add(e.y * 1024); }
     return h >>> 0;
   }
-  return { N, TICKS, NEAR, KINDS, TABS, create, tick, command, blocked, canPlace, low, foes, walk, cx, cy, gap2, hash, rand, count, exit };
+  return { N, TICKS, NEAR, KINDS, TABS, create, tick, command, blocked, canPlace, low, pace, foes, walk, cx, cy, gap2, hash, rand, count, exit };
 });
