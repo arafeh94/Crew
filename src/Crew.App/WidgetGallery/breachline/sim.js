@@ -54,7 +54,9 @@
     const map = Maps.byId(o.map), w = Maps.build(map), n = o.team || map.team, rnd = o.random || Math.random;
     const g = { map, w, rnd, level: o.level || "medium", first: LENGTHS[o.length] || LENGTHS.short, size: n, friendly: !!o.friendly, score: [0, 0], losses: [0, 0], swapped: false, round: 0, history: [], phase: "buy", t: 0, clock: 0, time: 0, events: [], people: [], smokes: [], fires: [], thrown: [], jammer: null, hostages: [], twist: {}, noises: [], winner: -1 };
     const side = o.side === undefined ? KEEPERS : o.side; g.swapped = side === CUTTERS;   // team 0 is the person's team
-    for (let t = 0; t < 2; t++) for (let i = 0; i < n; i++) { const you = t === 0 && i === 0 && !o.watch; g.people.push({ id: g.people.length, team: t, you, bot: !you, name: you ? o.name || "You" : "Bot " + BOTS[t][i], money: START, k: 0, d: 0, a: 0, dmg: 0, guns: {}, gear: {}, last: null, x: 0, y: 0, z: 0 }); }
+    for (let t = 0; t < 2; t++) for (let i = 0; i < n; i++) { const you = t === 0 && i === 0 && !o.watch; g.people.push({ id: g.people.length, team: t, you, bot: !you, key: "", name: you ? o.name || "You" : "Bot " + BOTS[t][i], money: START, k: 0, d: 0, a: 0, dmg: 0, guns: {}, gear: {}, last: null, x: 0, y: 0, z: 0 }); }
+    // A match with teammates: each person sits in the slot the room gave them; bots keep the rest.
+    if (o.humans) { g.swapped = false; for (const p of g.people) if (p.you) Object.assign(p, { you: false, bot: true, name: "Bot " + BOTS[p.team][0] }); for (const h of o.humans) { const p = g.people[h.slot]; if (p) Object.assign(p, { bot: false, you: !!h.me, key: h.id, name: h.name }); } }
     startRound(g); return g;
   }
   const sideOf = (g, p) => p.team ^ (g.swapped ? 1 : 0), attackSide = g => g.map.mode === "rescue" ? KEEPERS : CUTTERS;
@@ -89,7 +91,7 @@
   const noise = (g, x, z, team, loud) => { g.noises.push({ x, z, team, loud, at: g.time }); if (g.noises.length > 40) g.noises.shift(); };
 
   function hurt(g, p, dmg, by, how, head) {
-    if (p.hp <= 0 || g.phase === "over") return; if (by && by !== p && by.team === p.team && !g.friendly) return;
+    if (g.mirror || p.hp <= 0 || g.phase === "over") return; if (by && by !== p && by.team === p.team && !g.friendly) return;
     if (p.armour > 0 && how !== "water" && how !== "fire") { const s = Math.min(p.armour, dmg * .38); p.armour -= s; dmg -= s; }
     dmg = Math.min(dmg, p.hp); p.hp -= dmg; if (p.hp < .5) { dmg += p.hp; p.hp = 0; } if (by && by !== p) { p.hurtBy[by.id] = (p.hurtBy[by.id] || 0) + dmg; if (by.team !== p.team) by.dmg += dmg; }
     p.hitAt = g.time; say(g, "hurt", { who: p.id, by: by ? by.id : -1, dmg, head, x: p.x, y: eye(p) - .2, z: p.z });
@@ -110,12 +112,12 @@
     let ox = p.x, oy = eye(p), oz = p.z, left = 180;
     for (let k = 0; k < 4; k++) {
       const h = ray(g.w, ox, oy, oz, dx, dy, dz, left); let best = null, who = null; const max = h ? h.t : left;
-      for (const q of g.people) if (q !== p && q.hp > 0) { const b = bodyHit(q, ox, oy, oz, dx, dy, dz, max); if (b && (!best || b.t < best.t)) { best = b; who = q; } }
+      for (const q of g.people) if (q !== p && q.hp > 0) { const b = bodyHit(g.past ? g.past(p, q) : q, ox, oy, oz, dx, dy, dz, max); if (b && (!best || b.t < best.t)) { best = b; who = q; } }
       if (best) { const d = Math.hypot(who.x - p.x, who.z - p.z), fall = d > G.far ? Math.max(.45, 1 - (d - G.far) / (G.far * 2.2)) : 1; hurt(g, who, G.dmg * fall * (best.part === "head" ? 3.5 : best.part === "legs" ? .72 : 1), p, G.kind, best.part === "head"); return [ox + dx * best.t, oy + dy * best.t, oz + dz * best.t]; }
       if (!h) return [ox + dx * left, oy + dy * left, oz + dz * left]; const x = ox + dx * h.t, y = oy + dy * h.t, z = oz + dz * h.t;
-      if (h.solid.glass === true) { h.solid.broken = true; say(g, "glass", { x, y, z, i: g.w.glass.indexOf(h.solid) }); noise(g, x, z, -1, 14); ox = x + dx * .02; oy = y + dy * .02; oz = z + dz * .02; left -= h.t + .02; continue; }
-      if (h.solid.box) { g.twist.turning = !g.twist.turning; say(g, "switch", { on: g.twist.turning, x, y, z }); }
-      say(g, "mark", { x, y, z, n: h.n, kind: h.solid.kind || "floor" }); return [x, y, z];
+      if (h.solid.glass === true) { if (!g.mirror) { h.solid.broken = true; say(g, "glass", { x, y, z, i: g.w.glass.indexOf(h.solid) }); noise(g, x, z, -1, 14); } ox = x + dx * .02; oy = y + dy * .02; oz = z + dz * .02; left -= h.t + .02; continue; }
+      if (h.solid.box && !g.mirror) { g.twist.turning = !g.twist.turning; say(g, "switch", { on: g.twist.turning, x, y, z }); }
+      say(g, "mark", { by: p.id, x, y, z, n: h.n, kind: h.solid.kind || "floor" }); return [x, y, z];
     } return [ox, oy, oz];
   }
   function shoot(g, p, inp) {
@@ -127,7 +129,7 @@
     noise(g, p.x, p.z, p.team, G.quiet ? 14 : 45); say(g, "shot", { who: p.id, gun: s.id, ends });
   }
   const startLoad = (g, p) => { const s = gun(p), G = GUNS[s.id]; if (p.load > 0 || s.ammo >= G.mag || s.left <= 0) return; p.load = G.load; p.zoom = false; say(g, "load", { who: p.id, gun: s.id }); };
-  function toss(g, p, id) { p.gear[id]--; const [x, y, z] = aim(p.yaw, Math.min(1.4, p.pitch + .12)); g.thrown.push({ id, by: p.id, x: p.x + x * .4, y: eye(p) - .1 + y * .4, z: p.z + z * .4, vx: x * 14 + p.vx * .4, vy: y * 14 + 1.6, vz: z * 14 + p.vz * .4, t: id === "flare" ? 1.5 : id === "smoke" ? 1.7 : 3 }); p.pick = null; p.swap = .45; say(g, "throw", { who: p.id }); }
+  function toss(g, p, id) { p.gear[id]--; const [x, y, z] = aim(p.yaw, Math.min(1.4, p.pitch + .12)); if (!g.mirror) g.thrown.push({ id, by: p.id, x: p.x + x * .4, y: eye(p) - .1 + y * .4, z: p.z + z * .4, vx: x * 14 + p.vx * .4, vy: y * 14 + 1.6, vz: z * 14 + p.vz * .4, t: id === "flare" ? 1.5 : id === "smoke" ? 1.7 : 3 }); p.pick = null; p.swap = .45; say(g, "throw", { who: p.id }); }
 
   function body(g, p, inp, dt) {
     const w = g.w, frozen = g.phase === "buy", G = GUNS[gun(p).id], busy = p.job > 0;
@@ -157,6 +159,7 @@
     if (p.vy <= 0) { const s = support(w, p.x, p.y, p.z, .05); p.landed = -p.vy; p.y = Math.max(s.y, y); p.on = s.on; p.floor = true; } p.vy = 0;
   }
   function use(g, p, inp, dt) {
+    if (g.mirror) return;
     let kind = "", need = 0, target = null; const S = g.w.S, j = g.jammer, a = attacks(g, p);
     if (inp.use && p.floor && (g.phase === "live" || g.phase === "planted")) {
       if (p.carry && inSite(g, p) >= 0) { kind = "plant"; need = PLANT; } else if (j && j.state === "planted" && !a && Math.hypot(p.x - j.x, p.z - j.z) < 1.6 && Math.abs(p.y - j.y) < 1.5) { kind = "defuse"; need = DEFUSE; }
@@ -173,15 +176,15 @@
   // ---------- what each map does on its own
   function carry(g, s, dx, dz) { s.x0 += dx; s.x1 += dx; s.z0 += dz; s.z1 += dz; }
   function moveTwist(g, dt) {
-    const w = g.w, S = w.S, T = g.twist, m = g.map;
+    const w = g.w, S = w.S, T = g.twist, m = g.map, folk = g.mirror ? g.people.filter(p => p.you) : g.people;
     if (m.flood && g.phase !== "buy" && (g.phase === "planted" ? T.water > -1.9 : g.clock < 45)) { if (T.water <= -1.89) say(g, "flood"); T.water = Math.min(.1, T.water + dt * .35); }
     if (m.cart) { T.cart -= dt; if (T.cart < -9) T.cart = m.cart.every - 9; const run = T.cart < 0 && T.cart > -9; if (run && !T.rolling) say(g, "cart"); T.rolling = run; const at = m.cart.from + (m.cart.to - m.cart.from) * (-T.cart / 9);
-      w.movers.forEach((s, i) => { const y = at - i * 3.6; s.off = !run || y < m.cart.from + 7.5 || y > m.cart.to - 10; const l = 3 * S; s.z0 = y * S; s.z1 = s.z0 + l; if (!s.off) for (const p of g.people) if (p.hp > 0 && p.x + R > s.x0 && p.x - R < s.x1 && p.z + R > s.z0 && p.z - R < s.z1 + .1 && p.y < s.y1 - .1) { hurt(g, p, 26, null, "cart"); const out = p.x < (s.x0 + s.x1) / 2 ? s.x0 - R - .02 : s.x1 + R + .02; if (!hit(w, out, p.y + .01, p.z, tall(p))) p.x = out; else p.z = s.z1 + R + .05; } }); }
+      w.movers.forEach((s, i) => { const y = at - i * 3.6; s.off = !run || y < m.cart.from + 7.5 || y > m.cart.to - 10; const l = 3 * S; s.z0 = y * S; s.z1 = s.z0 + l; if (!s.off) for (const p of folk) if (p.hp > 0 && p.x + R > s.x0 && p.x - R < s.x1 && p.z + R > s.z0 && p.z - R < s.z1 + .1 && p.y < s.y1 - .1) { hurt(g, p, 26, null, "cart"); const out = p.x < (s.x0 + s.x1) / 2 ? s.x0 - R - .02 : s.x1 + R + .02; if (!hit(w, out, p.y + .01, p.z, tall(p))) p.x = out; else p.z = s.z1 + R + .05; } }); }
     if (m.ring) { const [cx, cy, r] = m.ring, d = T.turning ? dt * .42 : 0; T.spin += d; w.movers.forEach((s, i) => { const a = T.spin + i * Math.PI / 4, q = (i % 2 ? 6.2 : 9.4), h = (s.x1 - s.x0) / 2, x = (cx + Math.cos(a) * q) * S, z = (cy + Math.sin(a) * q) * S; s.x0 = x - h; s.x1 = x + h; s.z0 = z - h; s.z1 = z + h; });
-      if (d) for (const p of g.people) if (p.hp > 0 && p.floor && Math.hypot(p.x / S - cx, p.z / S - cy) < r) { const x = p.x - cx * S, z = p.z - cy * S, c = Math.cos(d), n = Math.sin(d), nx = cx * S + x * c - z * n, nz = cy * S + x * n + z * c; if (!hit(w, nx, p.y + .01, nz, tall(p))) { p.x = nx; p.z = nz; }
+      if (d) for (const p of folk) if (p.hp > 0 && p.floor && Math.hypot(p.x / S - cx, p.z / S - cy) < r) { const x = p.x - cx * S, z = p.z - cy * S, c = Math.cos(d), n = Math.sin(d), nx = cx * S + x * c - z * n, nz = cy * S + x * n + z * c; if (!hit(w, nx, p.y + .01, nz, tall(p))) { p.x = nx; p.z = nz; }
         for (const s of w.movers) if (p.x + R > s.x0 && p.x - R < s.x1 && p.z + R > s.z0 && p.z - R < s.z1 && p.y < s.y1 - .05) { const ax = p.x - (s.x0 + s.x1) / 2, az = p.z - (s.z0 + s.z1) / 2, q = Math.hypot(ax, az) || 1; p.x += ax / q * .06; p.z += az / q * .06; } } }
-    if (T.moving > 0) { T.moving -= dt; if (T.moving < 6) { const full = m.train.step * S, d = Math.min(full - g.trainAt, full / 6 * dt); g.trainAt += d; for (const p of g.people) if (p.hp > 0 && p.on && p.on.ride) p.x += d; for (const h of g.hostages) if (h.aboard) h.x += d; for (const s of w.movers) carry(g, s, d, 0);
-        for (const p of g.people) if (p.hp > 0) { const s = hit(w, p.x, p.y + .01, p.z, tall(p)); if (s && s.ride) { p.x = s.x1 + R + .01; if (hit(w, p.x, p.y + .01, p.z, tall(p))) { p.x = s.x0 - R - .01; } } } if (g.trainAt >= full - .001) { T.moving = 0; T.moved = 1; say(g, "trainstop"); } } }
+    if (T.moving > 0) { T.moving -= dt; if (T.moving < 6) { const full = m.train.step * S, d = Math.min(full - g.trainAt, full / 6 * dt); g.trainAt += d; for (const p of folk) if (p.hp > 0 && p.on && p.on.ride) p.x += d; for (const h of g.hostages) if (h.aboard) h.x += d; for (const s of w.movers) carry(g, s, d, 0);
+        for (const p of folk) if (p.hp > 0) { const s = hit(w, p.x, p.y + .01, p.z, tall(p)); if (s && s.ride) { p.x = s.x1 + R + .01; if (hit(w, p.x, p.y + .01, p.z, tall(p))) { p.x = s.x0 - R - .01; } } } if (g.trainAt >= full - .001) { T.moving = 0; T.moved = 1; say(g, "trainstop"); } } }
   }
   function items(g, dt) {
     for (const t of g.thrown) { t.t -= dt; t.vy -= 11 * dt; const v = Math.hypot(t.vx, t.vy, t.vz), d = v * dt; if (v > .05) { const h = ray(g.w, t.x, t.y, t.z, t.vx / v, t.vy / v, t.vz / v, d + .06); if (h) { if (h.solid.glass === true) { h.solid.broken = true; say(g, "glass", { x: t.x, y: t.y, z: t.z, i: g.w.glass.indexOf(h.solid) }); } const n = h.n, k = t.vx * n[0] + t.vy * n[1] + t.vz * n[2]; t.vx = (t.vx - 1.45 * k * n[0]) * .72; t.vy = (t.vy - 1.45 * k * n[1]) * .72; t.vz = (t.vz - 1.45 * k * n[2]) * .72; if (v > 2) say(g, "bounce", { x: t.x, y: t.y, z: t.z }); if (t.id === "ember" && n[1] > .7) t.t = 0; } else { t.x += t.vx * dt; t.y += t.vy * dt; t.z += t.vz * dt; } }
@@ -210,11 +213,13 @@
     if (Math.max(...g.score) >= g.first) { g.phase = "over"; g.winner = g.score[0] > g.score[1] ? 0 : 1; say(g, "over", { team: g.winner }); return; }
     if (g.round === g.first - 1) { g.swapped = !g.swapped; g.losses = [0, 0]; for (const p of g.people) { p.money = START; p.reset = true; } say(g, "swap"); } startRound(g);
   }
+  // g.mirror: a guest's copy of the host's match (room.js). Only your own body moves here, nobody is hurt, and nothing
+  // breaks or is decided: the host says so. g.past(p, q): where p saw q when they fired (the host sets it for guests).
   /** One step. inputs[id] is each body's input this step. */
   function step(g, inputs, dt) {
     if (g.phase === "over") return; g.time += dt;
     if (g.phase === "buy") { g.t -= dt; if (g.t <= 0) { g.phase = "live"; g.time = 0; say(g, "go"); } } else if (g.phase === "live") g.clock -= dt; else if (g.phase === "planted") g.jammer.t -= dt; else if (g.phase === "end") { g.t -= dt; if (g.t <= 0) return nextRound(g); }
     moveTwist(g, dt); for (const p of g.people) if (p.hp > 0) body(g, p, inputs[p.id] || { yaw: p.yaw, pitch: p.pitch }, dt); items(g, dt); if (g.phase === "live" || g.phase === "planted") judge(g);
   }
-  return { KEEPERS, CUTTERS, NAMES, GUNS, GEAR, THROW, LENGTHS, RUN, PLANT, DEFUSE, FUSE, R, TALL, LOW, create, step, buy, canBuy, gun, eye, tall, aim, ray, hit, support, sees, sideOf, attackSide, attacks, alive, inSite, shunt, slide, finish, hurt };
+  return { KEEPERS, CUTTERS, NAMES, GUNS, GEAR, THROW, LENGTHS, RUN, PLANT, DEFUSE, FUSE, R, TALL, LOW, create, step, buy, canBuy, gun, eye, tall, aim, ray, hit, support, sees, sideOf, attackSide, attacks, alive, inSite, shunt, slide, finish, hurt, body, moveTwist };
 });
