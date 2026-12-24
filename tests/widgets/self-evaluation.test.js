@@ -127,3 +127,22 @@ test("the messages carry the JSON in a code block, escaped, split into parts whe
   const back = many.map(m => m.replace(/^.*<code>/s, "").replace(/<\/code>.*$/s, "").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")).join("\n");
   assert.deepStrictEqual(JSON.parse(back), { name: "A", rows: Array.from({ length: 40 }, (_, i) => "row " + i) });
 });
+
+test("the form's own page carries the answers, and nothing in them can end its script", () => {
+  const page = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../src/Crew.App/WidgetGallery/self-evaluation/form-copy.html"), "utf8");
+  const s = answers({ role: "dev", name: "Aya / Example", one: { q39: true },
+    skills: { q08: { c: "5", why: "</script><b> $& @Sam", teach: "", tags: ["Sam"] }, q17: { c: "2", why: "old", teach: "", tags: ["Lee"] } } });
+  const out = SE.copy(page, s, ["Kim"], new Date("2026-12-24T10:00:00Z"));
+  const saved = JSON.parse(/id="saved-answers">(.*?)<\/script>/s.exec(out)[1]);
+  assert.strictEqual(saved.skills.q08.why, "</script><b> $& @Sam");
+  assert.strictEqual(saved.skills.q17.why, "");
+  assert.deepStrictEqual(saved.people, ["Kim", "Sam"]);
+  assert.strictEqual(saved.savedAt, "2026-12-24T10:00:00.000Z");
+  assert.strictEqual(out.length - page.length, /id="saved-answers">(.*?)<\/script>/s.exec(out)[1].length - "null".length);
+  assert.strictEqual(SE.copyName(s), "Self-evaluation - Aya  Example.html");
+  assert.match(page, /const PEOPLE=\[\];/); // the repository is public: no colleague's name in the page
+  assert.throws(() => SE.copy("<html></html>", s, [], new Date()));
+  // The same skills in both: an answer the page doesn't know would be lost.
+  for (const role of Object.keys(SE.FORMS)) for (const [, items] of SE.areas(role)) for (const [key, text] of items) assert.ok(page.replaceAll('", "', '","').includes(`["${key}",${JSON.stringify(text)}`), key);
+  for (const [id] of SE.QUESTIONS) assert.ok(page.includes(`["${id}",`), id);
+});

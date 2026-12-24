@@ -211,6 +211,17 @@ public sealed partial class TeamsChat
         catch (HttpRequestException ex) { return "Couldn't reach Microsoft: " + ex.Message; }
     }
 
+    /// <summary>
+    /// A widget's file (crew.shareFile): into the user's OneDrive, readable by <paramref name="people"/> (user ids).
+    /// Microsoft's window the first time, when files aren't allowed yet. Throws with what went wrong.
+    /// </summary>
+    public async Task<SharedFile> ShareTextAsync(string name, string text, IReadOnlyList<string> people)
+    {
+        if (!await CheckFilesAllowedAsync() && await AllowFilesAsync() is { } refused) throw new InvalidOperationException(refused);
+        return await new ChatFilesClient(_uploads, t => TeamsClock.Instance.FileTokenAsync(false, t))
+            .ShareAsync(name, System.Text.Encoding.UTF8.GetBytes(text), people, null, CancellationToken.None);
+    }
+
     /// <summary>Puts a file in the user's OneDrive and shares it with the chat's people, to send in a message.</summary>
     public async Task<ChatResult<SharedFile>> ShareAsync(ChatThread chat, UploadFile file, Action<long> progress)
     {

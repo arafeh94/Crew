@@ -804,6 +804,8 @@ function pick(spec, people) {
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+const whose = data => `<p><b>Self-evaluation</b> · ${esc(data.name || "")}${data.role ? " · " + esc(data.role) : ""}</p>`;
+
 /**
  * The Teams messages carrying the answers: a line saying whose they are, then the JSON in a code block (Teams and
  * Crew's chat show it with a Copy button). Long answers are split on line ends into parts that each fit a message.
@@ -820,14 +822,48 @@ function messages(data, max = 20000) {
     size += len;
   }
   if (cur.length) parts.push(cur.join("\n"));
-  const who = `<p><b>Self-evaluation</b> · ${esc(data.name || "")}${data.role ? " · " + esc(data.role) : ""}</p>`;
+  const who = whose(data);
   return parts.map((text, i) =>
     (parts.length > 1 ? who.replace("</p>", ` · part ${i + 1} of ${parts.length}</p>`) : who) +
     `<codeblock class="Json"><code>${esc(text)}</code></codeblock>`);
 }
 
+/** The file's name: whose evaluation it is. */
+const copyName = state => {
+  const who = trim(state.name).replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60);
+  return "Self-evaluation" + (who ? " - " + who : "") + ".html";
+};
+
+/**
+ * The form as one page of its own with the answers inside (form-copy.html, the form people filled in before Crew):
+ * whoever opens it in a browser sees the same answers. {people} are the colleagues it can tag. Throws when the
+ * page has no place for the answers.
+ */
+function copy(page, state, people, at) {
+  const mark = 'id="saved-answers">', from = page.indexOf(mark), to = from < 0 ? -1 : page.indexOf("</script>", from);
+  if (to < 0) throw new Error("The form's page has no place for the answers");
+  const skills = {};
+  for (const [, items] of areas(state.role)) for (const [key] of items) {
+    const s = state.skills[key];
+    if (s) skills[key] = asksWhy(s.c) && !isWork(key) ? s : { c: s.c, why: "", teach: "", tags: [] }; // as payload: words left from a higher rating stay out
+  }
+  const tagged = Object.values(skills).concat(state.extra).flatMap(s => s.tags || []);
+  const saved = {
+    v: 3, role: state.role, name: state.name, savedAt: at.toISOString(), people: [...new Set([...people, ...tagged])],
+    skills, one: state.one, na: state.na, top: state.top, work: state.work, style: state.style, reflect: state.reflect,
+    extra: state.extra.filter(x => !ownEmpty(x)).map(x => (asksWhy(x.c) ? x : { ...x, why: "", tags: [] })),
+  };
+  return page.slice(0, from + mark.length) + JSON.stringify(saved).replace(/</g, "\\u003c") + page.slice(to);
+}
+
+/** The Teams message carrying the filled-in form ({id, url, name}: the file in the sender's OneDrive). */
+const fileMessage = (data, file) => ({
+  body: { contentType: "html", content: whose(data) + `<attachment id="${esc(file.id)}"></attachment>` },
+  attachments: [{ id: file.id, contentType: "reference", contentUrl: file.url, name: file.name }],
+});
+
 return {
   FORMS, WORK, EX, LEVELS, POINT, WPOINT, OWN, STYLE, QUESTIONS, ICONS, AREA_ICON, Q_ICON, ROLES, TASKS, MAX_OWN, RECIPIENTS,
-  areas, isWork, roleLabel, blank, load, skillNeeds, ownEmpty, ownNeeds, unfinished, asksWhy, ratedCount, openParts, payload, words, matches, pick, messages,
+  areas, isWork, roleLabel, blank, load, skillNeeds, ownEmpty, ownNeeds, unfinished, asksWhy, ratedCount, openParts, payload, words, matches, pick, messages, copy, copyName, fileMessage,
 };
 });

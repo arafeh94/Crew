@@ -492,6 +492,13 @@ public sealed class WidgetHost
                         && gs.ValueKind == JsonValueKind.String ? gs.GetString() : null;
                     var (graphStatus, graphText) = await TeamsClock.Instance.ClientFor(graphScope).RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), Body(2), CancellationToken.None);
                     return Bridge.Reply(call.Id, new { status = graphStatus, body = Parsed(graphText) });
+                case "shareFile":
+                    if (!TeamsClock.Configured) throw new InvalidOperationException("Connect a Microsoft account in Crew's Settings first");
+                    if (Arg(0).Length == 0 || Arg(1).Length == 0) throw new ArgumentException("shareFile(name, text, userIds)");
+                    var readers = a.GetArrayLength() > 2 && a[2].ValueKind == JsonValueKind.Array
+                        ? a[2].EnumerateArray().Where(p => p.ValueKind == JsonValueKind.String).Select(p => p.GetString()!).Where(p => p.Length > 0).ToList() : [];
+                    var sharedFile = await TeamsChat.Instance.ShareTextAsync(Arg(0), Arg(1), readers);
+                    return Bridge.Reply(call.Id, new { id = sharedFile.Id, url = sharedFile.Url, name = sharedFile.Name });
                 case "remindersSet":
                     var reminder = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : throw new ArgumentException("reminders.set(id, {at, title, text})");
                     string? Field(string n) => reminder.TryGetProperty(n, out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;

@@ -1,5 +1,5 @@
 // Self-evaluation widget: the form, filled in by the team member (their name from Crew), sent with Save as JSON to
-// the two people in SelfEval.RECIPIENTS, each in a private one-to-one Teams chat. Nothing else keeps the answers:
+// the two people in SelfEval.RECIPIENTS, each in a private one-to-one Teams chat: the filled-in form as a file, then its answers as text. Nothing else keeps the answers:
 // the draft is this PC's widget storage only, deleted once they're sent.
 "use strict";
 const SE = window.SelfEval;
@@ -413,6 +413,18 @@ async function findPeople(spec) {
   throw new Error(SE.pick(spec, found).error);
 }
 
+/** The filled-in form as a file those people can open ({id, url, name}), or null: without it the answers still go as text. */
+async function shareForm(ids) {
+  try {
+    const page = await fetch("form-copy.html");
+    if (!page.ok) throw new Error("form-copy.html: " + page.status);
+    return await crew.shareFile(SE.copyName(state), SE.copy(await page.text(), state, people, new Date()), ids);
+  } catch (e) {
+    console.warn("self-evaluation: the form's file wasn't sent", e);
+    return null;
+  }
+}
+
 async function send() {
   const btn = $("send-btn");
   btn.disabled = $("cancel-btn").disabled = true;
@@ -422,6 +434,7 @@ async function send() {
     const data = SE.payload(state, new Date());
     const parts = SE.messages(data);
     const skipped = [];
+    const to = []; // {id, chat}: every chat is open before anything is sent
     for (const spec of SE.RECIPIENTS) {
       const people = await findPeople(spec);
       const member = id => ({ "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${id}')` });
@@ -433,19 +446,26 @@ async function send() {
         // One of several accounts with the name may not take chats (an old or guest one): the others still get it.
         try { chat = await graph("POST", "/v1.0/chats", { chatType: "oneOnOne", members: [member(me.id), member(person.id)] }, "chat"); }
         catch (e) { failed = e; continue; }
-        for (const content of parts)
-          await graph("POST", `/v1.0/chats/${encodeURIComponent(chat.id)}/messages`, { body: { contentType: "html", content } }, "chat");
-        state.sentTo.push(person.id); // a retry after a failure doesn't send them a second copy
+        to.push({ id: person.id, chat: chat.id });
         reached++;
       }
       if (!reached) throw failed;
       if (failed) skipped.push(spec.name);
     }
+    const file = to.length ? await shareForm(to.map(t => t.id)) : null;
+    const noFile = to.length > 0 && !file;
+    let fileFailed = false;
+    for (const t of to) {
+      const post = body => graph("POST", `/v1.0/chats/${encodeURIComponent(t.chat)}/messages`, body, "chat");
+      if (file) await post(SE.fileMessage(data, file)).catch(e => { fileFailed = true; console.warn("self-evaluation: file message", e); });
+      for (const content of parts) await post({ body: { contentType: "html", content } });
+      state.sentTo.push(t.id); // a retry after a failure doesn't send them a second copy
+    }
     // Sent: the answers leave this PC's storage; only when it was sent stays.
     await crew.storage.remove("draft");
     await crew.storage.set("sent", { at: new Date().toISOString(), to: SE.RECIPIENTS.map(r => r.name) });
     showSent(new Date());
-    toast("Sent to " + TO + (skipped.length ? ". Another account with the same name can't get chats" : ""));
+    toast("Sent to " + TO + (noFile || fileFailed ? " as text, without the form's file" : "") + (skipped.length ? ". Another account with the same name can't get chats" : ""));
   } catch (e) {
     await crew.storage.set("draft", state).catch(() => {});
     toast("Couldn't send: " + (e && e.message ? e.message : e), true);

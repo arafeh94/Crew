@@ -16,6 +16,7 @@
       if (path === "/v1.0/chats") return { status: 201, body: { id: "chat" } };
       return { status: 201, body: {} };
     },
+    shareFile: async (name, text) => { window.sharedFile = { name, text }; return { id: "file", url: "https://example.com/" + name, name }; },
     ready: () => {},
   };
 })();

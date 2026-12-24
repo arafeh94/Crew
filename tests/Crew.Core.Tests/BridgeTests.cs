@@ -199,6 +199,7 @@ public class BridgeTests
         Assert.DoesNotContain("graph", Bridge.Methods);
         Assert.Contains("microsoft: (method, path, body, options) => call('microsoft'", Bridge.Script);
         Assert.Contains("crew.microsoft(method, path, body?, {scope?})", WidgetPrompt.Reference());
+        Assert.Contains("crew.shareFile(name, text, userIds)", WidgetPrompt.Reference());
     }
 
     [Fact]

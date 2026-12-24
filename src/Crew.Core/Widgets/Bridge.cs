@@ -14,7 +14,7 @@ public static class Bridge
     public static readonly IReadOnlySet<string> Methods =
         new HashSet<string>
         {
-            "context", "jira", "microsoft", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
+            "context", "jira", "microsoft", "shareFile", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
             "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
             "comment", "attachment", "download", "buttons", "tabButtons", "show", "jiraProjects", "reportBug",
             "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
@@ -107,6 +107,7 @@ public static class Bridge
             context: () => call('context'),
             jira: (method, path, body) => call('jira', method, path, body === undefined ? null : body),
             microsoft: (method, path, body, options) => call('microsoft', method, path, body === undefined ? null : body, options || {}),
+            shareFile: (name, text, people) => call('shareFile', name, text, people || []),
             ask: (prompt, options) => call('ask', prompt, options || {}),
             openIssue: key => call('openIssue', key),
             focusIssue: key => call('focusIssue', key),
