@@ -9,30 +9,36 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The widget store (the gallery's "Show all", the launcher's Store), in a tab, like an editor's extensions view: on the
-/// left a search box, filter tabs (All, Installed, then each type) and every ready-made widget, featured ones first;
-/// on the right the one picked: its tile, name, tags and version, Install or Open · Update · Reinstall · Remove, its
-/// description and what it uses. The rows are the gallery's own (<see cref="GalleryCards.Row"/>), built once each; a
-/// search or filter only shows and hides them. An install here doesn't leave the store: a toast offers Open. File
-/// handlers are here too (Viewers: Markdown, PDF, Word …; Languages: GDScript, TOML …), in the same rows: installed,
-/// the Git tab's Files opens those files with them.
+/// The Marketplace (the gallery's Open Marketplace, the launcher's Marketplace), in a tab: a search box, filter tabs
+/// (All, Installed, Updates while there are any, then each type) and Create Widget on top; under them every ready-made
+/// widget and file handler as cards, the featured ones first, then Widgets, Viewers (Markdown, PDF, Word …) and
+/// Languages (GDScript, TOML …). A click on a card opens its details in a panel beside the cards; ×, Esc or the card
+/// again closes it. The cards (<see cref="MarketplaceCard"/>) are built once each; a search or filter only shows and
+/// hides them. An install here doesn't leave the Marketplace: a toast offers Open.
 /// </summary>
 internal sealed class WidgetStorePage
 {
-    private readonly IReadOnlyList<GalleryItem> _items;
-    private readonly Dictionary<string, (Grid Cell, Grid Mark)> _cells = [];
-    private readonly List<(string Key, string Label)> _filters = [("all", "All"), ("installed", "Installed")];
+    /// <summary>A heading with how many of its cards are shown, and the cards.</summary>
+    private sealed record Section(FrameworkElement Head, TextBlock? Count, CardGrid Grid, List<MarketplaceCard> Cards);
+
+    private const double PanelWidth = 444;
+    /// <summary>Narrower than this, the details cover the cards instead of standing beside them.</summary>
+    private const double Beside = 900;
+
+    private readonly Dictionary<string, MarketplaceCard> _cards = [];
+    private readonly List<Section> _sections = [];
+    private readonly List<(string Key, string Label)> _filters = [("all", "All"), ("installed", "Installed"), ("updates", "Updates")];
+    private readonly Segments _tabs;
     private readonly TextBox _search = new() { PlaceholderText = "Search Marketplace" };
-    private readonly TextBlock _featuredHead = Head("Featured");
-    private readonly TextBlock _allHead = Head("All");
-    /// <summary>The file handlers in the list, by their item's slug (a search finds them by the files they open too).</summary>
+    /// <summary>The file handlers, by their item's slug (a search finds them by the files they open too).</summary>
     private readonly Dictionary<string, FileHandler> _handlers = [];
     private readonly TextBlock _none;
-    private readonly Grid _details = new() { MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Grid _body = new();
+    private readonly Border _panel;
+    private readonly Grid _details = new();
+    private readonly ScrollViewer _detailsScroll;
     private string _filter = "all";
     private string? _selected;
-
-    private static readonly SavedWidth ListWidth = new("marketplace-list-width.txt");
 
     public UIElement Root { get; }
 
@@ -42,71 +48,133 @@ internal sealed class WidgetStorePage
         var started = System.Diagnostics.Stopwatch.StartNew();
         var handlers = FileHandlerHost.Gallery();
         foreach (var h in handlers) _handlers[GalleryCards.HandlerPrefix + h.Slug] = h;
-        _items = [.. Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery")), .. handlers.Select(GalleryCards.ItemOf)];
-        foreach (var type in _items.Select(i => i.Type).OfType<string>().Distinct().OrderBy(t => t, StringComparer.Ordinal))
+        List<GalleryItem> items = [.. Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery")), .. handlers.Select(GalleryCards.ItemOf)];
+        foreach (var type in items.Select(i => i.Type).OfType<string>().Distinct().OrderBy(t => t, StringComparer.Ordinal))
             _filters.Add((type, Plural(type)));
-        _none = new TextBlock { Text = "Nothing matches", FontSize = 13, Foreground = Theme.B(p.Text3), Margin = new Thickness(12, 8, 0, 0), Visibility = Visibility.Collapsed };
+        _none = new TextBlock { Text = "Nothing matches", FontSize = 13, Foreground = Theme.B(p.Text2), Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
 
-        var tabs = new Segments(_filters.Select(f => ("", f.Label)).ToList(), new Thickness(0));
-        tabs.Picked += i => { _filter = _filters[i].Key; Apply(); };
-        _search.TextChanged += (_, _) => Apply();
-
-        var featured = _items.Where(i => i.Featured is not null).OrderBy(i => i.Featured).ToList();
-        var rest = _items.Where(i => i.Featured is null).ToList();
-        var list = new StackPanel { Spacing = 2 };
-        list.Children.Add(_featuredHead);
-        foreach (var item in featured) list.Children.Add(Cell(item));
-        list.Children.Add(_allHead);
-        foreach (var item in rest) list.Children.Add(Cell(item));
+        var list = new StackPanel { Padding = new Thickness(32, 0, 24, 24) };
+        Add(list, "Featured", items.Where(i => i.Featured is not null).OrderBy(i => i.Featured), featured: true);
+        var rest = items.Where(i => i.Featured is null).ToList();
+        Add(list, "Widgets", rest.Where(i => !GalleryCards.IsHandler(i)));
+        Add(list, "Viewers", rest.Where(i => i.Type == HandlerKinds.Viewer));
+        Add(list, "Languages", rest.Where(i => GalleryCards.IsHandler(i) && i.Type != HandlerKinds.Viewer));
         list.Children.Add(_none);
-        _featuredHead.Margin = new Thickness(12, 4, 0, 6);
-        if (featured.Count == 0) _featuredHead.Visibility = Visibility.Collapsed;
 
-        var left = new Grid { RowSpacing = 12, Padding = new Thickness(24, 20, 16, 0) };
-        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var scroll = new ScrollViewer { Content = list, Padding = new Thickness(0, 0, 8, 16) };
-        Grid.SetRow(tabs.Root, 1);
-        Grid.SetRow(scroll, 2);
-        left.Children.Add(SearchField(_search));
-        left.Children.Add(tabs.Root);
-        left.Children.Add(scroll);
+        _tabs = new Segments(_filters.Select(f => ("", f.Label)).ToList(), new Thickness(0));
+        _tabs.Picked += i => { _filter = _filters[i].Key; Apply(); };
+        _search.TextChanged += (_, _) => Apply();
+        var create = CrewButton("\uE710", "Create Widget", primary: true);
+        create.Click += (_, _) => App.CreateWidget();
 
-        var line = new Border { Width = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 16, 0, 16) };
-        var right = new ScrollViewer { Content = _details, Padding = new Thickness(32, 28, 32, 24) };
+        // The search and the tabs share what Create Widget leaves, each up to its own width.
+        var find = new Grid { ColumnSpacing = 16 };
+        find.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 160, MaxWidth = 340 });
+        find.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MaxWidth = 760 });
+        var search = SearchField(_search);
+        search.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_tabs.Root, 1);
+        find.Children.Add(search);
+        find.Children.Add(_tabs.Root);
+        var bar = new Grid { ColumnSpacing = 16, Padding = new Thickness(32, 20, 32, 12) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(create, 1);
+        bar.Children.Add(find);
+        bar.Children.Add(create);
+
+        _detailsScroll = new ScrollViewer { Content = _details, Padding = new Thickness(24, 28, 24, 24) };
+        var close = ToolButton("\uE711", "Close");
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        close.VerticalAlignment = VerticalAlignment.Top;
+        close.Margin = new Thickness(0, 10, 10, 0);
+        close.Click += (_, _) => Select(null);
+        _panel = new Border
+        {
+            Background = Theme.B(p.Card),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 4, 32, 24),
+            Visibility = Visibility.Collapsed,
+            Child = new Grid { Children = { _detailsScroll, close } },
+        };
+        _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _body.Children.Add(new ScrollViewer { Content = list });
+        _body.Children.Add(_panel);
+        _body.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) PlacePanel(); };
+
         var root = new Grid();
-        // The widgets' column: drag its right edge to resize it (ResizeGrip.LeftColumn, as every list beside its content).
-        var listColumn = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(ListWidth, 560, 380, 800) };
-        root.ColumnDefinitions.Add(listColumn);
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(line, 1);
-        Grid.SetColumn(right, 2);
-        root.Children.Add(left);
-        root.Children.Add(line);
-        root.Children.Add(right);
-        ResizeGrip.LeftColumn(root, () => listColumn, ListWidth, 380, 800, 420, "Resize the widget list");
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(_body, 1);
+        root.Children.Add(bar);
+        root.Children.Add(_body);
+        root.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Escape || _selected is null) return;
+            e.Handled = true;
+            Select(null);
+        };
         Root = root;
 
-        // An install, update or removal (here or in the gallery): the filter and the details follow.
+        // An install, update or removal (here or in the gallery): its card, the filter and the details follow.
         GalleryCards.Follow(root, slug =>
         {
-            if (_filter == "installed") Apply();
+            if (slug.Length == 0) foreach (var c in _cards.Values) c.Refresh();
+            else if (_cards.TryGetValue(slug, out var card)) card.Refresh();
+            ShowUpdates();
+            Apply();
             if (slug.Length == 0 || slug == _selected) ShowDetails();
         });
-        Select((featured.FirstOrDefault() ?? _items.FirstOrDefault())?.Slug);
-        Log.Write($"timing: widget store drawn in {started.ElapsedMilliseconds} ms ({_items.Count} widgets)");
+        ShowUpdates();
+        Apply();
+        Log.Write($"timing: widget store drawn in {started.ElapsedMilliseconds} ms ({_cards.Count} items)");
     }
 
+    /// <summary>A heading and its cards (each built once).</summary>
+    private void Add(StackPanel list, string title, IEnumerable<GalleryItem> items, bool featured = false)
+    {
+        var p = Theme.Current;
+        var count = featured ? null : new TextBlock { FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, featured ? 4 : 28, 0, 12) };
+        head.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) });
+        if (count is not null) head.Children.Add(count);
+        var grid = featured ? new CardGrid { MinColumn = 250, MaxColumns = 5, Spacing = 16 } : new CardGrid();
+        var cards = new List<MarketplaceCard>();
+        foreach (var item in items)
+        {
+            var card = new MarketplaceCard(item, () => Select(_selected == item.Slug ? null : item.Slug), id => Installed(item, id));
+            _cards[item.Slug] = card;
+            cards.Add(card);
+            grid.Children.Add(card.Root);
+        }
+        list.Children.Add(head);
+        list.Children.Add(grid);
+        _sections.Add(new Section(head, count, grid, cards));
+    }
+
+    /// <summary>The Updates tab: how many are waiting, and hidden while there are none.</summary>
+    private void ShowUpdates()
+    {
+        var at = _filters.FindIndex(f => f.Key == "updates");
+        var n = _cards.Values.Count(c => c.Newer);
+        if (n > 0) _tabs.SetLabel(at, $"Updates ({n})");
+        _tabs.SetShown(at, n > 0);
+        if (n > 0 || _filter != "updates") return;
+        _filter = "all";
+        _tabs.Select(0);
+    }
+
+    /// <summary>A heading in the details.</summary>
     private static TextBlock Head(string text) => new()
     {
-        Text = text.ToUpperInvariant(),
-        FontSize = 11.5,
+        Text = text,
+        FontSize = 14,
         FontWeight = FontWeights.SemiBold,
-        CharacterSpacing = 100,
-        Foreground = Theme.B(Theme.Current.Text2),
-        Margin = new Thickness(12, 14, 0, 6),
+        Foreground = Theme.B(Theme.Current.Text1),
+        Margin = new Thickness(0, 14, 0, 0),
     };
 
     private static string Plural(string type) => type switch
@@ -120,18 +188,6 @@ internal sealed class WidgetStorePage
         _ => char.ToUpperInvariant(type[0]) + type[1..],
     };
 
-    /// <summary>A widget's row in the list (built once): the gallery's row over a background and mark for the picked one.</summary>
-    private Grid Cell(GalleryItem item)
-    {
-        var row = GalleryCards.Row(item, onboarding: false, installedNow: id => Installed(item, id), changed: () => { }, select: false);
-        row.CornerRadius = new CornerRadius(8);
-        var mark = PickedMark(radius: 8); // the picked row's mark, as in the Git tab's lists
-        var cell = new Grid { Children = { mark, row } };
-        cell.Tapped += (_, _) => Select(item.Slug);
-        _cells[item.Slug] = (cell, mark);
-        return cell;
-    }
-
     /// <summary>Installed or updated from the store: it stays in front; a toast opens the widget.</summary>
     private void Installed(GalleryItem item, string id)
     {
@@ -139,112 +195,130 @@ internal sealed class WidgetStorePage
         else Toast(_search, $"{item.Name} installed", action: ("Open", () => App.ShowWidget(id)));
     }
 
+    /// <summary>Opens an item's details beside the cards, or closes them (null).</summary>
     private void Select(string? slug)
     {
-        // The mark moves: only the row that had it and the one that gets it change.
-        if (_selected is { } was && _cells.TryGetValue(was, out var old)) old.Mark.Visibility = Visibility.Collapsed;
+        // The mark moves: only the card that had it and the one that gets it change.
+        var was = _selected is not null && _cards.TryGetValue(_selected, out var old) ? old : null;
+        was?.Mark(false);
         _selected = slug;
-        if (slug is not null && _cells.TryGetValue(slug, out var now)) now.Mark.Visibility = Visibility.Visible;
+        var now = slug is not null && _cards.TryGetValue(slug, out var card) ? card : null;
+        now?.Mark(true);
         ShowDetails();
+        _detailsScroll.ChangeView(null, 0, null, disableAnimation: true);
+        PlacePanel();
+        // The columns change with the panel, so the card moves: keep it in sight. Closed: the keyboard goes back to it.
+        if ((now ?? was) is not { Shown: true } at) return;
+        _body.DispatcherQueue.TryEnqueue(() =>
+        {
+            at.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            if (now is null) at.Root.Focus(FocusState.Programmatic);
+        });
     }
 
-    /// <summary>The search and the filter tab: shows the rows that match (kept, never rebuilt) and the headings over them.</summary>
+    /// <summary>The details beside the cards, or over them in a narrow tab.</summary>
+    private void PlacePanel()
+    {
+        _panel.Visibility = _selected is null ? Visibility.Collapsed : Visibility.Visible;
+        var over = _body.ActualWidth > 0 && _body.ActualWidth < Beside;
+        Grid.SetColumn(_panel, over ? 0 : 1);
+        Grid.SetColumnSpan(_panel, over ? 2 : 1);
+        _panel.Width = over ? double.NaN : PanelWidth;
+        _panel.Margin = new Thickness(over ? 32 : 0, 4, 32, 24);
+    }
+
+    /// <summary>The search and the filter tab: shows the cards that match (kept, never rebuilt), and each heading's count.</summary>
     private void Apply()
     {
         var words = _search.Text.Trim();
-        bool Matches(GalleryItem i) =>
-            (_filter == "all" || (_filter == "installed" ? GalleryCards.IsInstalled(i) : i.Type == _filter))
+        bool Matches(MarketplaceCard c) =>
+            _filter switch { "all" => true, "installed" => c.Has, "updates" => c.Newer, _ => c.Item.Type == _filter }
             && (words.Length == 0
-                || i.Name.Contains(words, StringComparison.CurrentCultureIgnoreCase)
-                || i.Description.Contains(words, StringComparison.CurrentCultureIgnoreCase)
-                || (i.Type ?? "").Contains(words, StringComparison.OrdinalIgnoreCase)
-                || (_handlers.TryGetValue(i.Slug, out var h) && Opens(h).Any(n => n.Contains(words.TrimStart('.'), StringComparison.OrdinalIgnoreCase))));
-        var anyFeatured = false;
-        var anyRest = false;
-        foreach (var item in _items)
+                || c.Item.Name.Contains(words, StringComparison.CurrentCultureIgnoreCase)
+                || c.Item.Description.Contains(words, StringComparison.CurrentCultureIgnoreCase)
+                || (c.Item.Type ?? "").Contains(words, StringComparison.OrdinalIgnoreCase)
+                || (_handlers.TryGetValue(c.Item.Slug, out var h) && Opens(h).Any(n => n.Contains(words.TrimStart('.'), StringComparison.OrdinalIgnoreCase))));
+        var any = false;
+        foreach (var section in _sections)
         {
-            var shown = Matches(item);
-            _cells[item.Slug].Cell.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
-            if (!shown) continue;
-            if (item.Featured is not null) anyFeatured = true;
-            else anyRest = true;
+            var n = 0;
+            foreach (var card in section.Cards)
+            {
+                var shown = Matches(card);
+                if (card.Shown != shown) card.Shown = shown;
+                if (shown) n++;
+            }
+            section.Head.Visibility = section.Grid.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (section.Count is not null) section.Count.Text = n.ToString();
+            section.Grid.InvalidateMeasure();
+            any |= n > 0;
         }
-        _featuredHead.Visibility = anyFeatured ? Visibility.Visible : Visibility.Collapsed;
-        _allHead.Visibility = anyRest ? Visibility.Visible : Visibility.Collapsed;
-        _none.Visibility = anyFeatured || anyRest ? Visibility.Collapsed : Visibility.Visible;
+        _none.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>The picked widget on the right (one element, drawn again when it or its install changes).</summary>
+    /// <summary>
+    /// The picked item's details (drawn again when it or its install changes): its icon, name, type and version, its
+    /// actions, its whole description, then what a widget uses, or the files a file handler opens and where.
+    /// </summary>
     private void ShowDetails()
     {
         _details.Children.Clear();
-        if (_items.FirstOrDefault(i => i.Slug == _selected) is not { } item) return;
-        if (_handlers.TryGetValue(item.Slug, out var handler)) { ShowHandler(item, handler); return; }
+        if (_selected is null || !_cards.TryGetValue(_selected, out var card)) return;
+        var item = card.Item;
         var p = Theme.Current;
         var store = WidgetHost.Instance.Store;
-        var installed = store.Installed(item);
-        var newer = installed is not null && store.UpdateAvailable(installed, item);
+        var handler = _handlers.GetValueOrDefault(item.Slug);
+        var widget = handler is null ? store.Installed(item) : null;
 
-        var name = new TextBlock { Text = item.Name, FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) };
-        var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var t in GalleryCards.Tags(item)) { t.VerticalAlignment = VerticalAlignment.Center; tags.Children.Add(t); }
-        var version = GalleryCards.Version(item.Version, newer ? store.InstalledVersion(installed!) : null);
-        tags.Children.Add(new TextBlock
-        {
-            Text = (version.Length > 0 ? version + " · " : "") + "Ships with Crew",
-            FontSize = 12.5,
-            Foreground = Theme.B(p.Text2),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (installed is null)
-        {
-            var install = CrewButton("\uE896", "Install", primary: true);
-            install.Click += (_, _) => Installed(item, GalleryCards.Install(item, select: false));
-            buttons.Children.Add(install);
-        }
-        else
-        {
-            var open = CrewButton("\uE8A7", "Open", primary: !newer);
-            open.Click += (_, _) => App.ShowWidget(installed.Id);
-            buttons.Children.Add(open);
-            if (newer)
-            {
-                var update = CrewButton("\uE896", "Update", primary: true);
-                update.Click += (_, _) => { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); };
-                buttons.Children.Add(update);
-            }
-            var again = CrewButton("\uE72C", "Reinstall");
-            again.Click += (_, _) => { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); };
-            var remove = CrewButton("\uE74D", "Remove");
-            remove.Click += async (_, _) => await GalleryCards.RemoveAsync(item, remove);
-            buttons.Children.Add(again);
-            buttons.Children.Add(remove);
-        }
-
-        var words = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center, Children = { name, tags, buttons } };
-        var top = new Grid { ColumnSpacing = 22 };
+        var name = new TextBlock { Text = item.Name, FontSize = 24, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text1) };
+        var meta = new TextBlock { Text = GalleryCards.Meta(item, null) + " · Ships with Crew", FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text2) };
+        var words = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0), Children = { name, meta } };
+        var top = new Grid { ColumnSpacing = 18 };
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var tile = GalleryCards.Tile(item, 96);
-        tile.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(words, 1);
-        top.Children.Add(tile);
+        top.Children.Add(GalleryCards.Tile(item, 72));
         top.Children.Add(words);
+
+        var buttons = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, Margin = new Thickness(0, 14, 0, 0) };
+        void Again() { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); }
+        void Button(string glyph, string label, Action<Button> run, bool primary = false)
+        {
+            var b = CrewButton(glyph, label, primary);
+            b.Click += (_, _) => run(b);
+            buttons.Children.Add(b);
+        }
+        if (!card.Has) Button("\uE896", "Install", _ => Installed(item, GalleryCards.Install(item, select: false)), primary: true);
+        else
+        {
+            if (card.Newer) Button("\uE895", "Update", _ => Again(), primary: true);
+            if (widget is not null) Button("\uE8A7", "Open", _ => App.ShowWidget(widget.Id));
+            if (!card.Newer) Button("\uE72C", "Reinstall", _ => Again());
+            Button("\uE74D", "Remove", async b => await GalleryCards.RemoveAsync(item, b));
+        }
 
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(top);
-        body.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 18, 0, 8) });
+        body.Children.Add(buttons);
+        body.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 14, 0, 0) });
         body.Children.Add(Head("Details"));
         body.Children.Add(new TextBlock { Text = item.Description, FontSize = 14, LineHeight = 22, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text1) });
-        body.Children.Add(Head("Uses"));
-        var uses = Gallery.Uses(item.Dir);
-        if (uses.Count == 0) body.Children.Add(UseLine("\uE72E", "Nothing outside the widget"));
-        foreach (var use in uses)
+        if (handler is not null) AddHandler(body, handler);
+        else
         {
-            var (glyph, text) = UseOf(use);
-            body.Children.Add(UseLine(glyph, text));
+            body.Children.Add(Head("Uses"));
+            var uses = Gallery.Uses(item.Dir);
+            if (uses.Count == 0) body.Children.Add(UseLine("\uE72E", "Nothing outside the widget"));
+            foreach (var use in uses)
+            {
+                var (glyph, text) = UseOf(use);
+                body.Children.Add(UseLine(glyph, text));
+            }
+        }
+        if (card.Newer && widget is not null && store.InstalledVersion(widget) is { } had && had != item.Version)
+        {
+            body.Children.Add(Head("Version"));
+            body.Children.Add(new TextBlock { Text = $"{had} installed, {item.Version} available", FontSize = 13.5, Foreground = Theme.B(p.Text2) });
         }
         _details.Children.Add(body);
     }
@@ -252,61 +326,13 @@ internal sealed class WidgetStorePage
     /// <summary>The names a handler opens: its extensions, whole file names, and names that start so ("Dockerfile*").</summary>
     private static IEnumerable<string> Opens(FileHandler h) => h.Extensions.Concat(h.Filenames).Concat(h.Prefixes.Select(x => x + "*"));
 
-    /// <summary>A file handler on the right: what it is, Install or Reinstall · Remove, and the files it opens.</summary>
-    private void ShowHandler(GalleryItem item, FileHandler h)
+    /// <summary>A file handler's own details: the files it opens, and where.</summary>
+    private static void AddHandler(StackPanel body, FileHandler h)
     {
         var p = Theme.Current;
-        var installed = GalleryCards.IsInstalled(item);
-        var name = new TextBlock { Text = item.Name, FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) };
-        var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var t in GalleryCards.Tags(item)) { t.VerticalAlignment = VerticalAlignment.Center; tags.Children.Add(t); }
-        var version = GalleryCards.Version(item.Version, null);
-        tags.Children.Add(new TextBlock
-        {
-            Text = (version.Length > 0 ? version + " · " : "") + "Ships with Crew",
-            FontSize = 12.5,
-            Foreground = Theme.B(p.Text2),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (!installed)
-        {
-            var install = CrewButton("\uE896", "Install", primary: true);
-            install.Click += (_, _) => Installed(item, GalleryCards.Install(item, select: false));
-            buttons.Children.Add(install);
-        }
-        else
-        {
-            var again = CrewButton("\uE72C", "Reinstall");
-            again.Click += (_, _) => { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); };
-            var remove = CrewButton("\uE74D", "Remove");
-            remove.Click += async (_, _) => await GalleryCards.RemoveAsync(item, remove);
-            buttons.Children.Add(again);
-            buttons.Children.Add(remove);
-        }
-        var words = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center, Children = { name, tags, buttons } };
-        var top = new Grid { ColumnSpacing = 22 };
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var tile = GalleryCards.Tile(item, 96);
-        tile.VerticalAlignment = VerticalAlignment.Top;
-        Grid.SetColumn(words, 1);
-        top.Children.Add(tile);
-        top.Children.Add(words);
-
-        var body = new StackPanel { Spacing = 10 };
-        body.Children.Add(top);
-        body.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 18, 0, 8) });
-        body.Children.Add(Head("Details"));
-        body.Children.Add(new TextBlock { Text = item.Description, FontSize = 14, LineHeight = 22, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text1) });
         body.Children.Add(Head("Opens"));
-        var files = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemHeight = 30 };
-        foreach (var n in Opens(h))
-        {
-            var pill = MergeDialog.Pill(n, Theme.B(p.Card2), Theme.B(p.Text2), caps: false);
-            pill.Margin = new Thickness(0, 0, 6, 6);
-            files.Children.Add(pill);
-        }
+        var files = new PullRequestsPage.WrapRow { Spacing = 6, LineSpacing = 6 };
+        foreach (var n in Opens(h)) files.Children.Add(MergeDialog.Pill(n, Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
         body.Children.Add(files);
         body.Children.Add(Head("Where"));
         body.Children.Add(UseLine(h.IsViewer ? "\uE8A1" : "\uE943",
@@ -314,7 +340,6 @@ internal sealed class WidgetStorePage
                     : "Shows these files in the Git tab's Files, with Code and its Editor beside Preview"
                 : "Colours these files in Files, diffs and pull requests"));
         if (h.Skill is not null) body.Children.Add(UseLine("\uE99A", "Tells Ask Claude how to read and make these files"));
-        _details.Children.Add(body);
     }
 
     private static (string Glyph, string Text) UseOf(string use) => use switch
@@ -328,14 +353,16 @@ internal sealed class WidgetStorePage
         _ => ("\uE946", use),
     };
 
-    private static StackPanel UseLine(string glyph, string text) => new()
+    private static Grid UseLine(string glyph, string text)
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = 10,
-        Children =
+        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+        var words = new TextBlock { Text = text, FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(Theme.Current.Text2) };
+        Grid.SetColumn(words, 1);
+        return new Grid
         {
-            new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(Theme.Current.Text2) },
-            new TextBlock { Text = text, FontSize = 13.5, Foreground = Theme.B(Theme.Current.Text2) },
-        },
-    };
+            ColumnSpacing = 10,
+            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
+            Children = { icon, words },
+        };
+    }
 }

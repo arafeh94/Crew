@@ -155,10 +155,10 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// The title bar's widgets button: the widgets page ("What should your next widget do?" and the featured widgets).
+    /// The title bar's widgets button and the Marketplace's Create Widget: the widgets page ("What should your next widget do?" and the featured widgets).
     /// One already open and not yet built comes to the front instead of another empty one.
     /// </summary>
-    private void OpenWidgetsPage()
+    public void OpenWidgetsPage()
     {
         if (_widgetPages.FirstOrDefault(e => !e.Value.Saved).Key is { } open)
         {

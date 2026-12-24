@@ -338,6 +338,13 @@ public partial class App : Application
         _main!.OpenWidgetStoreTab();
     }
 
+    /// <summary>The widgets page, to describe a new widget (the Marketplace's Create Widget).</summary>
+    public static void CreateWidget()
+    {
+        ShowMain();
+        _main!.OpenWidgetsPage();
+    }
+
     /// <summary>Brings up a widget's tab, if it is still open (from a "widget ready" notification).</summary>
     public static void ShowWidget(string widgetId)
     {

@@ -13,9 +13,9 @@ namespace Crew.App.Views;
 /// The ready-made widgets shipped in WidgetGallery\, as one compact list: a row per widget (icon tile, name, tags for
 /// featured and its type, version, a one-line description) and on the right Install, Update (this Crew ships a newer copy than the installed one), or
 /// ✓ Installed, which shows Reinstall and Remove on hover or click. The featured widgets (featured.json), then Open
-/// Marketplace (every widget, in its tab: <see cref="WidgetStorePage"/>, built on these rows). A row changes in place
-/// after an install, update or removal, here or in another view of the widget. The widget builder, Settings → Widgets,
-/// setup and the Marketplace all show this one component.
+/// Marketplace (every widget as a card, in its tab: <see cref="WidgetStorePage"/>). A row changes in place
+/// after an install, update or removal, here or in another view of the widget. The widget builder, Settings → Widgets
+/// and setup all show this one component.
 /// </summary>
 internal static class GalleryCards
 {
@@ -192,9 +192,9 @@ internal static class GalleryCards
 
     /// <summary>
     /// One widget's row: its tile, name, tags and version, a one-line description, and Install, Update or ✓ Installed
-    /// (Reinstall · Remove on hover). <paramref name="select"/>: an install or update brings its tab to the front.
+    /// (Reinstall · Remove on hover). An install or update brings its tab to the front (not in setup).
     /// </summary>
-    internal static Border Row(GalleryItem item, bool onboarding, Action<string> installedNow, Action changed, bool select = true)
+    internal static Border Row(GalleryItem item, bool onboarding, Action<string> installedNow, Action changed)
     {
         var p = Theme.Current;
         var store = WidgetHost.Instance.Store;
@@ -269,14 +269,6 @@ internal static class GalleryCards
         }
         void Refresh()
         {
-            if (IsHandler(item))
-            {
-                // A handler nobody changed takes the gallery's copy at start: there's never an update to offer.
-                has = IsInstalled(item);
-                version.Text = Version(item.Version, null);
-                Show();
-                return;
-            }
             installed = store.Installed(item);
             has = installed is not null;
             newer = installed is not null && store.UpdateAvailable(installed, item);
@@ -296,10 +288,10 @@ internal static class GalleryCards
             done.Click += (_, _) => { managing = true; Show(); reinstall.Focus(FocusState.Keyboard); };
         }
         // Each action refreshes this row, and every other view of the widget, through Raise.
-        install.Click += (_, _) => installedNow(Install(item, select && !onboarding));
+        install.Click += (_, _) => installedNow(Install(item, !onboarding));
         void Again()
         {
-            if (Reinstall(item, select && !onboarding) is { } id) installedNow(id);
+            if (Reinstall(item, !onboarding) is { } id) installedNow(id);
         }
         update.Click += (_, _) => Again();
         reinstall.Click += (_, _) => Again();
@@ -358,6 +350,14 @@ internal static class GalleryCards
         HandlerKinds.Language => Theme.Current.Accent,
         _ => null,
     };
+
+    /// <summary>What it is, in one quiet line: "Game · v1.5"; a file handler that guides Ask Claude adds "Skill".</summary>
+    internal static string Meta(GalleryItem item, string? installed) => string.Join(" · ", new[]
+    {
+        item.Type is { Length: > 0 } t ? char.ToUpperInvariant(t[0]) + t[1..] : "",
+        Version(item.Version, installed),
+        item.Skill ? "Skill" : "",
+    }.Where(x => x.Length > 0));
 
     /// <summary>"v1.2", or "v1.1 → v1.2" when an installed older version is given; empty without a version.</summary>
     internal static string Version(string? shipped, string? installed) =>
