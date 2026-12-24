@@ -5,22 +5,22 @@
   if (typeof module === "object" && module.exports) module.exports = make(require("./crew-room.js"), require("./maps.js"), require("./sim.js"));
   else root.TideRoom = make(root.CrewRoom, root.TideMaps, root.TideSim);
 })(typeof self !== "undefined" ? self : this, function (CrewRoom, Maps, Sim) {
-  const COLOURS = ["#2FA39A", "#B0578F", "#D39A35", "#7FA653"], GOODS = ["few", "normal", "plenty"], TIDES = ["slow", "normal", "fast"], PEACE = [0, 3000, 6000], LEVELS = ["easy", "medium", "hard"], SEATS = 4;
+  const COLOURS = ["#2FA39A", "#B0578F", "#D39A35", "#7FA653"], MODES = ["conquest", "hold"], GOODS = ["few", "normal", "plenty"], TIDES = ["slow", "normal", "fast"], PEACE = [0, 3000, 6000], LEVELS = ["easy", "medium", "hard"], SEATS = 4;
   const { int, num, isObj, account, name } = CrewRoom.check, one = (v, list, d) => list.includes(v) ? v : d;
   const freeColour = slots => [0, 1, 2, 3].find(c => !slots.some(s => s.colour === c)) || 0;
 
   /** The match as the host set it: the rules and who plays (a person has an account id, a bot a level). No two share a colour. */
   function setup(m) {
-    const seen = new Set(), slots = [];
+    const seen = new Set(), slots = [], mode = one(m.mode, MODES, "conquest");
     for (const s of (Array.isArray(m.slots) ? m.slots : []).slice(0, SEATS)) {
       if (!isObj(s)) continue; const id = account(s.id); if (id ? seen.has(id) : !LEVELS.includes(s.bot)) continue; if (id) seen.add(id);
       let colour = int(s.colour, 0, 3); if (slots.some(x => x.colour === colour)) colour = freeColour(slots);
-      slots.push({ id: id || "", name: id ? name(s.name) : "Bot", bot: id ? "" : s.bot, colour, team: int(s.team, 1, SEATS) });
+      slots.push({ id: id || "", name: id ? name(s.name) : "Bot", bot: id ? "" : s.bot, colour, team: mode === "hold" ? 1 : int(s.team, 1, SEATS) });
     }
-    return { map: Maps.byId(m.map) ? m.map : Maps.LIST[0].id, goods: one(m.goods, GOODS, "normal"), tides: one(m.tides, TIDES, "normal"), peace: one(m.peace, PEACE, 3000), slots };
+    return { mode, map: Maps.byId(m.map) ? m.map : Maps.LIST[0].id, goods: one(m.goods, GOODS, "normal"), tides: one(m.tides, TIDES, "normal"), peace: one(m.peace, PEACE, 3000), slots };
   }
   /** Why the match can't start yet, or "". */
-  const problem = s => s.slots.length < 2 ? "Add a bot or invite someone to play against." : new Set(s.slots.map(x => x.team)).size < 2 ? "Everyone is on the same team." : "";
+  const problem = s => s.mode === "hold" ? "" : s.slots.length < 2 ? "Add a bot or invite someone to play against." : new Set(s.slots.map(x => x.team)).size < 2 ? "Everyone is on the same team." : "";
   /** The seats after people came or went: those who left are out, newcomers take a free seat, or a bot's when it is full. */
   function seat(slots, here) {
     const ids = new Set(here.map(p => p.id)), out = slots.filter(s => s.bot || ids.has(s.id));
@@ -60,5 +60,5 @@
       ended: () => ({}),
     },
   });
-  return { ...scheme, COLOURS, GOODS, TIDES, PEACE, LEVELS, SEATS, MOST, freeColour, setup, problem, seat, order };
+  return { ...scheme, COLOURS, MODES, GOODS, TIDES, PEACE, LEVELS, SEATS, MOST, freeColour, setup, problem, seat, order };
 });

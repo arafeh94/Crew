@@ -18,8 +18,8 @@
     store: { name: "Store", tab: "work", w: 3, h: 2, hp: 500, time: 90, cost: { timber: 20 } },
     alehouse: { name: "Alehouse", tab: "work", w: 3, h: 2, hp: 400, time: 140, cost: { timber: 35 }, jobs: 2, takes: { food: .015 } },
     wall: { name: "Wall", tab: "walls", w: 1, h: 1, hp: 700, time: 15, cost: { stone: 2 }, up: 1 },
-    tower: { name: "Tower", tab: "walls", w: 2, h: 2, hp: 2200, time: 120, cost: { stone: 30 }, up: 1, far: 3 },
-    gate: { name: "Gate", tab: "walls", w: 2, h: 2, hp: 1500, time: 80, cost: { timber: 20 } },
+    tower: { name: "Tower", tab: "walls", w: 2, h: 2, hp: 2200, time: 120, cost: { stone: 30 }, up: 1, far: 3, over: true },
+    gate: { name: "Gate", tab: "walls", w: 2, h: 2, hp: 1500, time: 80, cost: { timber: 20 }, over: true },
     stairs: { name: "Stairs", tab: "walls", w: 1, h: 1, hp: 400, time: 25, cost: { stone: 5 }, up: 2 },
     pitch: { name: "Pitch", tab: "walls", w: 1, h: 1, hp: 300, time: 60, cost: { timber: 15 }, burns: 110, reload: 250 },
     stakes: { name: "Stakes", tab: "walls", w: 1, h: 1, hp: 200, time: 20, cost: { timber: 6 }, open: true, pricks: 14 },
@@ -34,20 +34,22 @@
   for (const [k, v] of Object.entries(KINDS)) { v.k = k; v.b = v.w != null; v.armour = v.b ? 2 : v.engine ? 1 : 0; v.crew = v.crew || 1; }
   const GOODS = ["timber", "stone", "food", "arms", "coin"], START = { few: [90, 60, 70, 6, 80], normal: [220, 160, 120, 14, 200], plenty: [500, 420, 300, 40, 600] };
   const FOOD = [["None", 0, -8], ["Half", .5, -3], ["Full", 1, 4], ["Extra", 1.6, 7]], TAX = [["None", 0, 3], ["Low", .0016, 1], ["Fair", .0032, -2], ["High", .006, -6]];
-  const TIDES = { slow: [2400, 1200], normal: [1800, 900], fast: [1100, 600] }, EAT = .0025, CROWD = 160;
+  const TIDES = { slow: [2400, 1200], normal: [1800, 900], fast: [1100, 600] }, EAT = .0025, CROWD = 160, WAVES = 6;
 
   const inside = (x, y) => x >= 0 && y >= 0 && x < N && y < N, foes = (w, a, b) => w.players[a].team !== w.players[b].team;
   const cx = e => e.b ? e.x + e.w / 2 : e.x, cy = e => e.b ? e.y + e.h / 2 : e.y;
 
-  /** o: {map, seed, goods, tides, peace (ticks), players: [{name, team, bot: ""|"easy"|"medium"|"hard"}]} (2 to 4). */
+  /** o: {map, mode: "conquest"|"hold", seed, goods, tides, peace (ticks), players: [{name, team, bot: ""|"easy"|"medium"|"hard"}]}
+   *  (2 to 4; from 1 to hold out). To hold out is to stand together against raiders, who are one more player without a keep. */
   function create(o) {
     const m = Maps.build(o.map), [high, low] = TIDES[o.tides] || TIDES.normal;
-    const w = { map: o.map, tick: 0, seed: o.seed >>> 0, land: m.land, homes: m.at, high, lowFor: low, peace: Math.max(0, o.peace | 0), from: Math.max(0, (o.peace | 0) - high), at: new Int32Array(N * N), ladders: new Int8Array(N * N).fill(-1), next: 1, list: [], by: new Map(), ev: [], fields: new Map(), version: 1, low: false, players: [], over: null };
+    const w = { map: o.map, tick: 0, seed: o.seed >>> 0, land: m.land, homes: m.at, high, lowFor: low, peace: Math.max(0, o.peace | 0), from: Math.max(0, (o.peace | 0) - high), at: new Int32Array(N * N), ladders: new Int8Array(N * N).fill(-1), next: 1, list: [], by: new Map(), ev: [], fields: new Map(), version: 1, low: false, players: [], over: null, hold: o.mode === "hold", wave: 0 };
     o.players.forEach((p, i) => {
       const s = START[o.goods] || START.normal, P = { i, name: p.name, team: p.team, bot: p.bot || "", alive: true, people: 14, homes: 0, busy: 0, mood: 60, meal: 2, tax: 2, fed: true, queue: [], rally: null, count: {}, troops: 0, mind: {}, stats: { trained: 0, lost: 0, killed: 0, drowned: 0 }, alarm: -999 };
       GOODS.forEach((g, j) => { P[g] = s[j]; }); w.players.push(P); const [x, y] = m.at[i];
       const k = add(w, i, "keep", x - 2, y - 2); k.built = 1; k.hp = KINDS.keep.hp; P.keep = k.id; for (let j = 0; j < 6; j++) unit(w, i, j < 3 ? "spear" : "archer", x - 2.5 + j, y + 4.5);
     });
+    if (w.hold) { const P = { ...w.players[0], i: w.players.length, name: "Raiders", team: 9, bot: "", raid: true, people: 0, mood: 0, keep: 0, queue: [], count: {}, mind: {}, stats: { trained: 0, lost: 0, killed: 0, drowned: 0 } }; for (const g of GOODS) P[g] = 0; w.players.push(P); }
     tally(w); return w;
   }
   const rand = w => { w.seed = (w.seed + 0x6D2B79F5) >>> 0; let t = Math.imul(w.seed ^ (w.seed >>> 15), w.seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -61,8 +63,22 @@
   function tide(w, t = w.tick) { if (t < w.from) return { low: false, left: w.from + w.high - t }; const c = w.high + w.lowFor, q = (t - w.from) % c; return q < w.high ? { low: false, left: w.high - q } : { low: true, left: c - q }; }
   function turnTide(w) {
     const low = tide(w).low; if (low === w.low) return; w.low = low; if (!low) w.ladders.fill(-1); changed(w);   // the sea takes the ladders with it
-    w.ev.push({ t: "tide", low });
+    w.ev.push({ t: "tide", low }); if (low && w.hold && w.wave < WAVES) raid(w);
     if (!low) for (const u of w.list.filter(e => !e.b && w.land[tileOf(e)] === SAND)) { w.players[u.p].stats.drowned++; w.ev.push({ t: "drown", x: u.x, y: u.y, p: u.p, k: u.k }); remove(w, u); }
+  }
+  /** The raiders' next wave: it lands in the middle of every sandbar that leads to someone, and goes for the nearest keep. */
+  function raid(w) {
+    const P = w.players[w.players.length - 1], n = w.players.length - 1, bars = Maps.byId(w.map).bars.filter(b => b.some(i => i < n && w.players[i].alive)); w.wave++; w.ev.push({ t: "wave", n: w.wave });
+    const each = Math.round((6 + w.wave * 7) * (.55 + .45 * n) / Math.max(1, bars.length));
+    for (const [i, j] of bars) {
+      const x = (w.homes[i][0] + w.homes[j][0]) / 2, y = (w.homes[i][1] + w.homes[j][1]) / 2, put = k => { P.stats.trained++; return unit(w, P.i, k, x + rand(w) * 3 - 1.5, y + rand(w) * 3 - 1.5); };
+      for (let q = 0; q < each; q++) put(q % 9 === 8 && w.wave > 1 ? "ladder" : w.wave > 3 && q % 5 === 4 ? "warden" : ["spear", "spear", "archer", "shield"][q % 4]);
+      if (w.wave > 1) for (let q = 0; q < (w.wave >> 1); q++) put("ram"); if (w.wave > 3) put("slinger");
+    }
+    w.recount = true;
+  }
+  function raiders(w) { // whoever has nothing to do goes for the nearest keep
+    const p = w.players.length - 1; for (const u of w.list) { if (u.b || u.p !== p || u.o) continue; let best = null, d = 1e9; for (const P of w.players) { const k = P.alive && !P.raid && w.by.get(P.keep); if (!k) continue; const q = gap2(u.x, u.y, k); if (q < d) { d = q; best = k; } } if (best) order(w, [u], { t: "attack", id: best.id }); }
   }
   const tileOf = u => Math.floor(u.y) * N + Math.floor(u.x);
 
@@ -111,9 +127,11 @@
   const pay = (P, cost) => { for (const g of GOODS) if (cost[g]) P[g] -= cost[g]; };
   /** Why p can't have k now ("" when they can). */
   function blocked(w, p, k) { const P = w.players[p], K = KINDS[k]; if (K.b) return why(P, K.cost); if (P.queue.length >= 20) return "The queue is full"; if (P.troops + P.queue.length >= CROWD) return "Your army is full"; return why(P, K.cost) || (P.people - 4 < K.crew ? "Needs more people" : ""); }
+  /** A tower or a gate may take the place of one's own wall. */
+  const ownWall = (w, p, t) => { const b = w.by.get(w.at[t]); return !!b && b.k === "wall" && b.p === p; };
   function canPlace(w, p, k, x, y) {
     const K = KINDS[k], [hx, hy] = w.homes[p]; let rock = 0;
-    for (let j = 0; j < K.h; j++) for (let i = 0; i < K.w; i++) { const X = x + i, Y = y + j, t = Y * N + X; if (!inside(X, Y) || w.at[t] || (X - hx) ** 2 + (Y - hy) ** 2 > REACH * REACH) return false; if (w.land[t] === ROCK) rock++; else if (w.land[t] !== LAND) return false; }
+    for (let j = 0; j < K.h; j++) for (let i = 0; i < K.w; i++) { const X = x + i, Y = y + j, t = Y * N + X; if (!inside(X, Y) || (w.at[t] && !(K.over && ownWall(w, p, t))) || (X - hx) ** 2 + (Y - hy) ** 2 > REACH * REACH) return false; if (w.land[t] === ROCK) rock++; else if (w.land[t] !== LAND) return false; }
     if (K.on === ROCK && rock < K.w * K.h / 2) return false;
     for (const u of w.list) if (!u.b && foes(w, p, u.p) && u.x > x - 2 && u.x < x + K.w + 2 && u.y > y - 2 && u.y < y + K.h + 2) return false;
     return true;
@@ -134,7 +152,7 @@
       if (K.gives) for (const g of GOODS) if (K.gives[g]) P.make[g] += K.gives[g] * f * (b.k === "farm" ? 1 + Math.min(.6, .6 * 3 * (P.count.mill || 0) / Math.max(1, P.count.farm)) : 1);
     }
     for (const P of w.players) {
-      if (!P.alive) continue; const cap = room(P), eat = P.people * EAT * FOOD[P.meal][1]; P.make.coin = P.people * TAX[P.tax][1];
+      if (!P.alive || P.raid) continue; const cap = room(P), eat = P.people * EAT * FOOD[P.meal][1]; P.make.coin = P.people * TAX[P.tax][1];
       for (const g of GOODS) P[g] = Math.min(g === "coin" ? 99999 : Math.max(cap, P[g]), P[g] + P.make[g]);
       P.fed = P.food >= eat; P.food = Math.max(0, P.food - eat);
       if (w.tick % 10 === 0) { let m = 0; for (const [, n] of moods(P)) m += n; P.mood = Math.min(100, Math.max(0, P.mood + m / 10)); }
@@ -149,7 +167,7 @@
   function command(w, p, c) {
     const P = w.players[p]; if (!P || !c) return; if (c.t === "left") { P.bot = P.bot || "medium"; return; } if (!P.alive) return;
     const K = Object.prototype.hasOwnProperty.call(KINDS, c.k) ? KINDS[c.k] : null;
-    if (c.t === "build" && K && K.b && K.tab) { if (blocked(w, p, c.k) || !canPlace(w, p, c.k, c.x, c.y)) return; pay(P, K.cost); nudge(w, add(w, p, c.k, c.x, c.y)); return; }
+    if (c.t === "build" && K && K.b && K.tab) { if (blocked(w, p, c.k) || !canPlace(w, p, c.k, c.x, c.y)) return; pay(P, K.cost); if (K.over) for (let j = 0; j < K.h; j++) for (let i = 0; i < K.w; i++) { const b = on(w, (c.y + j) * N + c.x + i); if (b) remove(w, b); } nudge(w, add(w, p, c.k, c.x, c.y)); return; }
     if (c.t === "wall") { for (const [x, y] of line(c.x, c.y, c.X, c.Y)) command(w, p, { t: "build", k: "wall", x, y }); return; }
     if (c.t === "train" && K && !K.b) { if (blocked(w, p, c.k)) return; pay(P, K.cost); P.people -= K.crew; P.queue.push({ k: c.k, left: K.time, time: K.time }); return; }
     if (c.t === "cancel" && K) { for (let i = P.queue.length - 1; i >= 0; i--) if (P.queue[i].k === c.k) { P.queue.splice(i, 1); for (const g of GOODS) if (K.cost[g]) P[g] += K.cost[g]; P.people += K.crew; break; } return; }
@@ -251,14 +269,15 @@
   function tick(w, orders, think) {
     w.ev = []; if (w.over) return w.ev; w.tick++; turnTide(w); for (const u of w.list) if (!u.b) { u.px = u.x; u.py = u.y; }
     for (const [p, c] of orders || []) command(w, p, c); if (think) for (const P of w.players) if (P.bot && P.alive) think(w, P.i);
-    live(w); squares(w); for (const u of w.list.slice()) if (!u.b && u.hp > 0) act(w, u); defences(w); spread(w, w.list.filter(u => !u.b));
+    live(w); if (w.hold && w.tick % 20 === 0) raiders(w); squares(w); for (const u of w.list.slice()) if (!u.b && u.hp > 0) act(w, u); defences(w); spread(w, w.list.filter(u => !u.b));
     if (w.recount || w.tick % 20 === 0) { w.recount = false; tally(w); } judge(w); return w.ev;
   }
   function judge(w) {
-    for (const P of w.players) if (P.alive && !w.by.has(P.keep)) { P.alive = false; w.ev.push({ t: "out", p: P.i }); for (const e of w.list.filter(x => x.p === P.i && !x.b)) remove(w, e); }
+    for (const P of w.players) if (P.alive && !P.raid && !w.by.has(P.keep)) { P.alive = false; w.ev.push({ t: "out", p: P.i }); for (const e of w.list.filter(x => x.p === P.i && !x.b)) remove(w, e); }
+    if (w.hold && w.wave >= WAVES && !w.low) w.players[w.players.length - 1].alive = false;   // the sea came back after the last wave: the hold stands
     const teams = new Set(w.players.filter(P => P.alive).map(P => P.team)); if (teams.size < 2) { w.over = { team: teams.size ? [...teams][0] : -1 }; w.ev.push({ t: "over", team: w.over.team }); }
   }
   /** A number all PCs must agree on: a different one means the matches have drifted apart. */
   function hash(w) { let h = w.tick ^ w.seed; const mix = n => { h = Math.imul(h ^ (n | 0), 16777619); }; for (const P of w.players) { for (const g of GOODS) mix(P[g] * 64); mix(P.people); mix(P.mood * 64); } for (const e of w.list) { mix(e.id); mix(e.hp * 16); mix(e.x * 1024); mix(e.y * 1024); } return h >>> 0; }
-  return { N, TICKS, REACH, KINDS, GOODS, FOOD, TAX, TIDES, CROWD, create, tick, command, blocked, canPlace, besieged, line, tide, level, moods, room, foes, cx, cy, gap2, hash, rand, unit, add, field, exit };
+  return { N, TICKS, REACH, KINDS, GOODS, FOOD, TAX, TIDES, CROWD, WAVES, create, tick, command, blocked, canPlace, besieged, line, tide, level, moods, room, foes, cx, cy, gap2, hash, rand, unit, add, field, exit };
 });

@@ -45,3 +45,13 @@ test("640 fighting at once stays well inside a tick", () => {
   const w = make({ players: [1, 2, 1, 2].map((team, i) => ({ name: "p" + i, team })) }); clear(w); ring(w, 0, 6); w.low = true; w.high = 0; const [x, y] = w.homes[0], K = ["spear", "archer", "shield", "warden"]; for (let p = 0; p < 4; p++) for (let i = 0; i < 160; i++) Sim.unit(w, p, K[i % 4], x - 8 + i % 16 + .5, y + (p % 2 ? 8 : 3) + (i >> 4) * .3); for (const p of [1, 3]) Sim.command(w, p, { t: "attack", ids: w.list.filter(e => !e.b && e.p === p).map(e => e.id), id: w.players[0].keep });
   const ms = []; for (let i = 0; i < 100; i++) { const t = performance.now(); Sim.tick(w, []); ms.push(performance.now() - t); } ms.sort((a, b) => a - b); console.log("tick ms: middle", ms[50].toFixed(2), "slowest", ms[99].toFixed(2)); assert.ok(ms[95] < 50);
 });
+test("a tower or a gate takes the place of your own wall, and only yours", () => {
+  const w = make(); clear(w); const [x, y] = ring(w, 0, 6), P = w.players[0]; P.stone = P.timber = 500; const on = Sim.unit(w, 0, "archer", x + .5, y + 6.5); on.up = 1;
+  assert.ok(Sim.canPlace(w, 0, "gate", x, y + 6)); assert.ok(!Sim.canPlace(w, 0, "farm", x, y + 6)); assert.ok(!Sim.canPlace(w, 1, "gate", x, y + 6));
+  Sim.command(w, 0, { t: "build", k: "gate", x, y: y + 6 }); assert.equal(w.by.get(w.at[(y + 6) * N + x]).k, "gate"); assert.equal(w.by.get(w.at[(y + 7) * N + x + 1]).k, "gate"); assert.ok(!(on.x > x && on.x < x + 2 && on.y > y + 6 && on.y < y + 8), "the archer steps aside");
+});
+test("holding out: raiders land at every low tide; a bot alone and a hold that does nothing both end, the same way each time", () => {
+  const play = (bot, n) => { const w = Sim.create({ map: "ring", mode: "hold", seed: 5, goods: "normal", tides: "fast", peace: 0, players: Array.from({ length: n }, (_, i) => ({ name: "p" + i, team: 1, bot })) }); let most = 0; for (let i = 0; i < 24000 && !w.over; i++) { Sim.tick(w, [], Bot.think); most = Math.max(most, w.players[n].troops); } return { w, most, h: Sim.hash(w) }; };
+  const none = play("", 1), a = play("hard", 2), b = play("hard", 2); console.log("alone, idle:", none.w.over, "wave", none.w.wave, "| two hard bots:", a.w.over, "wave", a.w.wave, "raiders at once", a.most, "minutes", a.w.tick / 600);
+  assert.deepEqual(none.w.over, { team: 9 }); assert.ok(a.w.over); assert.equal(a.h, b.h); assert.ok(a.most > 20);
+});

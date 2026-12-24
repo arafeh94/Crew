@@ -1,0 +1,8 @@
+{
+  "name": "Tidekeep",
+  "version": "1.0",
+  "type": "game",
+  "icon": "\uE825",
+  "color": "accent",
+  "description": "A castle game ruled by the tide. Build your hold while the sea keeps everyone out, then defend it, or cross the sandbars to take another, when the water drops. Play against bots, with and against up to three teammates live, or hold out together against raiders."
+}
