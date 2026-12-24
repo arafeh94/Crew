@@ -10,7 +10,11 @@
   const AVATAR = ["info", "ok", "review", "accent-text", "warn"], CAP = s => s[0].toUpperCase() + s.slice(1);
   let me = null, team = [], net = null, invites = [], B = null;
   const no = new Set();
-  let M = R.setup({ map: "river", slots: [] });
+  let M = R.setup({ map: "river", slots: [] }), nation = "north"; // yours; kept for the next battle
+  const NATIONS = Object.entries(S.NATIONS), anyNation = () => NATIONS[Math.floor(Math.random() * NATIONS.length)][0];
+  /** A nation's own mark. */
+  const MARK = { north: "M2 18 9 5l3 6 2-3 8 10z", solvane: "M12 7.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9ZM11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM3.6 5 5 3.6l2.8 2.8-1.4 1.4zM16.2 17.6l1.4-1.4 2.8 2.8-1.4 1.4zM3.6 19l2.8-2.8 1.4 1.4L5 20.4zM16.2 6.4 19 3.6 20.4 5l-2.8 2.8z", verdania: "M12 1c5 3 7 7 7 11s-3 7-6 7.6V23h-2v-3.4C8 19 5 16 5 12s2-8 7-11Z", kestrel: "M14 1 4 13.5h6.5L9 23l11-13h-7z" };
+  function sign(n) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "sign " + n); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", MARK[n]); s.append(p); return s; }
 
   let toastT = 0;
   function toast(text, bad) { const t = $("toast"); t.textContent = text; t.classList.toggle("error", !!bad); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3000); }
@@ -18,14 +22,18 @@
   // The ground is painted by the graphics card on its own canvas; without one, A.ground draws a plain one.
   const land = window.CommandLand.create($("land")), calm = matchMedia("(prefers-reduced-motion: reduce)");
 
+  const pics = new Map(), iconOf = (k, c) => { const key = k + c; if (!pics.has(key)) pics.set(key, A.icon(k, c, 104, 84)); return pics.get(key); };
+
   // ---------- the lobby
   const myId = () => me && me.accountId ? me.accountId : "me", hosting = () => !net || net.role !== "guest";
-  const mine = () => ({ id: myId(), name: me && me.name || "You", bot: "", colour: 0, team: 1 });
+  const mine = () => ({ id: myId(), name: me && me.name || "You", bot: "", colour: 0, team: 1, nation });
   const freeColour = () => [0, 1, 2, 3].find(c => !M.slots.some(s => s.colour === c)) ?? 0;
   function changed() {
-    if (hosting()) crew.storage.set("match", { map: M.map, ore: M.ore, speed: M.speed, fog: M.fog, win: M.win, bots: M.slots.filter(s => s.bot).map(s => ({ bot: s.bot, team: s.team })) }).catch(() => {});
+    if (hosting()) crew.storage.set("match", { map: M.map, ore: M.ore, speed: M.speed, fog: M.fog, win: M.win, nation, bots: M.slots.filter(s => s.bot).map(s => ({ bot: s.bot, team: s.team, nation: s.nation })) }).catch(() => {});
     if (net && net.role === "host") net.broadcast({ t: "setup", ...M }); drawLobby();
   }
+  /** Your own nation: a guest tells the host, whose list everyone sees. */
+  function choose(n) { nation = n; const s = M.slots.find(x => x.id === myId()); if (s) s.nation = n; if (hosting()) return changed(); crew.storage.get("match").then(m => crew.storage.set("match", { ...(m || {}), nation })).catch(() => {}); net.broadcast({ t: "nation", nation }); drawLobby(); }
   function drawLobby() {
     const can = hosting(), wait = net && net.role === "guest" && !M.slots.length;
     $("solo").setAttribute("aria-pressed", !net); $("mates").setAttribute("aria-pressed", !!net); $("solo").disabled = $("mates").disabled = !can; $("go").hidden = !can;
@@ -34,10 +42,11 @@
       av.style.setProperty("--c", `var(--${AVATAR[i]})`); av.setAttribute("aria-hidden", "true"); w.append(el("b", "", you ? "You" : s.bot ? "Bot" : s.name), el("small", "", s.bot ? CAP(s.bot) : i === 0 && net ? "Host" : you ? "" : "Ready"));
       c.style.setProperty("--c", R.COLOURS[s.colour]); c.setAttribute("aria-label", `Colour of ${s.bot ? "bot" : s.name}`); c.disabled = !can;
       const pickOf = (list, now, label, set) => { const x = el("select", "field"); for (const [v, t] of list) { const o = el("option", "", t); o.value = v; x.append(o); } x.value = now; x.disabled = !can; x.setAttribute("aria-label", label); x.onchange = () => { set(x.value); changed(); }; return x; };
-      li.append(av, w, c); if (s.bot) li.append(pickOf(R.LEVELS.map(l => [l, CAP(l)]), s.bot, "Bot's level", v => { s.bot = v; })); li.append(pickOf([1, 2, 3, 4].map(t => [t, `Team ${t}`]), s.team, `Team of ${s.bot ? "bot" : s.name}`, v => { s.team = +v; }));
+      const flag = el("span", "flag"), whose = pickOf(NATIONS.map(([k, n]) => [k, n.name]), s.nation, `Nation of ${s.bot ? "bot" : s.name}`, v => { s.nation = v; }); whose.disabled = you ? false : !can || !s.bot; if (you) whose.onchange = () => choose(whose.value); flag.append(sign(s.nation), whose);
+      li.append(av, w); if (s.bot) li.append(pickOf(R.LEVELS.map(l => [l, CAP(l)]), s.bot, "Bot's level", v => { s.bot = v; })); li.append(c, flag, pickOf([1, 2, 3, 4].map(t => [t, `Team ${t}`]), s.team, `Team of ${s.bot ? "bot" : s.name}`, v => { s.team = +v; }));
       const d = button("drop g", "\uE711", () => { M.slots.splice(i, 1); changed(); }); d.setAttribute("aria-label", "Remove bot"); d.hidden = !s.bot || !can; li.append(d); return li;
     }), ...(wait ? [el("li", "muted", "Joining the room")] : []));
-    $("addBot").hidden = !can; $("addBot").disabled = M.slots.length >= 4; $("inviteBtn").hidden = !net || !can; $("inviteBtn").disabled = !net || !net.room || M.slots.filter(s => s.id).length >= 4; $("leave").hidden = can;
+    const my = M.slots.find(s => s.id === myId()); $("nations").replaceChildren(...(my ? NATIONS.map(([k, n]) => { const b = button("", "", () => choose(k)), h = el("span", "head"), pic = el("canvas"), col = R.COLOURS[my.colour]; h.append(sign(k), el("b", "", n.name)); pic.width = 248; pic.height = 144; const q = pic.getContext("2d"); q.drawImage(iconOf(n.units[0], col), -34, 22, 144, 116); q.drawImage(iconOf(n.units[1], col), 68, 8, 172, 139); b.append(h, el("span", "muted", n.about), el("span", "", n.units.map(u => S.KINDS[u].name).join(", ")), pic); b.setAttribute("aria-pressed", my.nation === k); return b; }) : [])); $("addBot").hidden = !can; $("addBot").disabled = M.slots.length >= 4; $("inviteBtn").hidden = !net || !can; $("inviteBtn").disabled = !net || !net.room || M.slots.filter(s => s.id).length >= 4; $("leave").hidden = can;
     const p = R.problem(M); $("go").disabled = !!p || (net && net.connecting() > 0); $("note").textContent = can ? p : wait ? "" : `${first(net.room.host.name)} starts the battle.`;
     const row = (label, list, now, set) => { const d = el("div"), g = el("div", "seg"); g.setAttribute("role", "group"); g.setAttribute("aria-label", label); for (const [v, t] of list) { const b = button("", t, () => { set(v); changed(); }); b.setAttribute("aria-pressed", v === now); b.disabled = !can; g.append(b); } d.append(el("span", "", label), g); return d; };
     $("match").replaceChildren(row("Starting ore", R.ORE.map(o => [o, number(o)]), M.ore, v => { M.ore = v; }), row("Speed", Object.keys(R.SPEEDS).map(s => [s, CAP(s)]), M.speed, v => { M.speed = v; }), row("Fog of war", [[true, "On"], [false, "Off"]], M.fog, v => { M.fog = v; }), row("Win by", [["hq", "Destroy the HQ"], ["all", "Destroy all"]], M.win, v => { M.win = v; }));
@@ -45,7 +54,7 @@
     const m = Maps.byId(M.map); plan($("bigMap"), M.map, M.slots); $("mapName").textContent = m.name; $("mapAbout").textContent = `Up to 4 players · ${m.about.toLowerCase()}`;
   }
   // While you choose, the pictures this battle needs are made, so it starts without a stutter.
-  setInterval(() => { if (!B && !document.hidden && M.slots.length) { A.warm(M.map, [...new Set(M.slots.map(s => R.COLOURS[s.colour]))]); A.bake(2); } }, 25);
+  setInterval(() => { if (!B && !document.hidden && M.slots.length) { A.warm(M.map, M.slots.map(s => ({ colour: R.COLOURS[s.colour], nation: s.nation }))); A.bake(2); } }, 25);
   /** A small picture of a map; with the players, their colours at their starts. */
   const plans = new Map();
   function plan(c, id, slots) {
@@ -53,7 +62,7 @@
     const g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingQuality = "high"; g.drawImage(plans.get(id), 0, 0, c.width, c.height);
     (slots || []).forEach((s, i) => { const [x, y] = A.iso(Maps.STARTS[i][0] + 2, Maps.STARTS[i][1] + 2), k = c.width / (N * A.TX * 2); g.beginPath(); g.arc((x + N * A.TX) * k, y * k, 13, 0, 7); g.fillStyle = R.COLOURS[s.colour]; g.fill(); g.lineWidth = 3; g.strokeStyle = "#fff"; g.stroke(); });
   }
-  $("addBot").onclick = () => { M.slots.push({ id: "", name: "Bot", bot: "medium", colour: freeColour(), team: M.slots.some(s => s.team === 2) && net ? 1 : 2 }); changed(); };
+  $("addBot").onclick = () => { M.slots.push({ id: "", name: "Bot", bot: "medium", nation: anyNation(), colour: freeColour(), team: M.slots.some(s => s.team === 2) && net ? 1 : 2 }); changed(); };
   $("go").onclick = () => {
     if (!hosting() || R.problem(M)) return; const m = { t: "start", ...R.setup(M), seed: crypto.getRandomValues(new Uint32Array(1))[0] };
     if (net) { net.setState("playing"); net.broadcast(m); } begin(m);
@@ -74,11 +83,12 @@
   /** The host's list follows who is in the room; a newcomer takes a bot's place when the table is full. */
   function gather() {
     const here = net.players().filter(p => p.host || p.state === "open"), ids = new Set(here.map(p => p.id)); M.slots = M.slots.filter(s => s.bot || ids.has(s.id));
-    for (const p of here) if (!M.slots.some(s => s.id === p.id)) { if (M.slots.length >= 4) { const i = M.slots.findIndex(s => s.bot); if (i >= 0) M.slots.splice(i, 1); else continue; } M.slots.push({ id: p.id, name: p.name, bot: "", colour: freeColour(), team: M.slots.some(s => s.team === 2) ? 1 : 2 }); }
+    for (const p of here) if (!M.slots.some(s => s.id === p.id)) { if (M.slots.length >= 4) { const i = M.slots.findIndex(s => s.bot); if (i >= 0) M.slots.splice(i, 1); else continue; } M.slots.push({ id: p.id, name: p.name, bot: "", nation: "north", colour: freeColour(), team: M.slots.some(s => s.team === 2) ? 1 : 2 }); }
     changed();
   }
   function heard(m) {
-    if (m.t === "setup" && net.role === "guest" && !B) { const { t, from, ...s } = m; M = s; drawLobby(); }
+    if (m.t === "setup" && net.role === "guest" && !B) { const { t, from, ...s } = m, i = s.slots.find(x => x.id === myId()); M = s; if (i && !net.told) { net.told = true; if (i.nation !== nation) return choose(nation); } drawLobby(); }
+    else if (m.t === "nation" && net.role === "host" && !B) { const s = M.slots.find(x => x.id === m.from); if (s && s.nation !== m.nation) { s.nation = m.nation; changed(); } }
     else if (m.t === "start" && net.role === "guest" && !B) { M = R.setup(m); begin(m); }
     else if (!B || !B.live) return;
     else if (m.t === "orders" && net.role === "host") { const i = B.ids.indexOf(m.from); if (i >= 0) for (const c of m.c) B.pending.push([i, c]); }
@@ -87,7 +97,7 @@
     else if (m.t === "sum" && net.role === "host") { const had = B.sums.get(m.n); if (had != null && had !== m.h) { net.broadcast({ t: "ended" }); stop("The battle stopped", "The two PCs no longer showed the same battle."); } }
     else if (m.t === "ended") stop("The battle stopped", "The two PCs no longer showed the same battle.");
   }
-  function alone() { const p = net; net = null; M.slots = [mine(), ...M.slots.filter(s => s.bot)].slice(0, 4); M.slots.forEach((s, i) => { if (i && s.colour === 0) s.colour = freeColour(); }); if (M.slots.length < 2) M.slots.push({ id: "", name: "Bot", bot: "easy", colour: freeColour(), team: 2 }); drawLobby(); if (p) p.leave(); look(); }
+  function alone() { const p = net; net = null; M.slots = [mine(), ...M.slots.filter(s => s.bot)].slice(0, 4); M.slots.forEach((s, i) => { if (i && s.colour === 0) s.colour = freeColour(); }); if (M.slots.length < 2) M.slots.push({ id: "", name: "Bot", bot: "easy", nation: anyNation(), colour: freeColour(), team: 2 }); drawLobby(); if (p) p.leave(); look(); }
   $("solo").onclick = () => { if (net) alone(); }; $("leave").onclick = alone;
   $("mates").onclick = async () => {
     if (net) return; if (!live()) return toast("Connect Jira in Crew's Settings first.", true);
@@ -105,10 +115,10 @@
 
   // ---------- a battle: its clock
   function begin(m) {
-    const w = S.create({ map: m.map, seed: m.seed, ore: m.ore, win: m.win, players: m.slots.map(s => ({ name: s.name, team: s.team, bot: s.bot })) }), i = Math.max(0, m.slots.findIndex(s => s.id === myId()));
+    const w = S.create({ map: m.map, seed: m.seed, ore: m.ore, win: m.win, players: m.slots.map(s => ({ name: s.name, team: s.team, nation: s.nation, bot: s.bot })) }), i = Math.max(0, m.slots.findIndex(s => s.id === myId()));
     B = { w, setup: m, slots: m.slots, me: i, team: m.slots[i].team, colour: m.slots.map(s => R.COLOURS[s.colour]), ids: m.slots.map(s => s.id), live: !!net, host: !net || net.role === "host", ms: R.SPEEDS[m.speed], next: performance.now() + 400, last: performance.now(), pending: [], turns: [], sums: new Map(), paused: false, over: false,
       cam: { x: 0, y: 0, z: 1, to: 1, vx: 0, vy: 0, push: 0 }, pick: new Set(), groups: {}, mode: null, tab: "base", fx: Fx.create({ snow: m.map === "frozen" }), looks: new Map(), shown: m.ore, vis: new Uint8Array(N * N), known: new Uint8Array(N * N), seen: new Set(), alarm: null, ground: land ? null : A.ground(w), props: A.scenery(w), fog: new Float32Array(N * N).fill(1), mouse: { x: 0, y: 0, in: false }, keys: new Set(), hover: null };
-    if (land) land.use(w); A.warm(m.map, [...new Set(B.colour)]); $("lobby").hidden = true; $("game").hidden = false; $("paused").hidden = true; $("alert").hidden = true; $("pause").hidden = B.live; size(); look2(); cards(); home(); draw.last = 0; requestAnimationFrame(draw); $("view").focus();
+    if (land) land.use(w); A.warm(m.map, m.slots.map(s => ({ colour: R.COLOURS[s.colour], nation: s.nation }))); $("lobby").hidden = true; $("game").hidden = false; $("paused").hidden = true; $("alert").hidden = true; $("pause").hidden = B.live; size(); look2(); cards(); home(); draw.last = 0; requestAnimationFrame(draw); $("view").focus();
     if (B.w.players.length && !B.live) note("Build a power plant first, then a refinery");
   }
   // The page's own timers slow down when its tab is hidden; a worker's don't, and the others in a live battle wait for the host.
@@ -137,6 +147,7 @@
     const mineIs = e => e.p === B.me, name = k => S.KINDS[k].name;
     for (const e of ev) {
       if (e.t === "shot") { if (visible(e.x, e.y) || visible(e.X, e.Y)) fired(e); }
+      else if (e.t === "blast") { if (visible(e.x, e.y)) B.fx.boom(e.x, e.y, 1.6, !calm.matches); }
       else if (e.t === "boom") { if (visible(e.x, e.y)) gone(e); if (mineIs(e) && S.KINDS[e.k].b) note(`${name(e.k)} lost`, true); }
       else if (e.t === "placed" || e.t === "sold") { if (visible(e.x, e.y)) for (let i = 0; i < 7; i++) B.fx.dust(e.x + Math.random() * 3 - 1.5, e.y + Math.random() * 3 - 1.5, 1.8); }
       else if (e.t === "alarm" && mineIs(e)) { B.alarm = [e.x, e.y]; note(e.k === "harvester" ? "Your harvester is under attack" : "Your base is under attack", true); }
@@ -149,7 +160,7 @@
   /** A shot leaves its gun: the flash, the kick, and what flies. */
   function fired(e) {
     const v = B.looks.get(e.id), t = Math.atan2(e.ay == null ? e.Y - e.y : e.ay, e.ax == null ? e.X - e.x : e.ax); if (v) { v.t = t; v.kick = 1; if (!v.moving) v.a = A.tank(e.k) ? v.a : t; }
-    const [x, y, z] = A.muzzle(e.k, v && !S.KINDS[e.k].b && performance.now() - v.at < 250 ? v.x : e.x, v && !S.KINDS[e.k].b && performance.now() - v.at < 250 ? v.y : e.y, t), [X, Y] = A.iso(e.X, e.Y), u = B.w.by.get(B.w.at[Math.floor(e.Y) * N + Math.floor(e.X)]); B.fx.shot(e.k, x, y, z, X, Y, u && u.b ? A.BODY[u.k] * .5 : 9);
+    const [x, y, z] = A.muzzle(e.k, v && !S.KINDS[e.k].b && performance.now() - v.at < 250 ? v.x : e.x, v && !S.KINDS[e.k].b && performance.now() - v.at < 250 ? v.y : e.y, t), [X, Y] = A.iso(e.X, e.Y), u = B.w.by.get(B.w.at[Math.floor(e.Y) * N + Math.floor(e.X)]); B.fx.shot(e.k, x, y, z, X, Y, u && u.b ? A.BODY[u.k] * .5 : 9, e.to && e.to.map(p => A.iso(...p)));
   }
   /** Something was destroyed: a blast its size, and a vehicle leaves its burnt hull for a while. */
   function gone(e) {
@@ -201,12 +212,13 @@
       if (v.up < 1) { v.up = Math.min(1, v.up + dt / 1000); if (Math.random() < dt / 45) f.dust(e.x + Math.random() * e.w, e.y + Math.random() * e.h, 1.3); } v.spin += s * (S.low(B.w.players[e.p]) ? .15 : 1.1); if (e.tg) v.t = turnTo(v.t, Math.atan2(e.ay, e.ax), s * 9); else v.t += Math.sin(now / 1900 + e.id) * s * .35; return v;
     }
     const to = 1 - Math.exp(-dt / 45), nx = v.x + (x - v.x) * to, ny = v.y + (y - v.y) * to, gone = Math.hypot(nx - v.x, ny - v.y); v.x = nx; v.y = ny; const going = Math.abs(e.x - e.px) + Math.abs(e.y - e.py) > .035; v.still = going ? 0 : (v.still || 0) + dt; v.moving = v.still < 140 && !B.paused; v.walk += gone;
-    const tank = A.tank(e.k), h = v.moving ? Math.atan2(e.dy, e.dx) : v.a; v.a = turnTo(v.a, h, s * (tank ? 5.5 : 13)); v.t = turnTo(v.t, e.tg ? Math.atan2(e.ay, e.ax) : v.moving || tank ? v.a : v.t, s * (tank ? 6.5 : 14)); if (tank && v.moving) { v.mark += gone; if (v.mark > .24) { v.mark = 0; f.track(v.x, v.y, Math.cos(v.a), Math.sin(v.a), e.k === "light" ? .31 : e.k === "heavy" ? .38 : .36); if (Math.random() < .55) f.dust(v.x - Math.cos(v.a) * .5, v.y - Math.sin(v.a) * .5, .8); } } return v;
+    const tank = A.tank(e.k), h = v.moving ? Math.atan2(e.dy, e.dx) : e.tg && A.fixed(e.k) ? Math.atan2(e.ay, e.ax) : v.a; v.a = turnTo(v.a, h, s * (tank ? 5.5 : 13)); v.t = turnTo(v.t, e.tg ? Math.atan2(e.ay, e.ax) : v.moving || tank ? v.a : v.t, s * (tank ? 6.5 : 14)); if (tank && v.moving) { v.mark += gone; if (v.mark > .24) { v.mark = 0; f.track(v.x, v.y, Math.cos(v.a), Math.sin(v.a), { light: .31, heavy: .38, scout: .23, raider: .3, barrage: .3, bastion: .46, hunter: .34, arc: .34 }[e.k] || .36); if (Math.random() < .55) f.dust(v.x - Math.cos(v.a) * .5, v.y - Math.sin(v.a) * .5, .8); } } return v;
   }
   /** Chimneys smoke, wrecked things burn, harvesters throw up ore. */
   function breathe(e, v, dt) {
     const f = B.fx, K = S.KINDS[e.k], hurt = e.hp / K.hp, now = p => Math.random() < p * dt / 1000, at = (x, y, z) => { const [a, b] = A.iso(x, y); return [a, b, z]; }; if (e.b && v.up < 1) return;
     if (e.b) { const on = !S.low(B.w.players[e.p]); if (on && e.k === "power") for (const x of [.86, 2.14]) if (now(2.6)) f.smoke(...at(e.x + x, e.y + .78, 64), 1.25, "steam", .3); if (on && e.k === "refinery" && now(3.4)) f.smoke(...at(e.x + 1.66, e.y + .38, 80), .7, "smoke", .4); if (on && e.k === "factory" && B.w.players[e.p].q.tanks.length && now(4)) f.smoke(...at(e.x + 3.6, e.y + (Math.random() < .5 ? .5 : .85), 64), .75, "smoke", .42); if (hurt < .55) { const n = e.w * e.h > 4 ? 3 : 1, m = hurt < .28 ? 2.2 : 1; for (let i = 0; i < n; i++) if (now(9 * m)) { const r = (i * 37 + e.id * 13) % 10 / 10, q = (i * 53 + e.id * 7) % 10 / 10; f.flame(...at(e.x + e.w * (.25 + r * .5), e.y + e.h * (.25 + q * .5), A.BODY[e.k] * .62), hurt < .28 ? 1.25 : .85); } } }
+    else if (K.heals) { if (B.w.tick - (e.did || -99) < 6 && now(5)) f.heal(...at(v.x, v.y, 30)); }
     else if (K.tank) { if (hurt < .4 && now(6)) f.smoke(...at(v.x, v.y, 18), .6); if (e.k === "harvester" && e.o.t === "harvest" && !e.o.back && !v.moving && B.w.ore[Math.floor(e.y) * N + Math.floor(e.x)] && now(16)) { const [a, b, z] = at(v.x + Math.cos(v.a) * .85, v.y + Math.sin(v.a) * .85, 6); f.sparks(a, b, z, 1, 34); if (now(5)) f.dust(v.x + Math.cos(v.a) * .85, v.y + Math.sin(v.a) * .85, .7); } }
   }
 
@@ -253,28 +265,30 @@
   }
 
   // ---------- the panel
-  const pics = new Map(); let made = [];
+  let made = [];
   const TAB = { base: "Base", troops: "Troops", tanks: "Tanks" };
   function cards() {
     $("tabs").replaceChildren(...S.TABS.map(t => { const b = button("", TAB[t], () => { B.tab = t; cards(); $("view").focus(); }); b.setAttribute("aria-pressed", B.tab === t); return b; }));
-    made = Object.values(S.KINDS).filter(K => K.tab === B.tab).map(K => {
-      const b = button("make", "", () => press(K)), key = K.k + B.colour[B.me]; if (!pics.has(key)) pics.set(key, A.icon(K.k, B.colour[B.me], 104, 84));
-      const pic = el("canvas"); pic.width = 208; pic.height = 168; pic.getContext("2d").drawImage(pics.get(key), 0, 0); const line = el("i"), n = el("em"); line.hidden = n.hidden = true;
+    made = Object.values(S.KINDS).filter(K => K.tab === B.tab && (!K.nation || K.nation === B.slots[B.me].nation)).map(K => {
+      const b = button("make" + (K.nation ? " own " + K.nation : ""), "", () => press(K));
+      const pic = el("canvas"); pic.width = 208; pic.height = 168; pic.getContext("2d").drawImage(iconOf(K.k, B.colour[B.me]), 0, 0); if (K.nation) b.append(sign(K.nation)); const line = el("i"), n = el("em"); line.hidden = n.hidden = true;
       b.append(pic, el("span", "", K.name), el("span", "", number(K.cost)), line, n); b.oncontextmenu = e => { e.preventDefault(); say({ t: "cancel", k: K.k }); if (B.mode && B.mode.place === K.k) mode(null); }; b.onmouseenter = () => { B.about = K; hud(); }; b.onmouseleave = () => { B.about = null; hud(); };
       return { K, b, line, n };
     });
     $("cards").replaceChildren(...made.map(m => m.b)); hud();
   }
   function press(K) { const q = B.w.players[B.me].q; $("view").focus(); if (K.b && q.base && q.base.k === K.k && q.base.ready) return mode({ place: K.k }); const no = S.blocked(B.w, B.me, K.k); if (no) return note(no); say({ t: "make", k: K.k }); }
-  const ABOUT = { power: "Gives 100 power", refinery: "Turns ore into money. Comes with a harvester", barracks: "Trains troops. Each extra one adds 50% speed", factory: "Makes and repairs tanks. Each extra one adds 50% speed", turret: "Guards the ground around it. Needs power", hq: "A second one keeps you in the battle", rifle: "Cheap. Strong against troops", rocket: "Strong against tanks and buildings", engineer: "Takes over a building that is down to half", light: "Fast. Strong against riflemen", heavy: "Slow, tough and strong", artillery: "Reaches furthest, breaks easily", harvester: "Brings ore to the refinery" };
+  const ABOUT = { power: "Gives 100 power", refinery: "Turns ore into money. Comes with a harvester", barracks: "Trains troops. Each extra one adds 50% speed", factory: "Makes and repairs tanks. Each extra one adds 50% speed", turret: "Guards the ground around it. Needs power", lab: "Opens the tower, the barrage and your nation's vehicle", tower: "A heavy turret with long reach. Needs power",
+    grenadier: "Hits a small area. Good on groups", medic: "Heals the troops around it by itself", burner: "Burns troops and buildings up close", sapper: "Runs in and blows up a building. One use", ranger: "Reaches furthest on foot. One shot, one soldier", shock: "Electric shots that hurt tanks most", scout: "Cheap and fast. Sees furthest", barrage: "Twelve rockets over a wide area. Can't hit close by", bastion: "Two cannons, slow and tough. Repairs itself", raider: "The fastest unit. Two rockets, then away", hunter: "Outranges every tank. Weak up close", arc: "Lightning that jumps to three targets",
+    hq: "A second one keeps you in the battle", rifle: "Cheap. Strong against troops", rocket: "Strong against tanks and buildings", engineer: "Takes over a building that is down to half", light: "Fast. Strong against riflemen", heavy: "Slow, tough and strong", artillery: "Reaches furthest, breaks easily", harvester: "Brings ore to the refinery" };
   function hud() {
-    if (!B) return; const w = B.w, p = w.players[B.me], q = p.q; $("hPower").textContent = `${p.used} of ${p.made}`; $("hud").classList.toggle("low", S.low(p)); $("hTime").textContent = time(w.tick);
+    if (!B) return; const w = B.w, p = w.players[B.me], q = p.q; $("hPower").textContent = `${p.used} of ${Math.round(p.made)}`; $("hud").classList.toggle("low", S.low(p)); $("hTime").textContent = time(w.tick);
     for (const { K, b, line, n } of made) {
       const list = K.b ? (q.base && q.base.k === K.k ? [q.base] : []) : q[K.tab].filter(x => x.k === K.k), now = K.b ? q.base : q[K.tab][0], on = now && now.k === K.k, ready = on && now.ready, no = S.blocked(w, B.me, K.k);
       b.classList.toggle("no", !!no && !list.length); b.classList.toggle("on", !!on && !ready); b.classList.toggle("ready", !!ready); line.hidden = !on || ready; if (on) line.style.setProperty("--p", 1 - now.left / now.time); n.hidden = !ready && (K.b || !list.length); n.textContent = ready ? "Place" : list.length;
     }
     let a = "", s = ""; if (B.about) { const no = S.blocked(w, B.me, B.about.k); a = no || `${B.about.name}, ${number(B.about.cost)}`; s = ABOUT[B.about.k] + "."; }
-    else { const b = q.base, t = q.troops[0] || q.tanks[0], f = x => `${S.KINDS[x.k].name}, ${Math.ceil(x.left * B.ms / 1000 / (S.low(p) ? .4 : 1) / (S.KINDS[x.k].b ? 1 : S.pace(p.has[S.KINDS[x.k].tank ? "factory" : "barracks"] || 1)))} s left`; a = b ? b.ready ? `${S.KINDS[b.k].name} is ready to place` : `Building ${f(b)}` : t ? `Making ${f(t)}` : "Nothing being made"; s = S.low(p) ? "Not enough power: everything is slow and turrets are off." : b && t ? `Making ${f(t)}` : p.alive ? "Right click a card to cancel one." : "Your base is gone."; }
+    else { const b = q.base, t = q.troops[0] || q.tanks[0], f = x => `${S.KINDS[x.k].name}, ${Math.ceil(x.left * B.ms / 1000 / (S.low(p) ? .4 : 1) / (S.KINDS[x.k].b ? 1 : S.pace(p.has[S.KINDS[x.k].tank ? "factory" : "barracks"] || 1) * S.drill(p, S.KINDS[x.k].tab)))} s left`; a = b ? b.ready ? `${S.KINDS[b.k].name} is ready to place` : `Building ${f(b)}` : t ? `Making ${f(t)}` : "Nothing being made"; s = S.low(p) ? "Not enough power: everything is slow and turrets are off." : b && t ? `Making ${f(t)}` : p.alive ? "Right click a card to cancel one." : "Your base is gone."; }
     $("say1").textContent = a; $("say2").textContent = s;
     for (const id of [...B.pick]) if (!w.by.has(id) || !shows(w.by.get(id))) B.pick.delete(id); actions();
   }
@@ -323,7 +337,7 @@
   const at = e => { const r = view.getBoundingClientRect(); B.mouse.x = e.clientX - r.left; B.mouse.y = e.clientY - r.top; };
   view.onpointerenter = () => { if (B) B.mouse.in = true; }; view.onpointerleave = () => { if (B) { B.mouse.in = false; B.hover = null; } };
   /** Your units inside the box being drawn; soldiers and tanks before harvesters. */
-  function boxed() { const d = B.drag, m = B.mouse, l = Math.min(d.x, m.x), r = Math.max(d.x, m.x), t = Math.min(d.y, m.y), b = Math.max(d.y, m.y), got = B.w.list.filter(q => { if (q.b || q.p !== B.me) return false; const v = where(q), [x, y] = toScreen(v.x, v.y, 10); return x >= l - 6 && x <= r + 6 && y >= t - 6 && y <= b + 6; }), fight = got.filter(q => S.KINDS[q.k].range); return fight.length ? fight : got; }
+  function boxed() { const d = B.drag, m = B.mouse, l = Math.min(d.x, m.x), r = Math.max(d.x, m.x), t = Math.min(d.y, m.y), b = Math.max(d.y, m.y), got = B.w.list.filter(q => { if (q.b || q.p !== B.me) return false; const v = where(q), [x, y] = toScreen(v.x, v.y, 10); return x >= l - 6 && x <= r + 6 && y >= t - 6 && y <= b + 6; }), fight = got.filter(q => S.KINDS[q.k].range || S.KINDS[q.k].heals); return fight.length ? fight : got; }
   // Left picks at once, on the press. Right gives an order on a click, and scrolls while it is held and pulled.
   view.onpointerdown = e => {
     if (!B) return; at(e); view.focus(); view.setPointerCapture(e.pointerId); const { x, y } = B.mouse; B.cam.goal = null;
@@ -359,7 +373,7 @@
   /** Q, W and E pick your fighters, soldiers or tanks: those on screen, or with a second press all over the map. Shift adds. */
   const ARMY = { q: ["units", () => true], w: ["infantry", K => !K.tank], e: ["tanks", K => K.tank] };
   function muster(k, add) {
-    const now = performance.now(), all = B.lastArmy && B.lastArmy.k === k && now - B.lastArmy.at < 400, [name, fits] = ARMY[k], mine = B.w.list.filter(u => u.p === B.me && !u.b && S.KINDS[u.k].range && fits(S.KINDS[u.k])); B.lastArmy = { k, at: now };
+    const now = performance.now(), all = B.lastArmy && B.lastArmy.k === k && now - B.lastArmy.at < 400, [name, fits] = ARMY[k], mine = B.w.list.filter(u => u.p === B.me && !u.b && (S.KINDS[u.k].range || S.KINDS[u.k].heals) && fits(S.KINDS[u.k])); B.lastArmy = { k, at: now };
     const got = all ? mine : mine.filter(u => { const v = where(u), [x, y] = toScreen(v.x, v.y, 10); return x > 0 && y > 0 && x < W && y < H; });
     if (!got.length) return note(mine.length ? `No ${name} on screen. Press ${k.toUpperCase()} twice for all` : `You have no ${name}`); if (!add) B.pick.clear(); for (const u of got) B.pick.add(u.id); B.picked = now; actions();
   }
@@ -380,8 +394,8 @@
 
   // ---------- start
   (async () => {
-    try { const s = await crew.storage.get("match"); if (s) M = R.setup({ ...s, slots: (s.bots || []).map((b, i) => ({ ...b, colour: i + 1 })) }); } catch { /* the usual */ }
-    M.slots = [mine(), ...M.slots].slice(0, 4); if (M.slots.length < 2) M.slots.push({ id: "", name: "Bot", bot: "easy", colour: 1, team: 2 }); drawLobby(); crew.ready();
+    try { const s = await crew.storage.get("match"); if (s) { M = R.setup({ ...s, slots: (s.bots || []).map((b, i) => ({ nation: anyNation(), ...b, colour: i + 1 })) }); if (S.NATIONS[s.nation]) nation = s.nation; } } catch { /* the usual */ }
+    M.slots = [mine(), ...M.slots].slice(0, 4); if (M.slots.length < 2) M.slots.push({ id: "", name: "Bot", bot: "easy", nation: anyNation(), colour: 1, team: 2 }); drawLobby(); crew.ready();
     try { const c = await crew.context(); me = c.user || null; team = (c.team || []).filter(p => p.accountId && me && p.accountId !== me.accountId); } catch { /* bots still play */ }
     if (!B && !net) { M.slots[0] = { ...M.slots[0], id: myId(), name: me && me.name || "You" }; drawLobby(); } look(); setInterval(look, 15000); crew.on("shown", look);
   })();

@@ -13,24 +13,48 @@
     barracks: { name: "Barracks", tab: "base", w: 3, h: 2, hp: 900, cost: 500, time: 100, power: -15, sight: 5, needs: "power", makes: "troops" },
     factory: { name: "Factory", tab: "base", w: 4, h: 3, hp: 1600, cost: 1500, time: 200, power: -35, sight: 5, needs: "refinery", makes: "tanks" },
     turret: { name: "Turret", tab: "base", w: 1, h: 1, hp: 700, cost: 600, time: 100, power: -15, sight: 9, needs: "barracks", range: 7, reload: 12, hit: [30, 42, 20] },
+    lab: { name: "Lab", tab: "base", w: 3, h: 3, hp: 1200, cost: 1800, time: 220, power: -50, sight: 6, needs: "factory" },
+    tower: { name: "Tower", tab: "base", w: 2, h: 2, hp: 1300, cost: 1200, time: 160, power: -30, sight: 11, needs: "lab", range: 9, reload: 22, hit: [55, 95, 40] },
     hq: { name: "HQ", tab: "base", w: 4, h: 4, hp: 3000, cost: 3000, time: 400, power: 20, sight: 9, needs: "factory" },
     rifle: { name: "Rifleman", tab: "troops", hp: 90, cost: 100, time: 35, speed: 1.6, sight: 7, r: .22, range: 4.5, reload: 5, hit: [9, 1.1, 1.6] },
+    grenadier: { name: "Grenadier", tab: "troops", hp: 90, cost: 200, time: 50, speed: 1.5, sight: 7, r: .22, range: 5, reload: 18, hit: [26, 14, 26], blast: .9 },
     rocket: { name: "Rocket", tab: "troops", hp: 80, cost: 250, time: 60, speed: 1.35, sight: 7, r: .22, range: 6, reload: 20, hit: [14, 52, 40] },
+    burner: { name: "Burner", tab: "troops", nation: "north", hp: 150, cost: 300, time: 60, speed: 1.5, sight: 7, r: .22, range: 2.7, reload: 3, hit: [9, 3.6, 9], blast: .7 },
+    sapper: { name: "Sapper", tab: "troops", nation: "solvane", hp: 90, cost: 400, time: 70, speed: 2.3, sight: 7, r: .22, bomb: 900 },
+    ranger: { name: "Ranger", tab: "troops", nation: "verdania", hp: 75, cost: 500, time: 90, speed: 1.5, sight: 10, r: .22, range: 8.5, reload: 26, hit: [95, 10, 5] },
+    shock: { name: "Shock trooper", tab: "troops", nation: "kestrel", hp: 110, cost: 400, time: 70, speed: 1.4, sight: 7, r: .22, range: 4.6, reload: 18, hit: [26, 58, 28] },
+    medic: { name: "Medic", tab: "troops", hp: 80, cost: 300, time: 60, speed: 1.6, sight: 6, r: .22, heals: 3.5 },
     engineer: { name: "Engineer", tab: "troops", hp: 60, cost: 500, time: 80, speed: 1.6, sight: 6, r: .22 },
+    scout: { name: "Scout", tab: "tanks", hp: 170, cost: 400, time: 60, speed: 3.6, sight: 11, r: .36, tank: true, range: 4.5, reload: 5, hit: [10, 3.2, 2] },
     light: { name: "Light tank", tab: "tanks", hp: 320, cost: 700, time: 100, speed: 2.7, sight: 7, r: .45, tank: true, range: 5, reload: 14, hit: [45, 34, 24] },
     heavy: { name: "Heavy tank", tab: "tanks", hp: 640, cost: 1200, time: 160, speed: 1.8, sight: 7, r: .5, tank: true, range: 5.5, reload: 17, hit: [60, 60, 45] },
     artillery: { name: "Artillery", tab: "tanks", hp: 200, cost: 1000, time: 150, speed: 1.5, sight: 7, r: .48, tank: true, range: 10, least: 2.5, reload: 40, hit: [70, 55, 120], blast: 1.3 },
+    barrage: { name: "Barrage", tab: "tanks", needs: "lab", hp: 230, cost: 1600, time: 190, speed: 1.6, sight: 7, r: .5, tank: true, range: 11, least: 3, reload: 75, hit: [70, 60, 85], blast: 2.2 },
+    bastion: { name: "Bastion", tab: "tanks", nation: "north", needs: "lab", hp: 1150, cost: 2200, time: 260, speed: 1.2, sight: 7, r: .62, tank: true, range: 6, reload: 18, hit: [70, 95, 75], self: .6 },
+    raider: { name: "Raider", tab: "tanks", nation: "solvane", needs: "lab", hp: 330, cost: 800, time: 85, speed: 3.4, sight: 8, r: .38, tank: true, range: 6, reload: 18, hit: [26, 70, 50] },
+    hunter: { name: "Hunter", tab: "tanks", nation: "verdania", needs: "lab", hp: 360, cost: 1100, time: 130, speed: 1.9, sight: 9, r: .48, tank: true, range: 8.5, least: 1.6, reload: 24, hit: [30, 125, 60] },
+    arc: { name: "Arc tank", tab: "tanks", nation: "kestrel", needs: "lab", hp: 440, cost: 1300, time: 160, speed: 1.9, sight: 7, r: .48, tank: true, range: 5, reload: 20, hit: [50, 62, 36], jumps: 2 },
     harvester: { name: "Harvester", tab: "tanks", hp: 600, cost: 1400, time: 150, speed: 1.8, sight: 5, r: .55, tank: true, load: 700 },
   };
   for (const [k, v] of Object.entries(KINDS)) { v.k = k; v.b = v.tab === "base"; v.armour = v.b ? 2 : v.tank ? 1 : 0; }
   const TABS = ["base", "troops", "tanks"];
+  // Everyone has the same base; a nation adds one strength, a soldier (from the barracks) and a vehicle (from the Lab).
+  const NATIONS = {
+    north: { name: "Northreach", about: "Tanks take 15% less damage", units: ["burner", "bastion"] },
+    solvane: { name: "Solvane", about: "Vehicles are 20% faster", units: ["sapper", "raider"] },
+    verdania: { name: "Verdania", about: "Troops train 30% faster", units: ["ranger", "hunter"] },
+    kestrel: { name: "Kestrel", about: "Power plants give 50% more", units: ["shock", "arc"] },
+  };
+  /** How much faster a nation makes what is on this tab. */
+  const drill = (p, tab) => tab === "troops" && p.nation === "verdania" ? 1.3 : 1;
+  const isOf = (w, p, n) => w.players[p].nation === n, speed = (w, u) => KINDS[u.k].speed * (KINDS[u.k].tank && isOf(w, u.p, "solvane") ? 1.2 : 1);
 
-  /** o: {map, seed, ore, win: "hq"|"all", players: [{name, team, bot: ""|"easy"|"medium"|"hard"}]} (2 to 4). */
+  /** o: {map, seed, ore, win: "hq"|"all", players: [{name, team, nation, bot: ""|"easy"|"medium"|"hard"}]} (2 to 4). */
   function create(o) {
     const { land, ore } = Maps.build(o.map);
     const w = { map: o.map, win: o.win === "all" ? "all" : "hq", tick: 0, seed: o.seed >>> 0, land, ore, rich: ore.slice(), at: new Int32Array(N * N), next: 1, list: [], by: new Map(), ev: [], fields: new Map(), version: 1, over: null, players: [] };
     o.players.forEach((p, i) => {
-      w.players.push({ i, name: p.name, team: p.team, bot: p.bot || "", ore: o.ore, alive: true, made: 0, used: 0, q: { base: null, troops: [], tanks: [] }, rally: { troops: null, tanks: null }, stats: { made: 0, lost: 0, killed: 0, mined: 0 }, hurt: -999, hurtX: 0, hurtY: 0, wave: 0 });
+      w.players.push({ i, name: p.name, team: p.team, nation: NATIONS[p.nation] ? p.nation : "north", bot: p.bot || "", ore: o.ore, alive: true, made: 0, used: 0, q: { base: null, troops: [], tanks: [] }, rally: { troops: null, tanks: null }, stats: { made: 0, lost: 0, killed: 0, mined: 0 }, hurt: -999, hurtX: 0, hurtY: 0, wave: 0 });
       const [x, y] = Maps.STARTS[i], inX = x < N / 2 ? 1 : -1, inY = y < N / 2 ? 1 : -1;
       addBuilding(w, i, "hq", x, y);
       for (let j = 0; j < 2; j++) addUnit(w, i, "light", x + 2 + inX * 4, y + 1 + j * 2);
@@ -68,12 +92,13 @@
   /** Power made and used, and what each player has. */
   function count(w) {
     for (const p of w.players) { p.made = p.used = 0; p.has = {}; }
-    for (const e of w.list) { const p = w.players[e.p]; p.has[e.k] = (p.has[e.k] || 0) + 1; if (e.b) { const v = KINDS[e.k].power; if (v > 0) p.made += v; else p.used -= v; } }
+    for (const e of w.list) { const p = w.players[e.p]; p.has[e.k] = (p.has[e.k] || 0) + 1; if (e.b) { const v = KINDS[e.k].power; if (v > 0) p.made += p.nation === "kestrel" && e.k === "power" ? v * 1.5 : v; else p.used -= v; } }
   }
   const low = p => p.used > p.made;
   /** Why player p can't make k now ("" when they can). */
   function blocked(w, p, k) {
     const P = w.players[p], K = KINDS[k], q = P.q[K.tab];
+    if (K.nation && K.nation !== P.nation) return `Only ${NATIONS[K.nation].name} has it`;
     if (K.needs && !P.has[K.needs]) return `Needs a ${KINDS[K.needs].name.toLowerCase()}`;
     if (K.tab === "troops" && !P.has.barracks) return "Needs a barracks";
     if (K.tab === "tanks" && !P.has.factory) return "Needs a factory";
@@ -100,7 +125,7 @@
       for (const tab of ["troops", "tanks"]) {
         const q = p.q[tab], from = tab === "troops" ? "barracks" : "factory", n = p.has[from] || 0;
         if (!q.length || !n) continue;
-        q[0].left -= slow * pace(n);
+        q[0].left -= slow * pace(n) * drill(p, tab);
         if (q[0].left > 0) continue;
         const home = w.list.find(e => e.b && e.p === p.i && e.k === from), spot = home && exit(w, home);
         if (!spot) { q[0].left = 1; continue; }                       // no room to come out: it waits
@@ -142,7 +167,7 @@
     if (c.t === "stop" || c.t === "guard") { for (const u of units) { u.o = c.t === "guard" ? { t: "guard" } : { t: "idle" }; u.hx = u.x; u.hy = u.y; u.tg = 0; } return; }
     if (c.t === "attack") {
       const e = w.by.get(c.id); if (!e) return;
-      for (const u of units) if (u.k === "engineer") { if (e.b && foes(w, u.p, e.p)) u.o = { t: "enter", id: e.id }; } else if (KINDS[u.k].range && foes(w, u.p, e.p)) { u.o = { t: "attack", id: e.id }; u.tg = e.id; }
+      for (const u of units) if (u.k === "engineer" || KINDS[u.k].bomb) { if (e.b && foes(w, u.p, e.p)) u.o = { t: "enter", id: e.id }; } else if (KINDS[u.k].heals) order(w, [u], { t: "move", x: (u.x + cx(e) * 2) / 3, y: (u.y + cy(e) * 2) / 3 }); else if (KINDS[u.k].range && foes(w, u.p, e.p)) { u.o = { t: "attack", id: e.id }; u.tg = e.id; }
       return;
     }
     if (c.t === "harvest") { for (const u of units) if (u.k === "harvester") u.o = { t: "harvest", x: Math.floor(c.x), y: Math.floor(c.y) }; else order(w, [u], { t: "move", x: c.x, y: c.y }); return; }
@@ -150,7 +175,7 @@
     const g = reachable(w, Math.floor(c.x), Math.floor(c.y)); if (!g) return;
     // Everyone walks to one place and then to a spot of their own around it.
     const spots = around(w, g[0], g[1], units.length, units.some(u => KINDS[u.k].tank) ? 1 : .62), sorted = units.slice().sort((a, b) => (KINDS[b.k].range || 0) - (KINDS[a.k].range || 0) || a.id - b.id);
-    const pace = c.pace ? Math.min(...units.map(u => KINDS[u.k].speed)) : 0;          // a bot's wave keeps together
+    const pace = c.pace ? Math.min(...units.map(u => speed(w, u))) : 0;          // a bot's wave keeps together
     sorted.forEach((u, i) => { const [x, y] = spots[i] || [g[0] + .5, g[1] + .5]; u.o = { t: c.t === "amove" && KINDS[u.k].range ? "amove" : "move", x, y, gx: g[0], gy: g[1], pace }; u.tg = 0; u.still = 0; u.clear = false; });
   }
   function reachable(w, x, y) {
@@ -200,7 +225,7 @@
       if (bx === x && by === y && best > 0) { u.still++; return false; }
       tx = bx + .5; ty = by + .5;
     }
-    const dx = tx - u.x, dy = ty - u.y, l = Math.sqrt(dx * dx + dy * dy) || 1, s = Math.min(l, (u.o.pace || KINDS[u.k].speed) / TICKS);
+    const dx = tx - u.x, dy = ty - u.y, l = Math.sqrt(dx * dx + dy * dy) || 1, s = Math.min(l, (u.o.pace || speed(w, u)) / TICKS);
     u.dx = dx / l; u.dy = dy / l; step(w, u, u.x + u.dx * s, u.y + u.dy * s);
     return false;
   }
@@ -235,12 +260,16 @@
   }
   function fire(w, e, t) {
     const K = KINDS[e.k], X = cx(t), Y = cy(t); e.cd = K.reload; const l = Math.sqrt((X - cx(e)) ** 2 + (Y - cy(e)) ** 2) || 1; e.ax = (X - cx(e)) / l; e.ay = (Y - cy(e)) / l;
-    w.ev.push({ t: "shot", k: e.k, id: e.id, x: cx(e), y: cy(e), X, Y, ax: e.ax, ay: e.ay, p: e.p });
+    const shot = { t: "shot", k: e.k, id: e.id, x: cx(e), y: cy(e), X, Y, ax: e.ax, ay: e.ay, p: e.p }; w.ev.push(shot);
+    if (K.jumps) { // lightning: on to the nearest others, a little weaker each time
+      const hit = [t]; shot.to = []; for (let i = 0, f = .7; i < K.jumps; i++, f *= .7) { const a = hit[hit.length - 1]; let best = null, d = 9; for (const v of w.list) if (!hit.includes(v) && foes(w, e.p, v.p)) { const q = gapOf(a, v); if (q < d) { d = q; best = v; } } if (!best) break; hit.push(best); shot.to.push([cx(best), cy(best)]); }
+      hit.forEach((v, i) => hurt(w, v, K.hit[KINDS[v.k].armour] * [1, .7, .49][i], e)); return;
+    }
     if (!K.blast) return hurt(w, t, K.hit[KINDS[t.k].armour], e);
     for (const v of w.list.slice()) if (foes(w, e.p, v.p)) { const d = gap2({ x: X, y: Y }, v); if (d < K.blast * K.blast) hurt(w, v, K.hit[KINDS[v.k].armour] * (v === t ? 1 : .5), e); }
   }
   function hurt(w, t, n, by) {
-    if (t.hp <= 0) return; t.hp -= n; const P = w.players[t.p];
+    if (t.hp <= 0) return; if (KINDS[t.k].tank && isOf(w, t.p, "north")) n *= .85; t.hp -= n; const P = w.players[t.p];
     if (t.b || t.k === "harvester") { if (w.tick - P.hurt > 80) w.ev.push({ t: "alarm", p: t.p, x: cx(t), y: cy(t), k: t.k }); P.hurt = w.tick; P.hurtX = cx(t); P.hurtY = cy(t); }
     if (t.hp > 0) { if (!t.b && t.o.t === "idle" && !t.tg && KINDS[t.k].range && w.by.has(by.id)) t.tg = by.id; return; }
     P.stats.lost++; w.players[by.p].stats.killed++; w.ev.push({ t: "boom", id: t.id, x: cx(t), y: cy(t), k: t.k, p: t.p }); remove(w, t);
@@ -297,6 +326,7 @@
     const b = w.by.get(u.o.id); if (!b || !foes(w, u.p, b.p)) { u.o = { t: "idle" }; return; }
     if (gap2(u, b) > 1) { go(w, u, cx(b), cy(b), toBuilding(w, b)); return; }
     remove(w, u);
+    if (KINDS[u.k].bomb) { w.ev.push({ t: "blast", x: u.x, y: u.y, p: u.p }); w.recount = true; return hurt(w, b, KINDS[u.k].bomb, u); }
     if (b.hp <= KINDS[b.k].hp / 2) { w.players[b.p].stats.lost++; w.ev.push({ t: "taken", p: u.p, from: b.p, k: b.k, x: cx(b), y: cy(b) }); b.p = u.p; b.tg = 0; b.fix = false; w.recount = true; } else hurt(w, b, KINDS[b.k].hp / 3, u);
   }
   function mend(w, u) {
@@ -305,6 +335,9 @@
     if (best > 4) { go(w, u, cx(f), cy(f), toBuilding(w, f)); return; }
     const c = K.cost * .3 * 8 / K.hp; if (P.ore >= c) { P.ore -= c; u.hp = Math.min(K.hp, u.hp + 8); }
   }
+
+  /** A medic looks after the soldiers around it. `did`: when it last helped someone, for the page to show. */
+  function heal(w, u) { const r = KINDS[u.k].heals ** 2; for (const v of w.list) if (!v.b && !KINDS[v.k].tank && v !== u && v.hp > 0 && v.hp < KINDS[v.k].hp && !foes(w, u.p, v.p) && gap2(u, v) < r) { v.hp = Math.min(KINDS[v.k].hp, v.hp + 4); u.did = w.tick; } }
 
   // ---------- a tick
   /** orders: [[player, order]]. think(w, p): a bot's turn to give its own orders. */
@@ -320,12 +353,15 @@
       if (e.b) {
         if (e.fix) { const c = K.cost * .3 * 6 / K.hp; if (e.hp >= K.hp) e.fix = false; else if (P.ore >= c) { P.ore -= c; e.hp = Math.min(K.hp, e.hp + 6); } }
         if (K.range && !low(P)) { let t = e.tg ? w.by.get(e.tg) : null; if (!t || !foes(w, e.p, t.p) || gapOf(e, t) > K.range * K.range) { e.tg = 0; t = null; if ((w.tick + e.id) % 4 === 0) { e.tg = acquire(w, e, K.range); t = w.by.get(e.tg); } } if (t && !e.cd) fire(w, e, t); }
-      } else if (e.o.t === "fix") mend(w, e);
+      } else {
+        if (K.heals && (w.tick + e.id) % 5 === 0) heal(w, e); if (K.self && e.hp < K.hp) e.hp = Math.min(K.hp, e.hp + K.self);
+        if (e.o.t === "fix") mend(w, e);
       else if (e.o.t === "harvest") mine(w, e);
       else if (e.o.t === "enter") enter(w, e);
       else if (K.range) fight(w, e);
       else if (e.o.t === "move") travel(w, e);
       else if (e.k === "harvester" && ++e.still > 80) { e.still = 0; e.o = { t: "harvest" }; }                // left alone, it goes back to work
+      }
     }
     spread(w, units.filter(u => u.hp > 0));
     if (w.recount) { w.recount = false; count(w); } else if (w.tick % 5 === 0) count(w);
@@ -350,5 +386,5 @@
     for (const p of w.players) add(p.ore * 16); for (const e of w.list) { add(e.id); add(e.hp * 16); add(e.x * 1024); add(e.y * 1024); }
     return h >>> 0;
   }
-  return { N, TICKS, NEAR, KINDS, TABS, create, tick, command, blocked, canPlace, low, pace, foes, walk, cx, cy, gap2, hash, rand, count, exit };
+  return { N, TICKS, NEAR, KINDS, TABS, NATIONS, drill, create, tick, command, blocked, canPlace, low, pace, foes, walk, cx, cy, gap2, hash, rand, count, exit };
 });

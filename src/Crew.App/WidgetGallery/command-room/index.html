@@ -21,6 +21,8 @@
       <h2>Players</h2>
       <ul class="card people" id="people"></ul>
       <div class="acts"><button type="button" class="btn" id="addBot">Add bot</button><button type="button" class="btn" id="inviteBtn"><i class="g" aria-hidden="true">&#xE8FA;</i>Invite</button><button type="button" class="btn" id="leave">Leave</button><span class="muted" id="note"></span></div>
+      <h2>Your nation</h2>
+      <div class="nations" id="nations" role="group" aria-label="Your nation"></div>
       <h2>Match</h2>
       <div class="card match" id="match"></div>
     </section>
@@ -51,8 +53,9 @@
 <dialog id="mateBox" aria-labelledby="mateT"><h2 id="mateT">Invite teammates</h2><p>Jira tells them, and they join from Command Room.</p><ul id="mateList"></ul><form method="dialog"><button class="btn primary">Done</button></form></dialog>
 <dialog id="help" aria-labelledby="helpT"><h2 id="helpT">How to play</h2>
   <p><b>Base.</b> Build power first, then a refinery: its harvester brings ore by itself. A barracks trains troops, a factory makes tanks, and each extra one adds 50% speed. Click a ready building, then a place near your base. Without enough power everything slows down and turrets stop.</p>
-  <p><b>Army.</b> Riflemen beat troops, rockets beat tanks, tanks beat riflemen, artillery reaches furthest. An engineer takes over a building that is down to half.</p>
-  <table><tr><td>Left click, drag</td><td>Pick units</td></tr><tr><td>Right click</td><td>Go there, or attack</td></tr><tr><td><kbd>A</kbd> then click</td><td>Go there and fight on the way</td></tr><tr><td><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd></td><td>Pick all units, infantry or tanks on screen</td></tr><tr><td>The same key twice</td><td>Pick them all over the map</td></tr><tr><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>1</kbd></td><td>Save a group, pick it again</td></tr><tr><td><kbd>G</kbd> <kbd>S</kbd> <kbd>R</kbd></td><td>Guard, stop, repair</td></tr><tr><td>Hold right and pull</td><td>Scroll fast, any way</td></tr><tr><td>Arrows, screen edge</td><td>Scroll</td></tr><tr><td>Wheel, middle drag</td><td>Zoom, drag the map</td></tr><tr><td><kbd>Space</kbd>, <kbd>H</kbd></td><td>To the last alarm, to your HQ</td></tr><tr><td>Right click a card</td><td>Cancel one, ore back</td></tr></table>
+  <p><b>Army.</b> Riflemen beat troops, rockets beat tanks, tanks beat riflemen, artillery hits from far. Medics heal troops. An engineer takes over a building that is down to half.</p>
+  <p><b>Lab.</b> It needs a factory, and opens the tower, the barrage and your nation's vehicle. Your nation's soldier only needs a barracks.</p>
+  <table><tr><td>Left click, drag</td><td>Pick units</td></tr><tr><td>Right click</td><td>Go there, or attack</td></tr><tr><td><kbd>A</kbd> then click</td><td>Go there and fight on the way</td></tr><tr><td><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd></td><td>Pick all units, infantry or vehicles on screen</td></tr><tr><td>The same key twice</td><td>Pick them all over the map</td></tr><tr><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>1</kbd></td><td>Save a group, pick it again</td></tr><tr><td><kbd>G</kbd> <kbd>S</kbd> <kbd>R</kbd></td><td>Guard, stop, repair</td></tr><tr><td>Hold right and pull</td><td>Scroll fast, any way</td></tr><tr><td>Arrows, screen edge</td><td>Scroll</td></tr><tr><td>Wheel, middle drag</td><td>Zoom, drag the map</td></tr><tr><td><kbd>Space</kbd>, <kbd>H</kbd></td><td>To the last alarm, to your HQ</td></tr><tr><td>Right click a card</td><td>Cancel one, ore back</td></tr></table>
   <form method="dialog"><button class="btn primary">OK</button></form></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="dev-mock.js"></script>

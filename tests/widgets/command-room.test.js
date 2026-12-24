@@ -117,3 +117,39 @@ test("more factories make tanks faster: half as fast again for each", () => {
     S.command(w, 0, { t: "make", k: "heavy" }); let t = 0; while (P.q.tanks.length && t < 999) { S.tick(w, []); t++; } return t; };
   assert.deepEqual([time(1), time(2), time(3)], [160, 107, 80]);
 });
+
+/** Puts a unit on the map at once. */
+const place = (w, p, k, x, y) => { const u = { b: false, k, id: w.next++, p, x, y, px: x, py: y, hx: x, hy: y, dx: 0, dy: 1, ax: 0, ay: 1, hp: S.KINDS[k].hp, cd: 0, tg: 0, o: { t: "idle" }, still: 0, clear: false, load: 0 }; w.list.push(u); w.by.set(u.id, u); return u; };
+const clear = w => { for (const e of w.list) if (!e.b) w.by.delete(e.id); w.list = w.list.filter(e => e.b); };
+const nations = (a, b) => ({ players: [{ name: "A", team: 1, nation: a }, { name: "B", team: 2, nation: b }] });
+
+test("each nation has its own soldier and vehicle, and nobody else can make them", () => {
+  for (const [n, T] of Object.entries(S.NATIONS)) {
+    const w = battle(nations(n, "north")), P = w.players[0]; P.has = { barracks: 1, factory: 1, lab: 1, power: 1, refinery: 1, hq: 1 };
+    assert.deepEqual(Object.keys(S.KINDS).filter(k => S.KINDS[k].nation === n), T.units);
+    for (const k of Object.keys(S.KINDS).filter(k => S.KINDS[k].nation)) assert.equal(!/^Only/.test(S.blocked(w, 0, k)), T.units.includes(k), `${n} ${k}`);
+    P.has.lab = 0; assert.match(S.blocked(w, 0, T.units[1]), /lab/); assert.match(S.blocked(w, 0, "barrage"), /lab/); assert.match(S.blocked(w, 0, "tower"), /lab/); assert.equal(S.blocked(w, 0, T.units[0]), "");
+  }
+});
+
+test("a nation's strength works: armour, speed, training and power", () => {
+  const lost = n => { const w = battle(nations("verdania", n)); clear(w); const t = place(w, 1, "heavy", 30, 12); place(w, 0, "hunter", 24, 12); run(w, 5); return S.KINDS.heavy.hp - t.hp; };
+  assert.ok(Math.abs(lost("north") / lost("solvane") - .85) < .001);
+  const went = n => { const w = battle(nations(n, "north")); clear(w); const t = place(w, 0, "light", 12, 14); S.command(w, 0, { t: "move", ids: [t.id], x: 30, y: 14 }); run(w, 30); return Math.hypot(t.x - 12, t.y - 14); };
+  assert.ok(went("solvane") > went("north") * 1.15);
+  const made = n => { const w = battle(nations(n, "north")); return put(w, 0, "power") && S.tick(w, []) && w.players[0].made; }; assert.equal(made("kestrel") - made("north"), S.KINDS.power.power * .5);
+  assert.equal(S.drill({ nation: "verdania" }, "troops"), 1.3); assert.equal(S.drill({ nation: "verdania" }, "tanks"), 1);
+});
+
+test("a medic heals troops, a sapper blows up a building, lightning jumps on, the bastion mends itself", () => {
+  let w = battle(); clear(w); const m = place(w, 0, "medic", 14, 14), r = place(w, 0, "rifle", 15, 14), t = place(w, 0, "light", 14, 16), foe = place(w, 1, "rifle", 60, 60); r.hp = 20; t.hp = 50; foe.hp = 5; run(w, 100); assert.equal(r.hp, S.KINDS.rifle.hp); assert.equal(t.hp, 50); assert.equal(foe.hp, 5); assert.ok(m.did > 0);
+  w = battle(nations("solvane", "north")); clear(w); const hq = own(w, 1, "hq")[0], s = place(w, 0, "sapper", hq.x - 1.5, hq.y + .5); S.command(w, 0, { t: "attack", ids: [s.id], id: hq.id }); run(w, 30); assert.equal(hq.hp, S.KINDS.hq.hp - S.KINDS.sapper.bomb); assert.equal(own(w, 0, "sapper").length, 0);
+  w = battle(nations("kestrel", "solvane")); clear(w); place(w, 0, "arc", 20, 12); const line = [0, 1, 2, 3].map(i => place(w, 1, "heavy", 24 + i * 1.5, 12)); for (let i = 0; i < 12 && line[0].hp === S.KINDS.heavy.hp; i++) S.tick(w, []); assert.deepEqual(line.map(e => e.hp < S.KINDS.heavy.hp), [true, true, true, false]);
+  w = battle(); clear(w); const b = place(w, 0, "bastion", 14, 14); b.hp = 500; run(w, 100); assert.ok(b.hp > 550 && b.hp < 570, String(b.hp));
+});
+
+test("bots build the Lab and use their nation's units; a slot's nation is checked", () => {
+  for (const n of Object.keys(S.NATIONS)) { const w = battle({ players: [{ name: "A", team: 1, nation: n, bot: "hard" }, { name: "B", team: 2, nation: "north" }], win: "all" }), made = new Set(); w.list.filter(e => e.p === 1 && e.k === "hq").forEach(e => { e.hp = 1e7; }); for (let i = 0; i < 9000 && !w.over; i++) { S.tick(w, [], Bot.think); for (const e of w.list) if (e.p === 0) made.add(e.k); } for (const k of ["lab", "tower", ...S.NATIONS[n].units]) assert.ok(made.has(k), `${n} never made ${k}`); }
+  assert.deepEqual(Net.setup({ slots: [{ id: "a", name: "Sam", nation: "kestrel" }, { bot: "easy", nation: "constructor" }] }).slots.map(s => s.nation), ["kestrel", "north"]);
+  assert.equal(Net.read(JSON.stringify({ t: "nation", nation: "toString" })), null); assert.equal(Net.read(JSON.stringify({ t: "nation", nation: "solvane" })).nation, "solvane");
+});

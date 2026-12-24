@@ -12,7 +12,7 @@
     const seen = new Set();
     const slots = (Array.isArray(m.slots) ? m.slots : []).slice(0, 4).map(s => {
       if (!isObj(s)) return null; const id = account(s.id); if (!id && !LEVELS.includes(s.bot)) return null; if (id) { if (seen.has(id)) return null; seen.add(id); }
-      return { id: id || "", name: id ? name(s.name) : "Bot", bot: id ? "" : s.bot, colour: int(s.colour, 0, 3), team: int(s.team, 1, 4) };
+      return { id: id || "", name: id ? name(s.name) : "Bot", bot: id ? "" : s.bot, colour: int(s.colour, 0, 3), team: int(s.team, 1, 4), nation: one(s.nation, Object.keys(Sim.NATIONS), "north") };
     }).filter(Boolean);
     return { map: Maps.byId(m.map) ? m.map : "river", ore: one(m.ore, ORE, 5000), speed: SPEEDS[m.speed] ? m.speed : "normal", fog: m.fog !== false, win: m.win === "all" ? "all" : "hq", slots };
   }
@@ -38,6 +38,7 @@
       orders: m => { const c = (Array.isArray(m.c) ? m.c : []).slice(0, 20).map(order).filter(Boolean); return c.length ? { c } : null; },
       turn: m => ({ n: int(m.n, 1, 1e7), c: (Array.isArray(m.c) ? m.c : []).slice(0, 80).map(x => { if (!Array.isArray(x)) return null; const c = isObj(x[1]) && x[1].t === "left" ? { t: "left" } : order(x[1]); return c ? [int(x[0], 0, 3), c] : null; }).filter(Boolean) }),
       sum: m => ({ n: int(m.n, 0, 1e7), h: int(m.h, 0, 0xFFFFFFFF) }),
+      nation: m => Object.keys(Sim.NATIONS).includes(m.nation) ? { nation: m.nation } : null,   // a guest picks their own
       ended: () => ({}),
     },
   });

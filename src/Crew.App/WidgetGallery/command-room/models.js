@@ -194,7 +194,7 @@
       else if (k === "rocket") { g.tube([0, -.1 * s, z(14)], [.16, -.09, z(15.4)], .03 * s, arm, { ...am, seg: 7 }); g.tube([0, .1 * s, z(14)], [.12, .0, z(14)], .03 * s, arm, { ...am, seg: 7 }); g.tube([-.3, -.1, z(16.4)], [.36, -.1, z(17.4)], .042 * s, "#525844", { seg: 9, end: "#191A18" }); g.tube([.3, -.1, z(17.3)], [.44, -.1, z(17.5)], .055 * s, "#B8432F", { seg: 9, r2: .012 }); }
       else if (k === "grenadier") { arms(); g.tube([.04, .03, z(12)], [.3, .03, z(13.4)], .034 * s, "#3B3F36", { ...metal, seg: 9, end: "#121312" }); g.cyl(.1, .03, .055 * s, z(10.2), z(2.6), "#2A2C28", { seg: 10 }); for (let i = 0; i < 4; i++) g.ball(-.07 + i * .05, -.1 * s, z(10.4), .024 * s, "#7C8A4A", { seg: 7, k: 2 }); }
       else if (k === "medic") { arms("#E6E3DA"); g.box(-.17 * s, -.09 * s, .1 * s, .18 * s, z(9), z(7), "#F1EEE6", { b: .02 }); g.box(-.178 * s, -.02 * s, .012, .04 * s, z(10), z(5), "#2FA35A", { b: 0 }); g.box(-.178 * s, -.055 * s, .012, .11 * s, z(11.7), z(1.6), "#2FA35A", { b: 0 }); g.box(.12, .02, .1, .13, z(7), z(5), "#F1EEE6", { b: .01 }); g.box(.223, .066, .008, .035, z(7.6), z(3.8), "#2FA35A", { b: 0 }); }
-      else if (k === "burner") { arms(); for (const y of [-.055, .055]) { g.cyl(-.15 * s, y * s, .05 * s, z(8.4), z(8.4), "#B8432F", { ...metal, seg: 10 }); } g.tube([0, .05, z(11)], [.34, .035, z(11.6)], .02 * s, "#26282A", { ...metal, seg: 7 }); g.tube([.32, .035, z(11.6)], [.42, .035, z(11.7)], .034 * s, "#5A5D60", { ...metal, seg: 8 }); g.ball(.45, .035, z(11.8), .03 * s, "#FFB347", { m: MAT.glow, seg: 8 }); }
+      else if (k === "burner") { arms(); for (const y of [-.055, .055]) { g.cyl(-.15 * s, y * s, .05 * s, z(8.4), z(8.4), "#B8432F", { ...metal, seg: 10 }); } g.tube([0, .05, z(11)], [.28, .035, z(11.6)], .02 * s, "#26282A", { ...metal, seg: 7 }); g.tube([.26, .035, z(11.6)], [.35, .035, z(11.7)], .034 * s, "#5A5D60", { ...metal, seg: 8 }); g.ball(.38, .035, z(11.8), .03 * s, "#FFB347", { m: MAT.glow, seg: 8 }); }
       else if (k === "sapper") { arms("#C9A871"); g.box(-.18 * s, -.08 * s, .12 * s, .16 * s, z(8.4), z(7.4), "#6A4A2C", { b: .02 }); for (const y of [-.045, 0, .045]) g.tube([-.12 * s, y * s, z(15.6)], [-.12 * s, y * s, z(19)], .02 * s, "#C0452F", { seg: 7 }); g.lathe(0, 0, [[.088 * s, z(16)], [.086 * s, z(19)], [.05 * s, z(22)], [0, z(22.8)]], "#C9A871", { seg: 12 }); g.box(.12, -.02, .1, .12, z(8), z(4), "#33352F", { b: .01 }); g.ball(.18, .04, z(12.6), .018 * s, "#FF5A4A", { m: MAT.glow, seg: 6, k: 2 }); }
       else if (k === "ranger") { arms("#5C7440"); g.lathe(-.02, 0, [[.13 * s, z(6)], [.11 * s, z(12)], [.07 * s, z(16)]], "#546B3A", { seg: 9 }); g.lathe(0, 0, [[.095 * s, z(16.4)], [.09 * s, z(19)], [.05 * s, z(22.4)], [0, z(23)]], "#5F7A42", { seg: 9 }); g.tube([.02, .035, z(12.4)], [.62, .035, z(14.6)], .013 * s, "#26282A", { ...metal, seg: 7 }); g.tube([.12, .035, z(14.2)], [.26, .035, z(14.7)], .02 * s, "#3A3D40", { ...metal, seg: 7 }); g.box(-.05, .015, .14, .035, z(11.2), z(2.4), "#6B4A2C", { b: 0 }); }
       else if (k === "shock") { arms(); g.box(-.17 * s, -.08 * s, .1 * s, .16 * s, z(8.4), z(9), "#3B4148", { ...metal, b: .02 }); for (const y of [-.045, .045]) g.tube([-.12 * s, y * s, z(17)], [-.12 * s, y * s, z(22)], .013 * s, "#C9764A", { ...metal, seg: 6 }); g.ball(-.12 * s, 0, z(22), .028 * s, "#7CE8FF", { m: MAT.glow, seg: 8, k: 3 }); g.tube([.02, .035, z(12)], [.3, .035, z(12.8)], .03 * s, "#4A5057", { ...metal, seg: 8 }); for (let i = 0; i < 3; i++) g.tube([.12 + i * .07, .035, z(12.3 + i * .2)], [.145 + i * .07, .035, z(12.4 + i * .2)], .046 * s, "#C9764A", { ...metal, seg: 9 }); g.ball(.35, .035, z(13), .038 * s, "#9FF0FF", { m: MAT.glow, seg: 9 }); }
@@ -221,11 +221,11 @@
 
   // ---------- each picture: its mesh, and how much room it needs round its origin (left, up, right, down), in pixels
   const made = new Map();
-  const ROOM = { hq: [134, 126, 200, 134], power: [70, 74, 142, 86], refinery: [102, 88, 160, 102], barracks: [70, 56, 130, 86], factory: [102, 76, 190, 118], turret: [40, 16, 60, 36], lab: [102, 86, 160, 102], tower: [70, 44, 110, 70], tank: [62, 40, 72, 40], big: [66, 56, 76, 44], gun: [62, 72, 62, 46], man: [22, 34, 34, 16], tile: [44, 62, 76, 44], dish: [44, 44, 44, 32] };
+  const ROOM = { hq: [134, 126, 200, 134], power: [70, 74, 142, 86], refinery: [102, 88, 160, 102], barracks: [70, 56, 130, 86], factory: [102, 76, 190, 118], turret: [40, 16, 60, 36], lab: [102, 86, 160, 102], tower: [70, 44, 110, 70], tank: [62, 40, 72, 40], big: [66, 56, 76, 44], gun: [62, 72, 62, 46], high: [66, 92, 66, 46], man: [22, 34, 34, 16], long: [34, 40, 42, 24], tile: [44, 62, 76, 44], dish: [44, 44, 44, 32] };
   /** {v, room, floor}: v the mesh, floor the size of the ground that takes its shadow ([x, y, w, d], or null). */
   function get(k, part = "", n = 0) {
     const key = k + part + n; let o = made.get(key); if (o) return o; const g = mesh(); let room, floor = null;
-    if (part === "top") { TOP[k](g); room = k === "hq" ? ROOM.dish : ROOM.gun; }
+    if (part === "top") { TOP[k](g); room = k === "hq" ? ROOM.dish : k === "tower" || k === "bastion" ? ROOM.high : ROOM.gun; }
     else if (part === "load") { LOADED(g); room = ROOM.big; }
     else if (BUILD[k]) { BUILD[k](g); room = ROOM[k]; floor = [-.4, -2.4, { hq: 7, power: 5.4, refinery: 6, barracks: 5, factory: 7, turret: 2.6, lab: 6, tower: 4 }[k], { hq: 6.8, power: 4.8, refinery: 5.8, barracks: 4.8, factory: 5.8, turret: 3.8, lab: 5.8, tower: 4.8 }[k]]; }
     else if (HULL[k]) { HULL[k](g, n / 3); room = k === "light" || k === "scout" || k === "raider" ? ROOM.tank : ROOM.big; floor = [-1.6, -1.6, 3.2, 3.2]; }
@@ -234,7 +234,7 @@
     else if (k === "tree") { tree(g, n, part === "snow"); room = ROOM.tile; floor = [-.2, -1, 2.6, 2.2]; }
     else if (k === "cactus") { cactus(g, n); room = ROOM.tile; floor = [-.2, -1, 2.6, 2.2]; }
     else if (k === "bridge") { bridge(g, n & 1, n & 2); room = ROOM.tile; }
-    else { person(g, k, n); room = ROOM.man; floor = [-.4, -.7, 1.4, 1.3]; }
+    else { person(g, k, n); room = k === "ranger" ? ROOM.long : ROOM.man; floor = [-.4, -.7, 1.4, 1.3]; }
     o = { v: new Float32Array(g.v), room, floor }; made.set(key, o); return o;
   }
   return { TALL, MAT, get, random, turns: k => !!HULL[k], tops: k => !!TOP[k] };
