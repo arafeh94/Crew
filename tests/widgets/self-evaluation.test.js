@@ -6,35 +6,83 @@ const SE = require(path.join(__dirname, "..", "..", "src", "Crew.App", "WidgetGa
 
 const [arafeh, hammoud] = SE.RECIPIENTS;
 
-test("every skill has an example and a unique id", () => {
-  const ids = [];
-  for (const role of Object.keys(SE.FORMS)) for (const [, items] of SE.areas(role)) for (const [id] of items) { ids.push(role + id); assert.ok(SE.EX[id], id); }
-  assert.strictEqual(new Set(ids).size, ids.length);
+const answers = over => Object.assign(SE.blank("Aya"), over);
+
+test("every skill has an example, a sentence per point and a unique id; every area and question has a drawing", () => {
+  const ids = new Set();
+  for (const [role] of SE.ROLES) {
+    assert.ok(SE.FORMS[role], role);
+    for (const [area, items] of SE.areas(role)) {
+      assert.ok(SE.ICONS[SE.AREA_ICON[area]], area);
+      for (const [id] of items) {
+        assert.ok(SE.EX[id], id);
+        assert.strictEqual(SE.LEVELS[id].length, SE.isWork(id) ? 5 : 6, id);
+        if (!SE.isWork(id)) { assert.ok(!ids.has(id), id); ids.add(id); }
+      }
+    }
+  }
+  for (const [id] of SE.QUESTIONS) assert.ok(SE.ICONS[SE.Q_ICON[id]], id);
 });
 
-test("a ticked skill needs a rating, a technical one a reason, and a 6 what was taught", () => {
-  const s = { role: "dev", skills: { q08: { c: "", why: "" } }, reflect: {} };
-  assert.strictEqual(SE.missing(s), 1);
-  s.skills.q08 = { c: "4", why: "" };
-  assert.strictEqual(SE.missing(s), 1);
-  s.skills.q08 = { c: "6", why: "Because", teach: "" };
-  assert.strictEqual(SE.missing(s), 1);
-  s.skills.q08.teach = "Taught @Sam";
-  s.skills.w01 = { c: "3" }; // work and people: a rating is enough
-  assert.strictEqual(SE.missing(s), 0);
-  assert.strictEqual(SE.tickedCount(s), 2);
+test("from 2 up a role skill needs a reason, a 5 or 6 a tag, a 6 what was taught; 1 and people skills need nothing", () => {
+  const s = answers({ role: "dev", one: { q39: true }, skills: { q08: { c: "2", why: " ", teach: "", tags: [] }, w01: { c: "5", why: "", teach: "", tags: [] } } });
+  const q = s.skills.q08;
+  assert.deepStrictEqual(SE.unfinished(s), ["q08"]);
+  q.why = "Because";
+  assert.deepStrictEqual(SE.unfinished(s), []);
+  q.c = "5";
+  assert.deepStrictEqual(SE.unfinished(s), ["q08"]);
+  assert.deepStrictEqual(SE.unfinished(s, false), []); // nobody to tag: it can't be asked for
+  q.tags = ["Sam"];
+  assert.deepStrictEqual(SE.unfinished(s), []);
+  q.c = "6";
+  assert.deepStrictEqual(SE.unfinished(s), ["q08"]);
+  q.teach = "Taught @Sam";
+  assert.deepStrictEqual(SE.unfinished(s), []);
+  assert.strictEqual(SE.ratedCount(s), 3);
 });
 
-test("the answers as JSON: ticked skills with their words, every reflection question", () => {
-  const s = { role: "qa", name: "Aya", skills: { r04: { c: "6", why: " Ran them ", teach: "Showed Sam", tags: ["Sam"] }, w08: { c: "5", why: "ignored" }, q08: { c: "1" } }, reflect: { proud: " The release " } };
+test("an added skill needs its name, rating and reason; an untouched one doesn't count", () => {
+  const s = answers({ role: "qa", extra: [{ name: "", c: "", why: "", tags: [] }, { name: "Video editing", c: "", why: "", tags: [] }] });
+  assert.deepStrictEqual(SE.unfinished(s), [1]);
+  assert.strictEqual(SE.ratedCount(s), 1);
+  Object.assign(s.extra[1], { c: "3", why: "Cut the launch video" });
+  assert.deepStrictEqual(SE.unfinished(s), []);
+  assert.deepStrictEqual(SE.payload(s, new Date()).otherSkills, [{ skill: "Video editing", confidence: 3, level: "Getting there", means: SE.OWN[3], reason: "Cut the launch video" }]);
+});
+
+test("the answers as JSON: rated skills with their words and meaning, then every other part", () => {
+  const s = answers({
+    role: "qa", one: { r07: true }, na: { r02: true },
+    skills: { r04: { c: "6", why: " Ran them ", teach: "Showed Sam", tags: ["Sam"] }, w08: { c: "5", why: "", teach: "", tags: [] }, q08: { c: "2", why: "x", teach: "", tags: [] } },
+    top: [{ s: "Testing", why: " Fun " }, { s: "", why: "" }, { s: "", why: "" }], work: { now: "3", want: "harder", why: "" }, style: { v: "4", why: "" }, reflect: { proud: " The release " },
+  });
   const p = SE.payload(s, new Date("2026-12-23T10:00:00Z"));
   assert.strictEqual(p.role, "QA");
   assert.strictEqual(p.submittedAt, "2026-12-23T10:00:00.000Z");
-  assert.deepStrictEqual(p.skills.map(x => x.id), ["r04", "w08"]); // q08 isn't a QA skill
-  assert.deepStrictEqual(p.skills[0], { id: "r04", area: "Testing", kind: "technical", skill: "Executes test cases accurately", confidence: 6, couldTeach: true, reason: "Ran them", taught: "Showed Sam", tagged: ["Sam"] });
-  assert.deepStrictEqual(p.skills[1], { id: "w08", area: "Punctuality and meetings", kind: "work", skill: "Joins meetings on time", confidence: 5 });
+  assert.deepStrictEqual(p.skills.map(x => x.id).sort(), ["r04", "r07", "w08"]); // q08 isn't a QA skill
+  assert.deepStrictEqual(p.skills.find(x => x.id === "r04"), { id: "r04", area: "Testing", kind: "technical", skill: "Executes test cases accurately", confidence: 6, level: "Could teach it", means: SE.LEVELS.r04[5], couldTeach: true, reason: "Ran them", taught: "Showed Sam", tagged: ["Sam"] });
+  assert.deepStrictEqual(p.skills.find(x => x.id === "w08"), { id: "w08", area: "Punctuality and meetings", kind: "work", skill: "Joins meetings on time", confidence: 5, level: "Almost always", means: SE.LEVELS.w08[4] });
+  assert.strictEqual(p.skills.find(x => x.id === "r07").confidence, 1);
+  assert.deepStrictEqual(p.notApplicable.map(x => x.id), ["r02"]);
+  assert.deepStrictEqual(p.topSkills, [{ skill: "Testing", why: "Fun" }]);
+  assert.deepStrictEqual(p.tasks, { complexity: "Right for me", next: "Harder", why: "" });
+  assert.strictEqual(p.workStyle.point, 4);
   assert.strictEqual(p.reflection.length, SE.QUESTIONS.length);
   assert.strictEqual(p.reflection.find(r => r.id === "proud").answer, "The release");
+  assert.deepStrictEqual(SE.openParts(s), ["top 3 skills"]);
+});
+
+test("a draft comes back as it was, and one from the first form keeps its ratings and words", () => {
+  const s = answers({ role: "pm", one: { p01: true }, na: { p03: true }, skills: { p05: { c: "4", why: "w", teach: "", tags: ["Sam"] } }, extra: [{ name: "A", c: "2", why: "b", tags: [] }], style: { v: "2", why: "" }, sentTo: ["u1"] });
+  assert.deepStrictEqual(SE.load(JSON.parse(JSON.stringify(s)), "Aya"), s);
+  const old = SE.load({ role: "dev", skills: { q08: { c: "4", why: "a", teach: "", tags: [] }, q39: { c: "1", why: "b" }, q31: { c: "", why: "c" }, w01: { c: "" }, q21: { c: "3", why: "gone" } }, reflect: { proud: "x" }, sentTo: [] }, "Aya");
+  assert.deepStrictEqual(old.skills, { q08: { c: "4", why: "a", teach: "", tags: [] } }); // q21 left the form
+  assert.deepStrictEqual(old.one, { q39: true });
+  assert.deepStrictEqual(old.kept, { q39: { why: "b", teach: "" }, q31: { why: "c", teach: "" } });
+  assert.strictEqual(old.reflect.proud, "x");
+  assert.deepStrictEqual(SE.load(null, "Aya"), SE.blank("Aya"));
+  assert.deepStrictEqual(SE.load({ role: "constructor", skills: 3, top: [null], extra: [null], work: null }), { ...SE.blank(), extra: [{ name: "", c: "", why: "", tags: [] }] });
 });
 
 test("the recipients are found by first and last name, not by a shared surname", () => {
