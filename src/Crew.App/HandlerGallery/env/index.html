@@ -20,6 +20,7 @@
 .val.mask{letter-spacing:2px;color:var(--crew-text2,#a3a3a3)}
 .val.none{font-family:inherit;font-style:italic;color:var(--crew-text2,#a3a3a3)}
 .note{display:block;margin-top:2px;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;font-size:12px;color:var(--crew-text2,#a3a3a3)}
+.key mark{border-radius:3px;background:color-mix(in srgb,var(--crew-accent,#c2410c) 45%,transparent);color:inherit}
 .flag{display:inline-flex;align-items:center;height:18px;padding:0 6px;margin-left:8px;border-radius:4px;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;
   font-size:11px;font-weight:600;vertical-align:1px;white-space:nowrap}
 .flag.dup{background:color-mix(in srgb,var(--crew-warning,#e8b931) 18%,transparent);color:var(--crew-warning-text,#e8b931)}
@@ -52,6 +53,7 @@ tr.off .key,tr.off .val,tr.off .note{opacity:.55}
 </head>
 <body>
 <div class="crew-bar">
+  <label class="crew-search"><span class="crew-ico" aria-hidden="true">&#xE721;</span><input id="q" type="search" placeholder="Keys" aria-label="Search keys" spellcheck="false"></label>
   <button type="button" class="crew-btn" id="all" aria-pressed="false"><span class="crew-ico" aria-hidden="true">&#xE890;</span><span>Show all</span></button>
   <button type="button" class="crew-btn" id="add" hidden><span class="crew-ico" aria-hidden="true">&#xE710;</span><span>Add</span></button>
   <span class="crew-grow"></span>
@@ -60,6 +62,7 @@ tr.off .key,tr.off .val,tr.off .note{opacity:.55}
 <div id="list">
   <table id="vars" class="crew-table"><colgroup><col class="key"><col><col class="acts"></colgroup><tbody></tbody></table>
   <div id="none" class="crew-empty crew-inline" hidden><p class="crew-empty-title">No variables in this file.</p></div>
+  <div id="noMatch" class="crew-empty crew-inline" hidden><p class="crew-empty-title">No key matches</p><p><button type="button" class="crew-btn" id="clearQ">Clear</button></p></div>
   <div id="ins" hidden><span class="ins-line"></span><button type="button" class="ins-add" aria-label="Add variable" data-hint="Add variable"><span class="crew-ico" aria-hidden="true">&#xE710;</span></button></div>
 </div>
 <script src="../_shared/crew-handler.js"></script>
@@ -81,6 +84,10 @@ const countEl = document.getElementById("count");
 const none = document.getElementById("none");
 const list = document.getElementById("list");
 const ins = document.getElementById("ins");
+const search = document.getElementById("q");
+const noMatch = document.getElementById("noMatch");
+/** What the search box holds: only the keys containing it show (names only: a value is never searched). */
+let query = "";
 const MASK = "••••••••";
 let text = "", entries = [], shown = new Set(), showAll = false;
 /** The file shown (CrewHandler's object for it): an edit goes to the file it was made in. */
@@ -93,7 +100,7 @@ let editing = null;
 let pendingNew = null;
 
 const editor = () => CrewHandler.view === "editor" && !CrewHandler.readOnly;
-const rows = () => entries.filter((e) => e.kind !== "blank");
+const rows = () => entries.filter((e) => e.kind !== "blank" && found(e));
 const entryAt = (line) => entries.find((e) => e.kind !== "blank" && e.line === line) || null;
 const rowEl = (line) => body.querySelector(`tr[data-line="${line}"]`);
 const isOpen = (v) => showAll || shown.has(v.line);
@@ -125,7 +132,21 @@ function actions(e, v, edit) {
   return html;
 }
 
+/** A key with the part searched for marked. */
+function keyText(key) {
+  const at = query ? key.toLowerCase().indexOf(query) : -1;
+  return at < 0 ? esc(key) : `${esc(key.slice(0, at))}<mark>${esc(key.slice(at, at + query.length))}</mark>${esc(key.slice(at + query.length))}`;
+}
+
+/** Whether a row shows while keys are searched: a variable whose name has the text (commented out ones in Editor too). */
+function found(e) {
+  if (!query) return true;
+  const v = Dotenv.varOf(e);
+  return !!v && (e.kind === "pair" || editor()) && v.key.toLowerCase().includes(query);
+}
+
 function row(e) {
+  if (!found(e)) return "";
   const edit = editor();
   const v = Dotenv.varOf(e);
   const picked = edit && sel.has(e.line) ? " sel" : "";
@@ -140,7 +161,7 @@ function row(e) {
   }
   if (!v) return "";
   const dupNote = v.duplicate ? `<span class="note">Also on line ${v.duplicate.filter((l) => l !== v.line).join(", ")}</span>` : "";
-  const key = `<span class="key">${v.commented ? `<span class="hash">#</span>` : ""}${v.exported ? `<span class="ex">export</span>` : ""}${esc(v.key)}</span>`;
+  const key = `<span class="key">${v.commented ? `<span class="hash">#</span>` : ""}${v.exported ? `<span class="ex">export</span>` : ""}${keyText(v.key)}</span>`;
   const value = `${valueCell(v)}${v.comment ? `<span class="note"># ${esc(v.comment)}</span>` : ""}`;
   if (!edit) return `<tr data-line="${e.line}"><td>${key}${flags(v)}${dupNote}</td><td>${value}</td><td class="acts">${actions(e, v, false)}</td></tr>`;
   return `<tr class="${v.commented ? "off" : "var"}${picked}" data-line="${e.line}"><td class="k">${key}${flags(v)}${dupNote}</td>`
@@ -166,8 +187,10 @@ function draw() {
   table.tabIndex = edit ? 0 : -1;
   CrewHandler.morph(body, html());
   const n = entries.filter((e) => e.kind === "pair").length;
-  countEl.textContent = `${n} ${n === 1 ? "variable" : "variables"}`;
-  none.hidden = entries.some((e) => e.kind !== "blank") || !!pendingNew;
+  const hits = query ? rows().filter((e) => e.kind === "pair").length : n;
+  countEl.textContent = query ? `${hits} of ${n}` : `${n} ${n === 1 ? "variable" : "variables"}`;
+  noMatch.hidden = !query || rows().length > 0 || !!pendingNew;
+  none.hidden = !!query || entries.some((e) => e.kind !== "blank") || !!pendingNew;
   addBtn.hidden = !edit;
   allBtn.setAttribute("aria-pressed", String(showAll));
   allBtn.querySelector(".crew-ico").innerHTML = showAll ? "&#xED1A;" : "&#xE890;";
@@ -281,6 +304,7 @@ function startEdit(line, field) {
 function startNew(after) {
   if (!editor()) return;
   finish(true);
+  if (query) { search.value = ""; query = ""; } // a new row's place is among them all
   pendingNew = { after };
   sel.clear();
   draw();
@@ -384,7 +408,7 @@ function hideInsert() {
 
 /** Near the line between two rows (or above the first, under the last): the + to add a variable there. */
 list.addEventListener("pointermove", (ev) => {
-  if (!editor() || editing) return hideInsert();
+  if (!editor() || editing || query) return hideInsert();
   if (ev.target.closest("#ins")) return; // on the + itself
   const trs = [...body.querySelectorAll("tr[data-line]")];
   if (!trs.length) return hideInsert();
@@ -499,6 +523,22 @@ document.addEventListener("keydown", (ev) => {
   ev.preventDefault();
 });
 
+function setQuery(q) {
+  finish(true);
+  query = q.trim().toLowerCase();
+  const lines = new Set(rows().map((e) => e.line));
+  sel = new Set([...sel].filter((l) => lines.has(l))); // Ctrl+/ acts on what's on screen only
+  draw();
+}
+search.addEventListener("input", () => setQuery(search.value));
+search.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || !search.value) return;
+  ev.preventDefault();
+  search.value = "";
+  setQuery("");
+});
+document.getElementById("clearQ").addEventListener("click", () => { search.value = ""; setQuery(""); search.focus(); });
+
 allBtn.addEventListener("click", () => {
   showAll = !showAll;
   shown.clear();
@@ -513,7 +553,7 @@ CrewHandler.onFile(async (file, info) => {
   if (editing) finish(!(info.same && typeof file.text === "string" && file.text !== text));
   pendingNew = null;
   const t = await CrewHandler.text();
-  if (!info.same) { showAll = false; shown.clear(); sel.clear(); anchor = 0; }
+  if (!info.same) { search.value = ""; query = ""; showAll = false; shown.clear(); sel.clear(); anchor = 0; }
   cur = file;
   keepShown(() => {
     text = t;

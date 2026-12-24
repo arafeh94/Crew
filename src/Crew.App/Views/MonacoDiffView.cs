@@ -451,9 +451,10 @@ internal sealed class MonacoDiffView
     /// <summary>Ctrl+hover or Ctrl+click on a name: the best match for its definition, with that file's text to show.</summary>
     private static async Task<object?> DefinitionAsync(CodePlace p, string name, string from, string imports, string before)
     {
-        var hits = await Lookup.FindAsync(p.Repo, p.Commit, name, from, imports, CancellationToken.None, CodeLookup.Receiver(before));
-        if (hits.Count == 0) return null;
-        var hit = hits[0];
+        var receiver = CodeLookup.Receiver(before);
+        var hits = Lookup.FindAsync(p.Repo, p.Commit, name, from, imports, CancellationToken.None, receiver);
+        // A setting or a constant: where its class or module sets it, before a def that only shares its name.
+        if ((await Lookup.ValueAsync(p.Repo, p.Commit, name, from, imports, receiver, CancellationToken.None) ?? (await hits).FirstOrDefault()) is not { } hit) return null;
         var texts = await Lookup.TextsAsync(p.Repo, p.Commit, [hit.Path], CancellationToken.None);
         return texts.TryGetValue(hit.Path, out var text) ? new { path = hit.Path, line = hit.Line, text, inDiff = p.InDiff(hit.Path), where = p.Where } : null;
     }

@@ -276,6 +276,9 @@ internal sealed partial class GitPage
 
     private static readonly Dictionary<string, (DateTime At, Task<SqlSchemaInfo?> Read)> SqlSchemas = [];
 
+    /// <summary>What tells one database from another (never shown).</summary>
+    private static string SqlKey(SqlConnectionInfo c) => $"{c.Id}|{c.Engine}|{c.Host}|{c.Port}|{c.Database}|{c.User}";
+
     /// <summary>
     /// A .sql file's database (its default run configuration's connection): tables, columns and foreign keys, read
     /// once and kept 5 minutes per connection (a minute when it couldn't be read). Null: no SQL configuration.
@@ -283,7 +286,7 @@ internal sealed partial class GitPage
     private Task<SqlSchemaInfo?> SqlSchemaAsync(string repo, string rel, bool fresh = false)
     {
         if (Runs.For(repo).SqlFor(rel) is not var (_, connection)) return Task.FromResult<SqlSchemaInfo?>(null);
-        var key = $"{connection.Id}|{connection.Engine}|{connection.Host}|{connection.Port}|{connection.Database}|{connection.User}";
+        var key = SqlKey(connection);
         lock (SqlSchemas)
         {
             if (!fresh && SqlSchemas.TryGetValue(key, out var kept) && DateTime.UtcNow - kept.At < TimeSpan.FromMinutes(kept.Read is { IsCompletedSuccessfully: true, Result: null } ? 1 : 5))

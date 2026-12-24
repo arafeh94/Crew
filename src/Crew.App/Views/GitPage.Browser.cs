@@ -28,6 +28,9 @@ internal sealed partial class GitPage : IBrowserHost
 
     private const string WebGlyph = "\uE774";
 
+    /// <summary>The tab showing the project's app, when it's open.</summary>
+    private FileTab? RunTabOf(string repo) => OpenTabs(o => o.Web is { Page.Closed: false } w && w.Page.Project == repo && w.Page.Opener is null).FirstOrDefault();
+
     /// <summary>
     /// The project's app in Crew's browser, in a tab of its files: the run's tab again when it has one (it goes to the
     /// address), else a new one. <paramref name="folder"/> with <paramref name="page"/>: plain pages served from the folder.
@@ -42,7 +45,7 @@ internal sealed partial class GitPage : IBrowserHost
             _tabs.Select(FilesTab);
             ShowLeft();
         }
-        var t = _tabsHere.Tabs.FirstOrDefault(o => o.Web is { Page.Closed: false } w && w.Page.Project == repo && w.Page.Opener is null);
+        var t = RunTabOf(repo);
         if (t is null)
         {
             var browser = new BrowserPage(folder is null ? url : null, project: repo);

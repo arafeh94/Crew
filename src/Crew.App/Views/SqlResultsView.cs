@@ -44,7 +44,7 @@ internal sealed class SqlJob
 /// a skeleton and Stop while it runs, then a tab per result set ("Result 1 · 248 rows") and Messages (each statement,
 /// rows affected, time, errors with their line: a click shows it in the editor). A result's grid shows only the rows on
 /// screen (column types under the names, NULL dimmed, long values cut with the whole on a long hover, right-click to
-/// copy), Export as CSV or JSON, and Load more when the row limit cut it.
+/// copy), a filter over it (<see cref="SqlFilterBar"/>), Export as CSV or JSON (the rows shown), and Load more when the row limit cut it.
 /// </summary>
 internal sealed partial class SqlResultsView
 {
@@ -73,6 +73,8 @@ internal sealed partial class SqlResultsView
     private readonly Grid _body = new();
     private readonly List<FrameworkElement> _pages = [];
     private readonly List<ResultGrid> _grids = [];
+    /// <summary>The last run's filters by result: a run again keeps them where the columns are the same.</summary>
+    private List<(string Columns, SqlRowFilter Filter)> _filters = [];
     private Segments? _segments;
     private SqlJob? _job;
     private CancellationTokenSource? _cts;
@@ -269,6 +271,7 @@ internal sealed partial class SqlResultsView
         _rerun.Visibility = _export.Visibility = Visibility.Collapsed;
         _tabsHost.Child = null;
         _tabsHost.Visibility = Visibility.Collapsed;
+        if (_grids.Count > 0) _filters = _grids.Select(g => (Named(g.Set), g.Filter)).ToList();
         _pages.Clear();
         _grids.Clear();
         _body.Children.Clear();
@@ -279,6 +282,8 @@ internal sealed partial class SqlResultsView
         skeleton.Children.Add(SkeletonLines(7, 12, 0.7));
         _body.Children.Add(skeleton);
     }
+
+    private static string Named(SqlResultSet set) => string.Join("\n", set.Columns.Select(c => c.Name));
 
     private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
 
@@ -299,7 +304,7 @@ internal sealed partial class SqlResultsView
         var tabs = new List<(string Glyph, string Label)>();
         for (var i = 0; i < result.Results.Count; i++)
         {
-            var grid = new ResultGrid(this, job, result.Results[i], i);
+            var grid = new ResultGrid(this, job, result.Results[i], i, i < _filters.Count && _filters[i].Columns == Named(result.Results[i]) ? _filters[i].Filter : null);
             _grids.Add(grid);
             _pages.Add(grid.Root);
             tabs.Add(("\uE80A", $"Result {i + 1} · {Rows(result.Results[i])}"));
@@ -396,11 +401,11 @@ internal sealed partial class SqlResultsView
         return new ScrollViewer { Content = repeater, Padding = new Thickness(0, 6, 0, 6), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
-    /// <summary>Export: the result set on screen as CSV or JSON (the rows it has; Load more first for more).</summary>
+    /// <summary>Export: the result set on screen as CSV or JSON (the rows it shows: those its filter leaves; Load more first for more).</summary>
     private async Task ExportAsync(string ext)
     {
         if (_job is not { } job || _segments is not { } tabs || tabs.Selected >= _grids.Count) return;
-        var set = _grids[tabs.Selected].Set;
+        var set = _grids[tabs.Selected].Shown();
         try
         {
             var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = $"{Path.GetFileNameWithoutExtension(job.File)}-result{tabs.Selected + 1}" };
@@ -453,21 +458,41 @@ internal sealed partial class SqlResultsView
         private readonly HashSet<int> _deleted = [];
         private bool _saving;
 
+        // Filtering: the rows shown (their places in Set.Rows, in order), the header's parts, and the rows from before Search all rows.
+        private readonly SqlFilterBar _bar;
+        private readonly Button _searchAll = CrewButton("\uE721", "Search all rows");
+        private readonly TextBlock _none = new() { FontSize = 13, Margin = new Thickness(14, 12, 14, 12) };
+        private readonly TextBlock[] _names;
+        private readonly Button[] _funnels;
+        private List<int> _shown = [];
+        private (List<string?[]> Rows, bool More)? _first;
+        private int _filterChanges;
+
+        public SqlRowFilter Filter => _bar.Filter;
+
+        /// <summary>The result as shown: only the rows its filter leaves.</summary>
+        public SqlResultSet Shown() => _shown.Count == Set.Rows.Count ? Set
+            : new SqlResultSet { Statement = Set.Statement, Line = Set.Line, Columns = Set.Columns, Rows = _shown.Select(i => Set.Rows[i]).ToList(), More = Set.More };
+
         public SqlResultSet Set { get; }
         public Grid Root { get; } = new();
 
-        public ResultGrid(SqlResultsView view, SqlJob job, SqlResultSet set, int index)
+        public ResultGrid(SqlResultsView view, SqlJob job, SqlResultSet set, int index, SqlRowFilter? filter)
         {
             (_view, _job, Set, _index) = (view, job, set, index);
             var p = Theme.Current;
             (_stripe, _clear, _text, _dim, _edited) = (Theme.B(p.Card2, 0x80), Theme.B(p.Card, 0), Theme.B(p.Text1), Theme.B(p.Text3), Theme.B(p.AccentText));
             _numberWidth = Math.Max(40, (Math.Max(1, set.Rows.Count).ToString(System.Globalization.CultureInfo.InvariantCulture).Length + 1) * CharWidth + Pad);
             _widths = new double[set.Columns.Count];
+            _names = new TextBlock[_widths.Length];
+            _funnels = new Button[_widths.Length];
+            _bar = new SqlFilterBar(set.Columns, () => (_first?.Rows ?? Set.Rows), filter);
+            _bar.Changed += () => { _filterChanges++; Refilter(restore: true); };
             var sample = set.Rows.Take(200).ToList();
             for (var c = 0; c < _widths.Length; c++)
             {
                 var col = set.Columns[c];
-                var longest = Math.Max(col.Name.Length + 2, col.Type.Length);
+                var longest = Math.Max(col.Name.Length + 5, col.Type.Length + 3); // room for the funnel
                 foreach (var row in sample) longest = Math.Max(longest, Math.Min(60, row[c]?.Length ?? 4));
                 _widths[c] = Math.Clamp(longest * CharWidth + 2 * Pad, 60, 440);
             }
@@ -478,23 +503,33 @@ internal sealed partial class SqlResultsView
             header.Children.Add(new Border { Width = _numberWidth });
             for (var c = 0; c < _widths.Length; c++)
             {
-                var col = set.Columns[c];
+                var (col, at) = (set.Columns[c], c);
+                _names[c] = new TextBlock { Text = col.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _text, TextTrimming = TextTrimming.CharacterEllipsis };
+                var funnel = _funnels[c] = ToolButton("\uE71C", $"Filter {col.Name}", glyphSize: 11, size: 24);
+                funnel.VerticalAlignment = VerticalAlignment.Center;
+                funnel.Margin = new Thickness(0, 0, -5, 0);
+                funnel.Click += (_, _) => _bar.Open(at, funnel);
+                Grid.SetColumn(funnel, 1);
+                var words = new StackPanel
+                {
+                    Children =
+                    {
+                        _names[c],
+                        new TextBlock { Text = col.Type, FontSize = 11, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
+                    },
+                };
+                var head = new Grid { ColumnSpacing = 4, Children = { words, funnel } };
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 header.Children.Add(new Border
                 {
                     Width = _widths[c],
                     Padding = new Thickness(Pad, 5, Pad, 5),
                     BorderBrush = Theme.B(p.Border),
                     BorderThickness = new Thickness(0, 0, 1, 0),
-                    Child = new StackPanel
-                    {
-                        Children =
-                        {
-                            new TextBlock { Text = col.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
-                            new TextBlock { Text = col.Type, FontSize = 11, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
-                        },
-                    },
+                    Child = head,
                 });
-                if (col.Name.Length * CharWidth > _widths[c] - 2 * Pad) Hint((FrameworkElement)header.Children[^1], col.Name + " · " + col.Type);
+                if (col.Name.Length * CharWidth > _widths[c] - 2 * Pad - 24) Hint((FrameworkElement)header.Children[^1], col.Name + " · " + col.Type);
             }
             var shift = new TranslateTransform();
             header.RenderTransform = shift;
@@ -504,7 +539,6 @@ internal sealed partial class SqlResultsView
             _rows.Width = total;
             _rows.HorizontalAlignment = HorizontalAlignment.Left; // under its header, not centred when the columns are narrower than the panel
             _rows.ItemTemplate = new CellRows(this);
-            _rows.ItemsSource = Enumerable.Range(0, set.Rows.Count).ToList();
             var scroll = new ScrollViewer
             {
                 Content = _rows,
@@ -522,6 +556,9 @@ internal sealed partial class SqlResultsView
             if (_whyNot is not null) Hint(_note, _whyNot);
             _foot.Children.Add(_note);
             _foot.Children.Add(_more);
+            _foot.Children.Add(_searchAll);
+            _searchAll.Click += async (_, _) => await LoadMoreAsync(all: true);
+            Hint(_searchAll, "Runs the query again and keeps only the rows that match");
             _changes.Foreground = Theme.B(p.Text2);
             _editBar.Children.Add(_changes);
             _editBar.Children.Add(_discard);
@@ -529,23 +566,52 @@ internal sealed partial class SqlResultsView
             _foot.Children.Add(_editBar);
             _discard.Click += (_, _) => Discard();
             _save.Click += async (_, _) => await SaveAsync();
-            ShowFoot();
             _ = FindSourceAsync();
 
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow(scroll, 1);
-            Grid.SetRow(_foot, 2);
+            Grid.SetRow(headerHost, 1);
+            Grid.SetRow(scroll, 2);
+            Grid.SetRow(_foot, 3);
+            Grid.SetRow(_none, 2);
+            _none.Foreground = Theme.B(p.Text2);
+            _bar.Root.Visibility = set.Rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Root.Children.Add(_bar.Root);
             Root.Children.Add(headerHost);
             Root.Children.Add(scroll);
             Root.Children.Add(_foot);
-            if (set.Rows.Count == 0)
+            Root.Children.Add(_none);
+            Refilter();
+        }
+
+        /// <summary>
+        /// Shows the rows the filter leaves; ones with changes not saved yet always show. <paramref name="restore"/>: the
+        /// filter changed after Search all rows, so the rows read before it come back (unless changes wait on the found ones).
+        /// </summary>
+        private void Refilter(bool restore = false)
+        {
+            if (restore && _first is { } first && _changed.Count + _deleted.Count == 0)
             {
-                var none = new TextBlock { Text = "No rows", FontSize = 13, Foreground = Theme.B(p.Text2), Margin = new Thickness(14, 12, 14, 12) };
-                Grid.SetRow(none, 1);
-                Root.Children.Add(none);
+                Set.Rows.Clear();
+                Set.Rows.AddRange(first.Rows);
+                (Set.More, _first) = (first.More, null);
             }
+            var f = Filter;
+            _shown = Enumerable.Range(0, Set.Rows.Count).Where(i => !f.On || _changed.ContainsKey(i) || _deleted.Contains(i) || f.Matches(Set.Rows[i])).ToList();
+            _rows.ItemsSource = _shown;
+            for (var c = 0; c < _names.Length; c++)
+            {
+                var on = f.Columns.ContainsKey(c);
+                _names[c].Foreground = on ? _edited : _text;
+                ((FontIcon)_funnels[c].Content).Foreground = on ? _edited : _dim;
+            }
+            var rows = Set.Rows.Count;
+            _bar.ShowCount(_first is null && f.On ? $"{_shown.Count} of {Count(rows, "row")}" : Count(_shown.Count, "row"));
+            _none.Text = rows == 0 && !f.On ? "No rows" : "No rows match";
+            _none.Visibility = _shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ShowFoot();
         }
 
         /// <summary>Why Load more isn't offered for this result (null: it is). Said on a long hover over "The first … rows".</summary>
@@ -574,11 +640,14 @@ internal sealed partial class SqlResultsView
         private void ShowFoot()
         {
             _more.Visibility = CanLoadMore ? Visibility.Visible : Visibility.Collapsed;
-            _note.Text = Set.More ? $"The first {Set.Rows.Count} rows" : "";
+            // Search all rows: when the filter has only seen the first ones.
+            _searchAll.Visibility = CanLoadMore && Filter.On && _first is null ? Visibility.Visible : Visibility.Collapsed;
+            _note.Text = _first is not null ? Set.More ? $"The first {Set.Rows.Count} that match" : "All rows searched"
+                : !Set.More ? "" : Filter.On ? $"In the first {Set.Rows.Count} rows" : $"The first {Set.Rows.Count} rows";
             var n = _changed.Count + _deleted.Count(i => !_changed.ContainsKey(i));
             _editBar.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
             _changes.Text = n == 1 ? "1 row changed" : $"{n} rows changed";
-            _foot.Visibility = Set.More || n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _foot.Visibility = Set.More || n > 0 || _first is not null ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>Whether these rows can be edited where they're shown: one table, its whole key shown, a writable connection.</summary>
@@ -623,7 +692,7 @@ internal sealed partial class SqlResultsView
         /// <summary>The row's element on screen, filled again (nothing when it's scrolled away: it fills when it shows).</summary>
         private void Redraw(int row)
         {
-            if (_rows.TryGetElement(row) is StackPanel element) Fill(element, row);
+            if (_shown.BinarySearch(row) is >= 0 and var at && _rows.TryGetElement(at) is StackPanel element) Fill(element, row);
             ShowFoot();
         }
 
@@ -704,16 +773,23 @@ internal sealed partial class SqlResultsView
                 var applied = await Task.Run(() => SqlBrowse.ApplyAsync(_job.Connection, _job.Password, _job.Repo, s.Schema, s.Table, edits, cts.Token));
                 Log.Write($"timing: sql result edit {where}: {edits.Count} edits in {watch.ElapsedMilliseconds} ms" + (applied.Ok ? "" : $": {applied.Error}"));
                 if (!applied.Ok) { Toast(Root, "Nothing saved: " + applied.Error, error: true); return; }
-                // Kept: the rows show their new values, the deleted ones go.
+                // Kept: the rows show their new values, the deleted ones go (from the rows kept from before a search too).
+                if (_first is { } before)
+                {
+                    string?[]? Same(int i) => before.Rows.FirstOrDefault(r => s.Key.All(k => k < r.Length && r[k] == Set.Rows[i][k]));
+                    foreach (var i in order) if (Same(i) is { } gone) before.Rows.Remove(gone);
+                    foreach (var (i, cells) in _changed)
+                        if (!_deleted.Contains(i) && Same(i) is { } old && !ReferenceEquals(old, Set.Rows[i]))
+                            foreach (var (c, v) in cells) if (c < old.Length) old[c] = v;
+                }
                 foreach (var (i, cells) in _changed)
                     foreach (var (c, v) in cells)
                         if (c < Set.Rows[i].Length) Set.Rows[i][c] = v;
                 foreach (var i in order.AsEnumerable().Reverse()) Set.Rows.RemoveAt(i);
                 _changed.Clear();
                 _deleted.Clear();
-                _rows.ItemsSource = Enumerable.Range(0, Set.Rows.Count).ToList();
-                _view.Recount(_index, Set);
-                ShowFoot();
+                if (_first is null) _view.Recount(_index, Set);
+                Refilter();
                 Toast(Root, applied.Rows == 1 ? "Saved 1 row" : $"Saved {applied.Rows} rows");
             }
             catch (OperationCanceledException) { Toast(Root, "Save stopped: nothing saved"); }
@@ -727,10 +803,17 @@ internal sealed partial class SqlResultsView
 
         private string BrowseTable(SqlResultSource s) => s.Schema.Length > 0 ? $"{s.Schema}.{s.Table}" : s.Table;
 
-        private async Task LoadMoreAsync()
+        /// <summary>
+        /// More rows: the statement run again with a higher limit. <paramref name="all"/> (Search all rows, and Load more after
+        /// it): every row it gives is looked at, and only those the filter leaves are kept.
+        /// </summary>
+        private async Task LoadMoreAsync(bool all = false)
         {
             if (!CanLoadMore) return;
-            _more.IsEnabled = false;
+            all |= _first is not null;
+            if (all && _changed.Count + _deleted.Count > 0) { Toast(Root, "Save or discard your changes first", error: true); return; }
+            var (again0, filter, change) = (_first is not null, all ? Filter.Copy() : null, _filterChanges);
+            _more.IsEnabled = _searchAll.IsEnabled = false;
             var cts = _view.BeginLoad();
             var statement = _job.Statements[Set.Statement];
             // The session settings made before it, set again first (SET DATEFORMAT …): the rows come out as they did.
@@ -739,7 +822,7 @@ internal sealed partial class SqlResultsView
             var target = run.Count - 1;
             // Which of that statement's result sets this is (a batch can give several).
             var nth = _view._grids.Where(g => g.Set.Statement == Set.Statement).ToList().IndexOf(this);
-            var options = _job.Options with { RowLimit = Math.Min(1_000_000, Math.Max(Set.Rows.Count * 4, Set.Rows.Count + _job.Options.RowLimit)) };
+            var options = _job.Options with { RowLimit = all && !again0 ? _job.Options.RowLimit : Math.Min(1_000_000, Math.Max(Set.Rows.Count * 4, Set.Rows.Count + _job.Options.RowLimit)), Keep = filter is null ? null : filter.Matches };
             try
             {
                 var watch = Stopwatch.StartNew();
@@ -748,12 +831,13 @@ internal sealed partial class SqlResultsView
                 if (result.Cancelled) { Toast(Root, "Load more stopped"); return; }
                 if (result.Error is { } e) { Toast(Root, "Couldn't load more: " + e.Message, error: true); return; }
                 if (result.Results.Where(r => r.Statement == target).ElementAtOrDefault(nth) is not { } again) return;
+                if (all && change != _filterChanges) return; // filtered by something else meanwhile
+                if (all) _first ??= (Set.Rows.ToList(), Set.More);
                 Set.Rows.Clear();
                 Set.Rows.AddRange(again.Rows);
                 Set.More = again.More;
-                _rows.ItemsSource = Enumerable.Range(0, Set.Rows.Count).ToList();
-                _view.Recount(_index, Set);
-                ShowFoot();
+                if (!all) _view.Recount(_index, Set);
+                Refilter();
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
@@ -761,7 +845,7 @@ internal sealed partial class SqlResultsView
             }
             finally
             {
-                _more.IsEnabled = true;
+                _more.IsEnabled = _searchAll.IsEnabled = true;
                 _view.EndLoad(cts);
             }
         }
@@ -807,7 +891,7 @@ internal sealed partial class SqlResultsView
         public void Fill(StackPanel row, int i)
         {
             row.Tag = i;
-            row.Background = i % 2 == 1 ? _stripe : _clear;
+            row.Background = _shown.BinarySearch(i) % 2 == 1 ? _stripe : _clear;
             ((TextBlock)row.Children[0]).Text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             var values = Set.Rows[i];
             var deleted = _deleted.Contains(i);

@@ -926,6 +926,7 @@ internal sealed partial class GitPage
         var started = Stopwatch.StartNew();
         Remember();
         _repo = path;
+        ShowRun();
         _lastRepo = path;
         if (path.Length > 0) _ = Task.Run(() => RepoUses.Add(path)); // the repository list learns what's opened most
         PlaceChanged();

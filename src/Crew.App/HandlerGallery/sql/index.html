@@ -131,6 +131,8 @@ body{display:flex;flex-direction:column}
 #svg .box.dim,#svg .edge.dim{opacity:.22}
 #zoom{min-width:44px;text-align:right}
 .crew-empty.big{flex:1}
+#emptyButtons{display:flex;gap:8px;justify-content:center}
+#emptyButtons.swap{flex-direction:row-reverse}
 </style>
 </head>
 <body>
@@ -207,6 +209,13 @@ body{display:flex;flex-direction:column}
   <p class="crew-empty-title">No database for this file</p>
   <p class="crew-empty-detail" id="noneWhy">Pick one to see its tables.</p>
   <p><button id="chooseNone" class="crew-btn primary">Choose database</button></p>
+</div>
+
+<div id="empty" class="crew-empty big" hidden>
+  <div class="crew-empty-icon crew-ico" aria-hidden="true">&#xEE94;</div>
+  <p class="crew-empty-title" id="emptyTitle">No tables</p>
+  <p class="crew-empty-detail" id="emptyWhy"></p>
+  <p id="emptyButtons"><button id="chooseEmpty" class="crew-btn">Database</button><button id="refreshEmpty" class="crew-btn">Refresh</button></p>
 </div>
 
 <script src="../_shared/crew-handler.js"></script>

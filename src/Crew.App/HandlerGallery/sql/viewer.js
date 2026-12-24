@@ -39,14 +39,16 @@
   async function loadSchema(refresh) {
     $("noneWhy").textContent = "Pick one to see its tables.";
     showDb();
+    let failed = "";
     try {
       schema = await H.sql("schema", { refresh });
     } catch (err) {
-      H.toast(err.message, true);
+      failed = err.message;
       schema = { tables: [], keys: [] };
     }
     tables = (schema.tables || []).slice().sort((a, b) => (a.schema || "").localeCompare(b.schema || "") || a.name.localeCompare(b.name));
     buildList();
+    if (!tables.length) { current = null; showEmpty(failed); return; }
     show("main");
     const wanted = current && find(current.schema, current.name);
     // The table the file is about, else the first one: Data is never empty while the database has tables.
@@ -54,12 +56,26 @@
     if (tab === "uml") drawUml();
   }
 
+  /** No tables to show, and why: they couldn't be read, no database is picked, or it really has none. */
+  function showEmpty(failed) {
+    const unpicked = !failed && !info.database && info.engine !== "Sqlite";
+    $("emptyTitle").textContent = failed ? "Couldn't read the tables" : unpicked ? "No database picked" : "No tables";
+    $("emptyWhy").textContent = failed || (unpicked ? "This connection reaches the server, but no database is chosen."
+      : `${info.database || info.name} on ${engineName(info.engine)} has no tables yet.`);
+    $("chooseEmpty").textContent = unpicked ? "Pick database" : "Database";
+    $("chooseEmpty").classList.toggle("primary", unpicked);
+    $("refreshEmpty").classList.toggle("primary", !unpicked);
+    $("emptyButtons").classList.toggle("swap", !unpicked);
+    show("empty");
+  }
+
   function show(what) {
+    $("empty").hidden = what !== "empty";
     $("loading").hidden = what !== "loading";
     $("none").hidden = what !== "none";
     $("main").hidden = what !== "main";
-    for (const id of ["refresh", "tabData", "tabStructure", "tabUml"]) $(id).disabled = what !== "main";
-    $("db").hidden = what !== "main";
+    for (const id of ["refresh", "tabData", "tabStructure", "tabUml"]) $(id).disabled = what !== "main" && !(id === "refresh" && what === "empty");
+    $("db").hidden = what !== "main" && what !== "empty";
   }
 
   function showDb() {
@@ -366,11 +382,11 @@
     if (name === "structure") drawStructure();
     if (name === "uml") drawUml();
   }
-  $("refresh").addEventListener("click", () => {
+  for (const id of ["refresh", "refreshEmpty"]) $(id).addEventListener("click", () => {
     if (grid && grid.count()) { H.toast("Apply or discard the changes first.", true); return; }
     start(true);
   });
-  for (const id of ["choose", "chooseNone"]) $(id).addEventListener("click", () => H.sql("choose").catch((err) => H.toast(err.message, true)));
+  for (const id of ["choose", "chooseNone", "chooseEmpty"]) $(id).addEventListener("click", () => H.sql("choose").catch((err) => H.toast(err.message, true)));
 
   // ---------------------------------------------------------------- Data
 
@@ -897,7 +913,17 @@
     loadedFor = f.doc;
     await start(false);
   });
+  /** The file's database was picked or changed in Crew: read again when it's another one, or this one showed no tables. */
+  async function connectionChanged() {
+    if (!info) return; // still starting: it reads what's there
+    let now;
+    try { now = await H.sql("info"); } catch { return; }
+    if (now.connected === info.connected && now.key === info.key && (!now.connected || tables.length)) return;
+    if (now.key !== info.key) { grid = null; data = null; current = null; schema = null; uml = null; fitted = false; }
+    await start(true);
+  }
   H.onCommand((id) => {
+    if (id === "connection") { connectionChanged(); return; }
     if (id === "uml") setTab("uml");
     else if (id === "tables") setTab("data");
   });

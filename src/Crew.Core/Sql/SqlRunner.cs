@@ -10,7 +10,7 @@ namespace Crew.Core.Sql;
 /// <param name="Rollback">One transaction, rolled back at the end (nothing stays); false: each statement commits.</param>
 /// <param name="ReadOnly">The engine's read-only mode as well, and always rolled back.</param>
 /// <param name="TimeoutSeconds">A statement running longer is stopped (0: no limit).</param>
-public sealed record SqlRunOptions(int RowLimit = 500, bool Rollback = false, bool ReadOnly = false, int TimeoutSeconds = 0);
+public sealed record SqlRunOptions(int RowLimit = 500, bool Rollback = false, bool ReadOnly = false, int TimeoutSeconds = 0, Func<string?[], bool>? Keep = null);
 
 public enum SqlValueKind { Text, Number, Bool, Binary, Date }
 
@@ -266,8 +266,11 @@ public static class SqlRunner
                 var set = new SqlResultSet { Statement = index, Line = st.Line, Columns = Columns(reader) };
                 while (await reader.ReadAsync(ct))
                 {
+                    // Searching all rows: only those that pass are kept, and count for the limit.
+                    var row = o.Keep is null ? null : Row(reader);
+                    if (row is not null && !o.Keep!(row)) continue;
                     if (set.Rows.Count >= Math.Max(1, o.RowLimit)) { set.More = true; break; }
-                    set.Rows.Add(Row(reader));
+                    set.Rows.Add(row ?? Row(reader));
                 }
                 set.Ms = watch.Elapsed.TotalMilliseconds;
                 lock (result.Results) result.Results.Add(set);

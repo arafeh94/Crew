@@ -29,6 +29,12 @@ internal sealed partial class GitPage
 
     private void ViewerSqlIn()
     {
+        // A file's database was picked or changed in its run configuration: its open viewer reads the tables again.
+        Runs.Changed += repo =>
+        {
+            if (repo != _repo) return;
+            foreach (var t in _tabsHere.Tabs.Where(x => x.IsFile && x.Viewer is { Database: true })) _fileCode.ViewerCommand(t.Key, "connection");
+        };
         _fileCode.ViewerSql += (req, key, op, args) => _ = ViewerSqlAsync(req, key, op, args);
         _fileCode.ViewerCommandPicked += (key, id) =>
         {
@@ -78,7 +84,7 @@ internal sealed partial class GitPage
                 case "info":
                     _fileCode.ViewerData(req, true, new
                     {
-                        connected = true, name = connection.Name, config = config.Name, engine = connection.Engine.ToString(),
+                        connected = true, key = SqlKey(connection).GetHashCode(), name = connection.Name, config = config.Name, engine = connection.Engine.ToString(),
                         database = connection.Database, environment = connection.Environment, readOnly = connection.ReadOnly, prod = connection.IsProd,
                         own = string.Equals(config.File, t.Path, StringComparison.OrdinalIgnoreCase),
                     });

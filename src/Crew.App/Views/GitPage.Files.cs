@@ -173,8 +173,12 @@ internal sealed partial class GitPage
             return b;
         }
         var run = ToolButton("\uE768", "Run"); // the project's ▶ (Project settings → Run)
+        _run = run;
         run.Click += (_, _) => RunProject(run);
         if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
+        void RunsChanged() => App.RunOnUi(ShowRun);
+        run.Loaded += (_, _) => { ProjectRunsChanged -= RunsChanged; ProjectRunsChanged += RunsChanged; ShowRun(); };
+        run.Unloaded += (_, _) => ProjectRunsChanged -= RunsChanged;
         // Run file: the file shown in the tab, with its default configuration (Ctrl+Shift+F10): ▶ with a small file.
         // The same ▶ as Run, in the same place; a small page in the free corner under its tip (no circle).
         var fileMark = new Grid
@@ -259,16 +263,60 @@ internal sealed partial class GitPage
 
     private bool Filtering => _dirFilter.Text.Trim().Length > 0 || _changedOnly;
 
+    /// <summary>Each project's last ▶: its terminal, and what its command's inputs were given. UI thread only.</summary>
+    private static readonly Dictionary<string, (string Terminal, IReadOnlyDictionary<string, string> Values)> ProjectTerminals = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Projects whose run is starting: a second click waits for the first.</summary>
+    private static readonly HashSet<string> Starting = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A project's run started or ended. On any thread.</summary>
+    private static event Action? ProjectRunsChanged;
+
+    private Button? _run;
+
+    /// <summary>The project's run while it's running, else null.</summary>
+    private static (string Terminal, IReadOnlyDictionary<string, string> Values)? RunningOf(string repo) =>
+        ProjectTerminals.TryGetValue(repo, out var at) && Terminals.Find(at.Terminal) is { Running: true } ? at : null;
+
+    /// <summary>▶ Run, or Reload while the project's app runs.</summary>
+    private void ShowRun()
+    {
+        if (_run is not { Content: FontIcon icon } run) return;
+        var running = RunningOf(_repo) is not null;
+        icon.Glyph = running ? "\uE72C" : "\uE768";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(run, running ? "Reload" : "Run");
+        Hint(run, running ? "Reload" : "Run");
+        run.IsEnabled = !Starting.Contains(_repo);
+    }
+
     /// <summary>
     /// ▶: the project's Run command (Project settings → Run, else what its framework runs) in a new terminal in the
     /// bottom panel, in the project's folder and environment. A web app opens in Crew's browser at the address its run
     /// prints (or Project settings' address); plain web pages open there with no command. A command with "{…}" inputs
-    /// asks for them first, in the shared prompt (as the merge button's commands do).
+    /// asks for them first, in the shared prompt (as the merge button's commands do). While it runs, the button is
+    /// Reload: the app stops and starts again in its own tab, with the settings and .env as they are now, and its page
+    /// in Crew's browser reloads where it is.
     /// </summary>
     private async void RunProject(Button anchor)
     {
-        if (_repo.Length == 0) return;
+        if (_repo.Length == 0 || !Starting.Add(_repo)) return;
         var repo = _repo;
+        ShowRun();
+        try { await RunProjectAsync(anchor, repo); }
+        catch (Exception ex)
+        {
+            Log.Write("git files: run: " + ex);
+            Toast(_root, "Couldn't run it: " + First(ex.Message), error: true);
+        }
+        finally
+        {
+            Starting.Remove(repo);
+            ProjectRunsChanged?.Invoke();
+        }
+    }
+
+    private async Task RunProjectAsync(Button anchor, string repo)
+    {
         var s = ProjectOf(repo);
         RunGuess? guess = null;
         try { guess = await Task.Run(() => GuessRunOf(repo, s)); }
@@ -290,22 +338,41 @@ internal sealed partial class GitPage
         }
         var title = "Run " + Name(repo);
         var entry = new ProjectCommand { Program = program, Project = repo, Title = title, Command = command };
-        string? Run(IReadOnlyDictionary<string, string> values)
+        var last = RunningOf(repo);
+        var system = s.RunBrowser == ProjectSettings.System;
+        (ProjectCommand Run, IReadOnlyDictionary<string, string> Env) Ready(IReadOnlyDictionary<string, string> values)
         {
             var run = entry.In(repo, values.Count == 0 ? command : CommandInputs.Fill(command, values));
             run.Title = title;
             run.Project = folder; // Project settings' working folder, else the repo
+            return (run, browser && !system ? ProjectRuns.NoOwnBrowser(ProjectEnv(repo)) : ProjectEnv(repo)); // Crew's browser opens it, not the server
+        }
+        var inputs = CommandInputs.Parse(command);
+        if (last is { } at && !CommandRunner.IsAgent(program) && inputs.All(i => at.Values.ContainsKey(i.Token)))
+        {
+            var (run, env) = Ready(at.Values);
+            var settings = _host.Settings;
+            var error = await Task.Run(() => CommandRunner.Run(run, settings, at.Terminal, env)); // waits for the old one to end
+            if (error is not null) { Toast(_root, error, error: true); return; }
+            Log.Write($"git files: reloaded {title}");
+            OfferFix(at.Terminal, repo, title, command);
+            if (browser) OpenWhenUp(repo, at.Terminal, s.RunAddress.Trim(), system, again: true);
+            return;
+        }
+        string? Run(IReadOnlyDictionary<string, string> values)
+        {
+            var (run, env) = Ready(values);
             var terminal = Terminals.NewId();
             MainWindow.OpenDocked(terminal);
-            var system = s.RunBrowser == ProjectSettings.System;
-            var env = browser && !system ? ProjectRuns.NoOwnBrowser(ProjectEnv(repo)) : ProjectEnv(repo); // Crew's browser opens it, not the server
             if (CommandRunner.Run(run, _host.Settings, terminal, env) is { } error) return error;
+            ProjectTerminals[repo] = (terminal, values);
+            if (Terminals.Find(terminal) is { } session) session.Changed += () => ProjectRunsChanged?.Invoke();
+            ProjectRunsChanged?.Invoke();
             Log.Write($"git files: ran {title} ({guess?.Framework ?? "own"}){(browser ? ", for the browser" : "")}");
             OfferFix(terminal, repo, title, command);
             if (browser) OpenWhenUp(repo, terminal, s.RunAddress.Trim(), system);
             return null;
         }
-        var inputs = CommandInputs.Parse(command);
         if (inputs.Count == 0)
         {
             if (Run(new Dictionary<string, string>()) is { } error) Toast(_root, error, error: true);
@@ -327,9 +394,10 @@ internal sealed partial class GitPage
     /// <summary>
     /// Opens the run's app once it's up, in a tab of Crew's browser beside the files (or the <paramref name="system"/>'s
     /// browser): at the first local address its terminal prints, or at <paramref name="address"/> once it prints one (or
-    /// after 20 s). Stops when the run ends or after 3 minutes.
+    /// after 20 s). Stops when the run ends or after 3 minutes. <paramref name="again"/>: a reload, so the page it has
+    /// open reloads where it is (the system's browser isn't opened again).
     /// </summary>
-    private void OpenWhenUp(string repo, string terminal, string address, bool system)
+    private void OpenWhenUp(string repo, string terminal, string address, bool system, bool again = false)
     {
         var started = DateTime.UtcNow;
         var timer = _root.DispatcherQueue.CreateTimer();
@@ -347,7 +415,9 @@ internal sealed partial class GitPage
             var url = address.Length > 0 ? (printed is not null || waited > TimeSpan.FromSeconds(20) ? address : null) : printed;
             if (url is null) return;
             timer.Stop();
+            if (again && system) return;
             if (system) _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+            else if (again && RunTabOf(repo)?.Web!.Page.Core is { } page && Uri.TryCreate(page.Source, UriKind.Absolute, out var here) && here.Authority == new Uri(url).Authority) page.Reload();
             else _ = OpenRunPageAsync(repo, url);
             Log.Write($"git files: run is up, opened {(system ? "the system" : "Crew's")} browser after {waited.TotalSeconds:0.#} s");
         };

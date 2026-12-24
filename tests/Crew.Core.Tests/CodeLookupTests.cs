@@ -5,6 +5,36 @@ namespace Crew.Core.Tests;
 
 public class CodeLookupTests
 {
+    [Fact]
+    public async Task A_setting_is_found_where_its_class_sets_it()
+    {
+        var dir = Directory.CreateTempSubdirectory("crew-lookup-").FullName;
+        try
+        {
+            var git = new ProcessGitRunner();
+            await git.RunAsync(dir, ["init", "-q"], CancellationToken.None);
+            Directory.CreateDirectory(Path.Combine(dir, "app"));
+            File.WriteAllText(Path.Combine(dir, "settings.py"), "import os\n\nclass Base:\n    REGION = 'x'\n\nclass Settings(Base):\n    A = dict(\n        ZONE=1,\n    )\n    ZONE = os.getenv('ZONE')\n    port: int = 3\n\nsettings = Settings()\nMAX_ROWS = 5\n");
+            File.WriteAllText(Path.Combine(dir, "app", "other.py"), "class Other:\n    ZONE = 1\n\ndef port():\n    pass\n");
+            await git.RunAsync(dir, ["add", "."], CancellationToken.None);
+            var lookup = new CodeLookup(git);
+            async Task<(string?, int)> At(string name, string? on, string imports) =>
+                await lookup.ValueAsync(dir, "", name, "app/sub.py", imports, on, CancellationToken.None) is { } h ? (h.Path, h.Line) : (null, 0);
+
+            Assert.Equal(("settings.py", 10), await At("ZONE", "Settings", "from settings import Settings")); // not the ZONE=1 argument, nor Other's
+            Assert.Equal(("settings.py", 4), await At("REGION", "Settings", "from settings import Settings")); // the class it extends
+            Assert.Equal(("settings.py", 11), await At("port", "settings", "from settings import settings")); // an object made from it
+            Assert.Equal(("settings.py", 14), await At("MAX_ROWS", null, "from settings import MAX_ROWS"));
+            Assert.Equal(("settings.py", 14), await At("MAX_ROWS", "settings", "import settings"));
+            Assert.Equal((null, 0), await At("ZONE", "thing", "")); // no guess
+        }
+        finally
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Theory]
     [InlineData("file_service", true)]
     [InlineData("_private2", true)]

@@ -1068,7 +1068,8 @@ window.addEventListener('message', (e) => {
 /** A viewer's command picked in a menu (Show UML): the frame showing that file hears it, once it has the file. */
 function viewerCommand(path, id) {
   for (const f of frames.values()) {
-    if (f.doc !== path || f.el.style.display === 'none') continue;
+    // "connection" (the file's database changed) is for the page behind the tab where it was changed, too.
+    if (f.doc !== path || (f.el.style.display === 'none' && id !== 'connection')) continue;
     const message = { type: 'crew:command', id };
     if (f.ready && !f.pending) f.el.contentWindow.postMessage(message, '*');
     else f.after.push(message);
@@ -1386,6 +1387,45 @@ function localDefinition(model, name) {
 }
 
 /**
+ * The line in this file that sets the name: on self or cls, in the class around `at` (a member, else self.name = …); on
+ * its own, at the file's top level (NAME = …, const name = …). Null when neither does.
+ */
+function localValue(model, name, at, onSelf) {
+  const indentOf = (s) => s.length - s.trimStart().length;
+  const range = (i) => {
+    const col = model.getLineContent(i).search(new RegExp(`\\b${name}\\b`)) + 1;
+    return new monaco.Range(i, col, i, col + name.length);
+  };
+  const n = model.getLineCount();
+  if (!onSelf) {
+    const rx = new RegExp(`^(?:(?:export\\s+)?(?:const|let|var)\\s+${name}\\b|${name}\\s*(?::[^=]+)?=(?!=))`);
+    for (let i = 1; i <= n; i++) if (rx.test(model.getLineContent(i))) return range(i);
+    return null;
+  }
+  let start = 0, outer = indentOf(model.getLineContent(at));
+  for (let i = at; i > 0 && !start; i--) {
+    const t = model.getLineContent(i);
+    if (t.trim() === '' || indentOf(t) >= outer) continue;
+    outer = indentOf(t);
+    if (/^\s*(?:export\s+)?(?:default\s+)?class\s/.test(t)) start = i;
+  }
+  if (!start) return null;
+  const member = new RegExp(`^\\s*(?:(?:public|private|protected|static|readonly)\\s+)*${name}\\s*(?::[^=]+)?(?:=(?!=)|;|$)`);
+  const set = new RegExp(`^\\s*(?:self|cls|this)\\.${name}\\s*(?::[^=]+)?=(?!=)`);
+  let inner = -1, inSelf = 0;
+  for (let i = start + 1; i <= n; i++) {
+    const t = model.getLineContent(i);
+    if (t.trim() === '') continue;
+    const d = indentOf(t);
+    if (d <= outer) break;
+    if (inner < 0) inner = d;
+    if (d === inner && member.test(t)) return range(i);
+    if (!inSelf && set.test(t)) inSelf = i;
+  }
+  return inSelf ? range(inSelf) : null;
+}
+
+/**
  * A definition as Monaco wants it: the block from its line through the lines indented under it (what Ctrl+hover
  * previews, at most 12 lines), and the name (where Ctrl+click puts the cursor).
  */
@@ -1483,9 +1523,17 @@ monaco.languages.registerDefinitionProvider(LOOKED_UP, {
     const before = model.getLineContent(position.lineNumber).slice(0, w.startColumn - 1);
     const onOther = /\.\s*$/.test(before) && !/(^|[^.\w])(self|cls|this)\s*\??\.\s*$/.test(before);
     if (local && !onOther) return definitionAt(model, local);
+    const mine = onOther ? null : localValue(model, w.word, position.lineNumber, /\.\s*$/.test(before));
+    if (mine) return definitionAt(model, mine);
     const found = await askCrew(model, { type: 'define', name: w.word, before });
     if (!found) return local ? definitionAt(model, local) : null;
-    if (found.path === found.from) return local ? definitionAt(model, local) : null;
+    if (found.path === found.from) {
+      if (local) return definitionAt(model, local);
+      // A value this file sets (its own Settings.NAME): the line as the file is on screen, when it's still there.
+      const t = found.line <= model.getLineCount() ? model.getLineContent(found.line) : '';
+      const c = t.search(new RegExp(`\\b${w.word}\\b`)) + 1;
+      return c ? definitionAt(model, new monaco.Range(found.line, c, found.line, c + w.word.length)) : null;
+    }
     const m = foreignModel(found, found.left, w.word, 'Definition');
     const line = Math.min(Math.max(1, found.line), m.getLineCount());
     const at = m.getLineContent(line).search(new RegExp(`\\b${w.word}\\b`));

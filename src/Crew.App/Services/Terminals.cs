@@ -15,7 +15,7 @@ public sealed class TerminalSession
 
     private readonly object _gate = new();
     private readonly StringBuilder _output = new();
-    private readonly Func<ProcessStartInfo> _make;
+    private Func<ProcessStartInfo> _make;
     private PseudoConsole? _pty;
     private Action<string>? _viewer;
     private (int Cols, int Rows) _size = (120, 30);
@@ -106,6 +106,23 @@ public sealed class TerminalSession
         return null;
     }
 
+    /// <summary>
+    /// Runs it again in the same tab, as <paramref name="make"/> now says: what runs ends first, all of it (its port is
+    /// free for the new one), and the tab starts empty. Returns why it couldn't start, or null.
+    /// </summary>
+    public string? Restart(Func<ProcessStartInfo> make)
+    {
+        PseudoConsole? old;
+        lock (_gate) (old, _pty, _make) = (_pty, null, make);
+        if (old is not null) ProcessTree.End(old.ProcessId, old.Dispose, TimeSpan.FromSeconds(3));
+        lock (_gate) _output.Clear();
+        Emit("\x1bc"); // the tab's screen starts over
+        if (Start() is not { } error) return null;
+        lock (_gate) Running = false;
+        Changed?.Invoke();
+        return error;
+    }
+
     /// <summary>A view starts showing this session: everything kept so far, then each new piece (until <see cref="Detach"/>).</summary>
     public string Attach(Action<string> viewer)
     {
@@ -190,9 +207,11 @@ public static class Terminals
     /// again too), so one-shot files it writes are written again. Returns why it couldn't start, or null.
     /// </summary>
     /// <param name="ended">Called with the exit code each time its program ends (on a background thread).</param>
-    /// <param name="id">Its id, when picked beforehand (<see cref="NewId"/>) for the files it starts with.</param>
+    /// <param name="id">Its id, when picked beforehand (<see cref="NewId"/>) for the files it starts with. An open tab's:
+    /// it restarts there (<see cref="TerminalSession.Restart"/>; it waits for the old run to end, so not on the UI thread).</param>
     public static string? Open(string title, Func<ProcessStartInfo> make, Action<int?>? ended = null, string? id = null)
     {
+        if (Find(id) is { } again) return again.Restart(make);
         var session = new TerminalSession(title, make, id);
         if (ended is not null) session.Changed += () => { if (!session.Running) ended(session.ExitCode); };
         if (session.Start() is { } error) return error;
