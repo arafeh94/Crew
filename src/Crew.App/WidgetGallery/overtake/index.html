@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overtake</title>
+<style>
+  /* Overtake. The cards take Crew's theme (--crew-*), with dark fallbacks when opened outside Crew. The maps, the cars
+     and the standings on the map keep their own colours, the same in both themes (art.js). */
+  :root {
+    --bg: var(--crew-page, #202020); --panel: var(--crew-card, #2b2b2b); --panel2: var(--crew-card2, #323232);
+    --line: var(--crew-border, #3d3d3d); --text: var(--crew-text1, #f3f3f3); --muted: var(--crew-text2, #c5c5c5);
+    --faint: var(--crew-text3, #8f8f8f); --accent: var(--crew-accent, #4cc2ff); --accent-hover: var(--crew-accent-hover, #47b1e8);
+    --on-accent: var(--crew-on-accent, #000000); --ok: var(--crew-success, #6ccb5f); --bad: var(--crew-critical, #ff99a4);
+    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); overflow: hidden; user-select: none; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  [hidden] { display: none !important; }
+  button { font: 600 13px var(--sans); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto;
+    padding: 22px 24px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,.35);
+    display: flex; flex-direction: column; gap: 12px; }
+  .card.wide { width: min(1000px, calc(100% - 32px)); }
+  .card h1, .card h2 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
+  .card h1 { font-size: 28px; } .card h2 { font-size: 24px; }
+  .card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 28px; }
+  .col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .sec { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .btn { height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; }
+  .btn:hover { border-color: var(--faint); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.done { color: var(--ok); border-color: var(--ok); }
+  .btn.on { border-color: var(--accent); color: var(--accent); }
+  .link { all: unset; color: var(--accent); cursor: pointer; font-size: 12.5px; }
+  .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .card .bad { color: var(--bad); }
+
+  .maps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .pick { padding: 0; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; text-align: left; }
+  .pick:hover { border-color: var(--faint); }
+  .pick[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .pick:disabled { cursor: default; }
+  .pick:disabled:not([aria-pressed="true"]) { opacity: .5; }
+  .map { padding: 7px 7px 9px; display: flex; flex-direction: column; gap: 2px; }
+  .map canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; display: block; margin-bottom: 5px; background: var(--line); }
+  .map b { font-size: 13.5px; font-weight: 600; padding: 0 4px; } .map span { font-size: 12.5px; font-weight: 400; color: var(--muted); padding: 0 4px; }
+  .num { min-width: 42px; height: 32px; text-align: center; }
+  .cars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .cars canvas { width: 60px; height: 38px; display: block; margin: 0 auto; }
+
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .list li { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 5px 12px; border-radius: 8px; background: var(--panel2); font-size: 13.5px; }
+  .list li.me { box-shadow: inset 0 0 0 1px var(--accent); }
+  .list li.gap { background: none; justify-content: center; color: var(--muted); padding: 0; min-height: 0; }
+  .list canvas { width: 54px; height: 30px; flex: none; }
+  .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .pl { width: 16px; color: var(--muted); font-weight: 700; }
+  .sc { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sc.t { color: var(--text); font-weight: 600; } .sc.good { color: var(--ok); font-weight: 600; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .team { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
+  .mate { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 2px; }
+  .mate .nm { font-weight: 400; } .mate .btn { height: 28px; padding: 0 12px; }
+  .bone { height: 12px; border-radius: 4px; background: var(--line); animation: bone 1.2s ease-in-out infinite; }
+  @keyframes bone { 50% { opacity: .45; } }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat b { font-size: 20px; font-variant-numeric: tabular-nums; } .stat span { font-size: 12.5px; color: var(--muted); }
+  .rank { font-size: 12.5px; color: var(--ok); font-weight: 600; }
+  #podium { width: 320px; height: 150px; align-self: center; }
+  input.field { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: 500 13px var(--sans); width: 150px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); align-items: center; }
+  .keys span { display: inline-flex; gap: 6px; align-items: center; }
+  kbd { font: 600 12px var(--sans); padding: 2px 7px; border-radius: 5px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); white-space: nowrap; }
+
+  #inviteBar { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 10px 8px 14px;
+    border-radius: 10px; background: var(--panel); border: 1px solid var(--accent); font-size: 13px; z-index: 5; max-width: calc(100% - 24px); }
+  #inviteBar .btn { height: 28px; padding: 0 12px; }
+  #count { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 800 120px var(--sans); color: #fff; text-shadow: 0 2px 0 #15181c, 0 4px 28px rgba(0,0,0,.6); pointer-events: none; }
+  #notes { position: fixed; left: 0; right: 0; top: 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 4; }
+  .note { padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.25); animation: note 2.4s ease forwards; }
+  .note.good { border-color: var(--ok); color: var(--ok); } .note.warn { border-color: var(--bad); color: var(--bad); }
+  @keyframes note { 0% { opacity: 0; transform: translateY(-6px); } 10% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .note { animation-duration: 3s; } .bone { animation: none; } }
+  @media (max-width: 760px) { .cols { grid-template-columns: 1fr; gap: 16px; } }
+  /* The widget's version (meta.json), beside its name. */
+  .ver { font-size: 11px; font-weight: 500; letter-spacing: .02em; opacity: .6; margin-left: 8px; vertical-align: middle; white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Race track"></canvas>
+
+<section id="menu" class="card wide" aria-label="Overtake">
+  <div class="row"><h1 class="grow"><span id="menuTitle">Overtake</span><span class="ver" id="crewVer" hidden></span></h1><span class="muted" id="menuCount"></span></div>
+  <div class="cols">
+    <div class="col">
+      <div class="sec">Map</div>
+      <div class="maps" id="maps"></div>
+      <div class="row"><span class="sec">Laps</span><span class="row" id="laps"></span></div>
+    </div>
+    <div class="col">
+      <div class="col" id="side"></div>
+      <div class="sec">Your car</div>
+      <div class="cars" id="cars"></div>
+    </div>
+  </div>
+  <div class="row" id="menuButtons"></div>
+  <div class="keys" id="keys"><span><kbd>↑</kbd>Go</span><span><kbd>↓</kbd>Brake</span><span><kbd>←</kbd><kbd>→</kbd>Turn</span><span><kbd>R</kbd>Back on the road</span><span><kbd>Esc</kbd>Pause</span></div>
+  <div class="row muted" id="taskLine" hidden></div>
+</section>
+
+<div id="inviteBar" hidden><span id="inviteText"></span><button id="inviteJoin" class="btn primary" type="button">Join</button><button id="inviteNo" class="btn" type="button">Not now</button></div>
+
+<section id="pause" class="card" hidden aria-label="Paused">
+  <h2 id="pauseTitle">Paused</h2>
+  <p id="pauseText" hidden>The race goes on while this is open.</p>
+  <div class="row"><button id="resume" class="btn primary" type="button">Resume</button><button id="restart" class="btn" type="button">Restart</button><button id="quit" class="btn" type="button">Quit</button></div>
+</section>
+
+<div id="count" hidden></div>
+
+<section id="results" class="card" hidden aria-label="Results">
+  <div><h2 id="rTitle"></h2><p id="rLine"></p></div>
+  <canvas id="podium" hidden></canvas>
+  <ol class="list" id="rList"></ol>
+  <div class="stats">
+    <div class="stat"><b id="rTime"></b><span>Your time</span></div>
+    <div class="stat"><b id="rBest"></b><span>Best lap</span></div>
+    <div class="stat"><b id="rRecord"></b><span>Your record</span></div>
+  </div>
+  <div class="rank" id="rRank" hidden></div>
+  <p id="rWait" hidden></p>
+  <div class="row"><button id="rAgain" class="btn primary" type="button">Race again</button><button id="rPost" class="btn" type="button" hidden>Post to Jira</button><button id="rLeave" class="btn" type="button">Menu</button></div>
+</section>
+
+<div id="notes" aria-live="polite"></div>
+
+<script src="tracks.js"></script>
+<script src="game.js"></script>
+<script src="art.js"></script>
+<script src="crew-room.js"></script>
+<script src="room.js"></script>
+<script src="crew-party.js"></script>
+<script src="scores.js"></script>
+<script>
+(() => {
+  const T = window.OvertakeTracks, G = window.Overtake, A = window.OvertakeArt, R = window.OvertakeRoom, SC = window.OvertakeScores;
+  const crew = window.crew || null;
+  const $ = id => document.getElementById(id);
+  const DEFAULT_TASK = "INSTRUCT-1127"; // the team's game task, shared with the other games; races are kept on it
+  const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+  const FINISH_WAIT = 30000;            // after the first car is in, the others have this long
+  const debug = new URLSearchParams(location.search).has("debug");
+
+  // ---------- state
+  // pick: what you choose on the menu (kept with the widget). A race plays its host's map and laps (race.setup).
+  const pick = { map: T.MAPS[0].id, laps: 5, color: 0 };
+  let screen = "menu", paused = false, shownAt = 0;
+  let g = null;                  // your car
+  let bests = {};                // your best lap on each map, ms
+  let me = null, task = DEFAULT_TASK, editingTask = false;
+
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const button = (cls, text, click) => { const b = el("button", cls, text); b.type = "button"; b.onclick = click; return b; };
+  const msg = e => (e && e.message) || String(e);
+  const first = n => String(n || "Someone").split(" ")[0];
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+  const built = new Map();
+  const track = id => { if (!built.has(id)) built.set(id, T.build(T.byId(id))); return built.get(id); };
+
+  // ---------- storage: Crew's when in Crew, else the browser's
+  const store = {
+    async get(k) { try { return crew ? await crew.storage.get(k) : JSON.parse(localStorage.getItem("overtake." + k) || "null"); } catch { return null; } },
+    async set(k, v) { try { if (crew) await crew.storage.set(k, v); else localStorage.setItem("overtake." + k, JSON.stringify(v)); } catch { } },
+  };
+
+  function note(text, kind) {
+    const box = $("notes");
+    while (box.children.length >= 3) box.firstElementChild.remove();
+    const n = el("div", "note " + (kind || ""), text);
+    box.append(n);
+    setTimeout(() => n.remove(), 2400);
+  }
+
+  // ---------- drawing: the map is drawn once per size, the cars every frame
+  const cv = $("scene"), ctx = cv.getContext("2d"), still = document.createElement("canvas");
+  let view = null, shown = "";
+  function layout() {
+    const dpr = window.devicePixelRatio || 1, w = innerWidth, h = innerHeight, k = Math.min(w / T.W, h / T.H);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    view = { dpr, w, h, k, x: (w - T.W * k) / 2, y: (h - T.H * k) / 2 };
+    shown = "";
+  }
+  const place = c => c.setTransform(view.k * view.dpr, 0, 0, view.k * view.dpr, view.x * view.dpr, view.y * view.dpr);
+
+  const mapNow = () => g ? g.track.map.id : race ? race.setup.map : pick.map;
+  function draw() {
+    const id = mapNow();
+    if (shown !== id) {
+      shown = id;
+      still.width = cv.width; still.height = cv.height;
+      const c = still.getContext("2d");
+      place(c);
+      A.map(c, track(id), -view.x / view.k, -view.y / view.k, (view.w - view.x) / view.k, (view.h - view.y) / view.k);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(still, 0, 0);
+    if (!g) return;
+    place(ctx);
+    const others = race ? [...race.players.values()].filter(p => p.seen && !p.left) : [];
+    for (const p of others) ghost(p.time > 0, () => A.car(ctx, p.x, p.y, p.a + (p.spin ? performance.now() / 70 : 0), R.COLORS[p.color]));
+    ghost(g.mode === "done", () => A.car(ctx, g.x, g.y, g.a + (g.spin > 0 ? (0.9 - g.spin) / 0.9 * Math.PI * 4 : 0), R.COLORS[myColor()]));
+    if (race) { for (const p of others) tag(p.x, p.y, p.a, first(p.name), false); tag(g.x, g.y, g.a, "You", true); }
+    board();
+  }
+  // A car that finished is out of the way: seen through, and nobody bumps into it.
+  function ghost(on, fn) { ctx.globalAlpha = on ? 0.45 : 1; fn(); ctx.globalAlpha = 1; }
+  function text(s, x, y, size, color, weight, align) { ctx.font = `${weight || 600} ${size}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`; ctx.fillStyle = color; ctx.textAlign = align || "left"; ctx.fillText(s, x, y); }
+  function tag(x, y, a, name, mine) {
+    ctx.font = '700 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+    const w = Math.min(120, ctx.measureText(name).width) + 18, top = y - (Math.abs(Math.sin(a)) > 0.5 ? 54 : 42);
+    const ty = top < 2 ? y + 32 : top, tx = Math.min(T.W - w / 2 - 2, Math.max(w / 2 + 2, x));
+    A.box(ctx, tx - w / 2, ty, w, 20, mine ? "#1D5FD1" : "#17191D", 10);
+    text(name, tx, ty + 14.5, 12, "#FFFFFF", 700, "center");
+  }
+
+  /** The standings on the map (a race), or your laps (on your own). */
+  function board() {
+    const [x, y] = g.track.map.hud, w = T.HUD_W, ink = "#1B1E22", soft = "#4B525C";
+    ctx.globalAlpha = 0.95; A.box(ctx, x, y, w, race ? 54 + 38 * (race.players.size + 1) : T.HUD_H, "#FFFFFF", 12); ctx.globalAlpha = 1;
+    text(`Lap ${g.lap} of ${g.laps}`, x + 16, y + 30, 16, ink, 700);
+    text(G.clock(g.time, 1), x + w - 16, y + 30, 16, ink, 700, "right");
+    if (!race) {
+      const record = bests[g.track.map.id];
+      [["This lap", G.clock(g.time - g.lapAt, 1)], ["Last lap", G.clock(g.last)], ["Record", G.clock(record ? record / 1000 : 0)], ["Speed", G.kmh(g) + " km/h"]]
+        .forEach(([a, b], i) => { text(a, x + 16, y + 68 + i * 36, 14, soft, 500); text(b, x + w - 16, y + 68 + i * 36, 14, ink, 600, "right"); });
+      return;
+    }
+    const list = R.order(standing()), lead = list[0];
+    list.forEach((p, i) => {
+      const yy = y + 44 + i * 38;
+      if (p.mine) A.box(ctx, x + 8, yy, w - 16, 34, "#E3EDFD", 8);
+      text(String(i + 1), x + 20, yy + 22, 14, soft, 700);
+      A.disc(ctx, x + 45, yy + 17, 6, R.COLORS[p.color]);
+      ctx.save(); ctx.beginPath(); ctx.rect(x + 58, yy, 72, 34); ctx.clip(); text(p.mine ? "You" : first(p.name), x + 58, yy + 22, 14, ink, 600); ctx.restore();
+      text(p.left ? "Left" : p.time ? G.clock(p.time, 1) : i === 0 ? "Leader" : lead.time ? "" : "+" + ((lead.p - p.p) / 230).toFixed(1), x + w - 18, yy + 22, 13, soft, 600, "right");
+    });
+  }
+  /** Everyone in the race with how far they are, you included. */
+  const standing = () => [
+    { id: me.accountId, name: me.name || "You", color: myColor(), p: g.p, time: g.total, best: g.best, left: false, mine: true },
+    ...[...race.players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, p: p.p, time: p.time, best: p.best, left: p.left })),
+  ];
+  const myColor = () => { const m = race && race.grid && race.grid.find(p => p.id === me.accountId); return m ? m.color : pick.color; };
+
+  /** A small canvas with a car on it. */
+  function carPicture(color, w, h, scale) {
+    const c = document.createElement("canvas"), d = window.devicePixelRatio || 1;
+    c.width = w * d; c.height = h * d; c.style.width = w + "px"; c.style.height = h + "px";
+    const x = c.getContext("2d"); x.scale(d, d); A.car(x, w / 2, h / 2, 0, R.COLORS[color], scale);
+    return c;
+  }
+
+  // ---------- the menu: the same card on your own and in a race room; only its right side and buttons differ
+  const mapButtons = new Map(), lapButtons = new Map(), carButtons = [];
+  function buildMenu() {
+    for (const m of T.MAPS) {
+      const b = button("pick map", null, () => choose({ map: m.id })), c = document.createElement("canvas");
+      b.append(c, el("b", null, m.name), el("span", null, m.note));
+      $("maps").append(b); mapButtons.set(m.id, b);
+    }
+    for (const n of G.LAPS) { const b = button("pick num", String(n), () => choose({ laps: n })); b.setAttribute("aria-label", n + " laps"); $("laps").append(b); lapButtons.set(n, b); }
+    const names = ["Blue", "Orange", "Green", "Purple", "Red", "Yellow", "Teal", "Pink"];
+    R.COLORS.forEach((_, i) => {
+      const b = button("pick", null, () => { pick.color = i; save(); showPick(); if (net) sendColor(); });
+      b.setAttribute("aria-label", names[i] + " car"); b.append(carPicture(i, 60, 38, 0.44)); $("cars").append(b); carButtons.push(b);
+    });
+  }
+  // The pictures come after the first frame, one at a time, so the menu is there at once.
+  function drawMaps(i) {
+    const m = T.MAPS[i || 0];
+    if (!m) return;
+    const c = mapButtons.get(m.id).querySelector("canvas"), k = 0.3 * Math.min(2, window.devicePixelRatio || 1);
+    c.width = Math.round(T.W * k); c.height = Math.round(T.H * k);
+    const x = c.getContext("2d"); x.scale(k, k); A.map(x, track(m.id), 0, 0, T.W, T.H);
+    setTimeout(() => drawMaps((i || 0) + 1), 0);
+  }
+  const save = () => store.set("pick", { ...pick });
+
+  function choose(what) {
+    if (net && net.role !== "host") return;
+    Object.assign(pick, what); save();
+    if (race) { race.setup = { map: pick.map, laps: pick.laps }; sendSetup(); }
+    showPick();
+    if (!race) renderSide();
+  }
+
+  function showPick() {
+    const now = race ? race.setup : pick, fixed = !!net && net.role !== "host";
+    for (const [id, b] of mapButtons) { b.setAttribute("aria-pressed", String(id === now.map)); b.disabled = fixed; }
+    for (const [n, b] of lapButtons) { b.setAttribute("aria-pressed", String(n === now.laps)); b.disabled = fixed; }
+    // In a room each colour is one player's: yours is the one you'll drive, the others' can't be picked.
+    const colors = race ? R.grid(inside()) : [], mine = colors.find(p => p.id === me.accountId), color = mine ? mine.color : pick.color;
+    carButtons.forEach((b, i) => { b.setAttribute("aria-pressed", String(i === color)); b.disabled = i !== color && colors.some(p => p.color === i); });
+  }
+
+  function renderMenu() {
+    showPick(); renderSide(); renderButtons(); renderTask();
+    $("keys").hidden = !!race;
+  }
+
+  function renderSide() {
+    const side = $("side");
+    const keep = side.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    if (race) renderPlayers(side); else renderBoard(side, 5);
+    if (keep) side.querySelector(`[data-id="${CSS.escape(keep)}"]`)?.focus();
+  }
+
+  const canRace = () => !!(crew && me && me.accountId && typeof RTCPeerConnection === "function");
+  /** Who is in the room; nobody until there is one (the connection has no host yet while it is being made). */
+  const inside = () => net && net.room ? net.players() : [];
+  let joinButton = null;
+  function renderButtons() {
+    const box = $("menuButtons");
+    box.replaceChildren(); joinButton = null;
+    if (!race) {
+      $("menuTitle").textContent = "Overtake"; $("menuCount").textContent = "";
+      const play = button("btn primary", "Play", () => startSolo()); play.id = "play"; box.append(play);
+      if (!canRace()) return;
+      joinButton = button("btn", "", () => looking ? stopLooking() : startLooking()); joinButton.id = "joinBtn";
+      const host = button("btn", "Race", () => { stopLooking(); openRoom(); }); host.id = "raceBtn";
+      box.append(host, joinButton);
+      renderJoin();
+      return;
+    }
+    const players = inside(), ready = players.filter(p => p.state === "open").length;
+    $("menuTitle").textContent = race.hosting ? "Race room" : `${first(net && net.room ? net.room.host.name : "Host")}'s race room`;
+    $("menuCount").textContent = `${Math.max(players.length, 1)} of ${R.MAX}`;
+    if (race.hosting) {
+      const go = button("btn primary", "Start", () => hostStart()); go.id = "startRace"; go.disabled = ready < 2 || !net || net.connecting() > 0;
+      box.append(go);
+    }
+    box.append(button("btn", race.hosting ? "Close" : "Leave", () => leaveRoom()));
+    box.append(el("span", "muted", !race.hosting ? (players.length ? `Waiting for ${first(net.room.host.name)} to start…` : "Asking the host to let you in…")
+      : ready < 2 ? "Invite someone: Jira tells them, and they press Join in Overtake." : ""));
+    if (lobbyError) box.append(el("span", "muted bad", lobbyError));
+  }
+
+  function renderPlayers(side) {
+    side.replaceChildren(el("div", "sec", "Players"));
+    const players = inside(), colors = R.grid(players), ol = el("ol", "list");
+    if (!players.length) ol.append(el("li", null, race.hosting ? "Opening the room…" : "Connecting to the host…"));
+    players.forEach((p, i) => {
+      const li = el("li", p.id === me.accountId ? "me" : "");
+      li.append(carPicture(colors[i].color, 54, 30, 0.42), el("span", "nm", p.id === me.accountId ? `${p.name} (you)` : p.name),
+        el("span", "sc" + (!p.host && p.state === "open" ? " good" : ""), p.host ? "Host" : p.state === "open" ? "Ready" : "Connecting…"));
+      ol.append(li);
+    });
+    side.append(ol);
+    if (!race.hosting) return;
+    const inRoom = new Set(players.map(p => p.id)), invited = new Set(net && net.room ? net.room.invited : []);
+    const mates = team.filter(m => !inRoom.has(m.accountId));
+    if (!team.length) { side.append(el("p", null, race.teamRead ? "Your Crew team list is empty. Add teammates in Crew's Settings to invite them." : "")); return; }
+    if (!mates.length || players.length >= R.MAX) return;
+    const list = el("div", "team");
+    for (const m of mates) {
+      const row = el("div", "mate"), b = button("btn", invited.has(m.accountId) ? "Invited" : "Invite", async () => {
+        b.disabled = true; b.textContent = "Sending…";
+        try { await net.invite([{ accountId: m.accountId, name: m.name }]); lobbyError = ""; } catch (e) { lobbyError = msg(e); }
+        if (race && screen === "menu") renderMenu();
+      });
+      b.disabled = invited.has(m.accountId) || !net || !net.room; b.dataset.id = m.accountId;
+      row.append(el("span", "nm", m.name), b); list.append(row);
+    }
+    side.append(el("div", "sec", "Invite"), list);
+  }
+
+  function renderTask() {
+    const line = $("taskLine");
+    line.hidden = !crew || !!race;
+    if (line.hidden) return;
+    line.replaceChildren();
+    if (editingTask) {
+      const input = el("input", "field"); input.value = task; input.setAttribute("aria-label", "Task key");
+      const done = async () => {
+        const k = input.value.trim().toUpperCase();
+        if (!KEY.test(k)) { input.classList.add("bad"); input.focus(); return; }
+        task = k; editingTask = false; await store.set("task", k); lb.entries = null; lb.error = ""; stopLooking(); renderMenu(); loadBoard(true);
+      };
+      input.onkeydown = e => { if (e.key === "Enter") done(); if (e.key === "Escape") { editingTask = false; renderTask(); } };
+      line.append(el("span", null, "Laps and races on"), input, button("btn", "Save", done));
+      setTimeout(() => input.focus(), 0);
+    } else line.append(el("span", null, "Laps and races on"), button("link", task, () => crew.openIssue(task)), el("span", null, "·"), button("link", "Change", () => { editingTask = true; renderTask(); }));
+  }
+
+  // ---------- screens: menu, count, play, results
+  function setScreen(name) {
+    screen = name; shownAt = performance.now();
+    $("menu").hidden = name !== "menu"; $("count").hidden = name !== "count"; $("results").hidden = name !== "results"; $("pause").hidden = true;
+    if (name !== "menu") { stopLooking(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); }
+    renderInvite();
+    if (name === "menu") { renderMenu(); if (!race) setTimeout(() => $("play") && $("play").focus(), 0); }
+  }
+
+  let solo = null; // the countdown of a game on your own: {at}
+  function startSolo() {
+    if (net) return;
+    g = G.create(track(pick.map), pick.laps, 0);
+    solo = { at: Date.now() + 2400 }; paused = false; letGo();
+    $("notes").replaceChildren();
+    setScreen("count");
+  }
+  function toMenu() { g = null; solo = null; paused = false; letGo(); setScreen("menu"); loadBoard(); }
+
+  function setPaused(on) {
+    if (screen !== "play" || g.mode !== "run") return;
+    paused = on; letGo();
+    $("pause").hidden = !on;
+    $("pauseTitle").textContent = race ? "Leave the race?" : "Paused"; $("pauseText").hidden = !race;
+    $("restart").hidden = !!race; $("quit").textContent = race ? "Leave" : "Quit"; $("resume").textContent = race ? "Stay" : "Resume";
+    if (on) setTimeout(() => $("resume").focus(), 0);
+  }
+
+  function tickCountdown() {
+    const at = race ? race.startAt : solo.at, left = at - Date.now();
+    $("count").textContent = String(Math.min(3, Math.max(1, Math.ceil(left / (race ? 1000 : 800)))));
+    if (left > 0) return;
+    G.start(g);
+    if (race) { g.time = -left / 1000; race.phase = "play"; race.playAt = performance.now(); lastSnap = 0; }
+    setScreen("play");
+    $("count").hidden = false; $("count").textContent = "GO";
+    setTimeout(() => { if (screen === "play") $("count").hidden = true; }, 600);
+  }
+
+  // ---------- what the game reports
+  let wrongAt = 0;
+  function onEvent(e) {
+    if (e.type === "lap") { keepBest(); note(`Lap ${e.lap - 1} · ${G.clock(e.time)}${e.best && e.lap > 2 ? " · your best" : ""}`, e.best && e.lap > 2 ? "good" : ""); }
+    else if (e.type === "spin") note("Oil on the road", "warn");
+    else if (e.type === "splash") note("Into the water", "warn");
+    else if (e.type === "reset") note("Back on the road");
+    else if (e.type === "finish") { keepBest(); finished(); }
+  }
+  let newRecord = false;
+  function keepBest() {
+    const id = g.track.map.id, lap = Math.round(g.best * 1000);
+    if (!lap || (bests[id] && lap >= bests[id])) return;
+    bests = { ...bests, [id]: lap }; newRecord = true; store.set("bests", bests);
+  }
+  function finished() {
+    paused = false; $("pause").hidden = true;
+    if (race) return raceFinished();
+    showResults(null);
+  }
+
+  // ---------- input
+  const KEYS = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
+  const input = { up: false, down: false, left: false, right: false };
+  function letGo() { for (const k in input) input[k] = false; }
+  addEventListener("keydown", e => {
+    if (e.target instanceof HTMLInputElement || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (screen === "play" || screen === "count") {
+      if (e.key === "Escape") { e.preventDefault(); if (screen === "count") { if (!race) toMenu(); } else setPaused(!paused); return; }
+      if (paused) return;
+      if (KEYS[e.code]) { e.preventDefault(); input[KEYS[e.code]] = true; }
+      else if (e.code === "KeyR" && !e.repeat && screen === "play" && g.mode === "run") G.reset(g, "reset");
+      return;
+    }
+    // A key still held from the race doesn't press the results' button.
+    if (screen === "results" && (e.key === " " || e.key === "Enter") && performance.now() - shownAt < 800) return e.preventDefault();
+    if (screen === "results" && e.key === "Escape" && !race) toMenu();
+    if (screen === "menu" && !race && e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); startSolo(); }
+  });
+  addEventListener("keyup", e => { if (KEYS[e.code]) input[KEYS[e.code]] = false; });
+
+  // ---------- the loop
+  let last = 0, readyTold = false;
+  function frame(now) {
+    const dt = last ? (now - last) / 1000 : 0;
+    last = now;
+    if (screen === "count") tickCountdown();
+    if (g && screen === "play") {
+      if (race) moveOthers(Math.min(dt, 0.1), now);
+      if (!paused || race) G.advance(g, dt, input, race ? [...race.players.values()].filter(p => p.seen && !p.left && !p.time) : []);
+      if (g && g.wrong > 1 && now - wrongAt > 3000) { wrongAt = now; note("Wrong way", "warn"); }
+      for (const e of g.events.splice(0)) { onEvent(e); if (!g) break; }
+    }
+    if (race && race.phase === "play" && net && g) {
+      if (g.mode === "run" && now - lastSnap >= 50) { lastSnap = now; net.broadcast(R.snap(g)); }
+      if (now - lastCheck > 1000) { lastCheck = now; checkQuiet(now); }
+    }
+    draw();
+    if (!readyTold) { readyTold = true; if (crew) crew.ready().catch(() => { }); setTimeout(drawMaps, 0); }
+    requestAnimationFrame(frame);
+  }
+
+  /** The other cars between two messages: on the way they were going, eased to where the last message puts them. */
+  function moveOthers(dt, now) {
+    for (const p of race.players.values()) {
+      if (!p.snap) continue;
+      const age = Math.min(0.3, (now - p.at) / 1000), x = p.snap.x + p.snap.vx * age, y = p.snap.y + p.snap.vy * age, k = Math.min(1, dt * 12);
+      p.vx = p.snap.vx; p.vy = p.snap.vy; p.spin = p.snap.spin;
+      if (!p.moved || Math.hypot(x - p.x, y - p.y) > 120) { p.x = x; p.y = y; p.a = p.snap.a; p.moved = true; continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.x += (x - p.x) * k; p.y += (y - p.y) * k;
+      p.a += Math.atan2(Math.sin(p.snap.a - p.a), Math.cos(p.snap.a - p.a)) * k;
+    }
+  }
+
+  // ---------- racing the team (room.js: what is stored and sent; crew-party.js: the connections)
+  // race: {phase: "lobby" | "count" | "play" | "results", hosting, setup {map, laps}, grid, players (the others, by
+  // account id: where their car is, how far, time and best once in, left), startAt, playAt, firstIn}. null: no room.
+  let net = null, race = null, team = [], invites = [], lobbyError = "", lastSnap = 0, lastCheck = 0;
+  const dismissed = new Set();
+
+  function newParty() {
+    return CrewParty.create({
+      crew, issue: task, room: R, relay: ["snap", "done"], profile: () => ({ color: pick.color }),
+      me: { id: me.accountId, name: me.name || "Someone" },
+      on: (e, d) => {
+        if (e === "change") { if (race && race.hosting) sendSetup(); if (race && screen === "menu") renderMenu(); }
+        else if (e === "message") onRace(d);
+        else if (e === "error") { lobbyError = d; if (race && screen === "menu") renderMenu(); else note(d, "warn"); }
+        else if (e === "closed") endRace(d);
+      },
+    });
+  }
+  const sendSetup = () => { if (net && net.role === "host" && race && race.phase === "lobby") net.broadcast({ t: "setup", ...race.setup }); };
+  function sendColor() {
+    if (net.role === "host") net.refresh(); else net.broadcast({ t: "ready", name: me.name || "Someone", color: pick.color, ready: true });
+    if (screen === "menu") renderSide();
+  }
+
+  async function enterRoom(hosting, begin) {
+    race = { phase: "lobby", hosting, setup: { map: pick.map, laps: pick.laps }, grid: null, players: new Map(), teamRead: false };
+    lobbyError = ""; net = newParty();
+    const mine = net;
+    setScreen("menu");
+    if (hosting) crew.context().then(c => { team = (c.team || []).filter(m => m.accountId && m.accountId !== me.accountId); }, () => { team = []; }).then(() => { if (race) { race.teamRead = true; if (screen === "menu") renderMenu(); } });
+    try { await begin(mine); }
+    catch (e) { if (net === mine) { net = null; race = null; mine.leave(); setScreen("menu"); } note(msg(e), "warn"); return; }
+    if (race && screen === "menu") renderMenu();
+  }
+  function openRoom() { if (canRace() && !net) enterRoom(true, p => p.host()); }
+  function joinRoom(room) {
+    if (!canRace() || net) return;
+    dismissed.add(room.id); invites = invites.filter(r => r.id !== room.id);
+    enterRoom(false, p => p.join(room));
+  }
+  async function leaveRoom() {
+    const p = net;
+    net = null; race = null;
+    toMenu();
+    if (p) await p.leave();
+  }
+  /** The room is gone (closed, or the connection dropped): mid-race you finish on your own. */
+  function endRace(why) {
+    if (!race && !net) return;
+    const running = screen === "play" && g && g.mode === "run", color = race && race.grid ? myColor() : null;
+    net = null; race = null;
+    if (color != null) pick.color = color;
+    if (why) note(why, "warn");
+    if (paused) setPaused(false);
+    if (!running && screen !== "results") toMenu();
+    else if (screen === "results") { $("rAgain").hidden = false; $("rWait").hidden = true; $("rLeave").textContent = "Menu"; }
+  }
+
+  function onRace(m) {
+    if (!race || !net) return;
+    const p = m.from ? race.players.get(m.from) : null, guest = net.role === "guest";
+    if (m.t === "setup" && guest) { race.setup = { map: m.map, laps: m.laps }; if (screen === "menu") showPick(); }
+    else if (m.t === "start" && guest && race.phase === "lobby") countdown(m.at - net.hostNow() + Date.now(), m);
+    else if (m.t === "snap" && p && (race.phase === "play" || race.phase === "count")) {
+      const v = R.readSnap(m.raw);
+      if (v && (!p.snap || v.tm >= p.snap.tm)) { p.snap = v; p.p = v.p; p.at = performance.now(); p.seen = true; }
+    } else if (m.t === "done" && p && !p.time && race.phase === "play") {
+      p.time = m.time; p.best = m.best;
+      firstIn(first(p.name));
+      if (!guest) checkDone();
+    } else if (m.t === "leave" && p) { p.left = true; if (!guest && race.phase === "play") checkDone(); }
+    else if (m.t === "results" && guest && race.phase === "play") showResults(m.ranking);
+    else if (m.t === "back" && guest && race.phase === "results") backToLobby();
+  }
+
+  function hostStart() {
+    if (!net || net.role !== "host" || !race || race.phase !== "lobby") return;
+    const ready = net.players().filter(p => p.state === "open");
+    if (ready.length < 2) return;
+    net.setState("playing");
+    const m = { t: "start", at: Date.now() + 3500, ...race.setup, grid: R.grid(ready) };
+    net.broadcast(m);
+    countdown(m.at, m);
+  }
+
+  function countdown(at, m) {
+    const slot = m.grid.findIndex(p => p.id === me.accountId);
+    if (slot < 0) return; // joined too late for this one: still in the room for the next
+    const names = new Map(net.players().map(p => [p.id, p.name])), t = track(m.map);
+    Object.assign(race, { phase: "count", startAt: at, setup: { map: m.map, laps: m.laps }, grid: m.grid, players: new Map(), firstIn: 0 });
+    m.grid.forEach((p, i) => {
+      if (p.id === me.accountId) return;
+      const c = G.create(t, m.laps, i);
+      race.players.set(p.id, { id: p.id, name: names.get(p.id) || "Someone", color: p.color, x: c.x, y: c.y, a: c.a, vx: 0, vy: 0, p: c.p, snap: null, seen: true, time: 0, best: 0, left: false, at: 0 });
+    });
+    g = G.create(t, m.laps, slot);
+    paused = false; letGo();
+    $("notes").replaceChildren();
+    setScreen("count");
+  }
+
+  function firstIn(who) {
+    if (race.firstIn) return;
+    race.firstIn = performance.now();
+    if (g.mode === "run") note(`${who} finished. 30 seconds left`, "warn");
+  }
+  function raceFinished() {
+    net.broadcast(R.snap(g));
+    net.broadcast({ t: "done", time: g.total, best: g.best });
+    firstIn("You");
+    const ahead = [...race.players.values()].filter(p => p.time && p.time < g.total).length;
+    note(`You finished ${["1st", "2nd", "3rd", "4th"][ahead]} · ${G.clock(g.total)}`, "good");
+    if (net.role === "host") checkDone();
+  }
+  /** Host: once everyone still here is in, or time is up, the ranking goes to everyone. */
+  function checkDone(timeUp) {
+    if (!race || race.phase !== "play" || !net || net.role !== "host") return;
+    const all = standing();
+    if (!timeUp && all.some(p => !p.time && !p.left)) return;
+    const ranking = R.ranking(all);
+    net.broadcast({ t: "results", ranking });
+    showResults(ranking);
+  }
+  /** Host: a car nobody heard from for 10 s (Overtake closed, or the PC asleep) is out. */
+  function checkQuiet(now) {
+    if (net.role !== "host") return;
+    for (const p of race.players.values()) if (!p.time && !p.left && now - (p.at || race.playAt) > 10000) p.left = true;
+    checkDone(race.firstIn && now - race.firstIn > FINISH_WAIT);
+  }
+  function backToLobby() {
+    if (!race) return;
+    Object.assign(race, { phase: "lobby", grid: null, players: new Map() });
+    g = null;
+    setScreen("menu"); sendSetup();
+  }
+
+  // ---------- results (ranking: null for a game on your own)
+  function showResults(ranking) {
+    const map = g.track.map, record = bests[map.id];
+    if (race) race.phase = "results";
+    if (g.mode === "run") g.mode = "done";
+    paused = false;
+    $("rTitle").textContent = !ranking ? map.name : ranking[0].id === me.accountId ? "You win" : `${first(ranking[0].name)} wins`;
+    const gap = ranking && ranking[1] && ranking[1].time ? ranking[1].time - ranking[0].time : 0;
+    $("rLine").textContent = !ranking ? plural(g.laps, "lap") : `${map.name}, ${plural(g.laps, "lap")}${gap ? `, ${gap.toFixed(1)} s ahead of ${ranking[1].id === me.accountId ? "you" : first(ranking[1].name)}` : ""}`;
+    const ol = $("rList"); ol.replaceChildren(); ol.hidden = !ranking;
+    (ranking || []).forEach((r, i) => {
+      const li = el("li", r.id === me.accountId ? "me" : ""), dot = el("span", "dot"); dot.style.background = R.COLORS[r.color];
+      li.append(el("span", "pl", String(i + 1)), dot, el("span", "nm", r.id === me.accountId ? "You" : r.name),
+        el("span", "sc", r.best ? "Best " + G.clock(r.best) : ""), el("span", "sc t", r.left ? "Left" : r.time ? G.clock(r.time) : "Not in"));
+      ol.append(li);
+    });
+    podium(ranking);
+    $("rTime").textContent = G.clock(g.total); $("rBest").textContent = G.clock(g.best); $("rRecord").textContent = newRecord ? "New" : G.clock(record ? record / 1000 : 0);
+    newRecord = false;
+    const guest = !!net && net.role === "guest";
+    $("rAgain").hidden = guest; $("rWait").hidden = !guest;
+    if (guest) $("rWait").textContent = `Waiting for ${first(net.room.host.name)} to race again…`;
+    $("rLeave").textContent = race ? (race.hosting ? "Close" : "Leave") : "Menu";
+    lastGame = g.best ? { map: map.id, lap: Math.round(g.best * 1000), laps: g.laps } : null;
+    postState = "idle"; placed = null;
+    setScreen("results"); renderPost(); renderRank(); loadBoard(true);
+    setTimeout(() => (guest ? $("rLeave") : $("rAgain")).focus(), 0);
+  }
+  function podium(ranking) {
+    const c = $("podium"), list = (ranking || []).filter(r => !r.left).slice(0, 3), d = window.devicePixelRatio || 1;
+    c.hidden = list.length < 2;
+    if (c.hidden) return;
+    c.width = 320 * d; c.height = 150 * d;
+    const x = c.getContext("2d"), css = getComputedStyle(document.documentElement);
+    x.scale(d, d); x.textAlign = "center"; x.font = '800 24px "Segoe UI", sans-serif';
+    list.forEach((r, i) => {
+      const h = [108, 74, 50][i], left = [110, 6, 214][i];
+      A.box(x, left, 150 - h, 100, h, css.getPropertyValue("--line").trim(), 5);
+      x.fillStyle = css.getPropertyValue("--text").trim(); x.fillText(String(i + 1), left + 50, 150 - h + 32);
+      A.car(x, left + 50, 150 - h - 20, 0, R.COLORS[r.color], 0.6);
+    });
+  }
+
+  // ---------- an invite on the menu. Rooms are looked up on Jira only after Join is pressed: every 2 s, until a room
+  // that invites you turns up, you press it again, you leave the menu or 2 minutes pass (the same as Bug Hop).
+  const LOOK_EVERY = 2000, LOOK_FOR = 120000;
+  let looking = null, checking = false;
+  function renderInvite() {
+    const bar = $("inviteBar"), room = invites.find(r => !dismissed.has(r.id));
+    bar.hidden = !(room && screen === "menu" && !net);
+    if (bar.hidden) return;
+    $("inviteText").replaceChildren(el("b", null, room.host.name), document.createTextNode(" invited you to a race"));
+    $("inviteJoin").onclick = () => joinRoom(room);
+    $("inviteNo").onclick = () => { dismissed.add(room.id); renderInvite(); };
+  }
+  function startLooking() {
+    if (!canRace() || net) return;
+    stopLooking(); dismissed.clear(); invites = [];
+    looking = { until: Date.now() + LOOK_FOR, timer: setInterval(checkInvites, LOOK_EVERY) };
+    renderJoin(); renderInvite(); checkInvites();
+  }
+  function stopLooking() { if (!looking) return; clearInterval(looking.timer); looking = null; renderJoin(); }
+  function renderJoin() {
+    if (!joinButton) return;
+    joinButton.classList.toggle("on", !!looking); joinButton.setAttribute("aria-pressed", String(!!looking));
+    joinButton.textContent = looking ? "Looking… Stop" : "Join";
+  }
+  async function checkInvites() {
+    if (!looking || checking || net || screen !== "menu" || document.hidden) return;
+    if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join.", "warn"); return; }
+    checking = true;
+    try { invites = await CrewParty.invites(crew, task, me.accountId, R); } catch { } finally { checking = false; }
+    if (!looking) return;
+    if (invites.some(r => !dismissed.has(r.id))) stopLooking();
+    renderInvite();
+  }
+
+  // ---------- the team's leaderboard (scores.js): posted laps are comments on the task
+  // lastGame: the race just over; postState (idle, posting, posted): whether its lap went to Jira; placed: where to.
+  const lb = { entries: null, loading: false, error: "", loadedAt: 0, again: false };
+  let lastGame = null, postState = "idle", placed = null;
+  const enc = encodeURIComponent;
+  const jiraError = r => { const b = r && r.body, m = b && ((b.errorMessages && b.errorMessages[0]) || (b.errors && Object.values(b.errors)[0])); return r && (r.status === 401 || r.status === 403) ? `You can't comment on ${task}.` : m || `Jira answered ${r && r.status}`; };
+
+  async function loadBoard(force) {
+    if (!crew || !task || (!force && lb.loadedAt && Date.now() - lb.loadedAt < 60000)) return;
+    if (lb.loading) { lb.again = true; return; }
+    lb.loading = true;
+    const key = task;
+    try {
+      const all = [];
+      for (let page = 0, at = 0; page < 30; page++) {
+        const r = await crew.jira("GET", `/rest/api/3/issue/${enc(key)}/comment?startAt=${at}&maxResults=100&orderBy=created`);
+        if (r.status === 404) throw new Error(`${key} isn't there, or you can't see it.`);
+        if (r.status !== 200) throw new Error(jiraError(r));
+        const list = (r.body && r.body.comments) || [];
+        all.push(...list); at += list.length;
+        if (!list.length || at >= ((r.body && r.body.total) || 0)) break;
+      }
+      if (key === task) { lb.entries = SC.entries(all); lb.error = ""; lb.loadedAt = Date.now(); }
+    } catch (e) { if (key === task) lb.error = msg(e); }
+    finally {
+      lb.loading = false;
+      if (screen === "menu" && !race) renderSide();
+      if (screen === "results") renderRank();
+      if (lb.again) { lb.again = false; loadBoard(true); }
+    }
+  }
+
+  /** The best laps on the chosen map: the top n, yours marked; skeleton rows while they load. */
+  function renderBoard(box, n) {
+    box.replaceChildren();
+    const mine = bests[pick.map], head = el("div", "row");
+    head.append(el("span", "sec grow", "Best laps"));
+    if (mine) head.append(el("span", "muted", "Yours " + G.clock(mine / 1000)));
+    box.append(head);
+    if (!crew) { if (!mine) box.append(el("p", null, "Drive a lap to set your first time.")); return; }
+    if (lb.error) { head.append(button("link", "Try again", () => loadBoard(true))); box.append(el("p", "bad", lb.error)); return; }
+    const ol = el("ol", "list");
+    if (!lb.entries) {
+      for (let i = 0; i < 3; i++) { const li = el("li"), a = el("span", "bone"), b = el("span", "bone"); a.style.flex = "1"; b.style.width = "54px"; li.append(a, b); ol.append(li); }
+      box.append(ol); return;
+    }
+    const list = SC.board(lb.entries, pick.map);
+    if (!list.length) { box.append(el("p", null, "No laps posted on this map yet.")); return; }
+    for (const r of SC.view(list, me && me.accountId, n)) {
+      if (r.gap) { ol.append(el("li", "gap", "\u22EF")); continue; }
+      const li = el("li", r.me ? "me" : "");
+      li.append(el("span", "pl", String(r.rank)), el("span", "nm", r.me ? "You" : r.name), el("span", "sc t", G.clock(r.lap / 1000)));
+      ol.append(li);
+    }
+    box.append(ol);
+  }
+
+  function renderPost() {
+    const b = $("rPost");
+    b.hidden = !crew || !lastGame; b.disabled = postState !== "idle"; b.classList.toggle("done", postState === "posted");
+    b.textContent = postState === "posted" ? "\u2713 Posted" : postState === "posting" ? "Posting\u2026" : "Post to Jira";
+  }
+  /** Where the lap puts you: what posting would do, then where it did. */
+  function renderRank() {
+    const r = $("rRank"); r.hidden = true;
+    if (!lastGame || !me || !lb.entries) return;
+    const on = T.byId(lastGame.map).name;
+    if (postState === "posted" && placed) r.textContent = `#${placed.after} on ${on}`;
+    else {
+      const had = SC.board(lb.entries, lastGame.map).find(e => e.id === me.accountId);
+      if (had && had.lap <= lastGame.lap) return; // your posted lap is better
+      r.textContent = `Posting your best lap puts you #${SC.places(lb.entries, { id: me.accountId, ...lastGame, at: new Date().toISOString() }).after} on ${on}`;
+    }
+    r.hidden = false;
+  }
+  async function post() {
+    if (!crew || !lastGame || postState !== "idle") return;
+    const game = lastGame, on = task;
+    postState = "posting"; renderPost();
+    try {
+      const r = await crew.jira("POST", `/rest/api/3/issue/${enc(on)}/comment`, SC.comment(game));
+      if (r.status !== 201 && r.status !== 200) throw new Error(jiraError(r));
+      const e = { id: me ? me.accountId : "me", name: me ? me.name : "You", ...game, at: new Date().toISOString() };
+      if (game === lastGame) { postState = "posted"; if (lb.entries) placed = SC.places(lb.entries, e); }
+      if (lb.entries) lb.entries.push(e);
+      note(`Posted to ${on}`, "good");
+    } catch (e) {
+      if (game === lastGame) postState = "idle";
+      note(`Couldn't post to Jira: ${msg(e)}`, "warn");
+    }
+    renderPost(); renderRank();
+  }
+
+  // ---------- buttons
+  $("resume").onclick = () => setPaused(false);
+  $("restart").onclick = () => startSolo();
+  $("quit").onclick = () => race ? leaveRoom() : toMenu();
+  $("rPost").onclick = () => post();
+  $("rLeave").onclick = () => race ? leaveRoom() : toMenu();
+  $("rAgain").onclick = () => {
+    if (!race) return startSolo();
+    if (!net || net.role !== "host") return;
+    net.setState("open"); net.broadcast({ t: "back" }); backToLobby();
+  };
+
+  // A game on your own pauses when the tab loses focus or Crew hides it (a race goes on: the others are driving).
+  const away = () => { letGo(); if (!race) { if (screen === "count") toMenu(); else setPaused(true); } };
+  addEventListener("blur", away);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) away(); });
+  addEventListener("resize", layout);
+  if (debug) window.__overtake = { g: () => g, race: () => race, net: () => net, input, pick };
+
+  // ---------- start
+  layout(); buildMenu(); setScreen("menu");
+  requestAnimationFrame(frame);
+  (async () => {
+    const p = await store.get("pick"), b = await store.get("bests");
+    if (p && T.byId(p.map)) pick.map = p.map;
+    if (p && G.LAPS.includes(p.laps)) pick.laps = p.laps;
+    if (p && R.COLORS[p.color]) pick.color = p.color;
+    if (b && typeof b === "object") for (const m of T.MAPS) if (Number(b[m.id]) > 0) bests[m.id] = Number(b[m.id]);
+    if (crew) {
+      const k = await store.get("task"); if (typeof k === "string" && KEY.test(k)) task = k.toUpperCase();
+      try { me = (await crew.context()).user || null; } catch { }
+      crew.on("hidden", away);
+      crew.on("shown", () => { if (screen === "menu" && !race) loadBoard(); });
+      loadBoard();
+    }
+    if (screen === "menu") renderMenu();
+  })();
+})();
+</script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
+</script>
+</body>
+</html>
