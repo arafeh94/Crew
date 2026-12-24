@@ -185,7 +185,7 @@ public sealed partial class MainWindow
         var item = new TabViewItem
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            IconSource = new FontIconSource { Glyph = page.Icon },
+            IconSource = new FontIconSource { Glyph = page.Icon, FontFamily = GalleryCards.IconFont(page.Icon) },
             Tag = WidgetTag + page.Id,
             Content = page.Root,
             ContextFlyout = page.Menu, // right-click: the same menu as ⋯, the only way to it on a pinned (icon-only) tab
@@ -199,7 +199,7 @@ public sealed partial class MainWindow
         page.HeaderChanged += () =>
         {
             title.Text = page.Name;
-            item.IconSource = new FontIconSource { Glyph = page.Icon };
+            item.IconSource = new FontIconSource { Glyph = page.Icon, FontFamily = GalleryCards.IconFont(page.Icon) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         };
         _widgetPages[item] = page;

@@ -173,6 +173,21 @@ internal static class GalleryCards
     internal static Border Tile(GalleryItem item, double size) => IconTile(item.Icon, WidgetColors.Of(item.Slug, item.Color), size);
 
     /// <summary>
+    /// The font a widget's icon is in: Segoe Fluent Icons, or Segoe UI Symbol for one that isn't an icon-font glyph
+    /// (Sahra's playing card), which the icon fonts draw as an empty box.
+    /// </summary>
+    internal static FontFamily IconFont(string glyph) =>
+        new(glyph.Length > 0 && char.IsHighSurrogate(glyph[0]) ? "Segoe UI Symbol" : "Segoe Fluent Icons,Segoe MDL2 Assets");
+
+    /// <summary>Changes a widget's icon in place, its font with it.</summary>
+    internal static void SetIcon(FontIcon icon, string glyph)
+    {
+        if (icon.Glyph == glyph) return;
+        icon.FontFamily = IconFont(glyph);
+        icon.Glyph = glyph;
+    }
+
+    /// <summary>
     /// An icon on a rounded square tinted with a colour role, the glyph in that colour's text shade: every widget and
     /// handler icon (the Marketplace, Settings' widget lists) is drawn by this.
     /// </summary>
@@ -186,7 +201,7 @@ internal static class GalleryCards
             CornerRadius = new CornerRadius(radius ?? size * 0.22),
             Background = Theme.Soft(hex),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = glyph, FontSize = size * 0.44, Foreground = Theme.B(Theme.TextOn(hex)) },
+            Child = new FontIcon { Glyph = glyph, FontFamily = IconFont(glyph), FontSize = size * 0.44, Foreground = Theme.B(Theme.TextOn(hex)) },
         };
     }
 

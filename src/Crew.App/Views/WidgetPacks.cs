@@ -141,7 +141,7 @@ internal static class WidgetPacks
                 if (rows.TryGetValue(w.Id, out var r))
                 {
                     if (r.Name.Text != w.Name) r.Name.Text = w.Name;
-                    if (r.Icon.Glyph != w.Icon) r.Icon.Glyph = w.Icon;
+                    GalleryCards.SetIcon(r.Icon, w.Icon);
                     continue;
                 }
                 rows[w.Id] = Row(w);

@@ -99,6 +99,9 @@ public sealed partial class WidgetPage
     public UIElement Actions => _actions;
     /// <summary>The widget's own tab buttons (crew.tabButtons), then Refresh, Edit/Save and Uninstall.</summary>
     public MenuFlyout Menu => _menu;
+
+    /// <summary>What the menu was last opened at: the tab's ⋯, the tab, or the widget's button in the sidebar.</summary>
+    private FrameworkElement? _menuAt;
     public string Id { get; }
     public string Name { get; private set; }
     public string Icon { get; private set; }
@@ -182,7 +185,11 @@ public sealed partial class WidgetPage
         _undo.Click += (_, _) => Undo();
         _cancel.Click += (_, _) => _ = ConfirmCancelAsync();
         _save.Click += (_, _) => Save();
-        _menu.Opening += (_, _) => FillMenu();
+        _menu.Opening += (_, _) =>
+        {
+            _menuAt = _menu.Target;
+            FillMenu();
+        };
         _actions.Flyout = _menu;
         _actions.Width = _actions.Height = 22;
         if (_actions.Content is FontIcon more) more.FontSize = 10;
@@ -655,13 +662,15 @@ public sealed partial class WidgetPage
     }
 
     /// <summary>
-    /// Asks first (at <paramref name="at"/>, the gallery's Remove; else at the tab's ⋯, whose menu it came from), then
+    /// Asks first (at <paramref name="at"/>, the gallery's Remove; else where its menu was opened: ⋯, the tab, the sidebar), then
     /// deletes the widget and what it saved, and closes its tab. True when it went.
     /// </summary>
     public async Task<bool> UninstallAsync(FrameworkElement? at = null)
     {
-        var anchor = at ?? (_actions is { XamlRoot: not null, ActualWidth: > 0 } ? _actions : _root);
-        if (!await InlineConfirm.AtAsync(anchor, $"Uninstall {Name}?", "Uninstall", "The widget and everything it saved are deleted.")) return false;
+        var anchor = at ?? new[] { _menuAt, _actions }.FirstOrDefault(e => e is { IsLoaded: true, ActualWidth: > 0 });
+        // The page itself fills the window: asked at its top corner, since under it there is no room (the question was cut off above it).
+        Windows.Foundation.Point? where = anchor is null ? new Windows.Foundation.Point(16, 8) : null;
+        if (!await InlineConfirm.AtAsync(anchor ?? _root, $"Uninstall {Name}?", "Uninstall", "The widget and everything it saved are deleted.", where: where)) return false;
         await CloseAsync(discard: true);
         _removed(this);
         return true;

@@ -156,7 +156,7 @@ public sealed class WidgetLauncher
                 if (Minis.Children[i] is Border { Child: FontIcon mini } app)
                 {
                     var on = i < apps.Count;
-                    mini.Glyph = on ? apps[i].Glyph : "";
+                    GalleryCards.SetIcon(mini, on ? apps[i].Glyph : "");
                     if (on)
                     {
                         app.Background = Theme.Soft(apps[i].Hex);
@@ -174,7 +174,7 @@ public sealed class WidgetLauncher
                 Name.Text = label;
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Card, label);
             }
-            if (Icon.Glyph != glyph) Icon.Glyph = glyph;
+            GalleryCards.SetIcon(Icon, glyph);
         }
     }
 
@@ -186,10 +186,13 @@ public sealed class WidgetLauncher
     /// <param name="autoGroup">Whether Auto group is on (Settings); <paramref name="setAutoGroup"/> keeps a change.</param>
     /// <param name="kindOf">A widget's kind (meta.json's "type": game, report…), or null.</param>
     /// <param name="colorOf">A widget's colour role (WidgetColors): its icon is drawn in it.</param>
+    /// <param name="uninstall">Asks at the tile, then uninstalls the widget: true when it went.</param>
     public WidgetLauncher(Action<string> open, Action marketplace, Func<string, bool> pinned, Action<string, bool> setPinned,
         string pinLabel, string unpinLabel, Func<IEnumerable<LauncherEntry>?> loadLayout, Action<List<LauncherEntry>> saveLayout,
-        Func<bool> autoGroup, Action<bool> setAutoGroup, Func<string, string?> kindOf, Func<string, string> colorOf)
+        Func<bool> autoGroup, Action<bool> setAutoGroup, Func<string, string?> kindOf, Func<string, string> colorOf,
+        Func<string, FrameworkElement, Task<bool>> uninstall)
     {
+        _uninstall = uninstall;
         _colorOf = colorOf;
         _autoGroup = autoGroup;
         _setAutoGroup = setAutoGroup;
@@ -520,6 +523,7 @@ public sealed class WidgetLauncher
         var icon = new FontIcon
         {
             Glyph = glyph,
+            FontFamily = GalleryCards.IconFont(glyph),
             FontSize = marketplace ? 32 : IconSize, // + is a lighter mark than a widget's icon
             Foreground = Theme.B(hex is not null ? Theme.TextOn(hex) : marketplace ? p.Text2 : p.Text1),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -623,7 +627,12 @@ public sealed class WidgetLauncher
             pin.Margin = new Thickness(0, 6, 6, 0);
             content.Children.Add(pin);
             // The menu's pick leaves the launcher open: typing goes on into the search.
-            if (card.ContextFlyout is { } menu) menu.Closed += (_, _) => { if (IsOpen) _search.Focus(FocusState.Programmatic); };
+            if (card.ContextFlyout is MenuFlyout menu)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                menu.Items.Add(MenuItem("Uninstall", "\uE74D", () => _ = UninstallAsync(id, card)));
+                menu.Closed += (_, _) => { if (IsOpen && !_asking) _search.Focus(FocusState.Programmatic); };
+            }
         }
         Pressable(card, () => Run(id), pin is null ? [] : new FrameworkElement[] { pin });
         card.Tapped += (_, e) => e.Handled = true; // a tile, not the background
@@ -632,6 +641,36 @@ public sealed class WidgetLauncher
         card.RenderTransform = tile.Shift;
         if (!marketplace) Draggable(tile, id);
         return tile;
+    }
+
+    private readonly Func<string, FrameworkElement, Task<bool>> _uninstall;
+
+    /// <summary>Uninstall's question is open at a tile: the focus stays in it.</summary>
+    private bool _asking;
+
+    /// <summary>
+    /// A tile's Uninstall: asks at the tile; when the widget went, only its tile goes and the others close up, the
+    /// launcher (and the open folder, while it still has widgets) staying open.
+    /// </summary>
+    private async Task UninstallAsync(string id, FrameworkElement card)
+    {
+        if (_asking) return;
+        _asking = true;
+        var went = false;
+        try { went = await _uninstall(id, card); }
+        catch (Exception ex) { Log.Write($"widget launcher: uninstall {id}: {ex.Message}"); Toast(card, "Couldn't uninstall it", error: true); }
+        finally { _asking = false; }
+        if (went)
+        {
+            _widgets = [.. _widgets.Where(w => w.Id != id)];
+            var folder = _openFolder;
+            if (folder is not null) CloseFolder(); // its tiles back in the grid, where Sync takes the gone one out
+            Sync();
+            SaveLayout();
+            Arrange();
+            if (folder is not null && IsOpen && _layout is not null && _layout.Top.Contains(folder)) OpenFolder(folder);
+        }
+        if (IsOpen) _search.Focus(FocusState.Programmatic);
     }
 
     /// <summary>Opens a tile: closes the launcher, then opens the widget or the Marketplace.</summary>
