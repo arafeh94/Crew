@@ -102,3 +102,12 @@ test("messages off the network are checked", () => {
   assert.deepEqual([s.map, s.ore, s.slots.length, s.slots[1].team], ["river", 5000, 2, 4]);
   assert.equal(Net.problem(s), ""); assert.match(Net.problem({ slots: s.slots.map(x => ({ ...x, team: 1 })) }), /same team/);
 });
+
+test("everything that can be made has a model, whole and inside its picture", () => {
+  const M = require(dir + "models.js");
+  for (const k of Object.keys(S.KINDS)) for (const part of M.tops(k) || k === "hq" ? ["", "top"] : [""]) {
+    const o = M.get(k, part, 0), [left, up, right, down] = o.room; assert.ok(o.v.length > 300, k); let out = 0;
+    for (let i = 0; i < o.v.length; i += 10) { const [p, q, z] = o.v.subarray(i, i + 3); for (let d = 0; d < (o.v.length && !S.KINDS[k].b || part ? 16 : 1); d++) { const c = Math.cos(d * Math.PI / 8), n = Math.sin(d * Math.PI / 8), x = p * c - q * n, y = p * n + q * c, X = (x - y) * 32, Y = (x + y) * 16 - z * M.TALL; assert.ok(Number.isFinite(X + Y), k); if (X < -left || X > right || Y < -up || Y > down) out++; } }
+    assert.equal(out, 0, `${k} ${part}: ${out} corners outside its picture`);
+  }
+});

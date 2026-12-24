@@ -33,6 +33,7 @@
 </div>
 <div id="game" hidden>
   <div class="arena" id="field">
+    <canvas id="land" aria-hidden="true"></canvas>
     <canvas id="view" tabindex="0" aria-label="Battlefield"></canvas>
     <div class="hud" id="hud"><i class="ore" aria-hidden="true"></i><b id="hOre" title="Ore"></b><i class="g" id="hBolt" aria-hidden="true">&#xE945;</i><b id="hPower" title="Power used, of what you make"></b><i class="g dim" aria-hidden="true">&#xE823;</i><b id="hTime"></b><button type="button" class="g" id="pause" aria-label="Pause">&#xE769;</button><button type="button" class="g" id="quit" aria-label="Leave the battle">&#xE7E8;</button></div>
     <div class="hud alert" id="alert" role="status" hidden></div>
@@ -51,14 +52,18 @@
 <dialog id="help" aria-labelledby="helpT"><h2 id="helpT">How to play</h2>
   <p><b>Base.</b> Build power first, then a refinery: its harvester brings ore by itself. A barracks trains troops, a factory makes tanks. Click a ready building, then a place near your base. Without enough power everything slows down and turrets stop.</p>
   <p><b>Army.</b> Riflemen beat troops, rockets beat tanks, tanks beat riflemen, artillery reaches furthest. An engineer takes over a building that is down to half.</p>
-  <table><tr><td>Left click, drag</td><td>Pick units</td></tr><tr><td>Right click</td><td>Go there, or attack</td></tr><tr><td><kbd>A</kbd> then click</td><td>Go there and fight on the way</td></tr><tr><td><kbd>Q</kbd></td><td>Pick the whole army</td></tr><tr><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>1</kbd></td><td>Save a group, pick it again</td></tr><tr><td><kbd>G</kbd> <kbd>S</kbd> <kbd>R</kbd></td><td>Guard, stop, repair</td></tr><tr><td>Arrows, wheel</td><td>Move the view, zoom</td></tr><tr><td><kbd>Space</kbd>, <kbd>H</kbd></td><td>To the last alarm, to your HQ</td></tr><tr><td>Right click a card</td><td>Cancel one, ore back</td></tr></table>
+  <table><tr><td>Left click, drag</td><td>Pick units</td></tr><tr><td>Right click</td><td>Go there, or attack</td></tr><tr><td><kbd>A</kbd> then click</td><td>Go there and fight on the way</td></tr><tr><td><kbd>Q</kbd></td><td>Pick the whole army</td></tr><tr><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>1</kbd></td><td>Save a group, pick it again</td></tr><tr><td><kbd>G</kbd> <kbd>S</kbd> <kbd>R</kbd></td><td>Guard, stop, repair</td></tr><tr><td>Hold right and pull</td><td>Scroll fast, any way</td></tr><tr><td>Arrows, screen edge</td><td>Scroll</td></tr><tr><td>Wheel, middle drag</td><td>Zoom, drag the map</td></tr><tr><td><kbd>Space</kbd>, <kbd>H</kbd></td><td>To the last alarm, to your HQ</td></tr><tr><td>Right click a card</td><td>Cancel one, ore back</td></tr></table>
   <form method="dialog"><button class="btn primary">OK</button></form></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="dev-mock.js"></script>
 <script src="maps.js"></script>
 <script src="sim.js"></script>
 <script src="bot.js"></script>
+<script src="models.js"></script>
+<script src="bake.js"></script>
 <script src="art.js"></script>
+<script src="land.js"></script>
+<script src="fx.js"></script>
 <script src="crew-room.js"></script>
 <script src="room.js"></script>
 <script src="crew-party.js"></script>

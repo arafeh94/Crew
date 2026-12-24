@@ -233,7 +233,7 @@
   }
   function fire(w, e, t) {
     const K = KINDS[e.k], X = cx(t), Y = cy(t); e.cd = K.reload; const l = Math.sqrt((X - cx(e)) ** 2 + (Y - cy(e)) ** 2) || 1; e.ax = (X - cx(e)) / l; e.ay = (Y - cy(e)) / l;
-    w.ev.push({ t: "shot", k: e.k, id: e.id, x: cx(e), y: cy(e), X, Y, p: e.p });
+    w.ev.push({ t: "shot", k: e.k, id: e.id, x: cx(e), y: cy(e), X, Y, ax: e.ax, ay: e.ay, p: e.p });
     if (!K.blast) return hurt(w, t, K.hit[KINDS[t.k].armour], e);
     for (const v of w.list.slice()) if (foes(w, e.p, v.p)) { const d = gap2({ x: X, y: Y }, v); if (d < K.blast * K.blast) hurt(w, v, K.hit[KINDS[v.k].armour] * (v === t ? 1 : .5), e); }
   }
@@ -241,7 +241,7 @@
     if (t.hp <= 0) return; t.hp -= n; const P = w.players[t.p];
     if (t.b || t.k === "harvester") { if (w.tick - P.hurt > 80) w.ev.push({ t: "alarm", p: t.p, x: cx(t), y: cy(t), k: t.k }); P.hurt = w.tick; P.hurtX = cx(t); P.hurtY = cy(t); }
     if (t.hp > 0) { if (!t.b && t.o.t === "idle" && !t.tg && KINDS[t.k].range && w.by.has(by.id)) t.tg = by.id; return; }
-    P.stats.lost++; w.players[by.p].stats.killed++; w.ev.push({ t: "boom", x: cx(t), y: cy(t), k: t.k, p: t.p }); remove(w, t);
+    P.stats.lost++; w.players[by.p].stats.killed++; w.ev.push({ t: "boom", id: t.id, x: cx(t), y: cy(t), k: t.k, p: t.p }); remove(w, t);
   }
   function remove(w, e) {
     e.hp = Math.min(e.hp, 0); w.by.delete(e.id); const i = w.list.indexOf(e); if (i >= 0) w.list.splice(i, 1);
