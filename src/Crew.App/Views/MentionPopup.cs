@@ -42,8 +42,8 @@ public static class MentionPopup
     /// The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@, #, { or /).
     /// Returns whether it's open now, for a box whose Enter does something else (an agent's box sends with it).
     /// "/" counts only at the very start of the box (a command, design S1). <paramref name="picked"/>: a pick it
-    /// handles itself (a command run at once) returns true, and nothing is put in the box. A "#" pick goes in without
-    /// the "#" (an issue key). <paramref name="refresh"/> gets the popup's update, for suggestions that arrive later.
+    /// handles itself (a command run at once) returns true, and nothing is put in the box. A "#" pick keeps
+    /// its "#" ("#PROJ-12" gets a card in chat). <paramref name="refresh"/> gets the popup's update, for suggestions that arrive later.
     /// </summary>
     public static Func<bool> Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@', Func<MentionSuggestion, bool>? picked = null,
         Action<Action>? refresh = null)
@@ -113,7 +113,7 @@ public static class MentionPopup
             }
             var after = text[at.End..];
             var space = s.Continue || after.StartsWith(' ') ? "" : " ";
-            var insert = trigger switch { '/' => "/", '#' => "", _ => "@" } + s.Handle + space;
+            var insert = trigger switch { '/' => "/", '#' => "#", _ => "@" } + s.Handle + space;
             box.Text = text[..at.Start] + insert + after;
             box.SelectionStart = at.Start + insert.Length + (!s.Continue && after.StartsWith(' ') ? 1 : 0);
             Close();
