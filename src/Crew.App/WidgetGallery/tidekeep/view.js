@@ -11,6 +11,7 @@
     const lamps = Array.from({ length: 10 }, () => { const l = new T.PointLight("#ff8a35", 0, 7, 1.7); scene.add(l); return l; }), fx = window.TideFx.create(scene, Mo);
     let comp, bloom, width = 1, height = 1, level = 0, land = null, w = null, M = null, colours = [], t = 0, sea = .95; const C = { x: N / 2, z: N / 2, zoom: 1.5, goal: null, shake: 0 };
 
+    rd.info.autoReset = false;
     // ---------- instances: a pool per geometry, filled again whenever something changed
     const pools = [], mx = new T.Matrix4(), q = new T.Quaternion(), e3 = new T.Euler(), p3 = V3(), s3 = V3(1, 1, 1), white = new T.Color("#ffffff"); let now = [];
     function pool(geo, mat, cap = 16) {
@@ -61,7 +62,7 @@
       if (["stairs", "stakes", "pitch"].includes(b.k)) { const x = b.x - h[0], y = b.y - h[1]; return Math.abs(x) > Math.abs(y) ? (x > 0 ? 0 : 2) : y > 0 ? 1 : 3; } return KINDS[b.k].w === 5 ? 0 : ((b.x * 7 + b.y * 13) % 2) * 2;
     }
     // scrub and rocks, wherever nothing is built
-    let wild = []; function grow() { wild = []; const near_ = (x, y) => w.homes.some(([a, b]) => (x - a) ** 2 + (y - b) ** 2 < 22); for (let y = 2; y < N - 2; y++) for (let x = 2; x < N - 2; x++) { const l = w.land[y * N + x], h = i => Maps.hash(x, y, 40 + i); if (!l && land.land(x + .5, y + .5) < .06) continue; const X = x + h(1), Z = y + h(2), Y = land.ground(X, Z), t = y * N + x, s = .7 + h(3) * .7, r = h(4) * 6; if (l === Maps.ROCK) { if (h(5) < .5) wild.push([h(6) < .4 ? "crag" : "boulder", X, Y - .08, Z, r, s * 1.15, t]); } else if (!l) { if (h(5) < .22 && Y < .4) wild.push([h(6) < .3 ? "crag" : "boulder", X, Y - .05, Z, r, s * 1.5, t]); } else if (l === Maps.LAND && Y > 1.5) { if (h(5) < .5 && !near_(x, y)) wild.push(["tuft", X, Y, Z, r, s * 1.3, t]); if (h(7) < .09 && !near_(x, y)) wild.push(["bush", y % 2 ? X : x + .5, Y, Z, r, s * 1.2, t]); if (h(8) < .015) wild.push(["boulder", X, Y - .12, Z, r, s * .6, t]); } } }
+    let wild = []; function grow() { wild = []; const near_ = (x, y) => w.homes.some(([a, b]) => (x - a) ** 2 + (y - b) ** 2 < 22); for (let y = 2; y < N - 2; y++) for (let x = 2; x < N - 2; x++) { const l = w.land[y * N + x], h = i => Maps.hash(x, y, 40 + i); if (!l && land.land(x + .5, y + .5) < .06) continue; const X = x + h(1), Z = y + h(2), Y = land.ground(X, Z), t = y * N + x, s = .7 + h(3) * .7, r = h(4) * 6; if (l === Maps.ROCK) { if (h(5) < .24) wild.push([h(6) < .4 ? "crag" : "boulder", X, Y - .08, Z, r, s * .95, t]); } else if (!l) { if (h(5) < .13 && Y < .4) wild.push([h(6) < .3 ? "crag" : "boulder", X, Y - .05, Z, r, s * 1.5, t]); } else if (l === Maps.LAND && Y > 1.5) { if (h(5) < .5 && !near_(x, y)) wild.push(["tuft", X, Y, Z, r, s * 1.3, t]); if (h(7) < .09 && !near_(x, y)) wild.push(["bush", y % 2 ? X : x + .5, Y, Z, r, s * 1.2, t]); if (h(8) < .015) wild.push(["boulder", X, Y - .12, Z, r, s * .6, t]); } } }
     const spin = new WeakMap(), lift = new WeakMap(); const lit = [], burning = []; let gates = [], mills = [], chimneys = [], drawn = -1, drawnTick = -1, busy = false;
     /** Every building again: only after something was built, hit or lost. */
     function castles() {
@@ -71,7 +72,7 @@
         if (!b.b) continue; const K = KINDS[b.k], c = colours[b.p], X = b.x + b.w / 2, Z = b.y + b.h / 2, team = w.players[b.p].team, f = facing(b), base = baseOf(b), up = b.built >= 1; let y = base; if (!up) { busy = true; y -= (1 - sm(0, 1, b.built)) * (tall(b) + .3); if (b.k !== "stakes") put("scaffold", X, base, Z, 0, null, b.w * .98, Math.max(1, tall(b) * .8), b.h * .98); }
         if (b.k === "wall") { put("wall", X, y, Z); const h = w.homes[b.p]; for (let d = 0; d < 4; d++) { const [i, j] = DIRS[d]; if (wallAt(b.x + i, b.y + j, team)) continue; const o = on(b.x + i, b.y + j); if (o && o.k === "stairs") continue; if ((X - h[0] - .5) * i + (Z - h[1] - .5) * j > .1 && b.hp > K.hp * .35) put("merlon", X, y, Z, turn(d)); if ((b.x * 3 + b.y * 5) % 4 === 0) put("slit", X, y, Z, turn(d)); } }
         else if (b.k === "tower") { put("tower", X, y, Z, (b.x * 5 + b.y) % 7); const roof = (b.x + b.y * 3) % 2 === 0 && !manned.has(b.id); put(roof ? "roof" : "pennon", X, y, Z, 0, c); if (up) lit.push([X + .8, y + Mo.TOWER - 1.7, Z + .8, 1]); }
-        else if (b.k === "gate") { const r = turn(f); put("gate", X, y, Z, r, c); gates.push({ b, x: X, y, z: Z, r, open: 0 }); if (up) for (const s of [-1, 1]) { const a = f ? [1.16, s * .55] : [s * .55, 1.16]; lit.push([X + a[0], y + 2.3, Z + a[1], .9]); } }
+        else if (b.k === "gate") { const r = turn(f); put("gate", X, y, Z, r, c); gates.push({ b, x: X, y, z: Z, r, open: 0 }); if (up) for (const s of [-1, 1]) { const a = f ? [1.08, s * .9] : [s * .9, 1.08]; lit.push([X + a[0], y + 2.3, Z + a[1], .9]); } }
         else if (b.k === "keep") { put("keep", X, y, Z, 0, c); lit.push([X + 1.55, y + 2.6, Z + 1.9, 1.2], [X + 2.35, y + 2.6, Z + .7, 1.1]); }
         else { put(b.k, X, y, Z, turn(f), c); if (b.k === "mill") mills.push([X + .78, y + 3.3, Z + .78, b]); if (up && b.k === "pitch") lit.push([X, y + .35, Z, .8]); if (up && b.k === "smithy") { const s = f ? -1 : 1; lit.push([X + .78 * s, y + .75, Z - .45 * s, 1]); chimneys.push([X - .95 * s, y + 2.7, Z - .4 * s, b]); } if (up && b.k === "alehouse") { const s = f ? -1 : 1; chimneys.push([X + .4 * s, y + 2.9, Z - .45 * s, b]); } }
         if (up && b.hp < K.hp * .6 && b.k !== "stakes") burning.push({ x: X, y: base + Math.min(tall(b), 3) * .7, z: Z, w: b.w, k: 1 - b.hp / K.hp, stone: ["wall", "tower", "gate", "stairs"].includes(b.k) });
@@ -162,7 +163,7 @@
       const b = o.building && w.by.get(o.building); if (b) { const y = baseOf(b) + .12, L = (x, z, a, c) => { mx.compose(p3.set(x, y, z), q.identity(), s3.set(a, 1, c)); frame.add(mx, white); }; L(b.x + b.w / 2, b.y - .04, b.w + .16, .09); L(b.x + b.w / 2, b.y + b.h + .04, b.w + .16, .09); L(b.x - .04, b.y + b.h / 2, .09, b.h + .16); L(b.x + b.w + .04, b.y + b.h / 2, .09, b.h + .16); }
       for (const e of w.list) if (e.b && (e === b || w.tick - e.hit < 60) && e.hp < KINDS[e.k].hp && e.built >= 1) life(e.x + e.w / 2, baseOf(e) + tall(e) + (e.k === "keep" ? 1 : .8), e.y + e.h / 2, .5 + e.w * .45, e.hp / KINDS[e.k].hp);
       for (let i = marks.length - 1; i >= 0; i--) { const m = marks[i]; m.t += dt; if (m.t > .6) { marks.splice(i, 1); continue; } mx.compose(p3.set(m.x, Math.max(land.ground(m.x, m.y), sea) + .12, m.y), q.identity(), s3.setScalar(2.4 - m.t * 2.6)); rings.add(mx, m.c); }
-      for (const P of pools) if (P.live) P.end(); for (const k in crowd) crowd[k].end(); fx.done(); comp.render(dt);
+      for (const P of pools) if (P.live) P.end(); for (const k in crowd) crowd[k].end(); fx.done(); rd.info.reset(); comp.render(dt);
     }
 
     /** Starts showing a match. */

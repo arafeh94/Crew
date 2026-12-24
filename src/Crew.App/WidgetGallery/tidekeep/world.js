@@ -68,7 +68,7 @@
         .replace("#include <color_fragment>", `
         float under = (vP.x < 0. || vP.y < 0. || vP.x > uS || vP.y > uS ? -1.7 : texture2D(uH, vP / uS).r) - uL;
         float n1 = nz(vP * .02 + uT * .002), n2 = nz(vP * .075 - uT * vec2(.006, .003)), n3 = nz(vP * .21 + uT * vec2(.01, .013));
-        float wv = sin(vP.x * .55 + vP.y * .8 + n1 * 16. + uT * .55), near = smoothstep(-1.2, -.04, under), lap = .5 + .5 * sin(under * 7. + uT * 1.1 + n2 * 6.);
+        float wv = sin(vP.x * .55 + vP.y * .8 + n1 * 16. + uT * .55), steep = smoothstep(.12, .5, fwidth(under) / max(length(fwidth(vP)), 1e-4)), near = smoothstep(mix(-.3, -1.2, steep), -.04, under) + (1. - steep) * smoothstep(-1.3, -.5, under) * smoothstep(.72, 1., (.5 + .5 * sin(vP.x * .9 - vP.y * .7 + n1 * 14. + uT * .8))) * .5, lap = .5 + .5 * sin(under * 7. + uT * 1.1 + n2 * 6.);
         vec3 sea = mix(vec3(.004, .0145, .0222), vec3(.0109, .0437, .0561), smoothstep(-1.9, -.5, under) * .8 + smoothstep(.5, 1., wv) * .3);
         float foam = near * smoothstep(.4, .66, n3 * .7 + n2 * .3 + near * .24) * (.6 + .4 * lap) + smoothstep(-.16, -.02, under) * .5 + smoothstep(.9, 1., wv) * smoothstep(.52, .68, n3) * .6;
         diffuseColor.rgb = mix(sea, vec3(.397, .509, .527), clamp(foam, 0., .85));`)

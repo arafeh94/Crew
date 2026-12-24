@@ -32,7 +32,7 @@
   const M = {
     stone: std("#8b9296", { map: stoneT, bumpMap: stoneB, bumpScale: 2.2, roughness: .62 }), block: placed(std("#8b9296", { map: stoneT, bumpMap: stoneB, bumpScale: 2.2, roughness: .62 }), ".3"), cap: placed(std("#747b7e", { bumpMap: roughB, bumpScale: 1.5, roughness: .55 }), ".3"),
     dark: std("#6c7276", { map: stoneT, bumpMap: stoneB, bumpScale: 2.2, roughness: .55 }), rubble: std("#757b7f", { bumpMap: roughB, bumpScale: 3, roughness: .8 }), roof: std("#ffffff", { map: plankT, roughness: .42, metalness: .35 }), straw: std("#7c6a48", { map: strawT, bumpMap: strawT, bumpScale: 3 }), wheat: std("#a98d4c", { roughness: 1 }), turf: std("#4d5c38", { map: strawT, bumpMap: strawT, bumpScale: 3 }),
-    slate: std("#4b545b", { map: plankT, roughness: .5 }), wood: std("#6a4c33", { map: plankT, bumpMap: plankT, bumpScale: 1.5 }), beam: std("#3d2c1f", { map: plankT }), daub: std("#8d8168", { bumpMap: roughB, bumpScale: 2 }), sack: std("#8f7c5a", { bumpMap: roughB, bumpScale: 2 }), iron: std("#2a2e31", { roughness: .4, metalness: .7 }), black: std("#0a0c0d"), scrub: std("#59603a", { roughness: 1, side: 2 }), heath: std("#3a4229", { roughness: 1, side: 2 }), lit: new T.MeshBasicMaterial({ color: new T.Color("#ff9a3c").multiplyScalar(1.7) }), hot: new T.MeshBasicMaterial({ color: new T.Color("#ff6a1c").multiplyScalar(2) }), char: std("#241f19", { bumpMap: roughB, bumpScale: 4 }), cloth: std("#ffffff", { roughness: .85, side: 2 }),
+    slate: std("#4b545b", { map: plankT, roughness: .5 }), wood: std("#6a4c33", { map: plankT, bumpMap: plankT, bumpScale: 1.5 }), beam: std("#3d2c1f", { map: plankT }), daub: std("#8d8168", { bumpMap: roughB, bumpScale: 2 }), sack: std("#8f7c5a", { bumpMap: roughB, bumpScale: 2 }), iron: std("#2a2e31", { roughness: .4, metalness: .7 }), black: std("#0a0c0d"), crag: std("#434846", { bumpMap: roughB, bumpScale: 6, roughness: .95 }), scrub: std("#7b8450", { roughness: 1, side: 2 }), heath: std("#5b6540", { roughness: 1, side: 2 }), lit: new T.MeshBasicMaterial({ color: new T.Color("#ff9a3c").multiplyScalar(1.7) }), hot: new T.MeshBasicMaterial({ color: new T.Color("#ff6a1c").multiplyScalar(2) }), char: std("#241f19", { bumpMap: roughB, bumpScale: 4 }), cloth: std("#ffffff", { roughness: .85, side: 2 }),
   };
 
   // ---------- parts gathered by material
@@ -67,9 +67,9 @@
     roof: make(() => cone(0, TOWER, 0, .98)), pennon: make(() => { pole(M.iron, V(-.75, TOWER, -.75), V(-.75, TOWER + 1.9, -.75), .03); flag(-.75, TOWER + 1.6, -.75, .8); }),
     // the way through runs along z
     gate: make(() => {
-      for (const s of [-1, 1]) { cyl(M.stone, s * .78, -DEEP, .62, .5, .46, DEEP + 3.9, 20); cyl(M.stone, s * .78, -DEEP, -.62, .5, .46, DEEP + 3.9, 20); box(M.block, s * .78, -DEEP, 0, .44, DEEP + 3.8, 1.2); for (const z of [.62, -.62]) { cyl(M.cap, s * .78, 3.8, z, .47, .56, .22, 20); crown(s * .78, 4.02, z, .46, 6, .7); } }
+      for (const s of [-1, 1]) { cyl(M.stone, s * .9, -DEEP, .62, .4, .36, DEEP + 3.9, 20); cyl(M.stone, s * .9, -DEEP, -.62, .4, .36, DEEP + 3.9, 20); box(M.block, s * .78, -DEEP, 0, .44, DEEP + 3.8, 1.2); for (const z of [.62, -.62]) { cyl(M.cap, s * .9, 3.8, z, .37, .46, .22, 20); crown(s * .9, 4.02, z, .38, 6, .6); } }
       const a = new T.Shape(); a.moveTo(-.6, 4); a.lineTo(-.6, 1.5); a.absarc(0, 1.5, .55, PI, 0, true); a.lineTo(.6, 1.5); a.lineTo(.6, 4); const g = new T.ExtrudeGeometry(a, { depth: 1.3, bevelEnabled: false, curveSegments: 14 }); add(M.block, g, place(0, -.12, -.65)); box(M.cap, 0, 3.86, 0, 1.3, .12, 1.4); for (const z of [.6, -.6]) for (const x of [-.3, .3]) box(M.block, x, 3.96, z, .28, .4, .22);
-      for (const z of [.68, -.68]) { for (let i = 0; i < 9; i++) { const q = PI * (i + .5) / 9; add(M.cap, world(new T.BoxGeometry(.2, .17, .1), .3), place(Math.cos(q) * .64, 1.38 + Math.sin(q) * .64, z, 0, 0, q)); } add(M.cloth, new T.PlaneGeometry(.52, .95), place(0, 3.12, z * 1.04)); }
+      for (const z of [.68, -.68]) { for (let i = 0; i < 9; i++) { const q = PI * (i + .5) / 9; add(M.cap, world(new T.BoxGeometry(.2, .17, .1), .3), place(Math.cos(q) * .64, 1.38 + Math.sin(q) * .64, z, 0, 0, q)); } add(M.cloth, new T.PlaneGeometry(.4, .8), place(0, 3.24, z * 1.04)); }
     }),
     bars: make(() => { for (let i = -3; i <= 3; i++) { box(M.iron, i * .15, -.06, 0, .045, 1.95, .05); add(M.iron, new T.ConeGeometry(.04, .14, 5), place(i * .15, -.1, 0, 0, PI)); } for (let i = 0; i < 5; i++) box(M.iron, 0, .2 + i * .38, 0, 1.04, .05, .055); }),
     stairs: make(() => { const n = 9; for (let i = 0; i < n; i++) { box(M.block, -.5 + (i + .5) / n, -DEEP, 0, 1 / n + .002, DEEP + WALL * (i + 1) / n - .07, .92); box(M.cap, -.5 + (i + .5) / n - .012, WALL * (i + 1) / n - .07, 0, 1 / n + .03, .07, .98); } }),
@@ -90,9 +90,9 @@
   };
 
   // what grows and lies about on the islands
-  B.tuft = make(() => { for (let i = 0; i < 9; i++) { const a = R(6.3), r = R(.16), h = R(.14, .34); add(M.scrub, new T.ConeGeometry(.018, h, 3, 1, true), place(Math.cos(a) * r, h / 2 - .02, Math.sin(a) * r, R(3), R(-.45, .45), R(-.45, .45))); } });
+  B.tuft = make(() => { for (let i = 0; i < 9; i++) { const a = R(6.3), r = R(.17), h = R(.1, .24); add(M.scrub, new T.ConeGeometry(.018, h, 3, 1, true), place(Math.cos(a) * r, h / 2 - .02, Math.sin(a) * r, R(3), R(-.45, .45), R(-.45, .45))); } });
   B.bush = make(() => { for (let i = 0; i < 46; i++) { const a = R(6.3), e = R(1.5), r = .26, d = V(Math.cos(a) * Math.cos(e), Math.sin(e) * .8 + .05, Math.sin(a) * Math.cos(e)); const g = new T.ConeGeometry(.05, .3, 4, 1, true); add(M.heath, g, new T.Matrix4().compose(d.clone().multiplyScalar(r * R(.5, 1)), new T.Quaternion().setFromUnitVectors(V(0, 1, 0), d.clone().add(V(-.35, .1, 0)).normalize()), V(1, 1, 1))); } });
-  B.boulder = make(() => rock(M.rubble, 0, .05, 0, .5)); B.crag = make(() => { rock(M.rubble, 0, .1, 0, .55); rock(M.rubble, .45, 0, .2, .3); rock(M.rubble, -.3, 0, .4, .24); });
+  B.boulder = make(() => rock(M.crag, 0, .05, 0, .5)); B.crag = make(() => { rock(M.crag, 0, .05, 0, .5); rock(M.crag, .45, 0, .2, .3); rock(M.crag, -.3, 0, .4, .2); });
 
   // ---------- the workshops
   function house(w, d, h, roof, o = {}) {
