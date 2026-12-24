@@ -126,12 +126,16 @@ public class GitAgentTests
     [Fact]
     public void A_sql_file_s_database_goes_in_the_prompt()
     {
-        var s = new GitState("app", "dev", false, [], [], OpenFile: "q.sql", Database: "q.sql runs on MySQL, database \"shop\".\n- users (id, email)");
+        var s = new GitState("app", "dev", false, [], [], OpenFile: "q.sql", Database: new Crew.Core.Sql.SqlConnectionInfo
+            { Engine = Crew.Core.Sql.SqlEngine.MySql, Host = "db.local", Database = "shop", User = "app", Environment = "Prod", ReadOnly = true }.Describe("seed.sql"));
 
         var prompt = GitAssist.Prompt(s, [], "write a query", DateTimeOffset.Now, reads: true);
 
         Assert.Contains("The open .sql file's database", prompt);
-        Assert.Contains("- users (id, email)", prompt);
+        Assert.Contains("MySQL / MariaDB, database \"shop\" on db.local:3306 (run configuration \"seed.sql\", user app, Prod environment, read only)", prompt);
+        // Its tables aren't sent: Claude looks up the ones it needs.
+        Assert.Contains("database_schema tool (project \"app\", file \"q.sql\")", prompt);
+        Assert.DoesNotContain("database_schema", GitAssist.Prompt(s, [], "write a query", DateTimeOffset.Now, reads: false));
         Assert.DoesNotContain("The open .sql file's database", GitAssist.Prompt(s with { Database = null }, [], "q", DateTimeOffset.Now, reads: true));
     }
 

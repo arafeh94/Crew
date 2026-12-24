@@ -104,6 +104,73 @@ public static class GitAssist
         b.AppendLine(GitAgent.CodeGuide);
         b.AppendLine(GitAgent.NextGuide);
         b.AppendLine();
+        AppendScreen(b, s, question, now, reads, changes);
+        Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile,
+            About(history, question));
+        if (reads)
+        {
+            b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
+            b.AppendLine(changes ? "branch -vv, stash list, or the files. For a change or a fix, work here as said above."
+                : "branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches yourself.");
+        }
+        if (history.Count > 0)
+        {
+            b.AppendLine();
+            b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
+            foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
+        }
+        AppendQuestion(b, question, changes);
+        return b.ToString();
+    }
+
+    /// <summary>What the developer is asking about, for the skills it needs: "go on" is still about the design.</summary>
+    private static string About(IReadOnlyList<(bool Mine, string Text)> history, string question) =>
+        string.Join("\n", history.TakeLast(Turns).Where(t => t.Mine).Select(t => t.Text).Append(question));
+
+    /// <summary>
+    /// The next question in a session carried on: it still has how to work here, the conversation and what it read, so it
+    /// gets only what's on screen now, the skills it lacks, and what it <paramref name="missed"/> (turns it didn't take part in).
+    /// </summary>
+    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true)
+    {
+        var b = new StringBuilder();
+        b.AppendLine("The developer goes on in this conversation. All you were told at its start still holds. Use what you already read and found");
+        b.AppendLine("out instead of looking it up again, but files may have changed since: read one again before you edit it or quote it.");
+        b.AppendLine();
+        b.AppendLine("On screen now:");
+        AppendScreen(b, s, question, now, reads: true, changes, knowsBrowser: session.Skills?.Contains(BrowserSkillName) == true);
+        Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile, About(missed, question), given: session.Skills ?? []);
+        if (missed.Count > 0)
+        {
+            b.AppendLine();
+            b.AppendLine("Since your last answer:");
+            foreach (var (mine, text) in missed.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "Crew: ") + Cut(text, TurnLength));
+        }
+        AppendQuestion(b, question, changes);
+        return b.ToString();
+    }
+
+    /// <summary>The browser skill's name among a session's <see cref="GitSession.Skills"/>.</summary>
+    private const string BrowserSkillName = "crew-browser";
+
+    /// <summary>What a session has been given in full once this question is asked in it, so the next one needn't repeat it.</summary>
+    private static IReadOnlyList<string> SkillsGiven(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, GitSession? carried)
+    {
+        var added = Handlers.FileSkills.Append(new StringBuilder(), s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile, About(history, question), carried?.Skills ?? []);
+        return [.. (carried?.Skills ?? []).Concat(added).Concat(s.Browser is { Count: > 0 } ? [BrowserSkillName] : []).Distinct()];
+    }
+
+    private static void AppendQuestion(StringBuilder b, string question, bool changes)
+    {
+        b.AppendLine();
+        b.AppendLine("Question: " + question.Trim());
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for work an agent does beside yours." : ".")
+            + " \"answer\" comes first and holds only your words, never this JSON again.");
+    }
+
+    /// <summary>What's on screen: the repository, its branch, what's picked and open, and what goes with it.</summary>
+    private static void AppendScreen(StringBuilder b, GitState s, string question, DateTimeOffset now, bool reads, bool changes, bool knowsBrowser = false)
+    {
         b.AppendLine($"Repository: {s.Repo}");
         b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
         // Explaining a commit needs none of the rest of the repo.
@@ -147,34 +214,17 @@ public static class GitAssist
         {
             b.AppendLine("Open in Crew's browser for this project (the browser tool's tab field takes the id):");
             foreach (var page in pages.Take(5)) b.AppendLine($"- {page.Id}: {page.Url}{(page.Errors > 0 ? $" ({page.Errors} console or network errors)" : "")}");
-            b.AppendLine(changes ? GitAgent.BrowserSkill : "In read only you can't act in these pages: to do something in one, say to switch to Auto.");
+            if (!knowsBrowser) b.AppendLine(changes ? GitAgent.BrowserSkill : "In read only you can't act in these pages: to do something in one, say to switch to Auto.");
         }
         if (s.Database is { Length: > 0 } database)
         {
-            // A .sql file's run configuration lives in Crew, not the repository: its database, so SQL fits it.
-            b.AppendLine("The open .sql file's database, from its run configuration in Crew (Crew runs the file there; you can't connect to it):");
+            // Where it is, not what's in it: a big schema is 45,000 characters, and a question needs a table or two.
+            b.AppendLine("The open .sql file's database, from its run configuration in Crew (Crew runs the file there):");
             b.AppendLine(database);
-            b.AppendLine("Write SQL for that engine with those tables, columns and foreign keys.");
+            b.AppendLine(reads
+                ? $"Look up what you need of it before you write SQL, never guess a name: Crew's database_schema tool (project \"{s.Repo}\", file \"{s.OpenFile}\") lists its tables; with tables, their columns, types and keys. Write for that engine."
+                : "You can't look its tables up: write for that engine, and say which tables and columns you assumed.");
         }
-        Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile,
-            string.Join("\n", history.TakeLast(Turns).Where(t => t.Mine).Select(t => t.Text).Append(question))); // "go on" is still about the design
-        if (reads)
-        {
-            b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
-            b.AppendLine(changes ? "branch -vv, stash list, or the files. For a change or a fix, work here as said above."
-                : "branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches yourself.");
-        }
-        if (history.Count > 0)
-        {
-            b.AppendLine();
-            b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
-            foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
-        }
-        b.AppendLine();
-        b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for work an agent does beside yours." : ".")
-            + " \"answer\" comes first and holds only your words, never this JSON again.");
-        return b.ToString();
     }
 
     /// <summary>The branches, stashes and last Pull all, briefly: in full only the branches a question is likely about.</summary>
@@ -227,9 +277,12 @@ public static class GitAssist
     /// This question only reads, whatever the box's mode (an issue's Start plan: planning changes nothing): asked as Read
     /// only is, and no change comes back.
     /// </param>
+    /// <param name="session">The session behind the thread's last answer: carried on when it can be (<see cref="GitSession.Carries"/>).</param>
+    /// <param name="missed">The thread's turns since that answer.</param>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null,
-        Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null, bool readOnly = false)
+        Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null, bool readOnly = false,
+        GitSession? session = null, IReadOnlyList<(bool Mine, string Text)>? missed = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
@@ -239,15 +292,21 @@ public static class GitAssist
         var reading = readOnly || s.GitAskReadOnly;
         // Auto works in the checkout itself: it edits, installs, builds and runs the tests (GitAgent.PromptGuide).
         var changes = folder is not null && ModeFor(Model(s), reading) == "auto";
+        (ModelRef Model, string Mode, bool Carried) asked = default; // the last one asked is the one that answered
         AskRequest Shape(ModelRef m, AskRequest r)
         {
             var mode = folder is null ? "readonly" : ModeFor(m, reading);
             // A question asked read only (cheaper) only when it can't work: in Auto the model may have to.
             var ask = mode == "auto" && !changes && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
             var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
+            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt;
+            // A session needs a model that looks things up itself: one that only reads is sent them each time.
+            var carried = folder is not null && mode == "auto" && session?.Carries(m, ask, now) == true;
+            asked = (m, ask, carried);
             return r with
             {
-                Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt,
+                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes) : whole,
+                Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
                 TimeLimit = ask == "auto" && changes ? RelayClient.WorkTimeout : null,
             };
@@ -255,7 +314,13 @@ public static class GitAssist
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);
         return ok is { } r
-            ? ((changes ? r.Parsed with { Plan = null } : r.Parsed with { Plan = null, Run = null }) with { Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result) }, By(r.Result), null)
+            ? ((changes ? r.Parsed with { Plan = null } : r.Parsed with { Plan = null, Run = null }) with
+            {
+                Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result),
+                Session = folder is null || asked is not { Model.Provider: { } provider, Mode: { } ran } || r.Result.Session is not { Length: > 0 } id ? null
+                    : new GitSession(id, provider, asked.Model.Model, ran, DateTimeOffset.Now, r.Result.Context,
+                        SkillsGiven(state, history, question, asked.Carried && id == session!.Id ? session : null)),
+            }, By(r.Result), null)
             : (null, null, error);
     }
 

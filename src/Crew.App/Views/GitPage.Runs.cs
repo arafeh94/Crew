@@ -283,16 +283,18 @@ internal sealed partial class GitPage
     /// A .sql file's database (its default run configuration's connection): tables, columns and foreign keys, read
     /// once and kept 5 minutes per connection (a minute when it couldn't be read). Null: no SQL configuration.
     /// </summary>
-    private Task<SqlSchemaInfo?> SqlSchemaAsync(string repo, string rel, bool fresh = false)
+    private Task<SqlSchemaInfo?> SqlSchemaAsync(string repo, string rel, bool fresh = false) => SchemaOf(Runs, repo, rel, fresh);
+
+    internal static Task<SqlSchemaInfo?> SchemaOf(RunConfigStore runs, string repo, string rel, bool fresh = false)
     {
-        if (Runs.For(repo).SqlFor(rel) is not var (_, connection)) return Task.FromResult<SqlSchemaInfo?>(null);
+        if (runs.For(repo).SqlFor(rel) is not var (_, connection)) return Task.FromResult<SqlSchemaInfo?>(null);
         var key = SqlKey(connection);
         lock (SqlSchemas)
         {
             if (!fresh && SqlSchemas.TryGetValue(key, out var kept) && DateTime.UtcNow - kept.At < TimeSpan.FromMinutes(kept.Read is { IsCompletedSuccessfully: true, Result: null } ? 1 : 5))
                 return kept.Read;
             var copy = connection.Copy();
-            var password = Runs.Password(connection.Id);
+            var password = runs.Password(connection.Id);
             var read = Task.Run(async () =>
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -306,28 +308,9 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// What Ask Claude is told about a .sql file's database (no password): its engine and database, then each table
-    /// with its columns and the foreign keys, cut short for a big database. Null: no SQL configuration or no schema.
+    /// What Ask Claude is told about a .sql file's database: where it is and its run configuration, never the password nor
+    /// its tables, which it looks up itself (the database_schema tool). Null: no SQL configuration.
     /// </summary>
-    private async Task<string?> SqlContextAsync(string repo, string rel)
-    {
-        if (Runs.For(repo).SqlFor(rel) is not var (c, connection)) return null;
-        var schema = await SqlSchemaAsync(repo, rel);
-        var text = new System.Text.StringBuilder();
-        text.Append($"{rel} runs on {SqlConnectionInfo.EngineName(connection.Engine)}, database \"{connection.Database}\" (run configuration \"{c.Name}\"");
-        text.Append(connection.ReadOnly ? ", read only)." : ").");
-        if (schema is null) return text.Append(" Its tables couldn't be read.").ToString();
-        text.Append("\nTables (columns):");
-        foreach (var t in schema.Tables)
-        {
-            if (text.Length > 24000) { text.Append("\n…and more tables."); break; }
-            text.Append($"\n- {(t.Schema.Length > 0 && t.Schema != "public" && t.Schema != "dbo" && t.Schema != "main" ? t.Schema + "." : "")}{t.Name} ({string.Join(", ", t.Columns)})");
-        }
-        if (schema.Keys.Count > 0)
-        {
-            text.Append("\nForeign keys:");
-            foreach (var k in schema.Keys.Take(400)) text.Append($"\n- {k.Table}.{k.Column} -> {k.RefTable}.{k.RefColumn}");
-        }
-        return text.ToString();
-    }
+    internal static string? DatabaseOf(RunConfigStore runs, string repo, string rel) =>
+        runs.For(repo).SqlFor(rel) is var (c, connection) ? connection.Describe(c.Name) : null;
 }

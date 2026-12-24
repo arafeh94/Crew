@@ -297,7 +297,7 @@ public sealed class CrewApiTests : IDisposable
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "attach_files", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
-        "list_prs", "merge_pr", "terminal_output", "project_run",
+        "list_prs", "merge_pr", "database_schema", "terminal_output", "project_run",
     ];
 
     [Fact]
@@ -327,7 +327,7 @@ public sealed class CrewApiTests : IDisposable
         Assert.Contains("crew_find_tools", hello);
         var list = await Post("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         Assert.All(CrewMcp.EntryToolNames, t => Assert.Contains($"\"{t}\"", list));
-        Assert.DoesNotContain("\"open_issue\"", list); // the rest load when asked
+        Assert.DoesNotContain("\"edit_issue\"", list); // the rest load when asked
         Assert.All(CrewMcp.DirectTools, t => Assert.Contains($"\"{t}\"", list)); // the busy ones are there as they are
 
         var found = await Post("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{"query":"browser console"}}}""");
@@ -341,6 +341,22 @@ public sealed class CrewApiTests : IDisposable
 
         var called = await Post("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":{"key":"proj-7"}}}}""");
         Assert.Contains("opened PROJ-7", called);
+        // Arguments sent as a JSON string are read too; ones that aren't an object say so.
+        var texted = await Post("""{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":"{\"key\":\"proj-9\"}"}}}""");
+        Assert.Contains("opened PROJ-9", texted);
+        Assert.Contains("must be an object", await Post("""{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"open_issue","arguments":"proj-9"}}}"""));
+
+        // The database's tables: names first, then the ones asked for.
+        var tables = await Post("""{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"database_schema","arguments":{"project":"shop"}}}""");
+        Assert.Contains("2 tables: users, orders", tables);
+        Assert.DoesNotContain("user_id", tables);
+        Assert.Contains("user_id -> users.id", (await Post("""{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"database_schema","arguments":{"project":"shop","tables":["orders"]}}}""")).Replace("\\u003E", ">"));
+        Assert.Contains("No project nope", await Post("""{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"database_schema","arguments":{"project":"nope"}}}"""));
+
+        // A screenshot comes back as a picture, no file to read after it.
+        var seen = await Post("""{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"browser","arguments":{"action":"screenshot"}}}""");
+        Assert.Contains("\"type\":\"image\"", seen);
+        Assert.Contains("\"data\":\"AQID\"", seen);
 
         // A project's terminal, read through the entry by naming the project: its numbered lines, filtered.
         var log = await Post("""{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"crew_call_tool","arguments":{"name":"terminal_output","arguments":{"project":"schools_backend","filter":"404"}}}}""");
@@ -366,6 +382,8 @@ public sealed class CrewApiTests : IDisposable
         }
         var reads = await Read("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crew_find_tools","arguments":{}}}""");
         Assert.Contains("get_issue(key", reads);
+        Assert.Contains("database_schema(project", reads);
+        Assert.DoesNotContain("\"browser\"", await Read("""{"jsonrpc":"2.0","id":18,"method":"tools/list"}"""));
         Assert.DoesNotContain("add_comment(", reads);
         Assert.DoesNotContain("browser(", reads);
         _host.Opened.Clear();
@@ -495,8 +513,11 @@ public sealed class CrewApiTests : IDisposable
         public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct)
         {
             Browsed.Add(call);
-            return Task.FromResult(new Crew.Core.Browser.BrowserReply("done " + call.Action, call.Action == "screenshot" ? "C:/shots/1.png" : null));
+            return Task.FromResult(new Crew.Core.Browser.BrowserReply("done " + call.Action, call.Action == "screenshot" ? "C:/shots/1.png" : null, call.Action == "screenshot" ? [1, 2, 3] : null));
         }
+        public Task<(string? Where, Crew.Core.Sql.SqlSchemaInfo? Schema, string? Error)> DatabaseAsync(string project, string? file, CancellationToken ct) =>
+            Task.FromResult<(string?, Crew.Core.Sql.SqlSchemaInfo?, string?)>(project != "shop" ? (null, null, "No project " + project) : ("SQLite, file \"shop.db\"",
+                new([new("users", "main", ["id"]), new("orders", "main", ["id", "user_id"])], [new("orders", "user_id", "users", "id")]), null));
 
         public CrewSettings Settings { get; } = TestSettings();
         public StateStore State { get; } = state;

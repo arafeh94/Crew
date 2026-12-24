@@ -7,11 +7,19 @@ namespace Crew.Core.Ai;
 /// what came back, the tokens and how long it took. <see cref="Running"/> until the answer comes.
 /// </summary>
 /// <param name="Kind">ask (Relay's one-shot ask), task (a Relay agent task) or decide (a Jeff decision).</param>
+/// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache.</param>
+/// <param name="Calls">How many times the model was called for it (0: not known).</param>
+/// <param name="Steps">What the model did on the way ("Reading src/app.rs"), in order, when the ask was followed live.</param>
+/// <param name="Resumed">It carried on an earlier session, so the prompt holds only what was new.</param>
 public sealed record AiCall(
     string Id, DateTimeOffset At, string Feature, string? IssueKey, string Kind,
     string? Route, string? Provider, string? Model, string? Mode, string Prompt, int Attachments,
-    string? Answer = null, string? Error = null, long DurationMs = 0, long TokensIn = 0, long TokensOut = 0, bool Running = true)
+    string? Answer = null, string? Error = null, long DurationMs = 0, long TokensIn = 0, long TokensOut = 0, bool Running = true,
+    long TokensCached = 0, int Calls = 0, IReadOnlyList<string>? Steps = null, bool Resumed = false)
 {
+    /// <summary>The input tokens that weren't in the prompt cache: the ones that cost.</summary>
+    public long TokensNew => Math.Max(0, TokensIn - TokensCached);
+
     public bool Failed => !Running && Error is not null;
     public long Tokens => TokensIn + TokensOut;
 }
@@ -111,24 +119,26 @@ public sealed class AiLog
     public static DateOnly DayOf(DateTimeOffset at) => DateOnly.FromDateTime(at.LocalDateTime);
 
     /// <summary>Records a call that is starting, under the feature named by the scope around it.</summary>
-    public AiCall Start(string kind, string prompt, string? route, string? provider, string? model, string? mode, int attachments = 0)
+    public AiCall Start(string kind, string prompt, string? route, string? provider, string? model, string? mode, int attachments = 0, bool resumed = false)
     {
         var scope = Scope.Value;
         var call = new AiCall(Guid.NewGuid().ToString("N"), _now(), scope?.Feature ?? Other, scope?.Issue, kind,
-            route, provider, model, mode, prompt, attachments);
+            route, provider, model, mode, prompt, attachments, Resumed: resumed);
         lock (_gate) Load(DayOf(call.At)).Add(call);
         Changed?.Invoke(call);
         return call;
     }
 
     /// <summary>Records how a call ended and writes it to its day's file.</summary>
-    public AiCall End(AiCall call, string? answer, string? error, string? provider, string? model, long durationMs, long tokensIn = 0, long tokensOut = 0)
+    public AiCall End(AiCall call, string? answer, string? error, string? provider, string? model, long durationMs, long tokensIn = 0, long tokensOut = 0,
+        long tokensCached = 0, int calls = 0, IReadOnlyList<string>? steps = null)
     {
         var done = call with
         {
             Answer = answer, Error = error is { Length: > 0 } ? error : null,
             Provider = provider ?? call.Provider, Model = model ?? call.Model,
             DurationMs = durationMs, TokensIn = tokensIn, TokensOut = tokensOut, Running = false,
+            TokensCached = tokensCached, Calls = calls, Steps = steps is { Count: > 0 } ? [.. steps] : null,
         };
         lock (_gate)
         {

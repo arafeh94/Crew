@@ -406,7 +406,7 @@ public static partial class ChatView
         && (caret == 1 || char.IsWhiteSpace(text[caret - 2]) || text[caret - 2] is '(' or '[');
 
     /// <summary>
-    /// Puts an issue key in the box: in place of the "#" at <paramref name="hash"/> when there is one, else at
+    /// Puts an issue in the box as "#PROJ-12" (so it gets a card): in place of the "#" at <paramref name="hash"/> when there is one, else at
     /// <paramref name="caret"/>, with a space after it unless one follows. Returns the text and where the caret goes.
     /// </summary>
     public static (string Text, int Caret) PutKey(string text, int caret, string key, int? hash = null)
@@ -418,7 +418,7 @@ public static partial class ChatView
         var after = text[end..];
         var lead = before.Length > 0 && !char.IsWhiteSpace(before[^1]) && before[^1] is not '(' and not '[' ? " " : "";
         var trail = after.Length > 0 && char.IsWhiteSpace(after[0]) ? "" : " ";
-        var put = lead + key + trail;
+        var put = lead + "#" + key + trail;
         return (before + put + after, before.Length + put.Length + (trail.Length == 0 && after.Length > 0 ? 1 : 0));
     }
 
@@ -485,7 +485,12 @@ public static partial class ChatView
 
         // Issue keys in the words.
         foreach (var (start, length, key) in ChatText.IssueKeySpots(text, projectList))
-            if (Free(start, length)) marks.Add((start, length, new ChatSpan(ChatSpanKind.Issue, key, key)));
+        {
+            // "#PROJ-12": the "#" goes with the key (it asks for a card, KeysOf).
+            var from = start > 0 && HashTyped(text, start) ? start - 1 : start;
+            var size = start + length - from;
+            if (Free(from, size)) marks.Add((from, size, new ChatSpan(ChatSpanKind.Issue, text.Substring(from, size), key)));
+        }
 
         var spans = new List<ChatSpan>();
         var pos = 0;
@@ -517,22 +522,25 @@ public static partial class ChatView
     }
 
     /// <summary>
-    /// The issues a chat names, newest message first, each once (the details pane's "In this chat"): the keys of
-    /// <paramref name="projects"/> in each message's text, links included.
+    /// The issues a chat shares, newest message first, each once (the details pane's "In this chat"): those of
+    /// <paramref name="projects"/> written "#PROJ-12" (<see cref="KeysOf"/>).
     /// </summary>
     public static IReadOnlyList<string> KeysIn(IEnumerable<ChatPost> posts, IEnumerable<string>? projects = null)
     {
         var projectList = projects?.ToList();
         var keys = new List<string>();
         foreach (var post in posts.OrderByDescending(p => p.At))
-            foreach (var span in Spans(post.Text, null, projectList))
-                if (span.Kind == ChatSpanKind.Issue && span.Value is { } key && !keys.Contains(key)) keys.Add(key);
+            foreach (var key in KeysOf(post, projectList))
+                if (!keys.Contains(key)) keys.Add(key);
         return keys;
     }
 
-    /// <summary>The issues a message names, each once, in order (the cards under it).</summary>
+    /// <summary>
+    /// The issues a message shares as "#PROJ-12", each once, in order (the cards under it). A bare key or a Jira link is
+    /// only a link in the text: a pasted log or JSON full of keys gets no cards.
+    /// </summary>
     public static IReadOnlyList<string> KeysOf(ChatPost post, IEnumerable<string>? projects = null) =>
-        Spans(post.Text, null, projects).Where(s => s.Kind == ChatSpanKind.Issue).Select(s => s.Value!).Distinct().ToList();
+        Spans(post.Text, null, projects).Where(s => s.Kind == ChatSpanKind.Issue && s.Text.StartsWith('#')).Select(s => s.Value!).Distinct().ToList();
 
     // ---- People ----
 

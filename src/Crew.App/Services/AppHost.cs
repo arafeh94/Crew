@@ -568,6 +568,25 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     public string? TerminalTail(string id, int chars) => Services.Terminals.Find(id)?.Tail(chars);
 
+    public async Task<(string? Where, Crew.Core.Sql.SqlSchemaInfo? Schema, string? Error)> DatabaseAsync(string project, string? file, CancellationToken ct)
+    {
+        if (RepoPath(project) is not { } path) return (null, null, NoProject(project));
+        // The run configurations belong to the UI thread; the database itself is read on another.
+        var found = new TaskCompletionSource<(string? Where, Task<Crew.Core.Sql.SqlSchemaInfo?> Read)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        App.RunOnUi(() =>
+        {
+            try
+            {
+                var rel = (file ?? "").Trim().Replace('\\', '/');
+                found.TrySetResult((Views.GitPage.DatabaseOf(Runs, path, rel), Views.GitPage.SchemaOf(Runs, path, rel)));
+            }
+            catch (Exception ex) { found.TrySetException(ex); }
+        });
+        var (where, read) = await found.Task.WaitAsync(ct);
+        if (where is null) return (null, null, $"{Folder(path)} has no SQL run configuration in Crew: the developer sets one on a .sql file in the Git tab.");
+        return await read.WaitAsync(ct) is { } schema ? (where, schema, null) : (where, null, where + "\nCrew couldn't read its tables: is the database running?");
+    }
+
     public Task<Crew.Core.Browser.BrowserReply> BrowserAsync(Crew.Core.Browser.BrowserCall call, CancellationToken ct) => App.BrowserAsync(call, ct);
 
     public bool OpenTab(string name)

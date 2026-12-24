@@ -59,6 +59,18 @@ public sealed class SqlConnectionInfo
         return Database.Length > 0 ? $"{host}{port} / {Database}" : host + port;
     }
 
+    /// <summary>The database for an agent: engine, place, user and run configuration, never the password.</summary>
+    public string Describe(string config)
+    {
+        var host = Engine == SqlEngine.Sqlite ? "" : $" on {(Host.Length > 0 ? Host : "localhost")}:{(Port > 0 ? Port : DefaultPort(Engine))}";
+        var notes = new[]
+        {
+            $"run configuration \"{config}\"", User.Length > 0 && Engine != SqlEngine.Sqlite ? $"user {User}" : null,
+            Environment.Length > 0 ? Environment + " environment" : null, ReadOnly ? "read only" : null,
+        }.OfType<string>();
+        return $"{EngineName(Engine)}, {(Engine == SqlEngine.Sqlite ? "file" : "database")} \"{Database}\"{host} ({string.Join(", ", notes)}). Crew keeps its password.";
+    }
+
     /// <summary>Same database, user and engine (a found connection already defined).</summary>
     public bool SameAs(SqlConnectionInfo o) =>
         Engine == o.Engine
