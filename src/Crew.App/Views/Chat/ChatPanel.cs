@@ -149,7 +149,7 @@ internal sealed class ChatPanel : IChatView
         IsOpen = true;
         ChatSession.Show(View, true);
         _wanted = null;
-        if (chatId is not null && TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat) _ = ShowThreadAsync(chat);
+        if (chatId is not null && TeamsChat.Instance.Find(chatId) is { } chat) _ = ShowThreadAsync(chat);
         else
         {
             _wanted = chatId;
@@ -161,7 +161,7 @@ internal sealed class ChatPanel : IChatView
     /// <summary>Shows a chat while the dropdown is open (after the next read of the list when it doesn't have it yet).</summary>
     public void ShowChat(string chatId)
     {
-        if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat) _ = ShowThreadAsync(chat);
+        if (TeamsChat.Instance.Find(chatId) is { } chat) _ = ShowThreadAsync(chat);
         else _wanted = chatId;
     }
 
@@ -255,9 +255,16 @@ internal sealed class ChatPanel : IChatView
         _new.OpenPeople();
     }
 
-    /// <summary>Someone online was clicked: their chat (Teams makes it the first time).</summary>
+    /// <summary>Someone online was clicked: their chat, at once (Teams makes it the first time, meanwhile).</summary>
     private async Task PersonAsync(ChatPerson person, FrameworkElement at)
     {
+        if (TeamsChat.Instance.Expected(person) is { } soon)
+        {
+            _ = ShowThreadAsync(soon);
+            var real = await TeamsChat.Instance.ChatWithAsync(person);
+            if (real.Ok && real.Value!.Id != soon.Id && ShownChat == soon.Id) await ShowThreadAsync(real.Value);
+            return;
+        }
         var made = await TeamsChat.Instance.ChatWithAsync(person);
         if (made.Ok) await ShowThreadAsync(made.Value!);
         else if (!ShowState()) return;

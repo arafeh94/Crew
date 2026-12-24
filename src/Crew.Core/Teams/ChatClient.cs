@@ -214,6 +214,18 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
     }
 
     /// <summary>
+    /// The id Teams gives the one-to-one chat of two people: both user ids, in order. Known without asking, so the chat
+    /// can open while Teams is asked for it; null when an id isn't a user's (or both are the same).
+    /// </summary>
+    public static string? OneOnOneId(string me, string other)
+    {
+        if (!Guid.TryParse(me, out var a) || !Guid.TryParse(other, out var b) || a == b) return null;
+        var ids = new[] { a.ToString("D"), b.ToString("D") };
+        Array.Sort(ids, StringComparer.Ordinal);
+        return $"19:{ids[0]}_{ids[1]}@unq.gbl.spaces";
+    }
+
+    /// <summary>
     /// The one-to-one chat with this person: Graph returns the one there is, or makes it (it then has no messages).
     /// https://learn.microsoft.com/graph/api/chat-post
     /// </summary>

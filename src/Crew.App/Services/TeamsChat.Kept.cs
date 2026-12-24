@@ -130,6 +130,14 @@ public sealed partial class TeamsChat
             }
         }
         var page = await RunAsync("open chat", (c, t) => c.MessagesAsync(chatId, FirstPage, t), ct);
+        if (!page.Ok && Asked(chatId) is { } asked)
+        {
+            // Opened before Teams answered (Expected), and there was no such chat yet: once it is made, read again.
+            var made = await asked.Made;
+            if (!made.Ok) return made.As<MessagePage>();
+            if (made.Value!.Id != chatId) return ChatResult<MessagePage>.Of(new MessagePage([], null, [])); // under another id: the view goes there
+            page = await RunAsync("open chat", (c, t) => c.MessagesAsync(chatId, FirstPage, t), ct);
+        }
         if (!page.Ok) return page;
         if (kept is null) return Shown(page.Value!, null);
         kept.Replace(page.Value!, DateTimeOffset.UtcNow);

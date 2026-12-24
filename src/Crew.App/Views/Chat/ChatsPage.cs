@@ -170,7 +170,7 @@ internal sealed class ChatsPage : IChatView
     public void Open(string chatId)
     {
         _wanted = null;
-        if (TeamsChat.Instance.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat)
+        if (TeamsChat.Instance.Find(chatId) is { } chat)
         {
             _ = OpenAsync(chat);
             return;
@@ -287,8 +287,16 @@ internal sealed class ChatsPage : IChatView
         ChatIssues.Ensure();
     }
 
+    /// <summary>Someone online was clicked: their chat, at once (Teams makes it the first time, meanwhile).</summary>
     private async Task PersonAsync(ChatPerson person, FrameworkElement at)
     {
+        if (TeamsChat.Instance.Expected(person) is { } soon)
+        {
+            _ = OpenAsync(soon);
+            var real = await TeamsChat.Instance.ChatWithAsync(person);
+            if (real.Ok && real.Value!.Id != soon.Id && !InNew && _thread.Chat?.Id == soon.Id) await OpenAsync(real.Value);
+            return;
+        }
         var made = await TeamsChat.Instance.ChatWithAsync(person);
         if (made.Ok) await OpenAsync(made.Value!);
         else if (!ChatConnect.Blocked) Toast(at, made.Error ?? "Couldn't open the chat.", error: true);

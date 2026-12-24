@@ -70,6 +70,7 @@ public sealed partial class TeamsChat
     private ChatConversation? _open;
     private ChatClient? _client;
     private string? _clientFor;
+    private string _me = ""; // the connected account's user id, with its client
     private CancellationTokenSource? _cts;
     private TimeSpan? _listEvery, _openEvery;
     private DateTimeOffset _quietUntil, _slowUntil;
@@ -156,6 +157,7 @@ public sealed partial class TeamsChat
         FilesAllowed = null;
         _client = _uploader = null;
         _clientFor = null;
+        lock (_asked) _asked.Clear();
         _lastShape = "";
         _quietUntil = _slowUntil = default;
         _slow = 1;
@@ -280,6 +282,12 @@ public sealed partial class TeamsChat
     public async Task<ChatResult<ChatPost>> SendAsync(string chatId, string text, IReadOnlyList<ChatPerson>? mentions = null, CancellationToken ct = default,
         IReadOnlyList<OutgoingPicture>? pictures = null, IReadOnlyList<SharedFile>? files = null)
     {
+        if (Asked(chatId) is { } asked) // opened before Teams had it: it must be there first
+        {
+            var made = await asked.Made;
+            if (!made.Ok) return made.As<ChatPost>();
+            chatId = made.Value!.Id;
+        }
         var sent = await RunAsync("send", (c, t) => (pictures is { Count: > 0 } ? _uploader ?? c : c).SendAsync(chatId, text, t, mentions, pictures, files), ct);
         if (sent.Ok) Posted(chatId, sent.Value!);
         return sent;
@@ -304,13 +312,53 @@ public sealed partial class TeamsChat
     }
 
     /// <summary>The one-to-one chat with this person (Teams makes it when there is none).</summary>
-    public async Task<ChatResult<ChatThread>> ChatWithAsync(ChatPerson person, CancellationToken ct = default)
+    public Task<ChatResult<ChatThread>> ChatWithAsync(ChatPerson person) =>
+        Known(person) is { } known ? Task.FromResult(ChatResult<ChatThread>.Of(known)) : AskFor(person).Made;
+
+    /// <summary>
+    /// The one-to-one chat with this person to open at once, before Teams answers: the one in the list, else the one
+    /// Teams would give (<see cref="ChatClient.OneOnOneId"/>), asked for meanwhile. <see cref="OpenAsync"/> and
+    /// <see cref="SendAsync"/> wait for it where they must; <see cref="ChatWithAsync(ChatPerson)"/> is the answer. Null
+    /// when Crew can't tell its id yet.
+    /// </summary>
+    public ChatThread? Expected(ChatPerson person)
     {
-        if (_inbox.Chats.FirstOrDefault(c => c.Kind == ChatKind.OneOnOne && c.With?.UserId == person.UserId) is { } known)
-            return ChatResult<ChatThread>.Of(known);
-        var made = await RunAsync("chat with", (c, t) => c.OneOnOneAsync(person, t), ct);
-        if (made.Ok) Add(made.Value!);
-        return made;
+        if (Known(person) is { } known) return known;
+        if (!TeamsClock.Connected || _clientFor != S.TeamsAccount || ChatClient.OneOnOneId(_me, person.UserId) is null) return null;
+        var asked = AskFor(person);
+        return asked.Made is { IsCompletedSuccessfully: true, Result: { Ok: true, Value: { } made } } ? made : asked.Chat;
+    }
+
+    /// <summary>A chat by its id: in the list, or opened before Teams answered (<see cref="Expected"/>).</summary>
+    public ChatThread? Find(string chatId) => _inbox.Chats.FirstOrDefault(c => c.Id == chatId) ?? Asked(chatId)?.Chat;
+
+    private ChatThread? Known(ChatPerson person) =>
+        _inbox.Chats.FirstOrDefault(c => c.Kind == ChatKind.OneOnOne && c.With?.UserId == person.UserId);
+
+    /// <summary>One-to-one chats asked of Teams since Crew started, by the id each should have.</summary>
+    private readonly Dictionary<string, (ChatThread Chat, Task<ChatResult<ChatThread>> Made)> _asked = [];
+
+    private (ChatThread Chat, Task<ChatResult<ChatThread>> Made)? Asked(string chatId)
+    {
+        lock (_asked) return _asked.TryGetValue(chatId, out var a) ? a : null;
+    }
+
+    private (ChatThread Chat, Task<ChatResult<ChatThread>> Made) AskFor(ChatPerson person)
+    {
+        var id = ChatClient.OneOnOneId(_me, person.UserId) ?? person.UserId;
+        lock (_asked)
+        {
+            if (_asked.TryGetValue(id, out var before) && !(before.Made.IsCompleted && before.Made is not { IsCompletedSuccessfully: true, Result.Ok: true })) return before;
+            return _asked[id] = (new ChatThread(id, ChatKind.OneOnOne, null, [person], null, false, null, DateTimeOffset.UtcNow), Ask());
+        }
+
+        async Task<ChatResult<ChatThread>> Ask()
+        {
+            await Task.Yield(); // not under the lock
+            var made = await RunAsync("chat with", (c, t) => c.OneOnOneAsync(person, t), CancellationToken.None);
+            if (made.Ok) Add(made.Value!);
+            return made;
+        }
     }
 
     /// <summary>The one-to-one chat with a Jira person, found in Teams by email (<see cref="FindPersonAsync"/>).</summary>
@@ -319,7 +367,7 @@ public sealed partial class TeamsChat
         var person = await FindPersonAsync(jiraAccountId, jiraName, email, ct);
         return person is null
             ? new(null, ChatProblem.NotFound, $"Couldn't find {jiraName} in Teams.")
-            : await ChatWithAsync(person, ct);
+            : await ChatWithAsync(person);
     }
 
     /// <summary>
@@ -784,6 +832,9 @@ public sealed partial class TeamsChat
             FilesAllowed = null;
             ChatNotifications.Reset("another account"); // the last account's chats: their counts and notifications go
         }
+        if (_clientFor != account)
+            lock (_asked) _asked.Clear();
+        _me = me;
         _clientFor = account;
         ChatClient Make(HttpClient http) => new(http,
             t => TeamsClock.Instance.ChatTokenAsync(false, t),

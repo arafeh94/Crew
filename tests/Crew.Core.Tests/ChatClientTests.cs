@@ -205,6 +205,17 @@ public class ChatClientTests
     }
 
     [Fact]
+    public void A_one_on_one_chats_id_is_both_people_in_order_whoever_asks()
+    {
+        const string a = "8F3B2C1A-1111-2222-3333-444455556666", b = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+        const string id = "19:8f3b2c1a-1111-2222-3333-444455556666_aaaabbbb-cccc-dddd-eeee-ffff00001111@unq.gbl.spaces";
+        Assert.Equal(id, ChatClient.OneOnOneId(a, b));
+        Assert.Equal(id, ChatClient.OneOnOneId(b, a));
+        Assert.Null(ChatClient.OneOnOneId(a, a.ToLowerInvariant()));
+        Assert.Null(ChatClient.OneOnOneId(a, ""));
+    }
+
+    [Fact]
     public async Task A_one_on_one_chat_is_made_with_both_people_as_owners_and_comes_back_for_that_person()
     {
         var (client, http) = Make();

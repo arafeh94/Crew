@@ -26,12 +26,20 @@ internal static class ChatWith
     }
 
     /// <summary>A Teams person (the clock's team, a chat's member).</summary>
-    public static async Task PersonAsync(FrameworkElement anchor, ChatPerson person) =>
-        Show(anchor, await TeamsChat.Instance.ChatWithAsync(person));
+    public static async Task PersonAsync(FrameworkElement anchor, ChatPerson person)
+    {
+        var soon = TeamsChat.Instance.Expected(person);
+        if (soon is not null) App.OpenChat(soon.Id); // at once; Teams answers meanwhile
+        var made = await TeamsChat.Instance.ChatWithAsync(person);
+        if (soon is null || made.Ok && made.Value!.Id != soon.Id) Show(anchor, made);
+    }
 
     /// <summary>A Jira person, found in Teams by their email (else their name).</summary>
-    public static async Task JiraAsync(FrameworkElement anchor, string accountId, string name) =>
-        Show(anchor, await TeamsChat.Instance.ChatWithAsync(accountId, name, PeopleNames.EmailOf(accountId)));
+    public static async Task JiraAsync(FrameworkElement anchor, string accountId, string name)
+    {
+        if (await TeamsChat.Instance.FindPersonAsync(accountId, name, PeopleNames.EmailOf(accountId)) is { } person) await PersonAsync(anchor, person);
+        else Show(anchor, new(null, ChatProblem.NotFound, $"Couldn't find {name} in Teams."));
+    }
 
     private static void Show(FrameworkElement anchor, ChatResult<ChatThread> made)
     {
