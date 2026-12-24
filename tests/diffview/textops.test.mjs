@@ -8,10 +8,43 @@ import assert from 'node:assert/strict';
 import {
   statementEnd, moveStatement, definitions, outline, renameScope, lineDiff, hunksIn, applyHunks, tagPair, pasteIndent,
   dedentFor, saveChanges, PY_INDENT_AFTER, PY_DEDENT_AFTER, PY_DECREASE, toggleCase, bracketDelta, codeOf, maskLines,
-  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP, moveStatements, statementsKnown,
+  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP, moveStatements, statementsKnown, splitPythonString,
 } from '../../src/Crew.App/DiffView/src/textops.js';
 
 const L = (s) => s.split('\n');
+
+/** Enter where | is: the text after it, or 'plain' when the editor's own Enter is left to do it. */
+function enter(text) {
+  const lines = L(text);
+  const i = lines.findIndex((l) => l.includes('|'));
+  const col = lines[i].indexOf('|');
+  lines[i] = lines[i].replace('|', '');
+  const to = splitPythonString(lines, i, col);
+  if (!to) return 'plain';
+  let l = lines[i];
+  if (to.close !== null) l = l.slice(0, to.close) + ')' + l.slice(to.close);
+  l = l.slice(0, to.at) + to.before + '\n' + to.after + l.slice(to.at);
+  if (to.open !== null) l = l.slice(0, to.open) + '(' + l.slice(to.open);
+  lines[i] = l;
+  return lines.join('\n');
+}
+
+test("Enter inside a Python string closes it and opens it again on the next line", () => {
+  assert.equal(enter('def f():\n    return "the plan should include |warmup"'), 'def f():\n    return ("the plan should include "\n            "warmup")');
+  assert.equal(enter('f(a="one |two", b=1)'), 'f(a="one "\n    "two", b=1)', 'in brackets: no more of them');
+  assert.equal(enter('x = [\n    "one |two",\n]'), 'x = [\n    "one "\n    "two",\n]');
+  assert.equal(enter("x = f'a {b} |c'"), "x = (f'a {b} '\n     f'c')", 'the prefix goes with it');
+  assert.equal(enter('x = "a" "b|c" % y'), 'x = ("a" "b"\n     "c") % y', 'the string beside it is one with it');
+  assert.equal(enter('x = "a|b" \\\n    "c"'), 'x = "a" \\\n    "b" \\\n    "c"', 'the statement goes on with a \\');
+  assert.equal(enter('x = "a\\|nb"'), 'x = ("a"\n     "\\nb")', 'an escape stays whole');
+  assert.equal(enter('x = f"a{|{b"'), 'x = (f"a"\n     f"{{b")');
+  assert.equal(enter('x = "it\'s |ok"  # (note'), 'x = ("it\'s "\n     "ok")  # (note');
+});
+
+test('Enter is left alone outside a one-line Python string', () => {
+  for (const s of ['x = |"a"', 'x = "a"|', 'x = """a |b"""', 'x = """a\nb "c |d" e\n"""', 'x = f"a {b|c} d"', 'x = "a |b', '# "a |b"', 'def f():|'])
+    assert.equal(enter(s), 'plain', s);
+});
 
 test('a statement spans its block, its open brackets and its decorators', () => {
   const py = L('@cache\ndef f(a,\n      b):\n    x = 1\n\n    return x\ny = 2');

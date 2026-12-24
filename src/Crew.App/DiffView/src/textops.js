@@ -1189,6 +1189,122 @@ export function dedentFor(lines, i) {
   return null;
 }
 
+// ---------------------------------------------------------------- Python: Enter inside a string splits it in two
+
+/** The length of the escape at text[i] (\n, \x41, \u00e9, \N{…}), or 1. A raw string's backslash only holds the next character. */
+function escapeAt(text, i, raw) {
+  if (text[i] !== '\\') return 1;
+  const m = raw ? null : /^\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|N\{[^}]*\}|[0-7]{1,3})/.exec(text.slice(i, i + 80));
+  return m ? m[0].length : 2;
+}
+
+/**
+ * Enter at `col` of line `i`, inside a one-line Python string: the string closes there and opens again on the next line
+ * (its prefix and quote kept), lined up under its start, so the two halves are the same text. Outside brackets that
+ * needs parentheses, put around it (and the strings right beside it, which are one with it), or a \ when the statement
+ * already goes on with one. A caret inside an escape or a {{ splits before it. Null where a plain Enter is right:
+ * outside a string, in a triple-quoted one, in an f-string's {…}, in a string not closed yet.
+ * Gives { at: the column split, open, close: the columns the ( and ) go at (or null), before, after: what goes at the
+ * end of this line and the start of the next }.
+ */
+export function splitPythonString(lines, i, col) {
+  const text = lines[i] ?? '';
+  let depth = 0;
+  let triple = null; // { quote, raw }: a triple-quoted string open over lines
+  let goesOn = false; // the line before ended with a \
+  for (let n = 0; n <= i; n++) {
+    const line = lines[n];
+    const here = [];
+    let found = null;
+    let j = 0;
+    const from = depth;
+    let depthAt = from;
+    while (j < line.length) {
+      if (triple) {
+        if (line[j] === '\\') { j += 2; continue; }
+        if (!line.startsWith(triple, j)) { j++; continue; }
+        j += 3;
+        triple = null;
+        continue;
+      }
+      const c = line[j];
+      if (c === '#') break;
+      if ('([{'.includes(c)) { depth++; j++; continue; }
+      if (')]}'.includes(c)) { depth = Math.max(0, depth - 1); j++; continue; }
+      if (c !== '"' && c !== "'") { j++; continue; }
+      const prefix = /(?<![\p{L}\p{N}_])[rRbBuUfFtT]{1,2}$/u.exec(line.slice(0, j))?.[0] ?? '';
+      if (line.startsWith(c.repeat(3), j)) { triple = c.repeat(3); j += 3; continue; }
+      const raw = /r/i.test(prefix);
+      const holes = /[ft]/i.test(prefix);
+      const s = { start: j - prefix.length, quote: j, end: -1, at: -1, prefix, q: c };
+      let hole = 0;
+      let k = j + 1;
+      while (k < line.length) {
+        if (line[k] === c) { s.end = k + 1; break; }
+        if (hole > 0) {
+          if (line[k] === '"' || line[k] === "'") { // a string inside the hole
+            const to = line.indexOf(line[k], k + 1);
+            if (to < 0) { k = line.length; break; }
+            k = to + 1;
+            continue;
+          }
+          if (line[k] === '{') hole++;
+          else if (line[k] === '}') hole--;
+          k++;
+          continue;
+        }
+        if (n === i && k <= col) s.at = k;
+        if (holes && (line[k] === '{' || line[k] === '}') && line[k + 1] === line[k]) { k += 2; continue; }
+        if (holes && line[k] === '{') { hole = 1; k++; continue; }
+        k += escapeAt(line, k, raw);
+      }
+      if (s.end < 0) { // not closed on its line
+        if (n === i && col > j) return null;
+        break;
+      }
+      if (n === i && s.end - 1 <= col && s.end - 1 > j) s.at = s.end - 1;
+      here.push(s);
+      if (n === i && col > j && col < s.end) { found = s; depthAt = depth; }
+      j = s.end;
+    }
+    if (n < i) {
+      goesOn = !triple && /\\$/.test(line);
+      continue;
+    }
+    if (!found) return null;
+    if (found.at < 0) found.at = found.quote + 1; // right after the opening quote
+    if (inHole(text, found, col)) return null;
+    const pad = (to) => text.slice(0, to).replace(/[^\t]/g, ' ');
+    const again = found.prefix + found.q;
+    if (depthAt > 0) return { at: found.at, open: null, close: null, before: found.q, after: pad(found.start) + again };
+    if (goesOn || /\\$/.test(text)) return { at: found.at, open: null, close: null, before: found.q + ' \\', after: pad(found.start) + again };
+    let a = here.indexOf(found);
+    let b = a;
+    while (a > 0 && !text.slice(here[a - 1].end, here[a].start).trim()) a--;
+    while (b < here.length - 1 && !text.slice(here[b].end, here[b + 1].start).trim()) b++;
+    return { at: found.at, open: here[a].start, close: here[b].end, before: found.q, after: pad(here[a].start) + ' ' + again };
+  }
+  return null;
+}
+
+/** Whether `col` is inside one of an f-string's holes ({name}): right before the { or after the } isn't. */
+function inHole(text, s, col) {
+  if (!/[ft]/i.test(s.prefix)) return false;
+  const raw = /r/i.test(s.prefix);
+  let hole = 0;
+  for (let k = s.quote + 1; k < col;) {
+    if (hole === 0 && (text[k] === '{' || text[k] === '}') && text[k + 1] === text[k]) { k += 2; continue; }
+    if (hole === 0) {
+      if (text[k] === '{') { hole = 1; k++; } else k += escapeAt(text, k, raw);
+      continue;
+    }
+    if (text[k] === '{') hole++;
+    else if (text[k] === '}') hole--;
+    k++;
+  }
+  return hole > 0;
+}
+
 // ---------------------------------------------------------------- the file's own rules (.editorconfig) on save
 
 /**

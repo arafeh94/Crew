@@ -139,6 +139,7 @@ export function editFile(ed) {
     showFoldingControls: 'mouseover',
   });
   ed.onDidPaste((e) => indentPaste(ed, e.range));
+  ed.onKeyDown((e) => splitString(ed, e));
   ed.onDidChangeModelContent((e) => {
     noteEdit(ed, e);
     pythonElse(ed, e);
@@ -173,6 +174,33 @@ export function indentOutAfter(model, above) {
   const unit = o.insertSpaces ? ' '.repeat(o.indentSize || o.tabSize) : '\t';
   if (has.endsWith(unit)) return has.slice(0, -unit.length);
   return has.endsWith('\t') ? has.slice(0, -1) : has.replace(/ +$/, (s) => s.slice(0, Math.max(0, s.length - unit.length)));
+}
+
+/**
+ * Enter inside a Python string: it closes there and opens again on the next line (ops.splitPythonString), as in
+ * PyCharm, instead of a line break that breaks the code. One Ctrl+Z takes it back. Anywhere else Enter is Monaco's.
+ */
+export function splitString(ed, e) {
+  const k = e.browserEvent;
+  if (k.key !== 'Enter' || k.ctrlKey || k.shiftKey || k.altKey || k.metaKey || k.isComposing) return;
+  const model = ed.getModel();
+  const sel = ed.getSelections();
+  if (model?.getLanguageId() !== 'python' || ed.getOption(monaco.editor.EditorOption.readOnly) || sel?.length !== 1 || !sel[0].isEmpty()) return;
+  if (ed.getContribution('editor.contrib.suggestController')?.model?.state) return; // the list is open: Enter picks from it
+  const line = sel[0].positionLineNumber;
+  const to = ops.splitPythonString(model.getLinesContent(), line - 1, sel[0].positionColumn - 1);
+  if (!to) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const put = (col, text) => ({ range: new monaco.Range(line, col + 1, line, col + 1), text, forceMoveMarkers: true });
+  const edits = [put(to.at, to.before + model.getEOL() + to.after)];
+  if (to.open !== null) edits.unshift(put(to.open, '('));
+  if (to.close !== null) edits.push(put(to.close, ')'));
+  ed.pushUndoStop();
+  const at = new monaco.Selection(line + 1, to.after.length + 1, line + 1, to.after.length + 1);
+  ed.executeEdits('crew-split-string', edits, [at]);
+  ed.pushUndoStop();
+  ed.revealPosition(at.getPosition());
 }
 
 /** else: / elif …: / except …: / finally: in Python: the colon typed, the line lines up with its if, try or loop. */
