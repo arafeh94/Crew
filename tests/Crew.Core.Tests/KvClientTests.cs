@@ -66,8 +66,8 @@ public class KvClientTests
     public async Task Lists_page_by_page()
     {
         var fake = new Fake(
-            _ => Reply(HttpStatusCode.OK, "{\"keys\":[\"a:1\",\"a:2\"],\"next\":\"a:2\"}"),
-            _ => Reply(HttpStatusCode.OK, "{\"keys\":[\"a:3\"],\"next\":null}"));
+            _ => Reply(HttpStatusCode.OK, "{\"keys\":[{\"key\":\"a:1\",\"size\":2,\"content_type\":\"application/json\"},{\"key\":\"a:2\",\"size\":5}],\"next\":\"a:2\"}"),
+            _ => Reply(HttpStatusCode.OK, "{\"keys\":[{\"key\":\"a:3\",\"size\":1}],\"next\":null}"));
         var keys = new List<string>();
         await foreach (var k in Client(fake).ListAllAsync("a:")) keys.Add(k);
 

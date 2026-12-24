@@ -97,6 +97,7 @@ public sealed class WidgetHost
 
     public void Unregister(WidgetView v)
     {
+        StopKvWatches(v);
         if (_views.Remove(v) && v.Buttons.Count > 0) RaiseButtonsChanged();
     }
 
@@ -390,6 +391,51 @@ public sealed class WidgetHost
     private CloudStorage CloudOf(WidgetView view) =>
         TeamsClock.Instance.Cloud().In("widgets/" + (Store.Get(view.Id).Gallery ?? view.Id));
 
+    /// <summary>crew.kv: the widget's part of the team's store, by its gallery name (else its id).</summary>
+    private Crew.Core.Kv.WidgetKv KvOf(WidgetView view) =>
+        new(AppHost.Instance.Kv, Store.Get(view.Id).Gallery is { } g && g != WidgetStore.Unpacked ? g : view.Id);
+
+    /// <summary>The most listeners one page keeps open: each holds a connection to the store.</summary>
+    private const int MaxKvWatches = 8;
+
+    /// <summary>The pages' open listeners (crew.kv.watch), by the page's name for each. UI thread only.</summary>
+    private readonly Dictionary<WidgetView, Dictionary<string, CancellationTokenSource>> _kvWatches = [];
+
+    private void StartKvWatch(WidgetView view, string id, string prefix)
+    {
+        if (id.Length == 0) throw new ArgumentException("kv.watch(prefix, fn)");
+        if (!AppHost.Instance.Kv.Configured) throw new InvalidOperationException(KvNotReady);
+        if (!_kvWatches.TryGetValue(view, out var mine)) _kvWatches[view] = mine = [];
+        if (mine.Count >= MaxKvWatches) throw new InvalidOperationException($"at most {MaxKvWatches} crew.kv.watch at once: stop one first");
+        var stop = new CancellationTokenSource();
+        if (!mine.TryAdd(id, stop)) throw new ArgumentException("this kv.watch is already running");
+        var kv = KvOf(view);
+        var watch = kv.Watch(prefix);
+        watch.Changed += e => view.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!stop.IsCancellationRequested) view.Post(Bridge.Event("kv", kv.Change(id, e)));
+        });
+        _ = Task.Run(async () =>
+        {
+            try { await watch.RunAsync(stop.Token); }
+            catch (Exception ex) { Log.Write($"widget {view.Id}: kv.watch stopped: {ex.Message}"); }
+        });
+    }
+
+    private void StopKvWatch(WidgetView view, string id)
+    {
+        if (_kvWatches.TryGetValue(view, out var mine) && mine.Remove(id, out var stop)) stop.Cancel();
+    }
+
+    /// <summary>Ends a page's listeners: it closed, or is loading again.</summary>
+    public void StopKvWatches(WidgetView view)
+    {
+        if (!_kvWatches.Remove(view, out var mine)) return;
+        foreach (var stop in mine.Values) stop.Cancel();
+    }
+
+    private const string KvNotReady = "Set up the team store in Crew's Settings → Jira first.";
+
     private static object CloudReply(CloudItem i) =>
         new { name = i.Name, size = i.Size, modified = i.Modified, type = i.Type, etag = i.ETag, folder = i.Folder };
 
@@ -529,6 +575,28 @@ public sealed class WidgetHost
                     return Bridge.Reply(call.Id, CloudReply(await CloudOf(view).WriteAsync(Arg(0), cloudBytes, cloudType, CancellationToken.None, cloudMatch)));
                 case "cloudRemove":
                     return Bridge.Reply(call.Id, await CloudOf(view).DeleteAsync(Arg(0), CancellationToken.None));
+                case "kvStatus":
+                    var kvReady = AppHost.Instance.Kv.Configured;
+                    return Bridge.Reply(call.Id, new { ready = kvReady, error = kvReady ? null : KvNotReady });
+                case "kvGet":
+                    if (await KvOf(view).GetAsync(Arg(0)) is not { } kvValue) return Bridge.Reply(call.Id, null);
+                    return Bridge.Reply(call.Id, new { file = new { type = kvValue.ContentType }, data = WidgetComment.DataUrl(kvValue.Bytes, kvValue.ContentType) });
+                case "kvSet":
+                    var (kvBytes, kvType) = CloudData(a.GetArrayLength() > 1 ? a[1] : default);
+                    TimeSpan? kvTtl = a.GetArrayLength() > 2 && a[2].ValueKind == JsonValueKind.Object && a[2].TryGetProperty("ttl", out var ttl)
+                        && ttl.ValueKind == JsonValueKind.Number && ttl.GetDouble() is > 0 and < 1e9 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
+                    await KvOf(view).SetAsync(Arg(0), kvBytes, kvType, kvTtl);
+                    return Bridge.Reply(call.Id, null);
+                case "kvRemove":
+                    return Bridge.Reply(call.Id, await KvOf(view).RemoveAsync(Arg(0)));
+                case "kvList":
+                    return Bridge.Reply(call.Id, await KvOf(view).ListAsync(Arg(0)));
+                case "kvWatch":
+                    StartKvWatch(view, Arg(0), Arg(1));
+                    return Bridge.Reply(call.Id, null);
+                case "kvUnwatch":
+                    StopKvWatch(view, Arg(0));
+                    return Bridge.Reply(call.Id, null);
                 case "ask":
                     var options = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : default;
                     string? Opt(string n) => options.ValueKind == JsonValueKind.Object && options.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
