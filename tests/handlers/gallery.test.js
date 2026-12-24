@@ -18,11 +18,11 @@ const TOKENS = ["keyword", "keyword.flow", "storage", "string", "string.escape",
 
 test("the gallery has the handlers Crew expects", () => {
   for (const s of ["markdown", "pdf", "word", "spreadsheet", "csv", "image", "svg", "media", "json", "html", "notebook", "env", "font",
-    "godot-scene", "zip", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode", "sql", "vectorcraft", "deckcraft"]) {
+    "godot-scene", "zip", "gdscript", "godot-resource", "godot-shader", "dotenv", "toml", "makefile", "ignore", "groovy", "nginx", "cmake", "docker-extras", "jinja", "pseudocode", "sql", "vectorcraft", "deckcraft", "component"]) {
     assert.ok(slugs.includes(s), `missing handler ${s}`);
   }
   for (const s of slugs) assert.match(s, /^[a-z0-9][a-z0-9-]*$/, `slug ${s}`);
-  assert.ok(!slugs.includes("react"), "React preview is retired: ▶ runs the app in Crew's browser");
+  assert.ok(!slugs.includes("react"), "React preview is retired: the component viewer draws through the project's own Vite");
 });
 
 // A handler's skill.md (FileSkills): what an AI agent reads before it reads or makes the handler's files. Crew gives
