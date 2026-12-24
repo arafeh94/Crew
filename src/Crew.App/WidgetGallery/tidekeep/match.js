@@ -14,7 +14,7 @@
    */
   function create(o) {
     const s = o.start, ids = s.slots.map(x => x.id), guest = o.role === "guest", live = o.role !== "solo", sums = new Map();
-    const w = Sim.create({ map: s.map, seed: s.seed, goods: s.goods, tides: s.tides, peace: s.peace, players: s.slots.map(x => ({ name: x.name, team: x.team, bot: x.bot })) });
+    const w = Sim.create({ map: s.map, mode: s.mode, seed: s.seed, goods: s.goods, tides: s.tides, peace: s.peace, players: s.slots.map(x => ({ name: x.name, team: x.team, bot: x.bot })) });
     const M = { w, setup: s, me: ids.indexOf(o.me), role: o.role, live, paused: false, over: false, last: o.now, next: o.now + 400, pending: [], turns: [] };
     const on = o.on || (() => {}), send = m => { if (live) o.send(m); };
 
