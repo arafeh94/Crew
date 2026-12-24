@@ -25,6 +25,25 @@ test("Grave Hunger heals from blows, Charge covers ground", () => {
   const w = duel(), [a, b] = meet(w); b.hp = 300; run(w, 80, { 0: [[0, { t: "stop" }], [1, { t: "cast", k: "r", x: 0, z: 0 }]], 14: [[1, { t: "hit", id: a.id }]] }); assert.ok(b.hp > 330);
   const v = duel(), [c, e] = meet(v, 7), x = e.x; run(v, 16, { 0: [[1, { t: "cast", k: "w", x: c.x, z: c.z }]] }); assert.ok(x - e.x > 4); assert.ok(c.hp < c.max);
 });
+const pair = (hero, d = 4) => { const w = S.create({ seed: 7, players: [{ side: 0, hero, bot: "" }, { side: 1, hero: "horn", bot: "" }] }), [a, b] = meet(w, d); run(w, 1, { 0: [[0, { t: "stop" }], [1, { t: "stop" }]] }); return { w, a, b, cast: (k, x = b.x, z = b.z) => ({ 0: [[0, { t: "cast", k, x, z }]] }) }; };
+test("Wick: fire bursts where it lands, light heals, glare weakens, the sun falls late", () => {
+  { const { w, b, cast } = pair("wick", 7); const e = run(w, 30, cast("q")); assert.ok(e.some(x => x.t === "zone" && x.k === "flare")); assert.ok(b.hp < b.max); }
+  { const { w, a, cast } = pair("wick", 9); a.hp = 100; run(w, 12, cast("w")); assert.ok(a.hp > 170); a.hp = a.max; a.cds.w = 0; run(w, 12, cast("w")); assert.ok(a.hp <= a.max); }
+  { const { w, b, cast } = pair("wick"); run(w, 12, cast("e")); assert.ok(b.weak > w.tick && b.weakBy < 1 && b.slow > w.tick); }
+  { const { w, b, cast } = pair("wick", 7); run(w, 20, cast("r")); assert.equal(b.hp, b.max); run(w, 15); assert.ok(b.hp < b.max); }
+});
+test("Fenn: the arrow goes through all, the pin holds the first, a roll moves and quickens, arrows rain", () => {
+  { const { w, a, b, cast } = pair("fenn", 5), c = w.heroes[0]; assert.equal(a, c); const e = run(w, 30, cast("q")); assert.ok(b.hp < b.max); assert.equal(e.filter(x => x.t === "hit" && x.id === b.id && x.how === "spell").length, 1); assert.equal(w.bolts.length, 0); }
+  { const { w, b, cast } = pair("fenn", 6); run(w, 16, cast("e")); assert.ok(b.root > w.tick); const x = b.x; run(w, 10, { 0: [[1, { t: "go", x: b.x + 5, z: b.z - 3 }]] }); assert.ok(Math.abs(b.x - x) < .3); }
+  { const { w, a, b, cast } = pair("fenn", 9), x = a.x; run(w, 14, cast("w", a.x - 5, a.z + 3)); assert.ok(x - a.x > 2); assert.ok(a.quick > w.tick); assert.ok(b.hp > 0); }
+  { const { w, b, cast } = pair("fenn", 6), e = run(w, 90, cast("r")); assert.equal(e.filter(x => x.t === "zone").length, 7); assert.ok(b.hp < b.max); }
+});
+test("Sable: unseen under the veil until the first blow, steps through the dark, puts out the hurt", () => {
+  { const { w, a, b, cast } = pair("sable", 2.4); run(w, 12, cast("e")); assert.ok(!S.spots(w, 1, a) && S.spots(w, 0, a)); run(w, 1, { 0: [[1, { t: "hit", id: a.id }]] }); run(w, 3); assert.ok(!b.order); run(w, 20, { 0: [[0, { t: "hit", id: b.id }]] }); assert.ok(S.spots(w, 1, a)); assert.ok(b.hp < b.max); }
+  { const { w, a, cast } = pair("sable", 9), x = a.x; run(w, 8, cast("w", a.x + 30, a.z)); assert.ok(a.x - x > 4 && a.x - x < 7.5); }
+  const cut = share => { const { w, b, cast } = pair("sable", 3); b.max = 5000; b.hp = 5000 * share; const h = b.hp; run(w, 9, cast("r")); return h - b.hp; }; assert.ok(cut(.3) > cut(1) * 1.4);
+  { const { w, a, cast } = pair("sable", 9); const m = a.mana; run(w, 9, cast("r")); assert.ok(a.mana >= m - 1); }
+});
 test("a keep is safe while its shrines stand, and breaking it wins", () => {
   const w = duel(), keep = w.list.find(e => e.k === "keep" && e.p === 1); assert.ok(S.safe(w, keep)); for (const e of w.list) if (e.k === "shrine" && e.p === 1) e.dead = 1; assert.ok(!S.safe(w, keep)); keep.hp = 10; const h = w.heroes[0]; h.x = keep.x - 4; h.z = keep.z; run(w, 80, { 0: [[0, { t: "hit", id: keep.id }]] }); assert.equal(w.over, 0);
 });
@@ -42,7 +61,7 @@ test("two bots finish a match, and neither side always wins", () => {
 // ---------- live matches
 const Room = require(DIR + "room.js"), read = m => Room.read(JSON.stringify(m)), who = (id, side, hero = "warden") => ({ id, name: id, side, hero });
 test("bots fill the empty places, and a side never holds more than three", () => {
-  const s = Room.setup({ size: 2, level: "hard", people: [who("a", 0), who("b", 1, "horn")] }), l = Room.slots(s); assert.deepEqual(l.map(p => [p.side, p.id, p.bot]), [[0, "a", ""], [0, "", "hard"], [1, "b", ""], [1, "", "hard"]]); assert.deepEqual(l.map(p => p.hero), ["warden", "horn", "horn", "warden"]);
+  const s = Room.setup({ size: 2, level: "hard", people: [who("a", 0), who("b", 1, "horn")] }), l = Room.slots(s); assert.deepEqual(l.map(p => [p.side, p.id, p.bot]), [[0, "a", ""], [0, "", "hard"], [1, "b", ""], [1, "", "hard"]]); assert.deepEqual(l.map(p => p.hero), ["warden", "horn", "horn", "sable"]);
   const t = Room.setup({ size: 1, people: ["a", "b", "c", "d"].map(i => who(i, 0)) }); assert.equal(t.size, 3); assert.equal(t.people.filter(p => p.side === 0).length, 3); assert.equal(Room.slots(t).length, 6); assert.equal(Room.freeSide(s.people), 0);
 });
 test("what comes off the network is checked", () => {
