@@ -149,7 +149,7 @@
   /** A shot leaves its gun: the flash, the kick, and what flies. */
   function fired(e) {
     const v = B.looks.get(e.id), t = Math.atan2(e.ay == null ? e.Y - e.y : e.ay, e.ax == null ? e.X - e.x : e.ax); if (v) { v.t = t; v.kick = 1; if (!v.moving) v.a = A.tank(e.k) ? v.a : t; }
-    const [x, y, z] = A.muzzle(e.k, v ? v.x : e.x, v ? v.y : e.y, t), [X, Y] = A.iso(e.X, e.Y), u = B.w.by.get(B.w.at[Math.floor(e.Y) * N + Math.floor(e.X)]); B.fx.shot(e.k, x, y, z, X, Y, u && u.b ? A.BODY[u.k] * .5 : 9);
+    const [x, y, z] = A.muzzle(e.k, v && !S.KINDS[e.k].b && performance.now() - v.at < 250 ? v.x : e.x, v && !S.KINDS[e.k].b && performance.now() - v.at < 250 ? v.y : e.y, t), [X, Y] = A.iso(e.X, e.Y), u = B.w.by.get(B.w.at[Math.floor(e.Y) * N + Math.floor(e.X)]); B.fx.shot(e.k, x, y, z, X, Y, u && u.b ? A.BODY[u.k] * .5 : 9);
   }
   /** Something was destroyed: a blast its size, and a vehicle leaves its burnt hull for a while. */
   function gone(e) {
@@ -294,10 +294,12 @@
   function mode(m) { B.mode = m; $("view").classList.toggle("aim", !!m); actsWas = ""; actions(); }
 
   // ---------- the mouse and the keys
+  /** Where a unit is on the map: as it is drawn, or as the battle has it when it is out of view. */
+  const where = e => { const v = B.looks.get(e.id); return v && performance.now() - v.at < 250 ? v : e; };
   /** What is under the mouse, as it is drawn: the nearest unit by its own size, or the frontmost building. */
   function under(sx, sy) {
     let best = null, score = 1; const z = B.cam.z, c = B.cam, X = (sx - W / 2) / z + c.x, Y = (sy - H / 2) / z + c.y, slack = Math.max(0, 5 / z - 3);
-    for (const e of B.w.list) if (!e.b && shows(e)) { const v = B.looks.get(e.id), tank = S.KINDS[e.k].tank, [x, y] = A.iso(v ? v.x : e.x, v ? v.y : e.y, tank ? 11 : 13), d = Math.hypot((x - X) / ((tank ? 27 + S.KINDS[e.k].r * 12 : 12) + slack), (y - Y) / ((tank ? 21 : 18) + slack)); if (d < score) { score = d; best = e; } } if (best) return best;
+    for (const e of B.w.list) if (!e.b && shows(e)) { const v = where(e), tank = S.KINDS[e.k].tank, [x, y] = A.iso(v.x, v.y, tank ? 11 : 13), d = Math.hypot((x - X) / ((tank ? 27 + S.KINDS[e.k].r * 12 : 12) + slack), (y - Y) / ((tank ? 21 : 18) + slack)); if (d < score) { score = d; best = e; } } if (best) return best;
     let front = -1; for (const e of B.w.list) if (e.b && drawn(e)) { const [x, y] = A.iso(e.x, e.y), h = A.BODY[e.k], l = x - e.h * A.TX, r = x + e.w * A.TX, d = e.x + e.y + e.w + e.h; if (X < l || X > r || d < front) continue; const low = y + (e.w + e.h) * A.TY - (X < x + (e.w - e.h) * A.TX ? (x + (e.w - e.h) * A.TX - X) / 2 : (X - x - (e.w - e.h) * A.TX) / 2), high = y - h + Math.abs(X - x) / 2; if (Y <= low && Y >= high) { front = d; best = e; } } return best;
   }
   function rightClick(sx, sy, world) {
@@ -321,7 +323,7 @@
   const at = e => { const r = view.getBoundingClientRect(); B.mouse.x = e.clientX - r.left; B.mouse.y = e.clientY - r.top; };
   view.onpointerenter = () => { if (B) B.mouse.in = true; }; view.onpointerleave = () => { if (B) { B.mouse.in = false; B.hover = null; } };
   /** Your units inside the box being drawn; soldiers and tanks before harvesters. */
-  function boxed() { const d = B.drag, m = B.mouse, l = Math.min(d.x, m.x), r = Math.max(d.x, m.x), t = Math.min(d.y, m.y), b = Math.max(d.y, m.y), got = B.w.list.filter(q => { if (q.b || q.p !== B.me) return false; const v = B.looks.get(q.id), [x, y] = toScreen(v ? v.x : q.x, v ? v.y : q.y, 10); return x >= l - 6 && x <= r + 6 && y >= t - 6 && y <= b + 6; }), fight = got.filter(q => S.KINDS[q.k].range); return fight.length ? fight : got; }
+  function boxed() { const d = B.drag, m = B.mouse, l = Math.min(d.x, m.x), r = Math.max(d.x, m.x), t = Math.min(d.y, m.y), b = Math.max(d.y, m.y), got = B.w.list.filter(q => { if (q.b || q.p !== B.me) return false; const v = where(q), [x, y] = toScreen(v.x, v.y, 10); return x >= l - 6 && x <= r + 6 && y >= t - 6 && y <= b + 6; }), fight = got.filter(q => S.KINDS[q.k].range); return fight.length ? fight : got; }
   // Left picks at once, on the press. Right gives an order on a click, and scrolls while it is held and pulled.
   view.onpointerdown = e => {
     if (!B) return; at(e); view.focus(); view.setPointerCapture(e.pointerId); const { x, y } = B.mouse; B.cam.goal = null;
@@ -354,12 +356,19 @@
     if (c.goal) { const q = 1 - Math.exp(-dt / 75), X = c.goal[0] - c.x, Y = c.goal[1] - c.y; c.x += X * q; c.y += Y * q; if (Math.hypot(X, Y) < 1) c.goal = null; hold(); }
     if (Math.abs(c.to - c.z) > .001) { const [a, b] = c.on || [W / 2, H / 2], p = [(a - W / 2) / c.z + c.x, (b - H / 2) / c.z + c.y]; c.z += (c.to - c.z) * (1 - Math.exp(-dt / 60)); if (Math.abs(c.to - c.z) <= .001) c.z = c.to; c.x = p[0] - (a - W / 2) / c.z; c.y = p[1] - (b - H / 2) / c.z; hold(); }
   }
+  /** Q, W and E pick your fighters, soldiers or tanks: those on screen, or with a second press all over the map. Shift adds. */
+  const ARMY = { q: ["units", () => true], w: ["infantry", K => !K.tank], e: ["tanks", K => K.tank] };
+  function muster(k, add) {
+    const now = performance.now(), all = B.lastArmy && B.lastArmy.k === k && now - B.lastArmy.at < 400, [name, fits] = ARMY[k], mine = B.w.list.filter(u => u.p === B.me && !u.b && S.KINDS[u.k].range && fits(S.KINDS[u.k])); B.lastArmy = { k, at: now };
+    const got = all ? mine : mine.filter(u => { const v = where(u), [x, y] = toScreen(v.x, v.y, 10); return x > 0 && y > 0 && x < W && y < H; });
+    if (!got.length) return note(mine.length ? `No ${name} on screen. Press ${k.toUpperCase()} twice for all` : `You have no ${name}`); if (!add) B.pick.clear(); for (const u of got) B.pick.add(u.id); B.picked = now; actions();
+  }
   addEventListener("keydown", e => {
     if (!B || document.querySelector("dialog[open]")) return; const k = e.key.toLowerCase(), digit = /^Digit([1-9])$/.exec(e.code); if (e.key.startsWith("Arrow")) { B.keys.add(e.key); e.preventDefault(); return; }
     if (digit) { e.preventDefault(); const n = digit[1]; if (e.ctrlKey) { B.groups[n] = army(); if (B.groups[n].length) note(`Group ${n} saved`); } else { const l = (B.groups[n] || []).filter(id => B.w.by.has(id)); if (!l.length) return; const now = performance.now(); if (B.lastGroup && B.lastGroup.n === n && now - B.lastGroup.at < 400) { const u = B.w.by.get(l[0]); glide(u.x, u.y); } B.lastGroup = { n, at: now }; B.pick = new Set(l); actions(); } return; }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (k === "escape") { if (B.mode) mode(null); else if (B.pick.size) { B.pick.clear(); actions(); } else pause(!B.paused); } else if (k === "a") { if (army().length) mode({ attack: true }); } else if (k === "g") act("guard"); else if (k === "s") act("stop"); else if (k === "r") act("fix"); else if (k === "h") home(true); else if (k === "p") pause(!B.paused);
-    else if (k === "q") { B.pick = new Set(B.w.list.filter(u => u.p === B.me && !u.b && S.KINDS[u.k].range).map(u => u.id)); actions(); } else if (k === " " && e.target.tagName !== "BUTTON") { if (B.alarm) glide(...B.alarm); } else return; e.preventDefault();
+    else if (ARMY[k]) { if (!e.repeat) muster(k, e.shiftKey); } else if (k === " " && e.target.tagName !== "BUTTON") { if (B.alarm) glide(...B.alarm); } else return; e.preventDefault();
   });
   addEventListener("keyup", e => { if (B) B.keys.delete(e.key); }); addEventListener("blur", () => { if (B) { B.keys.clear(); B.mouse.in = false; B.steer = B.pan = B.drag = null; } });
   function pause(on) { if (!B || B.live || B.over) return; B.paused = on; B.next = performance.now(); $("paused").hidden = !on; }
