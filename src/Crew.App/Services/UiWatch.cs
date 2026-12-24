@@ -25,9 +25,9 @@ public static class UiWatch
     public const int SlowMs = 50;
 
     /// <summary>How long the queue runs nothing, the thread idle, before Crew starts again.</summary>
-    public static readonly TimeSpan StoppedAfter = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan StoppedAfter = TimeSpan.FromSeconds(10);
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
     private static string _doing = "";
     private static uint _uiThread;
@@ -68,9 +68,16 @@ public static class UiWatch
             }
             if (!answered.Wait(Patience))
             {
-                Log.Write($"lag: UI thread blocked over 30 s ({Name(doing)})");
-                silent += Patience;
-                if (silent >= StoppedAfter && !declined && ThreadAnswers()) declined = !Recover();
+                var was = silent;
+                silent = was + Patience;
+                if (was == TimeSpan.Zero || (int)(was.TotalSeconds / 30) != (int)(silent.TotalSeconds / 30))
+                    Log.Write($"lag: UI thread blocked over {silent.TotalSeconds:0} s ({Name(doing)})");
+                // Idle for sure: it takes messages again and again, and the queue still ran nothing in between.
+                if (silent >= StoppedAfter && !declined && ThreadAnswers() && !answered.Wait(1000) && ThreadAnswers() && !answered.Wait(1000))
+                {
+                    LogWindows();
+                    declined = !Recover();
+                }
                 continue;
             }
             (silent, declined) = (TimeSpan.Zero, false);
@@ -116,6 +123,28 @@ public static class UiWatch
         EnumThreadWindows(_uiThread, (h, _) => { window = h; return false; }, IntPtr.Zero);
         if (window == IntPtr.Zero) return false;
         return SendMessageTimeoutW(window, 0 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero, SmtoAbortIfHung, 2000, out _) != IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// What the UI thread was in when the queue stopped, to find the cause: a menu, a drag or a move that didn't end, who
+    /// has the mouse and the keys, and the thread's visible windows (by class, no titles).
+    /// </summary>
+    private static void LogWindows()
+    {
+        var gui = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        var known = GetGUIThreadInfo(_uiThread, ref gui);
+        var windows = new List<string>();
+        EnumThreadWindows(_uiThread, (h, _) => { if (IsWindowVisible(h)) windows.Add(ClassOf(h)); return true; }, IntPtr.Zero);
+        Log.Write("lag: stopped queue: " + (known
+            ? $"flags 0x{gui.Flags:x}, active {ClassOf(gui.Active)}, focus {ClassOf(gui.Focus)}, capture {ClassOf(gui.Capture)}, menu {ClassOf(gui.MenuOwner)}, moving {ClassOf(gui.MoveSize)}"
+            : "no thread info") + $"; windows: {string.Join(", ", windows)}");
+    }
+
+    private static string ClassOf(IntPtr window)
+    {
+        if (window == IntPtr.Zero) return "none";
+        var name = new char[128];
+        return new string(name, 0, GetClassNameW(window, name, name.Length));
     }
 
     /// <summary>Threads, their stacks and handles (not the whole memory): enough to see where WinUI's dispatcher stopped.</summary>
@@ -184,6 +213,24 @@ public static class UiWatch
     private const uint SmtoAbortIfHung = 0x2;
     private const uint MbYesNo = 0x4, MbIconWarning = 0x30, MbTopMost = 0x40000, MbSetForeground = 0x10000;
     private const int IdYes = 6;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size;
+        public uint Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hwnd, [Out] char[] name, int max);
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
