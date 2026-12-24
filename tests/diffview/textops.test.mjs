@@ -8,10 +8,19 @@ import assert from 'node:assert/strict';
 import {
   statementEnd, moveStatement, definitions, outline, renameScope, lineDiff, hunksIn, applyHunks, tagPair, pasteIndent,
   dedentFor, saveChanges, PY_INDENT_AFTER, PY_DEDENT_AFTER, PY_DECREASE, toggleCase, bracketDelta, codeOf, maskLines,
-  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP, moveStatements, statementsKnown, splitPythonString,
+  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP, moveStatements, statementsKnown, splitPythonString, todoAt,
 } from '../../src/Crew.App/DiffView/src/textops.js';
 
 const L = (s) => s.split('\n');
+
+test('TODO and FIXME are found in a comment, a sentence about a todo list is not', () => {
+  assert.equal(todoAt('# todo: @someone'), 2);
+  assert.equal(todoAt('// TODO tidy'), 3);
+  assert.equal(todoAt('# later, FIXME this'), 9);
+  assert.equal(todoAt('# see the todo(ali)'), 10);
+  assert.equal(todoAt('# the todo list, todo: sort'), 17);
+  for (const s of ['# the todo list', '# todos', '# my_todo: x', '# METHODTODO']) assert.equal(todoAt(s), -1, s);
+});
 
 /** Enter where | is: the text after it, or 'plain' when the editor's own Enter is left to do it. */
 function enter(text) {

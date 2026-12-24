@@ -1189,6 +1189,25 @@ export function dedentFor(lines, i) {
   return null;
 }
 
+// ---------------------------------------------------------------- TODO and FIXME in comments
+
+/**
+ * Where a TODO or FIXME starts in a comment's text, or -1: in capitals anywhere, in any case at the comment's start or
+ * before a : or ( ("todo: …", "todo(ali)"), so a sentence about a todo list isn't one.
+ */
+export function todoAt(comment) {
+  const m = /(?<![\p{L}\p{N}_])(?:todo|fixme)(?![\p{L}\p{N}_])/iu;
+  for (let from = 0; ;) {
+    const hit = m.exec(comment.slice(from));
+    if (!hit) return -1;
+    const at = from + hit.index;
+    const word = hit[0];
+    const after = comment.slice(at + word.length);
+    if (word === word.toUpperCase() || /^\s*[:(]/.test(after) || !/[\p{L}\p{N}_]/u.test(comment.slice(0, at))) return at;
+    from = at + word.length;
+  }
+}
+
 // ---------------------------------------------------------------- Python: Enter inside a string splits it in two
 
 /** The length of the escape at text[i] (\n, \x41, \u00e9, \N{…}), or 1. A raw string's backslash only holds the next character. */

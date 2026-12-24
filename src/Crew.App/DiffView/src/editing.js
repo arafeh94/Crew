@@ -145,6 +145,51 @@ export function editFile(ed) {
     pythonElse(ed, e);
   });
   ed.onDidChangeModel(() => showRuler(ed));
+  markTodos(ed);
+}
+
+/**
+ * TODO and FIXME comments stand out, from the word to the comment's end, as in PyCharm. Only the lines on screen are
+ * read, and what is a comment comes from the colouring, so a "todo" in a string or a name isn't one.
+ */
+function markTodos(ed) {
+  const marks = ed.createDecorationsCollection();
+  let timer = 0;
+  const draw = () => {
+    timer = 0;
+    const model = ed.getModel();
+    if (!model) return;
+    const found = [];
+    for (const r of ed.getVisibleRanges()) {
+      for (let n = r.startLineNumber; n <= r.endLineNumber; n++) {
+        const text = model.getLineContent(n);
+        if (text.length > 5000 || !/todo|fixme/i.test(text)) continue;
+        model.tokenization.tokenizeIfCheap(n);
+        const tokens = model.tokenization.getLineTokens(n);
+        for (let i = 0; i < tokens.getCount(); i++) {
+          if (tokens.getStandardTokenType(i) !== 1) continue; // 1: a comment
+          const from = tokens.getStartOffset(i);
+          while (i + 1 < tokens.getCount() && tokens.getStandardTokenType(i + 1) === 1) i++;
+          const comment = text.slice(from, tokens.getEndOffset(i)).replace(/\s*(?:\*\/|-->)?\s*$/, '');
+          const at = ops.todoAt(comment);
+          if (at >= 0) found.push({ range: new monaco.Range(n, from + at + 1, n, from + comment.length + 1), options: { description: 'crew-todo', inlineClassName: 'todo' } });
+        }
+      }
+    }
+    if (found.length || marks.length) marks.set(found);
+  };
+  const soon = () => { timer ||= requestAnimationFrame(draw); };
+  let tokens = null;
+  const watch = () => {
+    tokens?.dispose();
+    tokens = ed.getModel()?.onDidChangeTokens(soon) ?? null; // coloured later than shown (a long file, a language just loaded)
+    soon();
+  };
+  ed.onDidChangeModel(watch);
+  ed.onDidChangeModelContent(soon);
+  ed.onDidScrollChange(soon);
+  ed.onDidLayoutChange(soon);
+  watch();
 }
 
 /** A paste of several lines at an indented caret: the block keeps its shape, its first line at the caret. */

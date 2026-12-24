@@ -353,3 +353,6 @@ body { display: flex; flex-direction: column; }
 }
 #dropBar[hidden] { display: none; }
 #dropGo { margin-left: auto; }
+
+/* A TODO or FIXME comment in the file editor, over its comment colour. */
+.monaco-editor .view-line .todo { color: var(--warning) !important; }
