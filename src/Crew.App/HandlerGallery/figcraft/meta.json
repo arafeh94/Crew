@@ -1,10 +1,10 @@
 {
   "name": "FigCraft",
-  "version": "2.3",
+  "version": "2.4",
   "type": "viewer",
   "icon": "",
   "color": "review",
-  "description": "Design files (.figcraft, .fig, .figma, .xfig) opened as FigCraft designs: pages, layers, components, styles, variables, CSS, exports and comments.",
+  "description": "Design files (.figcraft, .fig, .figma, .xfig) opened as FigCraft designs: pages, layers, components, styles, variables, CSS, exports, comments and playing the prototype.",
   "extensions": [
     ".figcraft",
     ".fig",

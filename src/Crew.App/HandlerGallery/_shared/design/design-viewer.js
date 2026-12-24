@@ -43,7 +43,7 @@
   const G = {
     left: "\uE90C", right: "\uE90D", comment: "\uE90A", check: "\uE73E", close: "\uE711", ask: "\uE8BD", copy: "\uE8C8",
     save: "\uE74E", search: "\uE721", chevron: "\uE70D", add: "\uE710", out: "\uE71F", in: "\uE8A3", hidden: "\uED1A",
-    lock: "\uE72E", reopen: "\uE72C",
+    lock: "\uE72E", reopen: "\uE72C", play: "\uE768",
   };
   const ico = (g) => `<span class="crew-ico" aria-hidden="true">${g}</span>`;
 
@@ -68,6 +68,7 @@
   <button type="button" class="crew-btn crew-icon" data-a="left" aria-label="Layers" data-hint="Layers">${ico(G.left)}</button>
   <span class="dv-title"></span>
   <span class="crew-grow"></span>
+  <button type="button" class="crew-btn" data-a="play" hidden>${ico(G.play)}<span>Play</span></button>
   <button type="button" class="crew-btn" data-a="comment" aria-pressed="false" data-hint="Comments (C)">${ico(G.comment)}<span>Comment</span></button>
   <span class="dv-sep" aria-hidden="true"></span>
   <button type="button" class="crew-btn" data-a="fit" data-hint="Shift+1">Fit</button>
@@ -288,7 +289,7 @@
     let imagesTimer = 0;
     function imagesChanged() {
       clearTimeout(imagesTimer);
-      imagesTimer = setTimeout(() => { cache.clear(); redraw(); }, 30);
+      imagesTimer = setTimeout(() => { cache.clear(); redraw(); if (player) player.refresh(); }, 30);
     }
 
     const page = () => (model ? model.pages.find((p) => p.id === pageId) : null);
@@ -1722,11 +1723,30 @@
       const act = a.dataset.a;
       if (act === "left" || act === "right") { showPanel(act, (act === "left" ? left : right).hidden, true); return; }
       if (!model) return;
-      if (act === "comment") setCommentMode(!commentMode);
+      if (act === "play") play();
+      else if (act === "comment") setCommentMode(!commentMode);
       else if (act === "fit") fitAll();
       else if (act === "one") zoomTo(1);
       else if (act === "in" || act === "out") zoomTo(Z.step(view.z, act === "in" ? 1 : -1));
     });
+
+    // ---------------------------------------------------------------- playing (design-play.js; a format that has it)
+
+    const player = opts.play && self.CrewDesignPlay ? self.CrewDesignPlay.player({
+      root, stage, renderer, bar: q(".crew-bar"),
+      model: () => model, page, selected: () => selected, colors: () => colors,
+      images: (id) => { imagesReady(id); },
+      link: (href) => { if (H() && typeof H().link === "function") H().link(href); },
+      leave: () => btn("play").focus({ preventScroll: true }),
+    }) : null;
+    if (player) btn("play").hidden = false;
+    function play() {
+      if (!player || player.on) return;
+      if (commentMode) setCommentMode(false);
+      else if (card) closeCard();
+      setHover(null);
+      if (!player.start()) toast("This page has no frames to play.");
+    }
 
     // ---------------------------------------------------------------- pointer and keys on the canvas
 
@@ -1858,6 +1878,7 @@
 
     self.addEventListener("keydown", (e) => {
       if (!model || e.defaultPrevented) return;
+      if (player && player.on) { if (player.key(e)) e.preventDefault(); return; }
       if (e.key === "Alt") { e.preventDefault(); if (!altDown) { altDown = true; reoverlay(); } return; }
       if (typing(e.target)) return;
       const k = e.key;
@@ -2013,6 +2034,7 @@
       showPage(want);
       renderInspect();
       renderComments();
+      if (player) { if (keepPage) player.changed(); else player.stop(); }
       timing(`design open ${file ? file.name : ""}: ${Math.round(performance.now() - t0)} ms, ${model.pages.length} pages, ${model.nodes.size} layers`);
     }
 
@@ -2056,7 +2078,7 @@
 
     if (H()) {
       H().onFile(show);
-      H().onTheme(() => { readColors(); if (model) { cache.clear(); redraw(); renderInspect(); } });
+      H().onTheme(() => { readColors(); if (model) { cache.clear(); redraw(); renderInspect(); if (player) player.refresh(); } });
     }
 
     /**
@@ -2101,7 +2123,8 @@
       get model() { return model; },
       get view() { return view; },
       get selected() { return selected; },
-      select, fitAll, zoomTo, setView, setCommentMode, showPage, openCard,
+      get player() { return player; },
+      play, select, fitAll, zoomTo, setView, setCommentMode, showPage, openCard,
       setAlt(on) { altDown = !!on; reoverlay(); },
       hover(id) { setHover(id); },
       pngOf: (id, s) => pngOf(model.nodes.get(id), s),

@@ -5,9 +5,9 @@
 // the archive is copied as it was), so FigCraft shows them too.
 // Loaded by index.html (window.CrewFigcraft) and by the node tests (module.exports).
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make(require("../_shared/design/design-zip.js"), require("../_shared/design/design-core.js"));
-  else root.CrewFigcraft = make(root.CrewZip, root.CrewDesign);
-})(typeof self !== "undefined" ? self : this, function (Zip, D) {
+  if (typeof module === "object" && module.exports) module.exports = make(require("../_shared/design/design-zip.js"), require("../_shared/design/design-core.js"), require("../_shared/design/design-play.js"));
+  else root.CrewFigcraft = make(root.CrewZip, root.CrewDesign, root.CrewDesignPlay);
+})(typeof self !== "undefined" ? self : this, function (Zip, D, Play) {
   "use strict";
 
   const DOC = "document.json";
@@ -130,6 +130,29 @@
     };
   }
 
+  /** A layer's interactions → the links Crew plays: on a click or after a delay, to a screen, back or to a web page. */
+  function links(list) {
+    const out = [];
+    for (const i of Array.isArray(list) ? list : []) {
+      const t = i && i.trigger && typeof i.trigger === "object" ? i.trigger : {};
+      const kind = camel(t.type || "");
+      const on = ["onClick", "mouseDown", "mouseUp"].includes(kind) ? "click" : kind === "afterDelay" ? "delay" : null;
+      if (!on) continue;
+      let action = null;
+      for (const a of Array.isArray(i.actions) ? i.actions : []) {
+        const type = camel((a && a.type) || "");
+        if (type === "navigate" && a.dest != null) action = { type, dest: String(a.dest) };
+        else if (type === "back") action = { type };
+        else if (type === "openUrl" && a.url) action = { type: "url", url: String(a.url) };
+        if (action) break;
+      }
+      if (!action) continue;
+      const tr = i.transition && typeof i.transition === "object" ? i.transition : {};
+      out.push({ on, ms: Play.delay(t.ms), action, transition: Play.transition(camel(tr.type || ""), tr.direction, i.duration_ms, typeof i.easing === "string" ? camel(i.easing) : null) });
+    }
+    return out;
+  }
+
   const TYPES = { booleanOp: "boolean", boolean_op: "boolean", component_set: "componentSet" };
 
   // ---------------------------------------------------------------- the model
@@ -231,6 +254,7 @@
         bound: r.bound && typeof r.bound === "object" ? { ...r.bound } : {},
         styleRefs: r.styles && typeof r.styles === "object" ? { ...r.styles } : {},
         overrides: res.overrides,
+        links: links(r.interactions),
         source: r.source_id != null ? String(r.source_id) : null,
         description: typeof r.description === "string" ? r.description : "",
       };
@@ -281,6 +305,8 @@
         id: String(p.id),
         name: p.name == null ? "Page" : String(p.name),
         background: color(p.background),
+        stage: color(p.prototype && p.prototype.background),
+        flows: (Array.isArray(p.flows) ? p.flows : []).filter((f) => f && f.start != null).map((f) => ({ name: String(f.name || ""), start: String(f.start) })),
         children: [],
         divider: /^-/.test(String(p.name || "")) && !(p.children && p.children.length),
       };

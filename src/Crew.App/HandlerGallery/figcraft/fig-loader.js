@@ -8,9 +8,9 @@
 // version 1), which changeSidecar() writes (only the change it's asked for: other threads and fields stay as written).
 // Loaded by the FigCraft viewer page for .fig files (window.CrewFigLoader) and by the node tests (module.exports).
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make(require("./fig-kiwi.js"), require("../_shared/design/design-core.js"));
-  else root.CrewFigLoader = make(root.CrewFigKiwi, root.CrewDesign);
-})(typeof self !== "undefined" ? self : this, function (K, D) {
+  if (typeof module === "object" && module.exports) module.exports = make(require("./fig-kiwi.js"), require("../_shared/design/design-core.js"), require("../_shared/design/design-play.js"));
+  else root.CrewFigLoader = make(root.CrewFigKiwi, root.CrewDesign, root.CrewDesignPlay);
+})(typeof self !== "undefined" ? self : this, function (K, D, Play) {
   "use strict";
 
   // ---------------------------------------------------------------- values
@@ -34,6 +34,41 @@
   const matrix = (t) => (t && typeof t === "object"
     ? [num(t.m00, 1), num(t.m10, 0), num(t.m01, 0), num(t.m11, 1), num(t.m02, 0), num(t.m12, 0)]
     : [1, 0, 0, 1, 0, 0]);
+
+  const EASINGS = { LINEAR: "linear", IN_CUBIC: "easeIn", OUT_CUBIC: "easeOut", INOUT_CUBIC: "easeInOut" };
+
+  /** Figma's transition ("PUSH_FROM_RIGHT", "MOVE_OUT_TO_LEFT", "DISSOLVE") with the way things move ("left"). */
+  function transitionOf(a) {
+    const type = String(a.transitionType || "");
+    const m = /^(PUSH|MOVE|SLIDE)_(FROM|OUT_TO)_(LEFT|RIGHT|TOP|BOTTOM)$/.exec(type);
+    const ms = num(a.transitionDuration, 0) * 1000, easing = EASINGS[a.easingType] || "easeOut";
+    if (!m) return Play.transition(!type || type === "INSTANT_TRANSITION" ? null : "dissolve", null, ms, easing);
+    const other = { LEFT: "right", RIGHT: "left", TOP: "bottom", BOTTOM: "top" };
+    const kind = m[1] === "PUSH" ? "push" : lower(m[1]) + (m[2] === "FROM" ? "In" : "Out");
+    return Play.transition(kind, m[2] === "FROM" ? other[m[3]] : lower(m[3]), ms, easing);
+  }
+
+  /** A layer's prototypeInteractions → the links Crew plays: on a click or after a delay, to a screen, back or to a web page. */
+  function links(list) {
+    const out = [];
+    for (const i of Array.isArray(list) ? list : []) {
+      if (!i || i.isDeleted) continue;
+      const e = i.event || {};
+      const on = ["ON_CLICK", "MOUSE_DOWN", "MOUSE_UP"].includes(e.interactionType) ? "click" : e.interactionType === "AFTER_TIMEOUT" ? "delay" : null;
+      if (!on) continue;
+      let action = null, from = null;
+      for (const a of Array.isArray(i.actions) ? i.actions : []) {
+        if (!a) continue;
+        const dest = guid(a.transitionNodeID);
+        if (a.connectionType === "INTERNAL_NODE" && dest && (a.navigationType == null || a.navigationType === "NAVIGATE")) action = { type: "navigate", dest };
+        else if (a.connectionType === "BACK") action = { type: "back" };
+        else if (a.connectionType === "URL" && a.connectionURL) action = { type: "url", url: String(a.connectionURL) };
+        if (action) { from = a; break; }
+      }
+      if (action) out.push({ on, ms: Play.delay(num(e.transitionTimeout, 0) * 1000), action, transition: transitionOf(from) });
+    }
+    return out;
+  }
 
   const hexOf = (bytes) => Array.from(bytes || [], (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -414,6 +449,7 @@
         styleRefs: {},
         overrides: ctx ? overridden(ctx.over.get(ctx.path.concat(keyOf(nc)).join(";"))) : [],
         source: ctx ? guid(nc.guid) : null,
+        links: links(r.prototypeInteractions),
         description: typeof r.description === "string" ? r.description : "",
       };
       const parentRaw = ctx ? null : parentId && raws.get(parentId);
@@ -579,6 +615,8 @@
         id,
         name: cv.name == null ? "Page" : String(cv.name),
         background: cv.backgroundEnabled === false ? null : color(cv.backgroundColor),
+        stage: color(cv.prototypeBackgroundColor),
+        flows: [],
         children: [],
         divider: /^-+$/.test(String(cv.name || "").trim()) && !(kids.get(id) || []).length,
       };
@@ -588,6 +626,17 @@
         const n = convert(craw, c, null, id, null);
         if (n) page.children.push(n.id);
       }
+      // Flows start at frames of the page (a section's too), in the order Figma lists them.
+      const starts = [];
+      const lookIn = (ids) => {
+        for (const c of ids) {
+          const s = raws.get(c).prototypeStartingPoint;
+          if (s && nodes.has(c)) starts.push({ name: String(s.name || ""), start: c, at: String(s.position || "") });
+          if (nodes.has(c) && nodes.get(c).type === "section") lookIn(kids.get(c) || []);
+        }
+      };
+      lookIn(kids.get(id) || []);
+      page.flows = starts.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((s) => ({ name: s.name, start: s.start }));
       pages.push(page);
     }
     if (unknown) warnings.push(`${unknown} layer${unknown === 1 ? " is" : "s are"} of a kind this viewer draws as a box (FigJam or newer Figma layers).`);
