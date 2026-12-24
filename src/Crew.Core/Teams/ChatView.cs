@@ -114,8 +114,10 @@ public static partial class ChatView
     {
         if (post.Deleted) return "Message deleted";
         if (post.Meeting is not null) return "Meeting: " + MeetingTitle(post);
-        var text = OneLine(post.Text);
+        var pictures = Regex.Count(post.Text, @"\[image\]");
+        var text = OneLine(post.Text.Replace("[image]", " "));
         if (text.Length > 0) return text;
+        if (pictures > 0 || post.Pictures is { Count: > 0 }) return Math.Max(pictures, post.Pictures?.Count ?? 0) is > 1 and var n ? $"{n} pictures" : "Picture";
         return post.Files.Count switch
         {
             0 => "Message",

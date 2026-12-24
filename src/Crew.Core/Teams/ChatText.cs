@@ -157,7 +157,15 @@ public static partial class ChatText
     /// </summary>
     public static (string Html, IReadOnlyList<ChatPerson> Mentioned) Html(string text, IReadOnlyList<ChatPerson>? mentions)
     {
-        text = text.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
+        var sb = new StringBuilder();
+        var mentioned = new List<ChatPerson>();
+        HtmlInto(sb, text.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n'), mentions, mentioned);
+        return (sb.ToString(), mentioned);
+    }
+
+    /// <summary>Writes a piece of text as <see cref="Html(string, IReadOnlyList{ChatPerson})"/> does, going on from the mentions before it.</summary>
+    private static void HtmlInto(StringBuilder sb, string text, IReadOnlyList<ChatPerson>? mentions, List<ChatPerson> mentioned)
+    {
         var spots = new List<(int Start, int Length, ChatPerson Person)>();
         // Longest names first, so "@Ali Hassan" isn't taken for "@Ali".
         foreach (var p in (mentions ?? []).Where(p => p.UserId.Length > 0 && p.Name.Trim().Length > 0).DistinctBy(p => p.UserId).OrderByDescending(p => p.Name.Trim().Length))
@@ -172,8 +180,6 @@ public static partial class ChatText
                 spots.Add((i, token.Length, p with { Name = p.Name.Trim() }));
             }
         }
-        var sb = new StringBuilder();
-        var mentioned = new List<ChatPerson>();
         var at = 0;
         foreach (var (start, length, person) in spots.OrderBy(s => s.Start))
         {
@@ -183,7 +189,6 @@ public static partial class ChatText
             at = start + length;
         }
         sb.Append(Segment(text[at..]));
-        return (sb.ToString(), mentioned);
     }
 
     /// <summary>A piece of plain text as HTML: escaped, web addresses as links.</summary>

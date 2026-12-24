@@ -49,6 +49,20 @@ public sealed class ChatInbox
         }
     }
 
+    /// <summary>
+    /// The list as kept from last time, to show until Teams is read. Not a read: the first one is still the start, so
+    /// what came while Crew was closed isn't told as news.
+    /// </summary>
+    public bool Show(IReadOnlyList<ChatThread> kept)
+    {
+        lock (_gate)
+        {
+            if (_known is not null || Chats.Count > 0 || kept.Count == 0) return false;
+            Chats = kept;
+            return true;
+        }
+    }
+
     /// <summary>A chat made or changed by the user (a new group, a rename): in the list at once, without news.</summary>
     public void Put(ChatThread chat)
     {

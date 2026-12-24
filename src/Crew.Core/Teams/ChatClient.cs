@@ -42,7 +42,12 @@ public enum ChatKind { OneOnOne, Group }
 /// </summary>
 public record ChatPost(string Id, string ChatId, string FromId, string FromName, DateTimeOffset At, string Text, bool Mine,
     DateTimeOffset Modified, IReadOnlyList<ChatFile> Files, IReadOnlyList<ChatMention> Mentions, bool MentionsMe = false,
-    ChatMeeting? Meeting = null, bool Edited = false, bool Deleted = false, string? Copy = null);
+    ChatMeeting? Meeting = null, bool Edited = false, bool Deleted = false, string? Copy = null,
+    string? Markup = null, IReadOnlyList<ChatPicture>? Pictures = null)
+{
+    /// <summary>What the bubble draws: the text with its formatting (<see cref="Markup"/>, kept only when it differs from <see cref="Text"/>).</summary>
+    public string Body => Markup ?? Text;
+}
 
 /// <summary>
 /// One of Teams' own events in a chat, in words: a call or meeting that ended (with how long), started, someone added
@@ -86,7 +91,10 @@ public record MessagePage(IReadOnlyList<ChatPost> Messages, DateTimeOffset? Earl
     IReadOnlyList<ChatEvent>? Events = null);
 
 /// <summary>A chat's changes since a time (oldest first), Teams' call events among them, and the time to ask from next.</summary>
-public record ChatChanges(IReadOnlyList<ChatPost> Messages, DateTimeOffset Until, IReadOnlyList<ChatCallEvent> Calls);
+/// <param name="Events">Teams' events among them, in words, oldest first.</param>
+/// <param name="More">More changed than one answer holds: what came between isn't known.</param>
+public record ChatChanges(IReadOnlyList<ChatPost> Messages, DateTimeOffset Until, IReadOnlyList<ChatCallEvent> Calls,
+    IReadOnlyList<ChatEvent>? Events = null, bool More = false);
 
 /// <summary>
 /// A meeting started from a chat: its join address, its subject, and the message that put it in the chat (null when
@@ -341,7 +349,9 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
             .Select(m => ParseMessage(m, chatId, myUserId)).OfType<ChatPost>()
             .Where(m => m.Modified > since) // in case Graph ignored the filter
             .OrderBy(m => m.Modified)
-            .ToList(), until, CallEvents(items)));
+            .ToList(), until, CallEvents(items),
+            items.Select(m => ParseEvent(m, myUserId)).OfType<ChatEvent>().OrderBy(e => e.At).ToList(),
+            Str(json?["@odata.nextLink"]) is not null && items.Count >= PageMax));
     }
 
     /// <summary>
@@ -349,10 +359,25 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
     /// <paramref name="mentions"/> in it as a Teams mention. Returns the message Teams made.
     /// https://learn.microsoft.com/graph/api/chat-post-messages
     /// </summary>
-    public async Task<ChatResult<ChatPost>> SendAsync(string chatId, string text, CancellationToken ct, IReadOnlyList<ChatPerson>? mentions = null)
+    public async Task<ChatResult<ChatPost>> SendAsync(string chatId, string text, CancellationToken ct, IReadOnlyList<ChatPerson>? mentions = null,
+        IReadOnlyList<OutgoingPicture>? pictures = null, IReadOnlyList<SharedFile>? files = null)
     {
-        if (string.IsNullOrWhiteSpace(text)) return new(null, ChatProblem.Failed, "Nothing to send.");
-        return await PostAsync(chatId, SendBody(text, mentions), ct);
+        if (string.IsNullOrWhiteSpace(text) && pictures is not { Count: > 0 } && files is not { Count: > 0 }) return new(null, ChatProblem.Failed, "Nothing to send.");
+        return await PostAsync(chatId, SendBody(text, mentions, pictures, files), ct);
+    }
+
+    /// <summary>
+    /// A picture's bytes. Only from Teams' own address (<see cref="ChatText.IsTeamsPicture"/>): the request carries the
+    /// user's token. https://learn.microsoft.com/graph/api/chatmessagehostedcontent-get
+    /// </summary>
+    public async Task<byte[]> PictureAsync(string url, CancellationToken ct)
+    {
+        if (!ChatText.IsTeamsPicture(url)) throw new InvalidOperationException("Not a picture Teams keeps.");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token(ct));
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException($"Teams answered {(int)response.StatusCode}.", null, response.StatusCode);
+        return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
     private async Task<ChatResult<ChatPost>> PostAsync(string chatId, JsonObject body, CancellationToken ct)
@@ -368,10 +393,29 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
     /// The body Teams takes for a message: the text as HTML, and, when it mentions people, Graph's mentions list (each
     /// &lt;at id="n"&gt; in the HTML with the person it is).
     /// </summary>
-    public static JsonObject SendBody(string text, IReadOnlyList<ChatPerson>? mentions = null)
+    /// <param name="pictures">Shown under the words, each travelling in the message itself (hostedContents).</param>
+    /// <param name="files">Files already in OneDrive, as attachments.</param>
+    public static JsonObject SendBody(string text, IReadOnlyList<ChatPerson>? mentions = null, IReadOnlyList<OutgoingPicture>? pictures = null,
+        IReadOnlyList<SharedFile>? files = null)
     {
-        var (html, mentioned) = ChatText.Html(text, mentions);
+        var (html, mentioned) = ChatText.Formatted(text, mentions);
+        var hosted = new JsonArray();
+        foreach (var p in pictures ?? [])
+        {
+            var id = (hosted.Count + 1).ToString(CultureInfo.InvariantCulture);
+            var size = p is { Width: > 0, Height: > 0 } ? $" width=\"{p.Width}\" height=\"{p.Height}\"" : "";
+            html += $"<p><img src=\"../hostedContents/{id}/$value\"{size}></p>";
+            hosted.Add(new JsonObject { ["@microsoft.graph.temporaryId"] = id, ["contentBytes"] = Convert.ToBase64String(p.Data), ["contentType"] = p.ContentType });
+        }
+        var attached = new JsonArray();
+        foreach (var f in files ?? [])
+        {
+            html += $"<attachment id=\"{f.Id}\"></attachment>";
+            attached.Add(new JsonObject { ["id"] = f.Id, ["contentType"] = "reference", ["contentUrl"] = f.Url, ["name"] = f.Name });
+        }
         var body = new JsonObject { ["body"] = new JsonObject { ["contentType"] = "html", ["content"] = html } };
+        if (hosted.Count > 0) body["hostedContents"] = hosted;
+        if (attached.Count > 0) body["attachments"] = attached;
         if (mentioned.Count == 0) return body;
         var list = new JsonArray();
         for (var i = 0; i < mentioned.Count; i++)
@@ -554,6 +598,7 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
             .ToList();
         var content = Str(message?["body"]?["content"]);
         var text = deleted ? "" : ChatText.Plain(content, !IsText(message?["body"]));
+        var markup = deleted ? "" : ChatText.Markup(content, !IsText(message?["body"]));
         // A copiable message: its code blocks, exactly as written (a Copy button takes them).
         var copy = deleted || IsText(message?["body"]) ? null : ChatText.CodeBlocks(content);
         var link = deleted ? null : ChatText.MeetingLinks(content).Concat(attachments.SelectMany(a => ChatText.MeetingLinks(Str(a?["content"])))).FirstOrDefault();
@@ -561,7 +606,8 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
         var edited = Time(message?["lastEditedDateTime"]) is not null;
         return new ChatPost(id, Str(message?["chatId"]) ?? chatId, fromId, fromName, at.Value, text, fromId.Length > 0 && fromId == myUserId,
             modified, files, mentions, mentions.Any(m => m.UserId == myUserId),
-            link is null ? null : new ChatMeeting(link, fromId, fromName, at.Value), edited, deleted, copy);
+            link is null ? null : new ChatMeeting(link, fromId, fromName, at.Value), edited, deleted, copy,
+            markup == text ? null : markup, deleted || IsText(message?["body"]) || ChatText.Pictures(content) is not { Count: > 0 } pictures ? null : pictures);
     }
 
     /// <summary>
