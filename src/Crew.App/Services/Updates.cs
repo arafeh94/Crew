@@ -12,6 +12,8 @@ namespace Crew.App.Services;
 ///   package.ps1 -Install, start Crew again.
 /// - installed from a GitHub release (no source.json): the latest release; Update downloads its MSIX, checks it
 ///   against its SHA-256 and installs it, then starts Crew again.
+/// Relay has no updater of its own: when it has a newer release, Update installs that too (<see cref="RelayReleases"/>), in
+/// its own task beside Crew's. When only Relay is behind, Crew stays open.
 /// </summary>
 public static class Updates
 {
@@ -40,6 +42,11 @@ public static class Updates
     private static readonly ReleaseChecker Releases = new(Http);
     private static Release? _release;
 
+    private const string RelayTask = "Crew relay update";
+    private static readonly RelayReleases Relays = new(Http);
+    private static string RelayScriptPath => Path.Combine(Paths.LocalState, "update-relay.ps1");
+    private static string RelayResultPath => Path.Combine(Paths.LocalState, "update-relay-result.txt");
+
     /// <summary>The last check's answer (null before the first one).</summary>
     public static UpdateStatus? Status { get; private set; }
 
@@ -55,6 +62,7 @@ public static class Updates
     public static void Start()
     {
         ReportLastRun();
+        _ = ReportRelayAsync();
         Terminals.AllDone += () =>
         {
             if (!WaitingForTerminals) return;
@@ -79,9 +87,11 @@ public static class Updates
                 Status = ReleaseChecker.StatusOf(_release, Installed!);
             }
             Error = null;
-            if (notify && Status.Ready && Seen() != Status.Latest)
+            Status = Status with { Relay = await NewerRelayAsync() };
+            var news = Status.Relay is { } relay ? $"{Status.Latest} relay {relay}" : Status.Latest;
+            if (notify && Status.Ready && Seen() != news)
             {
-                File.WriteAllText(SeenPath, Status.Latest);
+                File.WriteAllText(SeenPath, news);
                 Toasts.ShowUpdate(Status);
             }
         }
@@ -92,6 +102,56 @@ public static class Updates
         }
         finally { Gate.Release(); }
         Changed?.Invoke();
+    }
+
+    /// <summary>Relay's newer release, or null; Relay not running or GitHub not answering costs only this.</summary>
+    private static async Task<string?> NewerRelayAsync()
+    {
+        if (File.Exists(RelayScriptPath)) return null; // being installed
+        try { return await Relays.NewerAsync(Crew.Core.Ai.RelayClient.DefaultEndpoint, CancellationToken.None); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Log.Write("updates: relay: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Starts Relay's update in a task of its own, when it has one. A failure to start doesn't hold Crew's back.</summary>
+    private static string? StartRelay()
+    {
+        if (Status?.Relay is not { } tag) return null;
+        try
+        {
+            File.Delete(RelayResultPath);
+            File.WriteAllText(RelayScriptPath, RelayReleases.Script(tag, RelayResultPath, RelayTask));
+            Schtasks("/create", "/tn", RelayTask, "/sc", "once", "/st", "00:00", "/f",
+                "/tr", $"powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{RelayScriptPath}\"");
+            Schtasks("/run", "/tn", RelayTask);
+            Log.Write("updates: installing Relay " + tag);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("updates: relay: " + ex.Message);
+            try { File.Delete(RelayScriptPath); } catch (IOException) { }
+            return "Couldn't start Relay's update: " + ex.Message;
+        }
+    }
+
+    /// <summary>Says how Relay's update went, once: its script deletes itself when it's done.</summary>
+    private static async Task ReportRelayAsync()
+    {
+        try
+        {
+            for (var i = 0; i < 120 && File.Exists(RelayScriptPath); i++) await Task.Delay(TimeSpan.FromSeconds(5));
+            if (File.Exists(RelayScriptPath)) File.Delete(RelayScriptPath); // stopped halfway (the PC turned off): offered again
+            if (!File.Exists(RelayResultPath)) return;
+            var lines = File.ReadAllLines(RelayResultPath);
+            File.Delete(RelayResultPath);
+            if (lines.FirstOrDefault()?.Trim() == "ok") Toasts.ShowText("Relay updated", $"Now on {lines.ElementAtOrDefault(1)?.Trim()}.");
+            else Toasts.ShowText("Relay wasn't updated", string.Join(" ", lines.Skip(1)).Trim() is { Length: > 0 } m ? m : "The update stopped.", opensSettings: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("updates: relay result: " + ex.Message); }
     }
 
     private static string? Seen()
@@ -106,6 +166,15 @@ public static class Updates
     /// </summary>
     public static string? Run()
     {
+        // Only Relay is behind: Crew stays open.
+        if (Status is { Behind: 0, Relay: not null } only)
+        {
+            if (StartRelay() is { } relayWhy) return relayWhy;
+            Status = only with { Relay = null };
+            Changed?.Invoke();
+            _ = ReportRelayAsync();
+            return null;
+        }
         // Updating restarts Crew, which would end what runs in its terminals: wait for them.
         if (Terminals.RunningCount is var running and > 0)
         {
@@ -126,6 +195,7 @@ public static class Updates
         }
         catch (Exception ex) { return "Couldn't start the update: " + ex.Message; }
         Log.Write("updates: started " + script);
+        StartRelay();
         App.Quit();
         return null;
     }
@@ -136,7 +206,7 @@ public static class Updates
     /// </summary>
     private static string? RunRelease()
     {
-        if (_release is not { } r || Status is not { Ready: true }) return "There's no newer Crew release to install.";
+        if (_release is not { } r || Status is not { Behind: > 0 }) return "There's no newer Crew release to install.";
         var script = Path.Combine(Paths.LocalState, "update-release.ps1");
         string Q(string v) => "'" + v.Replace("'", "''") + "'";
         try
@@ -150,6 +220,7 @@ public static class Updates
         }
         catch (Exception ex) { return "Couldn't start the update: " + ex.Message; }
         Log.Write($"updates: installing release {r.Tag}");
+        StartRelay();
         App.Quit();
         return null;
     }

@@ -65,6 +65,25 @@ public static class GitAssist
         "Do it: carry out the answer below, given read only earlier in this conversation (nothing has changed yet). Make the change it describes."
         + "\n\nThe answer, in full:\n" + answer.Trim();
 
+    /// <summary>
+    /// The one look Claude gets at a design it made, drawn by Crew: the pictures go with it as attachments, in the order
+    /// of <paramref name="shows"/>. <paramref name="broken"/>: files Crew couldn't open, with why.
+    /// </summary>
+    public static string LookAtDesign(string asked, IReadOnlyList<string> shows, IReadOnlyList<string> broken)
+    {
+        var b = new StringBuilder();
+        b.AppendLine("Crew drew the design you just made. This is your one look at it before the developer sees it.");
+        if (shows.Count > 0) b.AppendLine("The attached pictures, in order: " + string.Join("; ", shows) + ".");
+        foreach (var x in broken) b.AppendLine($"Crew can't open {x}. Fix the file so it opens.");
+        b.AppendLine("Look for text that is cut off or overlaps, things outside their frame, uneven spacing or alignment, contrast too low to read,");
+        b.AppendLine("and anything that isn't what they asked for. Fix what's wrong in the file now, in one go. If it's right, change nothing. Don't draw it yourself.");
+        b.AppendLine("Then \"answer\" is what the developer reads in place of your last answer: what you made and where, as you'd have said it. Name only a");
+        b.AppendLine("problem that's still there, and don't say you checked again after a fix: you haven't seen it since.");
+        b.AppendLine();
+        b.Append("They asked: " + asked.Trim());
+        return b.ToString();
+    }
+
     /// <summary>Whether a model that may be asked can't run git, so a picked commit's diff has to be sent.</summary>
     public static bool NeedsDiff(CrewSettings s, bool readOnly) => s.ChainFor(AiJob.Git).Any(m => ModeFor(m, readOnly) == "readonly");
 

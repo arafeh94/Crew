@@ -2059,6 +2059,44 @@
       H().onTheme(() => { readColors(); if (model) { cache.clear(); redraw(); renderInspect(); } });
     }
 
+    /**
+     * What a design looks like, for Crew to show the agent that made it: PNGs as data URLs. Each page whole; one so big
+     * that it would be too small to read also frame by frame. bytes: the file, as base64. Nothing shows on this page.
+     */
+    async function pictures(bytes, side, most) {
+      model = await opts.load(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)), null);
+      clearImages();
+      await loadFonts();
+      const out = [];
+      const shoot = async (name, ids, p) => {
+        const b = D.unionBounds(ids.map((id) => D.drawnBounds(model, id)));
+        if (!b || b[2] <= 0 || b[3] <= 0) return 1;
+        const pad = 24, w = b[2] + 2 * pad, h = b[3] + 2 * pad;
+        const s = Math.min(2, side / Math.max(w, h));
+        for (const id of ids) await imagesReady(id);
+        const c = doc.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * s));
+        c.height = Math.max(1, Math.round(h * s));
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = p.background ? D.rgba(p.background) : "#ffffff";
+        ctx.fillRect(0, 0, c.width, c.height);
+        for (const id of ids) renderer.draw(ctx, model, id, [s, 0, 0, s, (pad - b[0]) * s, (pad - b[1]) * s], [0, 0, c.width, c.height], null);
+        out.push({ name, data: c.toDataURL("image/png") });
+        return s;
+      };
+      for (const p of model.pages) {
+        const ids = p.children.filter((id) => (model.nodes.get(id) || {}).visible);
+        if (!ids.length || out.length >= most) continue;
+        const s = await shoot(p.name || "Page", ids, p);
+        const area = (id) => { const b = D.bounds(model, id) || [0, 0, 0, 0]; return b[2] * b[3]; };
+        const big = [...ids].sort((x, y) => area(y) - area(x)).slice(0, most - out.length); // the screens, not their labels
+        if (s < 0.6 && ids.length > 1) for (const id of ids.filter((x) => big.includes(x))) await shoot(`${p.name || "Page"} / ${model.nodes.get(id).name || "Frame"}`, [id], p);
+      }
+      if (!out.length) throw new Error("The design is empty: no page has a visible layer.");
+      return out;
+    }
+    self.CrewDesignPictures = pictures;
+
     return {
       get model() { return model; },
       get view() { return view; },

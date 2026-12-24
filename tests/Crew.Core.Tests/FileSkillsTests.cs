@@ -143,6 +143,15 @@ public class FileSkillsTests : IDisposable
     }
 
     [Fact]
+    public void Claudes_look_at_a_design_names_the_pictures_and_what_didnt_open()
+    {
+        var look = GitAssist.LookAtDesign("make a login design", ["designs/login.figcraft (Page 1)"], ["designs/b.figcraft: not a ZIP"]);
+        Assert.Contains("in order: designs/login.figcraft (Page 1).", look);
+        Assert.Contains("Crew can't open designs/b.figcraft: not a ZIP.", look);
+        Assert.EndsWith("They asked: make a login design", look);
+    }
+
+    [Fact]
     public void A_request_for_a_design_carries_the_skill_itself_since_its_file_may_be_out_of_the_agents_reach()
     {
         var state = new GitState("Notes", "master", false, [], [], Skills: FileSkills.List(All));

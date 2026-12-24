@@ -31,8 +31,11 @@ public sealed record UpdateSource(string Repo, string Commit)
 /// <param name="Version">For a release install: the latest release's version (Behind is then 1 when it is newer).</param>
 public sealed record UpdateStatus(int Behind, string Latest, string Subject, string? Version = null)
 {
+    /// <summary>Relay's newer release ("v0.3.0"), which Update installs too; null when Relay is up to date or isn't here.</summary>
+    public string? Relay { get; init; }
+
     /// <summary>There is something new to install.</summary>
-    public bool Ready => Behind > 0;
+    public bool Ready => Behind > 0 || Relay is not null;
 }
 
 /// <summary>

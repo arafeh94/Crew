@@ -16,8 +16,9 @@ own layout (a `nodes` list, hex colours, a `palette` block): only the structure 
 
 Write `document.json` yourself, as below, and zip it with a short Python script (at the end). That is all it takes: the
 developer looks at it in Crew. **Don't use `figcraft-cli`**, even when it's installed, and don't explore its commands;
-the only use for it is a Figma file (above), which nothing else here can read. Don't render previews to check it: check
-the numbers instead (every child inside its parent, nothing overlapping, text boxes wide enough).
+the only use for it is a Figma file (above), which nothing else here can read. Don't render
+previews yourself: check the numbers (every child inside its parent, nothing overlapping, text boxes wide enough). In
+Ask Claude, Crew then draws the file and shows you the picture, so you can fix what looks wrong.
 
 ## document.json
 

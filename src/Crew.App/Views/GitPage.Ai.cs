@@ -697,6 +697,12 @@ internal sealed partial class GitPage
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly));
             var touched = before is null || await Snapshot(repo) is not { } after ? [] : WorkSnapshot.Changed(before, after);
+            // A design it made: Claude sees it once, as Crew draws it, and fixes what looks wrong.
+            if (before is not null && answer is not null && touched.Where(p => DesignShots.Is(p) && File.Exists(Path.Combine(repo, p))).Take(2).ToList() is { Count: > 0 } designs)
+            {
+                answer = await LookAtDesignsAsync(repo, id, run, state, history, asked, answer, designs, Written, Stepped);
+                if (await Snapshot(repo) is { } looked) touched = WorkSnapshot.Changed(before, looked);
+            }
             if (touched.Count > 0)
             {
                 Log.Write($"git ask: {touched.Count} file(s) changed in {Name(repo)}");
@@ -747,6 +753,57 @@ internal sealed partial class GitPage
             if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
             if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
             Settle(repo, id);
+        }
+    }
+
+    /// <summary>
+    /// Shows Claude the designs it just made (<see cref="DesignShots"/>), once: it fixes what looks wrong, and its answer
+    /// takes the first one's place. The first answer when Crew couldn't draw them or the second ask failed.
+    /// </summary>
+    private async Task<GitAnswer> LookAtDesignsAsync(string repo, string id, AskRun run, GitState state, List<(bool Mine, string Text)> history, string asked,
+        GitAnswer first, List<string> designs, Action<string> written, Action<string> stepped)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "crew-design-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            run.Writing = false;
+            _activity[id] = _activity[id] with { Label = "Checking", Detail = "the design" };
+            if (id == _threadId && repo == _repo) ShowWorking();
+            var (pictures, shows, broken) = (new List<string>(), new List<string>(), new List<string>());
+            foreach (var design in designs)
+            {
+                if (await DesignShots.TakeAsync(Path.Combine(repo, design), Path.Combine(folder, pictures.Count.ToString()), run.Stop.Token) is not { } shots) continue;
+                if (shots.Error is { } why) broken.Add($"{design}: {why}");
+                foreach (var (path, what) in shots.Pictures)
+                {
+                    pictures.Add(path);
+                    shows.Add($"{design} ({what})");
+                }
+            }
+            if (pictures.Count == 0 && broken.Count == 0) return first;
+            var (again, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [.. history, (true, asked), (false, first.Text)],
+                GitAssist.LookAtDesign(asked, shows, broken), _host.Settings, run.Stop.Token, _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), written, pictures, stepped));
+            if (again is null)
+            {
+                Log.Write("git ask: the look at the design failed: " + error);
+                return first;
+            }
+            return again with
+            {
+                Agents = first.Agents, Run = again.Run is { Count: > 0 } ? again.Run : first.Run, Open = again.Open is { Count: > 0 } ? again.Open : first.Open,
+                Next = again.Next is { Count: > 0 } ? again.Next : first.Next, Fallback = first.Fallback ?? again.Fallback,
+                Usage = first.Usage is { } a && again.Usage is { } b ? $"{a} + {b}" : first.Usage ?? again.Usage,
+            };
+        }
+        catch (Exception ex) when (!run.Stop.IsCancellationRequested)
+        {
+            Log.Error("git ask design", ex);
+            return first;
+        }
+        finally
+        {
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 

@@ -7,7 +7,8 @@ Don't invent your own layout (an `objects` list, hex colours, SVG path strings):
 ## How to make one
 
 Write the JSON yourself with a short Python script (at the end): the developer looks at it in Crew. **Don't use
-`vectorcraft-cli`**, even when it's installed, and don't explore its commands.
+`vectorcraft-cli`**, even when it's installed, and don't explore its commands. In Ask Claude, Crew then draws the
+file and shows you the picture, so you can fix what looks wrong.
 
 ## The top level
 

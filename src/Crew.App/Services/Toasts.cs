@@ -158,7 +158,8 @@ public static class Toasts
     public static void ShowUpdate(Crew.Core.Updates.UpdateStatus s)
     {
         const string title = Crew.Core.Changes.InboxTarget.UpdateTitle;
-        var body = s.Version is { } v ? $"Version {v} is out. Latest: {s.Subject}"
+        var body = s.Behind == 0 && s.Relay is { } relay ? $"Relay {relay} is out."
+            : s.Version is { } v ? $"Version {v} is out. Latest: {s.Subject}"
             : $"{s.Behind} new change{(s.Behind == 1 ? "" : "s")}. Latest: {s.Subject}";
         // In the Inbox too (the bell), where a click opens Settings at General: the Update button is its first row.
         var rules = Ruled(title, body);

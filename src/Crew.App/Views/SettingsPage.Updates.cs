@@ -29,7 +29,7 @@ public sealed partial class SettingsPage
             row.Help.Text = Updates.Source is null && !Updates.FromRelease ? ""
                 : Updates.Error is not null ? "Couldn't look for updates"
                 : s is null ? "Looking for updates…"
-                : s.Behind == 0 ? "Up to date"
+                : s.Behind == 0 ? s.Relay is { } relay ? $"Relay {relay} is out" : "Up to date"
                 : s.Version is { } newer ? $"Version {newer} is out"
                 : $"{s.Behind} new change{(s.Behind == 1 ? "" : "s")} on GitHub";
             row.Help.Visibility = row.Help.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
