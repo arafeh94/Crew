@@ -1,0 +1,104 @@
+// Tests for the Command Room gallery widget (maps.js, sim.js, bot.js, room.js). Run: node --test tests/widgets/*.test.js
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const dir = "../../src/Crew.App/WidgetGallery/command-room/";
+const Maps = require(dir + "maps.js"), S = require(dir + "sim.js"), Bot = require(dir + "bot.js"), Net = require(dir + "room.js");
+const N = S.N;
+
+const battle = (o = {}) => S.create({ map: "river", seed: 7, ore: 5000, win: "hq", players: [{ name: "A", team: 1 }, { name: "B", team: 2 }], ...o });
+const run = (w, n, think) => { for (let i = 0; i < n && !w.over; i++) S.tick(w, [], think); return w; };
+const own = (w, p, k) => w.list.filter(e => e.p === p && (!k || e.k === k));
+/** Orders a building and waits for it, then puts it on the first place that takes it. */
+function put(w, p, k) {
+  S.command(w, p, { t: "make", k }); assert.equal(w.players[p].q.base && w.players[p].q.base.k, k, k + " was refused: " + S.blocked(w, p, k));
+  for (let i = 0; i < 2000 && !w.players[p].q.base.ready; i++) S.tick(w, []);
+  const hq = own(w, p, "hq")[0];
+  for (let r = 1; r < 14; r++) for (let y = hq.y - r; y < hq.y + 4 + r; y++) for (let x = hq.x - r; x < hq.x + 4 + r; x++) if (S.canPlace(w, p, k, x, y)) { S.command(w, p, { t: "place", x, y }); return own(w, p, k).pop(); }
+  assert.fail("no place for " + k);
+}
+
+test("every map is the same each time, and each start can walk to every other and to ore", () => {
+  for (const m of Maps.LIST) {
+    const a = Maps.build(m.id), b = Maps.build(m.id);
+    assert.deepEqual([a.land, a.ore], [b.land, b.ore]);
+    const seen = new Uint8Array(N * N), [sx, sy] = Maps.STARTS[0], todo = [[sx, sy]]; seen[sy * N + sx] = 1;
+    while (todo.length) { const [x, y] = todo.pop(); for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + i, Y = y + j, t = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || seen[t] || (a.land[t] && a.land[t] !== Maps.BRIDGE)) continue; seen[t] = 1; todo.push([X, Y]); } }
+    for (const [x, y] of Maps.STARTS) {
+      let near = 0; for (let t = 0; t < N * N; t++) if (a.ore[t] && seen[t] && (t % N - x) ** 2 + (Math.floor(t / N) - y) ** 2 < 400) near += a.ore[t];
+      assert.ok(seen[y * N + x], `${m.id}: ${x},${y} is cut off`); assert.ok(near > 15000, `${m.id}: only ${near} ore near ${x},${y}`);
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) assert.equal(a.land[(y + j) * N + x + i], 0, m.id);
+    }
+  }
+});
+
+test("a base grows step by step: needs, ore, a place near your own", () => {
+  const w = battle({ ore: 9000 });
+  assert.match(S.blocked(w, 0, "refinery"), /power/); assert.match(S.blocked(w, 0, "light"), /factory/);
+  put(w, 0, "power"); assert.equal(w.players[0].ore, 8700);
+  put(w, 0, "refinery"); assert.equal(own(w, 0, "harvester").length, 1);
+  assert.equal(S.canPlace(w, 0, "power", 40, 7), false);              // far from everything of theirs
+  put(w, 0, "barracks"); S.command(w, 0, { t: "make", k: "rifle" }); run(w, 40); assert.equal(own(w, 0, "rifle").length, 4);
+  S.command(w, 0, { t: "make", k: "factory" }); const ore = w.players[0].ore; S.command(w, 0, { t: "cancel", k: "factory" }); assert.equal(w.players[0].ore, ore + 1500);
+});
+
+test("a harvester brings ore home by itself", () => {
+  const w = battle(); put(w, 0, "power"); put(w, 0, "refinery"); const ore = w.players[0].ore; run(w, 900);
+  assert.ok(w.players[0].ore > ore + 1000, `${w.players[0].ore - ore} in 90 s`);
+});
+
+test("units find the way over the bridge, and stand apart when they arrive", () => {
+  const w = battle(), ids = own(w, 0).filter(e => !e.b).map(e => e.id); S.command(w, 0, { t: "move", ids, x: 45, y: 20 }); run(w, 700);
+  for (const u of own(w, 0).filter(e => !e.b)) { assert.ok((u.x - 45) ** 2 + (u.y - 20) ** 2 < 16, `${u.k} stopped at ${u.x.toFixed(1)},${u.y.toFixed(1)}`); assert.equal(u.o.t, "idle"); }
+  const t = own(w, 0, "light"); assert.ok((t[0].x - t[1].x) ** 2 + (t[0].y - t[1].y) ** 2 > .5);
+});
+
+test("nobody ever stands in water, rock or a building", () => {
+  const w = battle({ players: [{ name: "A", team: 1, bot: "hard" }, { name: "B", team: 2, bot: "hard" }] });
+  for (let i = 0; i < 2500; i++) { S.tick(w, [], Bot.think); if (i % 50 === 0) for (const u of w.list) if (!u.b) assert.ok(S.walk(w, Math.floor(u.x), Math.floor(u.y)), `${u.k} at ${u.x},${u.y}, tick ${i}`); }
+});
+
+test("tanks beat riflemen, rockets beat tanks, for the same ore", () => {
+  const fight = (a, na, b, nb) => {
+    const w = battle(); w.list.filter(e => !e.b).forEach(e => { w.by.delete(e.id); }); w.list = w.list.filter(e => e.b);
+    const add = (p, k, n, x) => { for (let i = 0; i < n; i++) { const u = { ...proto(k), id: w.next++, p, x, y: 24 + i * .8 }; u.px = u.hx = u.x; u.py = u.hy = u.y; w.list.push(u); w.by.set(u.id, u); } };
+    const proto = k => ({ b: false, k, dx: 0, dy: 1, ax: 0, ay: 1, hp: S.KINDS[k].hp, cd: 0, tg: 0, o: { t: "idle" }, still: 0, clear: false, load: 0 });
+    add(0, a, na, 14); add(1, b, nb, 24); S.command(w, 0, { t: "amove", ids: own(w, 0, a).map(e => e.id), x: 24, y: 26 }); S.command(w, 1, { t: "amove", ids: own(w, 1, b).map(e => e.id), x: 14, y: 26 }); run(w, 600);
+    return own(w, 0, a).length > own(w, 1, b).length ? a : b;
+  };
+  assert.equal(fight("light", 4, "rifle", 28), "light"); assert.equal(fight("rocket", 11, "light", 4), "rocket"); assert.equal(fight("rifle", 25, "rocket", 10), "rifle");
+});
+
+test("orders only move your own, and nonsense is ignored", () => {
+  const w = battle(), theirs = own(w, 1, "light")[0], x = theirs.x;
+  for (const c of [{ t: "move", ids: [theirs.id], x: 5, y: 5 }, { t: "attack", ids: [999], id: 5 }, { t: "make", k: "nope" }, { t: "place", x: 1, y: 1 }, { t: "sell", ids: own(w, 0, "hq").map(e => e.id) }, null]) S.command(w, 0, c);
+  run(w, 30); assert.equal(theirs.x, x); assert.equal(own(w, 0, "hq").length, 1);
+});
+
+test("an engineer takes a damaged building, and only hurts a sound one", () => {
+  const w = battle(), hq = own(w, 1, "hq")[0]; for (const e of own(w, 1)) if (!e.b) { w.by.delete(e.id); w.list.splice(w.list.indexOf(e), 1); }
+  const send = () => { w.players[0].q.troops.push({ k: "engineer", left: 1, time: 1 }); };
+  put(w, 0, "power"); put(w, 0, "barracks"); send(); run(w, 3); const e = own(w, 0, "engineer")[0]; e.x = hq.x - 1.5; e.y = hq.y + .5; S.command(w, 0, { t: "attack", ids: [e.id], id: hq.id }); run(w, 30);
+  assert.equal(hq.p, 1); assert.equal(hq.hp, 2000); hq.hp = 1200; send(); run(w, 3); const f = own(w, 0, "engineer")[0]; f.x = hq.x - 1.5; f.y = hq.y + .5; S.command(w, 0, { t: "attack", ids: [f.id], id: hq.id }); run(w, 30);
+  assert.equal(hq.p, 0); assert.deepEqual(w.over, { team: 1 });
+});
+
+test("the same orders give the same battle; bots play it to the end", () => {
+  const o = { players: [{ name: "A", team: 1, bot: "medium" }, { name: "B", team: 2, bot: "hard" }, { name: "C", team: 1, bot: "easy" }, { name: "D", team: 2, bot: "medium" }] };
+  const a = battle(o), b = battle(o), orders = i => i % 97 === 5 ? [[0, { t: "amove", ids: a.list.filter(e => e.p === 0 && !e.b).map(e => e.id), x: 40, y: 40 }]] : [];
+  for (let i = 0; i < 4000; i++) { const c = orders(i); S.tick(a, c, Bot.think); S.tick(b, JSON.parse(JSON.stringify(c)), Bot.think); if (i % 200 === 0) assert.equal(S.hash(a), S.hash(b), "tick " + i); }
+  for (const map of Maps.LIST) { const w = run(battle({ map: map.id, players: [{ name: "A", team: 1, bot: "hard" }, { name: "B", team: 2, bot: "easy" }] }), 30000, Bot.think); assert.ok(w.over, map.id + " never ended"); assert.equal(w.over.team, 1, map.id); }
+});
+
+test("someone who left is played on by a bot", () => {
+  const w = battle(); S.tick(w, [[1, { t: "left" }]], Bot.think); run(w, 900, Bot.think); assert.ok(own(w, 1, "refinery").length);
+});
+
+test("messages off the network are checked", () => {
+  const read = m => Net.read(JSON.stringify(m));
+  assert.equal(read({ t: "orders", c: [{ t: "hack" }, { t: "make", k: "constructor" }] }), null);
+  assert.deepEqual(read({ t: "orders", c: [{ t: "move", ids: [3], x: 900, y: -4, z: 1 }] }).c, [{ t: "move", ids: [3], x: 63.99, y: 0 }]);
+  assert.deepEqual(read({ t: "turn", n: 4, c: [[1, { t: "left" }], [0, { t: "stop", ids: ["x"] }]] }).c, [[1, { t: "left" }]]);
+  const s = Net.setup({ map: "mars", ore: 1, slots: [{ id: "a", name: "Sam", team: 1 }, { id: "a", team: 2 }, { bot: "hard", team: 9 }] });
+  assert.deepEqual([s.map, s.ore, s.slots.length, s.slots[1].team], ["river", 5000, 2, 4]);
+  assert.equal(Net.problem(s), ""); assert.match(Net.problem({ slots: s.slots.map(x => ({ ...x, team: 1 })) }), /same team/);
+});

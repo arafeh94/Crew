@@ -1,0 +1,8 @@
+{
+  "name": "Command Room",
+  "version": "1.0",
+  "type": "game",
+  "icon": "\uE7C1",
+  "color": "critical",
+  "description": "A real-time strategy game: mine ore, build a base, train troops and tanks, and take the other side's headquarters. Three maps with fog of war. Fight up to three bots alone, or play with and against teammates live."
+}
