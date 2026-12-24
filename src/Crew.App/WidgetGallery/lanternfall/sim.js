@@ -2,7 +2,7 @@
 // (no clock, no Math.random, no sin or cos), so in a live match every PC can play the same battle from the same orders.
 // Loaded by index.html (window.LanternSim, after map.js) and by the node tests.
 (function (root, make) { if (typeof module === "object" && module.exports) module.exports = make(require("./map.js")); else root.LanternSim = make(root.LanternMap); })(typeof self !== "undefined" ? self : this, function (Map_) {
-  const TICKS = 20, sec = s => Math.round(s * TICKS), TOP = 10, WAVE = sec(26), LATE = sec(720), BURN = sec(1800), KEYS = ["q", "w", "e", "r"];
+  const TICKS = 20, sec = s => Math.round(s * TICKS), TOP = 10, WAVE = sec(26), LATE = sec(960), BURN = sec(1800), KEYS = ["q", "w", "e", "r"];
   const HEROES = {
     warden: { name: "Brannoch", title: "The Bell-Warden", role: "Guardian", hp: 640, hpUp: 78, mana: 300, manaUp: 34, atk: 54, atkUp: 5, armour: 6, armourUp: 1.1, speed: 4.6, reach: 2.1, every: 1.55, hpRe: 2.6, manaRe: 1.9, r: .75,
       about: "Stands in front, holds the lane, and rings enemies to a stop.",
@@ -21,15 +21,15 @@
       skills: { q: { name: "Twin Cut", mana: 60, cd: 6, r: 3.3, dmg: [100, 155, 210, 265], aim: true, text: "Both knives, through everyone in front" }, w: { name: "Dark Step", mana: 70, cd: 12, far: 6.5, r: 1.8, dmg: [40, 70, 100, 130], aim: true, fast: true, text: "Vanish and appear where you point, cutting those there" }, e: { name: "Moth Veil", mana: 70, cd: 16, r: 0, secs: [3, 3.5, 4, 4.5], dmg: [50, 85, 120, 155], text: "Nobody sees you, and your next blow hurts more" }, r: { name: "Put Out", mana: 120, cd: 65, r: 5, dmg: [170, 260, 350], text: "Strike the weakest hero near you: harder the more hurt they are" } } },
   };
   const ITEMS = [{ id: "dagger", name: "Dagger", cost: 450, does: "Strike 18% faster", haste: .18 }, { id: "mace", name: "Mace", cost: 600, does: "+22 attack", atk: 22 }, { id: "shield", name: "Shield", cost: 650, does: "+220 health, +5 armour", hp: 220, armour: 5 }, { id: "lamp", name: "Hand Lantern", cost: 400, does: "See further, mana comes back faster", see: 4, manaRe: 2.5 }, { id: "estoc", name: "Estoc", cost: 1300, does: "+48 attack", atk: 48 }, { id: "hammer", name: "War Hammer", cost: 1500, does: "+30 attack, blows slow", atk: 30, slows: true }], MOST = 6;
-  const GUARD = { hp: 330, atk: 17, armour: 1, speed: 3.7, reach: 1.9, every: 1.2, r: .5 }, SHRINE = { hp: 1500, atk: 105, armour: 9, reach: 8.6, every: 1.35, r: 2.4 }, KEEP = { hp: 2600, atk: 0, armour: 8, reach: 0, every: 9, r: 3.1 }, SEE = { hero: 10.5, guard: 6.5, shrine: 11, keep: 13, post: 9 };
-  const XP = [0, 180, 420, 720, 1080, 1500, 1980, 2520, 3120, 3800], LEARN = ["q", "e", "w", "q", "q", "r", "e", "e", "w", "r"], rank = (h, k) => LEARN.slice(0, h.lvl).filter(x => x === k).length;
+  const GUARD = { hp: 330, atk: 17, armour: 1, speed: 3.7, reach: 1.9, every: 1.2, r: .5 }, SHRINE = { hp: 1900, atk: 105, armour: 9, reach: 8.6, every: 1.35, r: 2.4 }, KEEP = { hp: 3600, atk: 0, armour: 8, reach: 0, every: 9, r: 3.1 }, SEE = { hero: 10.5, guard: 6.5, shrine: 11, keep: 13, post: 9 };
+  const XP = [0, 180, 430, 760, 1180, 1700, 2320, 3040, 3860, 4800], LEARN = ["q", "e", "w", "q", "q", "r", "e", "e", "w", "r"], rank = (h, k) => LEARN.slice(0, h.lvl).filter(x => x === k).length;
   const sq = v => v * v, far = (a, b) => Math.sqrt(sq(a.x - b.x) + sq(a.z - b.z));
 
   /** A new battle. players: [{side, hero, bot: "easy"|"medium"|"hard"|""}] in the order their orders name them. */
   function create({ seed = 1, players }) {
-    const w = { tick: 0, seed: seed >>> 0, id: 1, list: [], by: new Map(), shots: [], bolts: [], zones: [], heroes: [], events: [], kills: [0, 0], over: -1 };
-    for (const p of Map_.PLACES) { const K = p.k === "keep" ? KEEP : p.k === "shrine" ? SHRINE : null; add(w, { k: p.k, p: p.p, x: p.x, z: p.z, s: p.s, hp: K ? K.hp : 1, max: K ? K.hp : 1, K, fx: 0, fz: 1 }); }
-    players.forEach((p, i) => { const K = HEROES[p.hero], h = add(w, { k: "hero", p: p.side, hero: p.hero, who: i, bot: p.bot || "", K, lvl: 1, xp: 0, gold: 500, items: [], cds: { q: 0, w: 0, e: 0, r: 0 }, kills: 0, deaths: 0, assists: 0, last: 0, hurt: new Map() }); w.heroes.push(h); h.max = h.maxMana = 0; stats(h); spawn(h, i); });
+    const w = { tick: 0, seed: seed >>> 0, id: 1, list: [], by: new Map(), shots: [], bolts: [], zones: [], heroes: [], events: [], kills: [0, 0], over: -1, walls: [], lanes: players.length < 5 ? [1] : [0, 1, 2] };   // small matches are fought in the middle
+    for (const p of Map_.PLACES) { const K = p.k === "keep" ? KEEP : p.k === "shrine" ? SHRINE : null; add(w, { k: p.k, p: p.p, x: p.x, z: p.z, s: p.s, lane: p.lane, hp: K ? K.hp : 1, max: K ? K.hp : 1, K, fx: 0, fz: 1 }); }
+    w.walls = w.list.filter(e => e.k !== "post"); players.forEach((p, i) => { const K = HEROES[p.hero], h = add(w, { k: "hero", p: p.side, hero: p.hero, who: i, bot: p.bot || "", K, lvl: 1, xp: 0, gold: 500, items: [], cds: { q: 0, w: 0, e: 0, r: 0 }, kills: 0, deaths: 0, assists: 0, last: 0, hurt: new Map() }); h.lane = -1; h.plan = 0; w.heroes.push(h); h.max = h.maxMana = 0; stats(h); spawn(h, i); });
     return w;
   }
   function add(w, e) { Object.assign(e, { id: w.id++, cd: 0, wind: 0, slow: 0, slowBy: 1, stun: 0, shield: 0, shieldT: 0, nodie: 0, weak: 0, weakBy: 1, rage: 0, quick: 0, root: 0, hide: 0, edge: 0, push: 0, px: 0, pz: 0, dead: 0, order: null, tg: 0, moving: false, act: null }); w.list.push(e); w.by.set(e.id, e); return e; }
@@ -39,16 +39,16 @@
     const K = h.K, n = h.lvl - 1, sum = k => h.items.reduce((a, i) => a + (ITEMS[i][k] || 0), 0), a = h.max ? h.hp / h.max : 1, b = h.maxMana ? h.mana / h.maxMana : 1;
     h.max = Math.round(K.hp + K.hpUp * n + sum("hp")); h.maxMana = Math.round(K.mana + K.manaUp * n); h.hp = h.max * a; h.mana = h.maxMana * b; h.atk = K.atk + K.atkUp * n + sum("atk"); h.armour = K.armour + K.armourUp * n + sum("armour"); h.haste = 1 + sum("haste"); h.see = SEE.hero + sum("see"); h.manaRe = K.manaRe + .15 * n + sum("manaRe"); h.hpRe = K.hpRe + .35 * n; h.slows = h.items.some(i => ITEMS[i].slows);
   }
-  const home = p => Map_.at(p ? Map_.LEN - 9 : 9), atHome = h => { const [x, z] = home(h.p); return sq(h.x - x) + sq(h.z - z) < 64; };
-  function spawn(h, i = 0) { const [x, z] = home(h.p); h.x = x + (i % 3 - 1) * 1.6; h.z = z + 1.2; h.fx = h.p ? -1 : 1; h.fz = 0; h.hp = h.max; h.mana = h.maxMana; h.dead = 0; h.order = null; h.tg = 0; h.act = null; h.push = h.stun = h.slow = h.weak = h.rage = h.quick = h.root = h.hide = h.edge = h.nodie = h.shield = h.shieldT = h.wind = 0; }
+  const home = Map_.home, atHome = h => { const [x, z] = home(h.p); return sq(h.x - x) + sq(h.z - z) < 64; };
+  function spawn(h, i = 0) { const [x, z] = home(h.p); const q = (i % 5 - 2) * 1.35; h.x = x + q; h.z = z + q; h.way = null; h.fx = h.p ? -1 : 1; h.fz = 0; h.hp = h.max; h.mana = h.maxMana; h.dead = 0; h.order = null; h.tg = 0; h.act = null; h.push = h.stun = h.slow = h.weak = h.rage = h.quick = h.root = h.hide = h.edge = h.nodie = h.shield = h.shieldT = h.wind = 0; }
 
   const foes = (a, b) => b.p >= 0 && a.p !== b.p, solid = e => e.k !== "post", alive = e => e && !e.dead && (e.k === "post" || e.hp > 0), size = e => e.K ? e.K.r : .4;
   /** Whether a side sees a place: near its lit lanterns, its buildings and its people. */
   function sees(w, p, x, z) { for (const e of w.list) { if (e.p !== p || e.dead) continue; const r = e.k === "hero" ? e.see : SEE[e.k]; if (sq(e.x - x) + sq(e.z - z) < r * r) return true; } return false; }
   /** Whether a side sees someone: near its light, and not under a veil. */
   const spots = (w, p, e) => e.p === p || !(e.hide > w.tick) && sees(w, p, e.x, e.z);
-  /** A keep's lantern is safe while one of its shrines stands. */
-  const safe = (w, e) => e.k === "keep" && w.list.some(q => q.k === "shrine" && q.p === e.p && !q.dead) || e.k === "shrine" && w.list.some(q => q.k === "shrine" && q.p === e.p && !q.dead && (e.p ? q.s < e.s : q.s > e.s));
+  /** A keep is safe until both shrines of one lane are down; a lane's inner shrine is safe until its outer one is. */
+  const safe = (w, e) => { if (e.k !== "keep" && e.k !== "shrine") return false; const up = [0, 0, 0]; let out = false; for (const q of w.walls) if (q.k === "shrine" && q.p === e.p && !q.dead) { up[q.lane]++; if (q.lane === e.lane && q.s > e.s) out = true; } return e.k === "keep" ? up.every(n => n > 0) : out; };
 
   function harm(w, from, to, dmg, how) {
     if (!alive(to) || to.k === "post") return 0; if (safe(w, to)) { w.events.push({ t: "safe", id: to.id }); return 0; }
@@ -64,7 +64,7 @@
     else if (e.k === "hero") {
       e.deaths++; e.back = w.tick + sec(5 + e.lvl * 2.2); w.kills[1 - e.p]++; const helped = [...e.hurt].filter(([, t]) => w.tick - t < sec(9)).map(([id]) => w.by.get(id)), k = by && by.k === "hero" ? by : helped[helped.length - 1]; if (k) { k.kills++; gain(w, k, 0, 220 + e.lvl * 15); w.events.push({ t: "gold", id: e.id, to: k.id, n: 220 + e.lvl * 15 }); } helped.forEach(h => { if (h !== k) { h.assists++; gain(w, h, 0, 90); } }); near.forEach(h => gain(w, h, Math.round((120 + e.lvl * 45) / near.length), 0)); e.hurt.clear();
       w.events.push({ t: "kill", id: e.id, by: k ? k.id : 0 });
-    } else if (e.k === "shrine") { w.heroes.forEach(h => { if (h.p !== e.p) gain(w, h, 120, 200); }); w.events.push({ t: "shrine", id: e.id }); } else if (e.k === "keep") { w.over = 1 - e.p; w.events.push({ t: "over", side: w.over }); }
+    } else if (e.k === "shrine") { w.heroes.forEach(h => { if (h.p !== e.p) gain(w, h, 100, 160); }); w.events.push({ t: "shrine", id: e.id }); } else if (e.k === "keep") { w.over = 1 - e.p; w.events.push({ t: "over", side: w.over }); }
     if (e.k !== "hero") w.events.push({ t: "fall", id: e.id });
   }
 
@@ -110,7 +110,7 @@
   // ---------- orders
   function obey(w, h, c) {
     if (!h || h.dead || w.over >= 0) return; const stop = () => { if (h.act && h.act.k === "home") h.act = null; h.tg = 0; };
-    if (c.t === "go" || c.t === "amove") { stop(); h.wind = 0; h.order = { t: c.t, x: c.x, z: c.z }; } else if (c.t === "hit") { const e = w.by.get(c.id); if (alive(e) && foes(h, e) && solid(e)) { stop(); h.order = { t: "hit", id: e.id }; } } else if (c.t === "light") { const e = w.by.get(c.id); if (e && e.k === "post" && e.p !== h.p) { stop(); h.order = { t: "light", id: e.id }; } }
+    if (c.t === "go" || c.t === "amove") { stop(); h.wind = 0; const [x, z] = Map_.stand(c.x, c.z); h.order = { t: c.t, x, z }; } else if (c.t === "hit") { const e = w.by.get(c.id); if (alive(e) && foes(h, e) && solid(e)) { stop(); h.order = { t: "hit", id: e.id }; } } else if (c.t === "light") { const e = w.by.get(c.id); if (e && e.k === "post" && e.p !== h.p) { stop(); h.order = { t: "light", id: e.id }; } }
     else if (c.t === "stop") { stop(); h.order = { t: "stop" }; } else if (c.t === "cast" && KEYS.includes(c.k)) cast(w, h, c.k, c.x, c.z); else if (c.t === "home") { if (!h.act && h.stun <= w.tick) { h.order = { t: "stop" }; h.tg = 0; h.act = { k: "home", at: w.tick, end: w.tick + sec(4.5) }; w.events.push({ t: "home", id: h.id }); } }
     else if (c.t === "buy") { const i = ITEMS.findIndex(q => q.id === c.id); if (i >= 0 && h.gold >= ITEMS[i].cost && h.items.length < MOST && atHome(h)) { h.gold -= ITEMS[i].cost; h.items.push(i); stats(h); w.events.push({ t: "buy", id: h.id }); } }
   }
@@ -118,12 +118,12 @@
   // ---------- moving
   function walk(w, e, x, z, stop) {
     let gx = x, gz = z; const d0 = Math.sqrt(sq(x - e.x) + sq(z - e.z)); if (d0 <= stop) return true;
-    if (d0 > 9) { const a = Map_.near(e.x, e.z), b = Map_.near(x, z); if (Math.abs(a.s - b.s) > 8) { [gx, gz] = Map_.at(a.s + (b.s > a.s ? 6 : -6)); } }
+    if (e.k === "hero" && d0 > 3) { let q = e.way; if (!q || w.tick >= q.t || Math.abs(q.X - x) + Math.abs(q.Z - z) > 2.5 || sq(q.x - e.x) + sq(q.z - e.z) < 1) { const [a, b] = Map_.route(e.x, e.z, x, z); q = e.way = { X: x, Z: z, x: a, z: b, t: w.tick + 8, on: a === x && b === z }; } if (!q.on) { gx = q.x; gz = q.z; } }
     let dx = gx - e.x, dz = gz - e.z, d = Math.sqrt(dx * dx + dz * dz) || 1; dx /= d; dz /= d;
     for (const q of w.solid) { if (q === e || q.dead) continue; const ox = q.x - e.x, oz = q.z - e.z, r = size(q) + size(e) + .5, on = ox * dx + oz * dz; if (on < 0 || on > r + 2.6 || on > d) continue; const side = ox * dz - oz * dx; if (Math.abs(side) < r) { const s = side > 0 ? 1 : -1, k = 1.25 * (1 - on / (r + 2.6)); dx -= dz * s * k; dz += dx * s * k; const l = Math.sqrt(dx * dx + dz * dz) || 1; dx /= l; dz /= l; } }
     const v = e.speedNow / TICKS, m = Math.min(v, d0 - stop + .01); e.x += dx * m; e.z += dz * m; e.fx = dx; e.fz = dz; e.moving = true; return false;
   }
-  function keepIn(w, e) { const a = Map_.near(e.x, e.z), most = Map_.HALF + (a.s < 12 || a.s > Map_.LEN - 12 ? 3 : 0); if (a.d > most) { e.x = a.x + (e.x - a.x) / a.d * most; e.z = a.z + (e.z - a.z) / a.d * most; } for (const q of w.solid) { if (q.dead) continue; const r = size(q) + size(e), x = e.x - q.x, z = e.z - q.z, d = Math.sqrt(x * x + z * z); if (d < r && d > .001) { e.x = q.x + x / d * r; e.z = q.z + z / d * r; } } }
+  function keepIn(w, e) { [e.x, e.z] = Map_.stand(e.x, e.z); for (const q of w.solid) { if (q.dead) continue; const r = size(q) + size(e), x = e.x - q.x, z = e.z - q.z, d = Math.sqrt(x * x + z * z); if (d < r && d > .001) { e.x = q.x + x / d * r; e.z = q.z + z / d * r; } } }
 
   // ---------- fighting
   function strike(w, e, t) {
@@ -141,7 +141,7 @@
     for (const t of w.list) { if (!alive(t) || !solid(t) || !foes(e, t) || t.hide > w.tick || safe(w, t)) continue; const d = far(e, t) - size(t); if (d > r) continue; const v = d + (t.k === "guard" ? 0 : t.k === "hero" ? 3 : 1); if (v < val) { val = v; best = t; } } return best;
   }
   function heroAct(w, h) {
-    if (h.act) { if (h.act.k === "home") { if (w.tick >= h.act.end) { const [x, z] = home(h.p); w.events.push({ t: "blink", id: h.id, x: h.x, z: h.z }); h.x = x; h.z = z + 1.2; h.act = null; } return; } if (w.tick === h.act.hit) land(w, h); if (w.tick >= h.act.end) h.act = null; return; }
+    if (h.act) { if (h.act.k === "home") { if (w.tick >= h.act.end) { const [x, z] = home(h.p); w.events.push({ t: "blink", id: h.id, x: h.x, z: h.z }); h.x = x; h.z = z; h.act = null; } return; } if (w.tick === h.act.hit) land(w, h); if (w.tick >= h.act.end) h.act = null; return; }
     const o = h.order; if (h.wind) { if (w.tick >= h.wind) blow(w, h); return; } if (!o || o.t === "stop") { const t = w.by.get(h.tg); if (o && o.t === "stop" && !h.tg) return; if (alive(t) && far(h, t) < h.K.reach + 4.6 && spots(w, h.p, t)) return strike(w, h, t); h.tg = 0; if (w.tick % 5 === 0 && !(h.hide > w.tick)) { const n = pick(w, h, Math.max(5, h.K.reach)); if (n) h.tg = n.id; } return; }
     if (o.t === "go") { if (walk(w, h, o.x, o.z, .12) || stuck(w, h)) h.order = null; return; } if (o.t === "hit") { const t = w.by.get(o.id); if (!alive(t) || !spots(w, h.p, t)) { h.order = null; return; } h.tg = t.id; return strike(w, h, t); }
     if (o.t === "light") { const t = w.by.get(o.id); if (!t || t.p === h.p) { h.order = null; return; } if (!walk(w, h, t.x, t.z, 1.7)) { o.n = 0; return; } h.fx = (t.x - h.x) / 1.7; h.fz = (t.z - h.z) / 1.7; if (++o.n >= sec(2)) { t.p = h.p; h.order = null; gain(w, h, 45, 60); w.events.push({ t: "light", id: t.id, by: h.id }); } return; }
@@ -151,9 +151,9 @@
 
   /** One step. orders: [[player, order]]. Returns what happened, for the picture and the sound. */
   function tick(w, orders, think) {
-    w.tick++; w.events = []; w.solid = w.list.filter(e => e.k === "shrine" || e.k === "keep"); if (w.over >= 0) return w.events;
+    w.tick++; w.events = []; w.solid = w.walls; if (w.over >= 0) return w.events;
     for (const [i, c] of orders || []) if (c.t === "left") { if (w.heroes[i]) w.heroes[i].bot = "medium"; } else obey(w, w.heroes[i], c); const turn = l => w.tick % 2 ? l : [...l].reverse(); if (think) for (const h of turn(w.heroes)) if (h.bot) for (const c of think(w, h) || []) obey(w, h, c);
-    if (w.tick % WAVE === sec(4)) for (const p of [0, 1]) for (let i = 0; i < 4; i++) { const [x, z] = Map_.at(p ? Map_.LEN - 11 + i * 1.3 : 11 - i * 1.3, (i % 2 ? 1 : -1) * .9), up = 1 + Math.min(1.2, w.tick / sec(900)); add(w, { k: "guard", p, x, z, K: GUARD, hp: GUARD.hp * up, max: GUARD.hp * up, fx: p ? -1 : 1, fz: 0 }); }
+    if (w.tick % WAVE === sec(4)) for (const l of w.lanes) for (let i = 0; i < 4; i++) for (const p of w.tick / WAVE & 1 ? [1, 0] : [0, 1]) { const q = Map_.at(l, 12 - i * 1.3, (i % 2 ? 1 : -1) * .9), [x, z] = p ? [q[1], q[0]] : q, up = 1 + Math.min(1.2, w.tick / sec(900)); add(w, { k: "guard", p, x, z, lane: l, K: GUARD, hp: GUARD.hp * up, max: GUARD.hp * up, fx: p ? -1 : 1, fz: 0 }); }
     if (w.tick === BURN) w.events.push({ t: "burn" }); if (w.tick >= BURN && w.tick % TICKS === 0) for (const e of turn(w.list)) if ((e.k === "shrine" || e.k === "keep") && !e.dead) { e.hp -= e.max * .004; if (e.hp <= 0) fall(w, e, null); if (w.over >= 0) return w.events; }
     for (const e of turn(w.list)) {   // neither side always goes first
       if (e.k === "post") continue; if (e.dead) { if (e.k === "hero" && w.tick >= e.back) { spawn(e, e.who); w.events.push({ t: "back", id: e.id }); } continue; }
@@ -162,7 +162,7 @@
       if (e.push > 0) { e.push--; e.x += e.px / TICKS; e.z += e.pz / TICKS; if (e.rush) { for (const q of around(w, e, 1.3, t => foes(e, t) && !e.rush.hit.has(t.id))) { e.rush.hit.add(q.id); harm(w, e, q, e.K.skills.w.dmg[e.rush.n], "spell"); slow(w, q, .5, 2); } if (!e.push) e.rush = null; } keepIn(w, e); if (e.act && w.tick >= e.act.end) e.act = null; continue; }
       if (e.stun > w.tick) continue;
       if (e.k === "hero") heroAct(w, e);
-      else if (e.k === "guard" || e.k === "shrine") { if (e.wind) { if (w.tick >= e.wind) blow(w, e); continue; } let t = w.by.get(e.tg); if (!alive(t) || t.hide > w.tick || (w.tick + e.id) % 12 === 0) { t = pick(w, e, e.k === "shrine" ? SHRINE.reach : 6); e.tg = t ? t.id : 0; } if (t) strike(w, e, t); else if (e.k === "guard") { const s = Map_.near(e.x, e.z).s, [x, z] = Map_.at(s + (e.p ? -7 : 7), (e.id % 3 - 1) * 1.3); walk(w, e, x, z, .2); } }
+      else if (e.k === "guard" || e.k === "shrine") { if (e.wind) { if (w.tick >= e.wind) blow(w, e); continue; } let t = w.by.get(e.tg); if (!alive(t) || t.hide > w.tick || (w.tick + e.id) % 12 === 0) { t = pick(w, e, e.k === "shrine" ? SHRINE.reach : 6); e.tg = t ? t.id : 0; } if (t) strike(w, e, t); else if (e.k === "guard") { const s = Map_.near(e.x, e.z, e.lane).s, [x, z] = Map_.at(e.lane, s + (e.p ? -5 : 5), (e.id % 3 - 1) * 1.3); walk(w, e, x, z, .2); } }
       if (w.over >= 0) return w.events;
     }
     const m = w.list.filter(e => !e.dead && (e.k === "hero" || e.k === "guard")); for (let i = 0; i < m.length; i++) for (let j = i + 1; j < m.length; j++) { const a = m[i], b = m[j], r = size(a) + size(b), x = b.x - a.x, z = b.z - a.z, d2 = x * x + z * z; if (d2 >= r * r || d2 < 1e-6) continue; const d = Math.sqrt(d2), k = (r - d) / d * .3, wa = a.k === "hero" && b.k === "guard" ? .25 : a.k === "guard" && b.k === "hero" ? .75 : .5; a.x -= x * k * wa * 2; a.z -= z * k * wa * 2; b.x += x * k * (1 - wa) * 2; b.z += z * k * (1 - wa) * 2; } for (const e of m) keepIn(w, e);
