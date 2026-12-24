@@ -1,0 +1,8 @@
+{
+  "name": "Tawla",
+  "version": "1.0",
+  "type": "game",
+  "icon": "\uECCB",
+  "color": "warning",
+  "description": "Backgammon the way it is played at home: Mahbusa, where a single checker gets locked in place, and Sheshbesh, the classic. Play a bot on three levels, or invite a teammate to a live match."
+}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tawla</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <span class="tile" aria-hidden="true"><svg viewBox="0 0 20 20" width="20" height="20"><rect x="1" y="1" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><g fill="currentColor"><circle cx="5.6" cy="5.6" r="1.8"/><circle cx="10" cy="10" r="1.8"/><circle cx="14.4" cy="14.4" r="1.8"/></g></svg></span>
+  <div class="name"><h1>Tawla<span id="crewVer" hidden></span></h1><p id="sub">Play a bot, or a teammate live</p></div>
+  <button type="button" class="btn" id="rules"><i class="g" aria-hidden="true">&#xE897;</i>Rules</button>
+  <button type="button" class="btn" id="undo" hidden><i class="g" aria-hidden="true">&#xE7A7;</i>Undo</button>
+  <button type="button" class="btn" id="resign" hidden><i class="g" aria-hidden="true">&#xE7C1;</i>Resign</button>
+</header>
+<main id="start">
+  <div class="invite card" id="invite" hidden><span id="inviteT"></span><button type="button" class="btn primary" id="inviteYes">Join</button><button type="button" class="btn" id="inviteNo">Not now</button></div>
+  <h2>Game</h2>
+  <div class="games" id="games" role="group" aria-label="Game"></div>
+  <h2>Play against</h2>
+  <ul class="card people" id="people"></ul>
+  <h2>Match</h2>
+  <div class="card match"><span class="muted">First to</span><div class="seg" id="to" role="group" aria-label="First to"></div><span class="muted">Time per move</span><div class="seg" id="clock" role="group" aria-label="Time per move"></div></div>
+  <p class="muted" id="foot" hidden></p>
+</main>
+<main id="play" hidden>
+  <div class="wood"><svg id="board" viewBox="0 0 940 696" role="group" aria-label="Board"></svg></div>
+  <aside>
+    <div class="card who" id="who1"></div>
+    <div class="card log"><h2>Moves</h2><ol id="log"></ol><div class="tip"><b id="tipT"></b><p id="tip"></p></div></div>
+    <div class="card who" id="who0"></div>
+    <button type="button" class="btn primary" id="done" disabled>Done</button>
+  </aside>
+</main>
+<dialog id="over" aria-labelledby="overT"><h2 id="overT"></h2><p id="overP"></p><div class="acts"><button type="button" class="btn primary" id="overYes"></button><button type="button" class="btn" id="overNo">Menu</button></div></dialog>
+<dialog id="help" aria-labelledby="helpT"><h2 id="helpT">How to play</h2>
+  <p>Move your checkers from 24 down to your home, 1 to 6, then take them off. The first to take all 15 off wins. Both dice are played if they can be; a double is played four times.</p>
+  <h3>Mahbusa</h3><p>Everyone starts from one point. Land on a single checker and it is locked until you leave. If your last checker on 24, the mother, gets locked, you lose two points at once.</p>
+  <h3>Sheshbesh</h3><p>Land on a single checker and it goes to the bar. It has to come back in before anything else moves.</p>
+  <p>A win is one point, or two when the other player took nothing off.</p><form method="dialog"><button class="btn primary">OK</button></form></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="dev-mock.js"></script>
+<script src="rules.js"></script>
+<script src="bot.js"></script>
+<script src="crew-room.js"></script>
+<script src="room.js"></script>
+<script src="crew-party.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
