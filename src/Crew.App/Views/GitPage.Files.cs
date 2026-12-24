@@ -17,7 +17,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The Git tab's Files (the left column's third tab): the repo's folder as an explorer. A tree of the files git lists
 /// (tracked, and new ones it doesn't ignore; folders closed until opened) with each one's status letter. Above it,
-/// New file, New folder, Refresh, Locate, Collapse and Expand all, and Search in files, with a ⋯ menu. Rows pick one
+/// Run (Reload while it runs), Run file, Console, New folder, Locate, Collapse and Expand all, with a ⋯ menu. Rows pick one
 /// at a time, or several with Ctrl and Shift; arrow keys move, Enter opens, F2 renames, Delete deletes. Ctrl+C, X
 /// and V copy, cut and paste (with Explorer too); Ctrl+Z undoes the last change; Ctrl+N makes a file. A right-click
 /// menu offers all of it, and dragging moves files (Ctrl copies, and files dropped from Explorer come in). Picked files
@@ -199,22 +199,19 @@ internal sealed partial class GitPage
         };
         var runs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Children = { run, runFile } };
         // The tools, and the order they move into ⋯ when the row is too narrow (least used first; Run, Run file and ⋯ stay).
-        var newFile = Tool("\uE710", "New file", () => NewItem(NewTarget(), folder: false, _dirHead)); // Ctrl+N too, in the middle of the page
+        // New file (Ctrl+N), Refresh and Search (Ctrl+Shift+F) are in the tree's right-click menu.
+        var console = Tool("\uE756", "Console", OpenConsole);
         var newFolder = Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
-        var refresh = Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
         var locate = Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
         var collapse = Tool("\uE73F", "Collapse all", CollapseAll);
         var expand = Tool("\uE740", "Expand all", ExpandAll);
-        var search = Tool("\uE721", "Search", () => OpenFind());
         _toolsByNeed =
         [
             (expand, "Expand all", "\uE740", ExpandAll),
             (collapse, "Collapse all", "\uE73F", CollapseAll),
             (locate, "Locate", "\uE81D", () => Locate(_activeTab?.Path, focus: true)),
-            (refresh, "Refresh", "\uE72C", () => _ = LoadDirAsync()),
             (newFolder, "New folder", "\uE8F4", () => NewItem(NewTarget(), folder: true, _dirHead)),
-            (search, "Search", "\uE721", () => OpenFind()),
-            (newFile, "New file", "\uE710", () => NewItem(NewTarget(), folder: false, _dirHead)),
+            (console, "Console", "\uE756", OpenConsole),
         ];
         var more = Tool("\uE712", "More", () => { });
         var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
@@ -839,7 +836,6 @@ internal sealed partial class GitPage
         foreach (var t in hidden) menu.Items.Add(MenuItem(t.Name, t.Glyph, t.Run));
         if (hidden.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem("Open in Explorer", "\uE838", () => Reveal(_repo, select: false)));
-        menu.Items.Add(MenuItem("Open in terminal", "\uE756", () => OpenTerminalAt(_repo)));
         if (AgentApps.CodeExe() is not null) menu.Items.Add(MenuItem("Open in VS Code", "\uE943", () => OpenInCode(_repo)));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem("Run tests", "\uE9D5", () => RunTests(_repo), enabled: _repo.Length > 0));
@@ -878,18 +874,29 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>Crew's own terminal (the default one in Settings → Terminals), started in a folder.</summary>
-    private void OpenTerminalAt(string folder)
+    /// <summary>Console: a terminal in the project's main folder, in the bottom panel as its runs, its venv active.</summary>
+    private void OpenConsole()
+    {
+        if (_repo.Length > 0) OpenTerminalAt(_repo, console: true);
+    }
+
+    /// <summary>
+    /// Crew's own terminal (the default one in Settings → Terminals), started in a folder. <paramref name="console"/>:
+    /// exactly there (not Project settings' working folder), in the bottom panel.
+    /// </summary>
+    private void OpenTerminalAt(string folder, bool console = false)
     {
         var p = Terminals.DefaultProfile(_host.Settings);
         if (Crew.Core.Settings.CommandInputs.Parse(p.Command).Count > 0) p = Terminals.DefaultProfiles()[0]; // one that asks for inputs first: the plain one
         // The repo's own: in Project settings' working folder; any terminal of it with the project's environment
         // (its .env files and variables, its venv active).
-        if (_repo.Length > 0 && string.Equals(folder.TrimEnd('\\', '/'), _repo.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        if (!console && _repo.Length > 0 && string.Equals(folder.TrimEnd('\\', '/'), _repo.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
             folder = ProjectRuns.WorkFolder(_repo, ProjectOf(_repo));
         var here = new Crew.Core.Settings.TerminalProfile { Name = Name(folder), Command = p.Command, Folder = folder, CrewTools = p.CrewTools };
         var env = _repo.Length > 0 && RepoFileOps.Rel(_repo, folder) is not null ? ProjectEnv(_repo) : null;
-        if (Terminals.OpenProfile(here, env: env) is { } why) Toast(_root, why, error: true);
+        var id = Terminals.NewId();
+        if (console) MainWindow.OpenDocked(id);
+        if (Terminals.OpenProfile(here, id: id, env: env) is { } why) Toast(_root, why, error: true);
     }
 
     /// <summary>VS Code on a folder, or on a file at a line.</summary>

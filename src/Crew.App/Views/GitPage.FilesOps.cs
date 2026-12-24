@@ -158,9 +158,9 @@ internal sealed partial class GitPage
                 ShowDir();
             });
         }
+        Add("Refresh", "\uE72C", () => _ = LoadDirAsync());
         if (path is null)
         {
-            Add("Refresh", "\uE72C", () => _ = LoadDirAsync());
             Add("Collapse all", "\uE73F", CollapseAll);
             Add("Expand all", "\uE740", ExpandAll);
         }
