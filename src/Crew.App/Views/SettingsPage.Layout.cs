@@ -679,13 +679,6 @@ public sealed partial class SettingsPage
         return Group(server.Root, key.Root, newKey.Root);
     }
 
-    private static void CopyText(string text)
-    {
-        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        data.SetText(text);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
-    }
-
     /// <summary>Runs a share (Share, Create key) and says how it went in a toast at <paramref name="anchor"/>.</summary>
     private async Task KvShareAsync(Button button, FrameworkElement anchor, Func<Task<Crew.Core.Kv.KvShareResult>> run, Func<Crew.Core.Kv.KvShareResult, string> ok)
     {

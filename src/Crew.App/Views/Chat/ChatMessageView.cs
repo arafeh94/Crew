@@ -35,6 +35,7 @@ internal sealed class ChatMessageView
     private readonly TextBlock? _sender;
     private readonly Border _bubble;
     private readonly TextBlock _text;
+    private readonly ChatCopyMenu _menu;
     private FrameworkElement? _content;
     private bool _hasCode;
     private int _lines;
@@ -89,6 +90,8 @@ internal sealed class ChatMessageView
             HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Child = _body,
         };
+        _menu = new ChatCopyMenu(_bubble, () => Post);
+        _text.ContextFlyout = _menu.Menu;
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _pictures = new ChatPictureStrip(mine ? HorizontalAlignment.Right : HorizontalAlignment.Left);
@@ -187,6 +190,7 @@ internal sealed class ChatMessageView
     {
         _text.Inlines.Clear();
         _text.TextHighlighters.Clear();
+        _menu.Links.Clear();
         _hasCode = false;
         _lines = 0;
         var ink = ChatInk.Of(post.Mine);
@@ -202,7 +206,7 @@ internal sealed class ChatMessageView
         if (blocks is not null && blocks.Any(b => b is not Markup.Paragraph))
         {
             _hasCode = blocks.Any(b => b is Markup.CodeBlock);
-            Place(new Border { Child = ChatBlocks.Build(blocks, ink, (text, lines) => Write(text, lines, post, ink)) });
+            Place(new Border { Child = ChatBlocks.Build(blocks, ink, (text, lines) => Write(text, lines, post, ink), _menu.Menu) });
             return;
         }
         // Words, with at most bold, links and the like in them: one text, so a selection goes across all of it.
@@ -221,7 +225,7 @@ internal sealed class ChatMessageView
     }
 
     /// <summary>Lines of Markup into a text: bold, italic, struck, code on a chip, links, and in the words what <see cref="Words"/> finds.</summary>
-    private static void Write(TextBlock text, IReadOnlyList<string> lines, ChatPost post, ChatInk ink)
+    private void Write(TextBlock text, IReadOnlyList<string> lines, ChatPost post, ChatInk ink)
     {
         var chips = new TextHighlighter { Background = ink.Chip, Foreground = ink.Text };
         var at = 0;
@@ -241,6 +245,7 @@ internal sealed class ChatMessageView
                     web.Inlines.Add(Styled(new Run { Text = part.Text }, part.Style));
                     web.Click += async (_, _) => await OpenLinkAsync(uri!);
                     text.Inlines.Add(web);
+                    _menu.Links.Add((text, web, href));
                 }
                 else Words(text, part.Text, post, ink, part.Style);
                 at += part.Text.Length;
@@ -259,7 +264,7 @@ internal sealed class ChatMessageView
     }
 
     /// <summary>Words into a text, with their mentions, issue keys, places in code and addresses.</summary>
-    private static void Words(TextBlock text, string words, ChatPost post, ChatInk ink, Markup.Style style)
+    private void Words(TextBlock text, string words, ChatPost post, ChatInk ink, Markup.Style style)
     {
         foreach (var span in ChatView.Spans(words, post.Mentions, AppHost.Instance.Settings.ProjectKeys, ChatCode.RepoNames(), ChatCode.Branches))
         {
@@ -288,6 +293,7 @@ internal sealed class ChatMessageView
                     web.Inlines.Add(Styled(new Run { Text = span.Text }, style));
                     web.Click += async (_, _) => await OpenLinkAsync(uri);
                     text.Inlines.Add(web);
+                    _menu.Links.Add((text, web, url));
                     break;
                 default:
                     text.Inlines.Add(Styled(new Run { Text = span.Text }, style));
