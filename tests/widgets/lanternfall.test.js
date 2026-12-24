@@ -35,7 +35,7 @@ test("Grave Hunger heals from blows, Charge covers ground", () => {
 });
 const pair = (hero, d = 4) => { const w = S.create({ seed: 7, players: [{ side: 0, hero, bot: "" }, { side: 1, hero: "horn", bot: "" }] }), [a, b] = meet(w, d); run(w, 1, { 0: [[0, { t: "stop" }], [1, { t: "stop" }]] }); return { w, a, b, cast: (k, x = b.x, z = b.z) => ({ 0: [[0, { t: "cast", k, x, z }]] }) }; };
 test("Wick: fire bursts where it lands, light heals, glare weakens, the sun falls late", () => {
-  { const { w, b, cast } = pair("wick", 7); const e = run(w, 30, cast("q")); assert.ok(e.some(x => x.t === "zone" && x.k === "flare")); assert.ok(b.hp < b.max); }
+  { const { w, b, cast } = pair("wick", 7); const e = run(w, 30, cast("q")); assert.ok(e.some(x => x.t === "zone" && x.hero === "wick" && x.k === "q")); assert.ok(b.hp < b.max); }
   { const { w, a, cast } = pair("wick", 9); a.hp = 100; run(w, 12, cast("w")); assert.ok(a.hp > 170); a.hp = a.max; a.cds.w = 0; run(w, 12, cast("w")); assert.ok(a.hp <= a.max); }
   { const { w, b, cast } = pair("wick"); run(w, 12, cast("e")); assert.ok(b.weak > w.tick && b.weakBy < 1 && b.slow > w.tick); }
   { const { w, b, cast } = pair("wick", 7); run(w, 20, cast("r")); assert.equal(b.hp, b.max); run(w, 15); assert.ok(b.hp < b.max); }
@@ -66,10 +66,28 @@ test("two bots finish a match, and neither side always wins", () => {
   assert.ok(longest < 3600); assert.ok(fights >= 6, "the bots never fight it out");
 });
 
+// ---------- all thirty heroes
+const fs = require("node:fs"), path = require("node:path"), ART = path.join(__dirname, DIR, "assets"), ids = Object.keys(S.HEROES);
+test("thirty heroes, each with its own name, four abilities, a body and pictures", () => {
+  assert.equal(ids.length, 30); assert.equal(new Set(ids.map(h => S.HEROES[h].name)).size, 30); const rigs = JSON.parse(fs.readFileSync(path.join(ART, "rigs.json"), "utf8"));
+  for (const h of ids) { assert.ok(rigs[h] || rigs.rigs && rigs.rigs[h], `${h} has no rig`); for (const f of [`${h}.bin`, `full-${h}.webp`, `card-${h}.webp`, `face-${h}.webp`, ...S.KEYS.map(k => `skill-${h}-${k}.webp`)]) assert.ok(fs.existsSync(path.join(ART, f)), f); for (const k of S.KEYS) { const q = S.HEROES[h].skills[k]; assert.ok(q.name && q.text && q.mana > 0 && q.cd > 0, h + k); assert.ok(!q.text.includes(";")); } }
+});
+test("every ability of every hero does something, costs mana and waits before the next", () => {
+  for (const h of ids) for (const k of S.KEYS) {
+    const make = () => { const w = S.create({ seed: 7, players: [{ side: 0, hero: h, bot: "" }, { side: 0, hero: "warden", bot: "" }, { side: 1, hero: "horn", bot: "" }] }), [a, m, b] = w.heroes, [x, z] = M.at(1, M.len(1) / 2); a.x = x; a.z = z; m.x = x - 1.5; m.z = z + 1; b.x = x + 2; b.z = z - .5; for (const q of [a, m, b]) { q.lvl = 9; } run(w, 40, { 0: [[0, { t: "stop" }], [1, { t: "stop" }], [2, { t: "stop" }]] }); for (const q of [a, m, b]) { q.hp = q.max * .4; q.mana = q.maxMana; } b.hp = b.max * .5; return { w, a, m, b }; };
+    const look = ({ w, a, m, b }) => JSON.stringify([a, m, b].map(q => [Math.round(q.hp), +q.x.toFixed(1), +q.z.toFixed(1), q.stun > w.tick, q.root > w.tick, q.slow > w.tick, q.weak > w.tick, q.hush > w.tick, q.hide > w.tick, q.nodie > w.tick, q.shieldT > w.tick, q.quick > w.tick, q.swift > w.tick, q.hard > w.tick, q.thorns > w.tick, q.rage > w.tick, q.hot > w.tick, q.crack > w.tick, q.taunt > w.tick]).concat([w.list.length]));
+    const one = make(), two = make(), mana = one.a.mana; run(one.w, 1, { 0: [[0, { t: "cast", k, x: one.b.x, z: one.b.z }]] }); run(two.w, 1); let did = false; for (let i = 0; i < 70; i++) { run(one.w, 1); run(two.w, 1); did ||= look(one) !== look(two); }
+    assert.ok(did, `${h} ${k} did nothing`); assert.ok(one.a.cds[k] > one.w.tick - 1 || S.HEROES[h].skills[k].cd < 4, `${h} ${k} has no wait`); assert.ok(one.a.mana < mana, `${h} ${k} was free`); for (const q of one.w.heroes) assert.ok([q.x, q.z, q.hp, q.mana].every(Number.isFinite), `${h} ${k} broke a number`);
+  }
+});
+test("full teams of any heroes play the same battle twice", () => {
+  for (let n = 0; n < 3; n++) { const play = () => { const w = S.create({ seed: 40 + n, players: ids.slice(n * 10, n * 10 + 10).map((hero, i) => ({ side: i < 5 ? 0 : 1, hero, bot: ["easy", "medium", "hard"][i % 3] })) }); run(w, 5000, {}, Bot.think); return S.sum(w); }; assert.equal(play(), play()); }
+});
+
 // ---------- live matches
 const Room = require(DIR + "room.js"), read = m => Room.read(JSON.stringify(m)), who = (id, side, hero = "warden") => ({ id, name: id, side, hero });
 test("bots fill the empty places, and a side never holds more than five", () => {
-  const s = Room.setup({ size: 2, level: "hard", people: [who("a", 0), who("b", 1, "horn")] }), l = Room.slots(s); assert.deepEqual(l.map(p => [p.side, p.id, p.bot]), [[0, "a", ""], [0, "", "hard"], [1, "b", ""], [1, "", "hard"]]); assert.deepEqual(l.map(p => p.hero), ["warden", "horn", "horn", "sable"]);
+  const s = Room.setup({ size: 2, level: "hard", people: [who("a", 0), who("b", 1, "horn")] }), l = Room.slots(s); assert.deepEqual(l.map(p => [p.side, p.id, p.bot]), [[0, "a", ""], [0, "", "hard"], [1, "b", ""], [1, "", "hard"]]); assert.equal(new Set(l.map(p => p.hero)).size, 4); assert.deepEqual(Room.slots(s), l); const other = [1, 2, 3, 4].map(mix => Room.slots({ ...s, mix }).map(p => p.hero).join()); assert.ok(new Set(other).size > 1);
   const t = Room.setup({ size: 1, people: ["a", "b", "c", "d"].map(i => who(i, 0)) }); assert.equal(t.size, 5); assert.equal(t.people.filter(p => p.side === 0).length, 4); assert.equal(Room.slots(t).length, 10); assert.equal(new Set(Room.slots(t).filter(p => p.side).map(p => p.hero)).size, 5); assert.equal(Room.freeSide(s.people), 0);
 });
 test("what comes off the network is checked", () => {

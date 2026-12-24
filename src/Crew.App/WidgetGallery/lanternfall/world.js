@@ -19,13 +19,24 @@
   const flame = pic(128, (g, n) => { const d = g.createImageData(n, n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const y = 1 - j / n, w = .34 * Math.pow(Math.max(0, 1 - y), .7) * sm(-.02, .22, y) + .01, x = (i / n - .5) + (fb(i / n * 3 + 5, y * 4 + 3) - .5) * .3 * y, a = sm(1, .15, Math.abs(x) / w) * sm(0, .06, y); d.data.set([255, 150 + 105 * a, 110 + 145 * a * a * (1 - y), 255 * a], (j * n + i) * 4); } g.putImageData(d, 0, 0); });
   const mist = pic(256, (g, n) => { const d = g.createImageData(n, n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const r = Math.hypot(i / n - .5, j / n - .5) * 2, v = sm(.38, .8, fb(i / n * 5 + 3, j / n * 5)) * sm(1, .1, r); d.data.set([255, 255, 255, v * 255], (j * n + i) * 4); } g.putImageData(d, 0, 0); });
 
+  const got = new Map(), once = (k, f) => got.get(k) || (got.set(k, f().catch(e => { got.delete(k); throw e; })), got.get(k));
+  /** What these heroes need: their bodies, their skin and hair, the models they carry. Asking twice costs nothing. */
+  async function need(A, names) {
+    const tl = new T.TextureLoader(), gl = new T.GLTFLoader(), jobs = [];
+    for (const n of new Set(names)) {
+      jobs.push(once("bin " + n, async () => { const r = await fetch(`assets/${n}.bin`); if (!r.ok) throw new Error(n + ".bin is missing"); A.bins[n] = await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(); }));
+      for (const p of A.rigs[n].parts) { const m = p.mat.match(/^(skin|hair|brow|iris):([^#]+)/); if (m) { const k = m[1] + "-" + m[2]; jobs.push(once(k, async () => { const t = await tl.loadAsync(`assets/${k}.webp`); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; A.tex[k] = t; })); } }
+      for (const g of (window.LanternLooks && LanternLooks[n] || {}).needs || []) if (!A.glb[g]) jobs.push(once(g, async () => { const q = await gl.loadAsync(`assets/${g}.glb`); q.scene.updateMatrixWorld(true); A.glb[g] = q.scene; }));
+    }
+    await Promise.all(jobs);
+  }
   /** Everything the game loads once: textures, models, rigs. say(share) hears how far it is. */
   async function load(renderer, say) {
     const A = { tex: {}, glb: {}, rigs: null, bins: {} }, most = Math.min(8, renderer.capabilities.getMaxAnisotropy()), jobs = [], tl = new T.TextureLoader(), gl = new T.GLTFLoader(); let done = 0; const job = p => { jobs.push(p.then(() => say && say(++done / jobs.length))); };
     for (const n of ["wood-diff", "wood-nor", "mud-diff", "mud-nor", "cobble-diff", "cobble-nor", "cobble-rough", "stones-diff", "stones-nor", "blocks-diff", "blocks-nor", "linen-diff", "linen-nor", "leather-diff", "leather-nor", "leather-rough", "metal-nor", "bark-diff", "bark-nor", "plants", "plants-nor"]) job(tl.loadAsync(`assets/${n}.webp`).then(t => { if (!n.startsWith("plants")) { t.wrapS = t.wrapT = T.RepeatWrapping; } t.anisotropy = most; if (n.endsWith("diff") || n === "plants") t.colorSpace = T.SRGBColorSpace; A.tex[n] = t; }));
     for (const n of ["statue", "lantern", "lamp", "rocks", "stump", "bull", "shield"]) job(gl.loadAsync(`assets/${n}.glb`).then(g => { g.scene.updateMatrixWorld(true); A.glb[n] = g.scene; }));
-    const get = (f, k) => fetch("assets/" + f).then(r => { if (!r.ok) throw new Error(f + " is missing"); return r[k](); }); job(get("rigs.json", "json").then(r => { A.rigs = r; })); job(get("plants.json", "json").then(r => { A.plants = r; })); for (const n of ["warden", "wick", "fenn", "horn", "sable", "guard"]) job(get(n + ".bin", "arrayBuffer").then(b => { A.bins[n] = b; }));
-    await Promise.all(jobs); return A;
+    const get = (f, k) => fetch("assets/" + f).then(r => { if (!r.ok) throw new Error(f + " is missing"); return r[k](); }); job(get("rigs.json", "json").then(r => { A.rigs = r; })); job(get("plants.json", "json").then(r => { A.plants = r; })); 
+    await Promise.all(jobs); await need(A, ["guard"]); return A;
   }
   /** A model's meshes as [geometry, material], placed as in its file, optionally one child only. */
   const pieces = o => { const l = []; o.traverse(m => { if (m.isMesh) { const g = m.geometry.clone(); for (const k of Object.keys(g.attributes)) { const a = g.attributes[k]; if (a.isInterleavedBufferAttribute || a.normalized || !(a.array instanceof Float32Array)) { const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let j = 0; j < a.itemSize; j++) f[i * a.itemSize + j] = a.getComponent(i, j); g.setAttribute(k, new T.BufferAttribute(f, a.itemSize)); } } g.applyMatrix4(m.matrixWorld); l.push([g, m.material]); } }); return l; };
@@ -105,5 +116,5 @@
     function dispose() { scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !Array.isArray(o.material)) o.material.dispose(); }); dead.forEach(d => d.dispose()); mask.dispose(); shade.dispose(); }
     return { scene, posts, sight, light, step, own: own_, ruin, fresh, dispose, height, visible: (x, z) => look[Math.max(0, Math.min(VH - 1, Math.round((z + H / 2) * S2))) * VW + Math.max(0, Math.min(VW - 1, Math.round((x + W / 2) * S2)))] > .3 };
   }
-  window.LanternWorld = { load, create, land, pieces, height, soft, flame, mist, SIDE, U, lane, river, fb };
+  window.LanternWorld = { load, need, create, land, pieces, height, soft, flame, mist, SIDE, U, lane, river, fb };
 })();
