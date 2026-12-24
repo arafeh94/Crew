@@ -136,7 +136,8 @@ function pose(f, s) { // s: { speed, along, low, pitch, dead, kind, dt, held }
   f.turn.rotation.x = -d * Math.PI / 2 * .97; f.turn.position.y = d * .16; if (d) f.torso.rotation.x = .1 * (1 - d) - d * .15
 }
 /** What you see of yourself: the weapon and two gloved hands. */
-function firstPerson(kind, cl) {
+const firsts = {}; const firstPerson = (kind, cl) => firsts[kind + cl] || (firsts[kind + cl] = firstPersonOf(kind, cl))
+function firstPersonOf(kind, cl) {
   const o = new T.Group(), w = new T.Group(); w.rotation.y = Math.PI / 2; o.add(w); w.add(gunOf(kind)); const small = kind === 'pistol' || kind === 'heavy', a = new T.Group()
   if (small) { const h = hand(a, MAT.glove, V(-.018, -.055, .004), -1); h.rotation.z = 1.35; const q = hand(a, MAT.glove, V(-.012, -.075, -.012), 1); q.rotation.z = 1.2; limb(a, V(-.045, -.085, .02), V(-.36, -.2, .1), .036, .056, MAT[cl]); limb(a, V(-.04, -.1, -.03), V(-.34, -.24, -.16), .036, .056, MAT[cl]) }
   else { const fx = { smg: .165, shot: .28, rifle: .225, long: .24 }[kind], fy = kind === 'shot' ? -.02 : 0; hand(a, MAT.glove, V(fx, fy, 0), 1); const h = hand(a, MAT.glove, V(kind === 'shot' ? -.12 : -.05, -.07, 0), -1); h.rotation.z = 1.25; limb(a, V(fx - .035, fy - .05, -.03), V(-.14, -.2, -.22), .036, .056, MAT[cl]); limb(a, V(-.085, -.085, .012), V(-.36, -.23, .1), .038, .056, MAT[cl]) }
