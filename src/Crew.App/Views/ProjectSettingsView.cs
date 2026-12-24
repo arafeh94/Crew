@@ -521,7 +521,7 @@ internal sealed class ProjectSettingsView : ITabPage
                 _edit.Variables = _vars.Select(r => r.Var).ToList();
                 Changed();
             },
-            filesHelp: _envFound.Count > 0 ? "Found " + string.Join(", ", _envFound) : null,
+            filesHelp: _envFound.Count > 0 ? "Later ones win · found " + string.Join(", ", _envFound) : null,
             variablesHelp: "After the files; a locked one stays in Credential Manager",
             secret: name => _store.ProjectSecret(_repo, name), gone: _gone);
         _fills.Add(env.Fill);

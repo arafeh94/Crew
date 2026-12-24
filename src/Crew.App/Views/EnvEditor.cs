@@ -47,7 +47,7 @@ internal sealed class EnvEditor
         {
             setFiles(v);
             changed();
-        }, toastAt);
+        }, toastAt, joiner: "→"); // in order: a click on one moves or removes it, as Base branches
         Files = new SettingRow(".env files", filesHelp ?? "Read in order, later ones win", _files.Controls);
 
         var add = CrewButton("\uE710", "Add");
@@ -196,17 +196,19 @@ internal sealed class PathChips
     /// <summary>The chips and Browse, for a <see cref="SettingRow"/>.</summary>
     public UIElement[] Controls { get; }
 
-    /// <param name="write">The list after an edit (a chip added or removed, one browsed).</param>
-    public PathChips(string repo, string placeholder, bool folder, bool outside, Func<List<string>> read, Action<List<string>> write, FrameworkElement toastAt, double width = 300)
+    /// <param name="write">The list after an edit (a chip added, moved or removed, one browsed).</param>
+    /// <param name="joiner">Between the chips when their order counts (<see cref="ChipList"/>): each then has a menu to move or remove it.</param>
+    public PathChips(string repo, string placeholder, bool folder, bool outside, Func<List<string>> read, Action<List<string>> write, FrameworkElement toastAt, double width = 300, string? joiner = null)
     {
         _read = read;
-        var chips = new ChipList(_backing, placeholder, width: width, separator: ';', refuse: p => RepoFileOps.PathProblem(p));
-        _backing.TextChanged += (_, _) =>
+        var chips = new ChipList(_backing, placeholder, joiner: joiner, width: width, separator: ';', refuse: p => RepoFileOps.PathProblem(p));
+        // Not TextChanged: this box is never on screen, and a box off screen doesn't raise it (chips changed, nothing was saved).
+        _backing.RegisterPropertyChangedCallback(TextBox.TextProperty, (_, _) =>
         {
             var list = Parse(_backing.Text);
             if (list.SequenceEqual(read())) return; // a fill's text: no edit
             write(list);
-        };
+        });
         var browse = InterpreterPicker.BrowseButton("Browse", async () =>
         {
             var path = folder ? await InterpreterPicker.PickFolderAsync() : await InterpreterPicker.PickFileAsync(["*"]);
