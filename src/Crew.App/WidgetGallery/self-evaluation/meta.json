@@ -1,9 +1,9 @@
 {
   "name": "Self-evaluation",
-  "version": "2.0",
+  "version": "2.1",
   "type": "utility",
   "icon": "",
   "color": "review",
   "preinstalled": true,
-  "description": "Your yearly self-evaluation: rate the skills for your role, add your own, choose your top 3, and answer the questions about your tasks, how you like to work and your year. Save sends your answers privately, on Teams, to Mohamad Arafeh and Ahmad Hammoud only."
+  "description": "Your yearly self-evaluation: rate the skills for your role, add your own, choose your top 3, and answer the questions about your tasks, how you like to work and your year. Save sends your answers privately, on Teams, to management only."
 }

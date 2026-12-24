@@ -24,9 +24,11 @@ test("every skill has an example, a sentence per point and a unique id; every ar
   for (const [id] of SE.QUESTIONS) assert.ok(SE.ICONS[SE.Q_ICON[id]], id);
 });
 
-test("from 2 up a role skill needs a reason, a 5 or 6 a tag, a 6 what was taught; 1 and people skills need nothing", () => {
+test("from 3 up a role skill needs a reason, a 5 or 6 a tag, a 6 what was taught; 1, 2 and people skills need nothing", () => {
   const s = answers({ role: "dev", one: { q39: true }, skills: { q08: { c: "2", why: " ", teach: "", tags: [] }, w01: { c: "5", why: "", teach: "", tags: [] } } });
   const q = s.skills.q08;
+  assert.deepStrictEqual(SE.unfinished(s), []); // a 2
+  q.c = "3";
   assert.deepStrictEqual(SE.unfinished(s), ["q08"]);
   q.why = "Because";
   assert.deepStrictEqual(SE.unfinished(s), []);
@@ -46,9 +48,20 @@ test("an added skill needs its name, rating and reason; an untouched one doesn't
   const s = answers({ role: "qa", extra: [{ name: "", c: "", why: "", tags: [] }, { name: "Video editing", c: "", why: "", tags: [] }] });
   assert.deepStrictEqual(SE.unfinished(s), [1]);
   assert.strictEqual(SE.ratedCount(s), 1);
+  s.extra[1].c = "2";
+  assert.deepStrictEqual(SE.unfinished(s), []);
+  s.extra[1].c = "3";
+  assert.deepStrictEqual(SE.unfinished(s), [1]);
   Object.assign(s.extra[1], { c: "3", why: "Cut the launch video" });
   assert.deepStrictEqual(SE.unfinished(s), []);
   assert.deepStrictEqual(SE.payload(s, new Date()).otherSkills, [{ skill: "Video editing", confidence: 3, level: "Getting there", means: SE.OWN[3], reason: "Cut the launch video" }]);
+});
+
+test("words left from a higher rating aren't sent with a 2", () => {
+  const s = answers({ role: "qa", skills: { r04: { c: "2", why: "old", teach: "", tags: ["Sam"] } }, extra: [{ name: "Video", c: "2", why: "old", tags: ["Sam"] }] });
+  const p = SE.payload(s, new Date());
+  assert.ok(!("reason" in p.skills[0]) && !("tagged" in p.skills[0]));
+  assert.ok(!("reason" in p.otherSkills[0]) && !("tagged" in p.otherSkills[0]));
 });
 
 test("the answers as JSON: rated skills with their words and meaning, then every other part", () => {

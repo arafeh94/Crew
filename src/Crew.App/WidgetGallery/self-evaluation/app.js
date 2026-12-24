@@ -18,7 +18,7 @@ function el(tag, props, ...kids) {
   return e;
 }
 const HUES = 6;
-const toNames = SE.RECIPIENTS.map(r => r.name).join(" and ");
+const TO = "management"; // who the answers go to, in the form's words: it names nobody
 
 /* ---------- state: a draft on this PC only ---------- */
 let state = SE.blank();
@@ -101,6 +101,7 @@ function rater({ id, min, max, value, label, points, means, onpick }) {
     const hot = chosen === "6", name = chosen ? chosen + " · " + points[chosen] : "Not rated";
     out.textContent = name;
     mean.textContent = chosen ? means(chosen) : `Move the slider to choose your point. For ${min}, click the ${min}.`;
+    rng.style.setProperty("--at", chosen ? (chosen - min) / (max - min) : 0);
     rng.setAttribute("aria-valuetext", chosen ? name + ": " + means(chosen) : name);
     out.className = "confv" + (hot ? " hot" : chosen ? "" : " off");
     rng.className = hot ? "hot" : chosen ? "" : "off";
@@ -159,7 +160,7 @@ function renderSkills() {
       el("div", { class: "ahead" }, icon(SE.AREA_ICON[title], "big"), el("h3", { text: title }), el("span", { class: "count", id: "count-" + (from + k) })),
       el("ul", { class: "skills" }, ...items.map(([key, txt]) => skillRow(key, txt)))));
   const [ic, title] = { pm: ["list", "Project management skills"], cs: ["headset", "Customer success skills"] }[state.role] || ["laptop", "Technical skills"];
-  group("tech", "hue0", ic, title, "Move each slider until the sentence fits you. From 2 up, give your reason. For 5 or 6, also tag a colleague.", jump(0, technical), ...section(0, technical));
+  group("tech", "hue0", ic, title, "Move each slider until the sentence fits you. From 3 up, give your reason. For 5 or 6, also tag a colleague.", jump(0, technical), ...section(0, technical));
   group("work", "hue1", "smile", "Non-technical skills", "Move each slider until the sentence fits you. No reason needed.", jump(technical, areas.length), ...section(technical, areas.length));
   ownSkills();
 }
@@ -182,7 +183,7 @@ function skillRow(key, txt) {
   mentions(teachT, teachT.parentElement, typed);
   teachT.addEventListener("input", typed);
 
-  // A rating of "" (none) or 1 has no reason; the words already typed are kept for when it goes back up.
+  // A rating below 3 has no reason; the words already typed are kept for when it goes back up.
   const put = c => {
     delete state.one[key]; delete state.skills[key]; delete state.kept[key];
     if (Number(c) >= 2) state.skills[key] = { c, why: "", teach: "", tags: [] };
@@ -222,7 +223,7 @@ function skillRow(key, txt) {
     right.hidden = na;
     naP.hidden = !na;
     naB.textContent = na ? "Undo" : "Not applicable to me";
-    if (more) more.hidden = !(Number(c) >= 2);
+    if (more) more.hidden = !SE.asksWhy(c);
     teachF.hidden = c !== "6";
     sync();
   };
@@ -244,7 +245,7 @@ function ownSkills() {
     const id = "own-" + ownId++;
     const name = el("input", { type: "text", id, maxlength: "120", placeholder: "e.g. Video editing", oninput: () => { x.name = name.value; touch(); } });
     name.value = x.name;
-    const sync = () => { x.why = reason.ta.value; x.tags = tagsIn(x.why); reason.draw(x.c, x.tags); row.classList.toggle("on", !!x.c); };
+    const sync = () => { x.why = reason.ta.value; x.tags = tagsIn(x.why); reason.draw(x.c, x.tags); reason.box.hidden = !SE.asksWhy(x.c); row.classList.toggle("on", !!x.c); };
     const reason = reasonBox(id + "-why", x.why, () => { sync(); touch(); });
     const rate = rater({ id: id + "-c", min: "2", max: "6", value: x.c, label: { "aria-label": "How well you do this skill" }, points: SE.POINT, means: c => SE.OWN[c], onpick: c => { x.c = c; sync(); touch(); } });
     const row = el("li", { class: "skill own" },
@@ -387,7 +388,7 @@ function askToSend() {
     return;
   }
   const open = SE.openParts(state);
-  $("ask").textContent = (open.length ? "Not answered: " + open.join(", ") + ". " : "") + "Send your answers to " + toNames + "?";
+  $("ask").textContent = (open.length ? "Not answered: " + open.join(", ") + ". " : "") + "Send your answers to " + TO + "?";
   confirming(true);
 }
 
@@ -444,7 +445,7 @@ async function send() {
     await crew.storage.remove("draft");
     await crew.storage.set("sent", { at: new Date().toISOString(), to: SE.RECIPIENTS.map(r => r.name) });
     showSent(new Date());
-    toast("Sent to " + toNames + (skipped.length ? `. Another account named ${skipped.join(" and ")} can't get chats` : ""));
+    toast("Sent to " + TO + (skipped.length ? ". Another account with the same name can't get chats" : ""));
   } catch (e) {
     await crew.storage.set("draft", state).catch(() => {});
     toast("Couldn't send: " + (e && e.message ? e.message : e), true);
@@ -459,7 +460,7 @@ function showSent(at) {
   $("form").hidden = true;
   $("bar").hidden = true;
   $("sent").hidden = false;
-  $("sent-text").textContent = "Your self-evaluation went to " + toNames + " on " + at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". Your answers aren't kept on this PC.";
+  $("sent-text").textContent = "Your self-evaluation went to " + TO + " on " + at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". Your answers aren't kept on this PC.";
 }
 
 function startOver() {
@@ -473,8 +474,6 @@ function startOver() {
 
 /* ---------- start ---------- */
 (async function start() {
-  $("to-names").textContent = toNames;
-  $("to-names2").textContent = toNames;
   document.querySelectorAll("[data-ic]").forEach(h => h.prepend(icon(h.dataset.ic, "big")));
   let ctx = null;
   try { ctx = await crew.context(); } catch { }

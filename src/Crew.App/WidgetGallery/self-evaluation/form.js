@@ -708,15 +708,18 @@ function load(draft, name = "") {
   return s;
 }
 
-/** Whether a rated skill still needs something: a reason, a tag for a 5 or 6 (when there is anyone to tag), what was taught for a 6. */
+/** A reason is asked from 3 up: below that, the rating says enough. */
+const asksWhy = c => Number(c) >= 3;
+
+/** Whether a rated skill still needs something: a reason from 3 up, a tag for a 5 or 6 (when there is anyone to tag), what was taught for a 6. */
 function skillNeeds(key, s, canTag = true) {
-  if (!s || isWork(key)) return false;
+  if (!s || isWork(key) || !asksWhy(s.c)) return false;
   return !trim(s.why) || (canTag && Number(s.c) >= 5 && !(s.tags || []).length) || (s.c === "6" && !trim(s.teach));
 }
 
 /** An added skill nobody wrote anything in: it isn't an answer. */
 const ownEmpty = x => !trim(x.name) && !x.c && !trim(x.why);
-const ownNeeds = (x, canTag = true) => !ownEmpty(x) && (!trim(x.name) || !x.c || !trim(x.why) || (canTag && Number(x.c) >= 5 && !(x.tags || []).length));
+const ownNeeds = (x, canTag = true) => !ownEmpty(x) && (!trim(x.name) || !x.c || (asksWhy(x.c) && !trim(x.why)) || (canTag && Number(x.c) >= 5 && !(x.tags || []).length));
 
 /** The skills still needing something, in the form's order: their ids, then the added ones as their places in the list. */
 function unfinished(state, canTag = true) {
@@ -751,9 +754,9 @@ function payload(state, at) {
     const row = { id: key, area, kind: work ? "work" : "technical", skill, confidence: Number(s.c), level: (work ? WPOINT : POINT)[s.c], means: LEVELS[key][s.c - 1] };
     if (!work) {
       row.couldTeach = s.c === "6";
-      if (s.c !== "1") row.reason = trim(s.why);
+      if (asksWhy(s.c)) row.reason = trim(s.why); // words left from a higher rating stay out of what is sent
       if (s.c === "6") row.taught = trim(s.teach);
-      if (s.tags && s.tags.length) row.tagged = s.tags.slice();
+      if (asksWhy(s.c) && s.tags && s.tags.length) row.tagged = s.tags.slice();
     }
     skills.push(row);
   }));
@@ -767,7 +770,7 @@ function payload(state, at) {
     notApplicable,
     otherSkills: state.extra.filter(x => !ownEmpty(x)).map(x => ({
       skill: trim(x.name), confidence: x.c ? Number(x.c) : null, level: x.c ? POINT[x.c] : "", means: x.c ? OWN[x.c] : "",
-      reason: trim(x.why), ...(x.tags && x.tags.length ? { tagged: x.tags.slice() } : {}),
+      ...(asksWhy(x.c) ? { reason: trim(x.why) } : {}), ...(asksWhy(x.c) && x.tags && x.tags.length ? { tagged: x.tags.slice() } : {}),
     })),
     topSkills: state.top.filter(t => trim(t.s) || trim(t.why)).map(t => ({ skill: trim(t.s), why: trim(t.why) })),
     tasks: { complexity: label("now"), next: label("want"), why: trim(state.work.why) },
@@ -794,7 +797,7 @@ function matches(spec, p) {
 function pick(spec, people) {
   const seen = new Set();
   const found = people.filter(p => p && p.id && !seen.has(p.id) && seen.add(p.id) && matches(spec, p));
-  if (!found.length) return { error: `${spec.name} isn't in your organisation's Teams` };
+  if (!found.length) return { error: "Management isn't in your organisation's Teams" };
   const exact = found.filter(p => { const d = words(p.displayName); return d.length === 2 && spec.first.includes(d[0]) && d[1] === spec.last; });
   return { people: exact.length ? exact : found };
 }
@@ -825,6 +828,6 @@ function messages(data, max = 20000) {
 
 return {
   FORMS, WORK, EX, LEVELS, POINT, WPOINT, OWN, STYLE, QUESTIONS, ICONS, AREA_ICON, Q_ICON, ROLES, TASKS, MAX_OWN, RECIPIENTS,
-  areas, isWork, roleLabel, blank, load, skillNeeds, ownEmpty, ownNeeds, unfinished, ratedCount, openParts, payload, words, matches, pick, messages,
+  areas, isWork, roleLabel, blank, load, skillNeeds, ownEmpty, ownNeeds, unfinished, asksWhy, ratedCount, openParts, payload, words, matches, pick, messages,
 };
 });
