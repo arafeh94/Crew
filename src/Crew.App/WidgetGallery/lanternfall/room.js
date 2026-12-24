@@ -5,11 +5,11 @@
   if (typeof module === "object" && module.exports) module.exports = make(require("./crew-room.js"), require("./map.js"), require("./sim.js"));
   else root.LanternRoom = make(root.CrewRoom, root.LanternMap, root.LanternSim);
 })(typeof self !== "undefined" ? self : this, function (CrewRoom, Land, Sim) {
-  const LEVELS = ["easy", "medium", "hard"], MOST = 3, HEROES = Object.keys(Sim.HEROES), { int, num, isObj, account, name } = CrewRoom.check, hero = v => HEROES.includes(v) ? v : HEROES[0];
+  const LEVELS = ["easy", "medium", "hard"], MOST = 5, SIZES = [1, 2, 3, 5], HEROES = Object.keys(Sim.HEROES), { int, num, isObj, account, name } = CrewRoom.check, hero = v => HEROES.includes(v) ? v : HEROES[0];
   /** The match as the host set it: how many a side, the bots' level, and the people with their side and hero. */
   function setup(m) {
     const seen = new Set(), on = [0, 0], people = (Array.isArray(m.people) ? m.people : []).slice(0, CrewRoom.MAX).map(p => { if (!isObj(p)) return null; const id = account(p.id); if (!id || seen.has(id)) return null; seen.add(id); let side = int(p.side, 0, 1); if (on[side] >= MOST) side = 1 - side; on[side]++; return { id, name: name(p.name), side, hero: hero(p.hero), ready: !!p.ready }; }).filter(Boolean);
-    return { size: Math.max(int(m.size, 1, MOST), ...on), level: LEVELS.includes(m.level) ? m.level : "medium", people };
+    const n = Math.max(int(m.size, 1, MOST), ...on); return { size: SIZES.find(v => v >= n), level: LEVELS.includes(m.level) ? m.level : "medium", people };
   }
   /** Everyone in the battle, Dawn first: the people, then bots in the empty places, with the hero their side has least of. */
   function slots(s) {
@@ -33,5 +33,5 @@
       sum: m => ({ n: int(m.n, 0, 1e7), h: int(m.h, 0, 0xFFFFFFFF) }),
     },
   });
-  return { ...scheme, LEVELS, MOST, setup, slots, freeSide, order };
+  return { ...scheme, LEVELS, MOST, SIZES, setup, slots, freeSide, order };
 });
