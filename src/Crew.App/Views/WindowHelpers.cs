@@ -983,37 +983,49 @@ internal static partial class WindowHelpers
     /// right for as long as there is text, focused or not (Windows' own × shows only while the box has focus, so it's
     /// hidden). <paramref name="over"/> sit left of Clear (a key hint).
     /// </summary>
-    public static Grid SearchField(TextBox box, params UIElement[] over)
+    public static Grid SearchField(TextBox box, params UIElement[] over) => SearchBox(box, pill: false, over);
+
+    /// <summary>
+    /// The search box alone at the top of a full-window page (the widget home): <see cref="SearchField"/> as a 40 px
+    /// filled pill with 15 px text and no outline, a little lighter while it has the focus.
+    /// </summary>
+    public static Grid SearchPill(TextBox box) => SearchBox(box, pill: true, []);
+
+    private static Grid SearchBox(TextBox box, bool pill, UIElement[] over)
     {
+        var height = pill ? 40 : SearchHeight;
+        var line = pill ? 0 : 1; // the border
         var p = Crew.App.Services.Theme.Current;
-        var fill = Crew.App.Services.Theme.B(p.Card2);
-        var edge = Crew.App.Services.Theme.B(p.Border);
-        var focus = Crew.App.Services.Theme.B(p.Accent);
+        var fill = Crew.App.Services.Theme.B(pill ? p.Card : p.Card2);
+        var lit = Crew.App.Services.Theme.B(p.Card2);
+        var edge = pill ? fill : Crew.App.Services.Theme.B(p.Border);
+        var focus = pill ? lit : Crew.App.Services.Theme.B(p.Accent);
         var ink = Crew.App.Services.Theme.B(p.Text1);
         var muted = Crew.App.Services.Theme.B(p.Text3);
         // WinUI's TextBox draws its bottom edge darker (and 2 px in the accent with focus) from these: the theme's in
         // every state instead, 1 px all round.
-        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) box.Resources[key] = fill;
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver" }) box.Resources[key] = fill;
+        box.Resources["TextControlBackgroundFocused"] = lit;
         foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush" }) box.Resources[key] = edge;
         foreach (var key in new[] { "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" }) box.Resources[key] = focus;
         foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
         foreach (var key in new[] { "TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused" }) box.Resources[key] = muted;
-        box.Resources["TextControlBorderThemeThickness"] = new Thickness(1);
-        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
+        box.Resources["TextControlBorderThemeThickness"] = new Thickness(line);
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(line);
         box.Background = fill;
         box.BorderBrush = edge; // over the style's elevation brush (its darker bottom line)
-        box.BorderThickness = new Thickness(1);
-        box.CornerRadius = new CornerRadius(6);
-        box.FontSize = 13;
-        box.Height = SearchHeight;
+        box.BorderThickness = new Thickness(line);
+        box.CornerRadius = new CornerRadius(pill ? 20 : 6);
+        box.FontSize = pill ? 15 : 13;
+        box.Height = height;
         box.MinHeight = 0;
         box.VerticalAlignment = VerticalAlignment.Center;
 
         var icon = new FontIcon
         {
             Glyph = "\uE721",
-            FontSize = 12,
-            Margin = new Thickness(11, 0, 0, 0),
+            FontSize = pill ? 14 : 12,
+            Margin = new Thickness(pill ? 15 : 11, 0, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = muted,
@@ -1028,6 +1040,7 @@ internal static partial class WindowHelpers
             MinWidth = 0,
             VerticalAlignment = VerticalAlignment.Center,
         }, ButtonKind.Outlined);
+        if (pill) clear.CornerRadius = new CornerRadius(11);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(clear, "Clear");
         clear.Click += (_, _) => { box.Text = ""; box.Focus(FocusState.Programmatic); };
         void ShowClear() => clear.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1039,19 +1052,21 @@ internal static partial class WindowHelpers
         {
             Orientation = Orientation.Horizontal,
             Spacing = 10,
-            Margin = new Thickness(0, 0, 5, 0),
+            Margin = new Thickness(0, 0, pill ? 10 : 5, 0), // clear of the pill's round end
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
         foreach (var e in over) right.Children.Add(e);
         right.Children.Add(clear);
-        // The text sits in the middle of the 32 px (1 px border, 13 px text's line), after the magnifier.
-        void Fit() => box.Padding = new Thickness(31, 6, right.ActualWidth > 0 ? right.ActualWidth + 12 : 10, 0);
+        // The text sits in the middle of the 32 px (1 px border, 13 px text's line; a pill's 40 px, 15 px text's), after
+        // the magnifier.
+        void Fit() => box.Padding = new Thickness(pill ? 38 : 31, pill ? 10 : 6, right.ActualWidth > 0 ? right.ActualWidth + (pill ? 17 : 12) : 10, 0);
         Fit();
         right.SizeChanged += (_, _) => Fit();
         box.Loaded += (_, _) => HideOwnClear(box);
         box.GotFocus += (_, _) => HideOwnClear(box); // loaded while hidden: it had no template then
-        return new Grid { Height = SearchHeight, VerticalAlignment = VerticalAlignment.Center, Children = { box, icon, right } };
+        box.TextChanged += (_, _) => HideOwnClear(box); // focused as it was first shown (the widget home): none then either
+        return new Grid { Height = height, VerticalAlignment = VerticalAlignment.Center, Children = { box, icon, right } };
     }
 
     /// <summary>Takes away the × Windows puts in a text box with focus (its template shows it by Visibility, so it gets no width).</summary>

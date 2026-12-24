@@ -44,10 +44,6 @@ public sealed class WidgetLauncher
     private readonly TextBox _search = new()
     {
         PlaceholderText = "Search",
-        FontSize = 16,
-        Padding = new Thickness(0, 11, 0, 11), // SearchField adds the room at the sides
-        CornerRadius = new CornerRadius(10),
-        VerticalContentAlignment = VerticalAlignment.Center,
         IsSpellCheckEnabled = false,
     };
     private readonly Grid _searchField;
@@ -209,23 +205,7 @@ public sealed class WidgetLauncher
         var p = Theme.Current;
 
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search widgets");
-        _searchField = SearchField(_search);
-        foreach (var icon in _searchField.Children.OfType<FontIcon>()) icon.FontSize = 14; // the box is taller than most
-        // A filled pill with no outline, as Ubuntu's: a little lighter while it has the focus, no accent ring (a 1 px
-        // accent border on a pill showed only at its round ends).
-        _search.CornerRadius = new CornerRadius(20);
-        _search.Height = 40;
-        _search.FontSize = 15;
-        var fill = Theme.B(p.Card);
-        var focused = Theme.B(p.Card2);
-        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver" }) _search.Resources[key] = fill;
-        _search.Resources["TextControlBackgroundFocused"] = focused;
-        foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush" }) _search.Resources[key] = fill;
-        foreach (var key in new[] { "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" }) _search.Resources[key] = focused;
-        _search.Resources["TextControlBorderThemeThickness"] = new Thickness(0);
-        _search.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
-        _search.BorderThickness = new Thickness(0);
-        _search.Background = fill;
+        _searchField = SearchPill(_search);
         _searchField.Width = 360;
         _searchField.HorizontalAlignment = HorizontalAlignment.Center;
         _searchField.Margin = new Thickness(24, 64, 24, 28); // clear of the title bar, which drags the window
