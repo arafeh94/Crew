@@ -23,12 +23,19 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// How long the ask may take (default <see cref="RelayClient.CallTimeout"/>): longer for an agent that works (Ask
 /// Claude in Auto installs, builds and runs tests), at most <see cref="RelayClient.WorkTimeout"/>.
 /// </param>
+/// <param name="Session">Carry on this session of the provider (an earlier answer's <see cref="AskResult.Session"/>, asked
+/// in the same <paramref name="Cwd"/>): the prompt then holds only what's new.</param>
+/// <param name="FreshPrompt">With <paramref name="Session"/>: what to ask, in a new session, when that one is gone.</param>
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
     IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null, bool Tools = true,
-    Action<string>? OnStep = null, TimeSpan? TimeLimit = null);
+    Action<string>? OnStep = null, TimeSpan? TimeLimit = null, string? Session = null, string? FreshPrompt = null);
 
+/// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache (billed far below the rest).</param>
+/// <param name="Calls">How many times the model was called: each sends the conversation so far again. 0: Relay didn't say.</param>
+/// <param name="Context">How full the session is after the answer, in tokens. 0: Relay didn't say.</param>
+/// <param name="Session">The session it ran in, to carry on (<see cref="AskRequest.Session"/>); null when Relay didn't say.</param>
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs,
-    long TokensIn = 0, long TokensOut = 0);
+    long TokensIn = 0, long TokensOut = 0, long TokensCached = 0, int Calls = 0, long Context = 0, string? Session = null);
 
 /// <param name="Mode">Relay lowers it to the provider's max.</param>
 public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model, string Mode = "allow");

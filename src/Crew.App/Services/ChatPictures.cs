@@ -91,6 +91,27 @@ internal static class ChatPictures
         catch (Exception) { return (0, 0); }
     }
 
+    /// <summary>The longest side a model sees a picture at: a larger one is made smaller on its side anyway.</summary>
+    private const int ModelSide = 1568;
+
+    /// <summary>
+    /// A screenshot as a JPEG a model sees whole, its longest side <see cref="ModelSide"/> at most. Null when it can't be
+    /// read, or is so long that its text would be too small.
+    /// </summary>
+    public static async Task<byte[]?> ForModelAsync(byte[] png)
+    {
+        try
+        {
+            using var source = new InMemoryRandomAccessStream();
+            await source.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(png));
+            source.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(source);
+            var scale = Math.Min(1.0, (double)ModelSide / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+            return scale < 0.4 ? null : await JpegAsync(decoder, scale);
+        }
+        catch (Exception ex) { Log.Error("picture for the model", ex); return null; }
+    }
+
     private static async Task<OutgoingPicture> OneAsync(UploadFile file, int most)
     {
         using var source = new InMemoryRandomAccessStream();

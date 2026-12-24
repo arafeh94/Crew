@@ -68,8 +68,11 @@ public sealed record BrowserCall(string Action)
         or "new_tab" or "switch_tab" or "close_tab";
 }
 
-/// <summary>What an action gives back: text for the agent, and a screenshot's file when it took one.</summary>
-public sealed record BrowserReply(string Text, string? Image = null);
+/// <summary>
+/// What an action gives back: text for the agent, and a screenshot's file when it took one, with the picture itself as a
+/// JPEG small enough for a model (null: too long a page to read at that size).
+/// </summary>
+public sealed record BrowserReply(string Text, string? Image = null, byte[]? Picture = null);
 
 /// <summary>A console line (console.log, an uncaught exception, a browser warning) of the page, with its stack when it threw.</summary>
 public sealed record BrowserConsoleEntry(DateTimeOffset At, string Level, string Text, string? Where = null, string? Stack = null);

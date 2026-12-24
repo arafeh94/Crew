@@ -588,6 +588,9 @@ internal sealed partial class GitPage
         // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
         var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
             .Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
+        // What the session behind the last answer hasn't seen: a stopped question, another model's answer, Crew's own turns.
+        var session = thread.Session is { } last && last.Turns <= thread.Turns.Count ? last : null;
+        var missed = thread.Turns.Skip(session?.Turns ?? 0).Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
         var asked = carryOut is { } answered ? GitAssist.CarryOut(answered.Text) : ForSkill(question);
         // What's attached (a selection, a commit, a failed run's output): the box's chip goes with the box's question.
         if (fromBox) (attach, _attached) = (attach ?? _attached, null);
@@ -627,9 +630,9 @@ internal sealed partial class GitPage
                 OpenLine = commit is null && _activeTab is { Diff: false } on && on.Path == open ? on.Cursor.Line : 0,
                 Browser = BrowserOfRepo(repo),
             };
-            // A .sql file: its run configuration's database (Crew keeps it, not the repository), tables and keys.
+            // A .sql file: where its run configuration's database is (Crew keeps it, not the repository).
             if (commit is null && open is { } sqlFile && sqlFile.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
-                state = state with { Database = await SqlContextAsync(repo, sqlFile) };
+                state = state with { Database = DatabaseOf(Runs, repo, sqlFile) };
             // The installed file handlers' skills (how to read and make their files), the open file's in full.
             if (Crew.Core.Handlers.FileSkills.List(FileHandlerHost.Installed) is { Count: > 0 } skills)
             {
@@ -695,7 +698,7 @@ internal sealed partial class GitPage
             // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
             var before = answeredReadOnly ? null : await Snapshot(repo);
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly));
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed));
             var touched = before is null || await Snapshot(repo) is not { } after ? [] : WorkSnapshot.Changed(before, after);
             // A design it made: Claude sees it once, as Crew draws it, and fixes what looks wrong.
             if (before is not null && answer is not null && touched.Where(p => DesignShots.Is(p) && File.Exists(Path.Combine(repo, p))).Take(2).ToList() is { Count: > 0 } designs)
@@ -732,6 +735,7 @@ internal sealed partial class GitPage
                 Status = answer is null ? (touched.Count > 0 ? $"Stopped · changed {Files(touched.Count)}" : "Couldn't answer") : working ? "Working"
                     : answer.Text.TrimEnd().EndsWith('?') ? "Waiting for you · a question" : touched.Count > 0 ? $"Changed {Files(touched.Count)}" : "Answered",
                 Next = answer?.Next,
+                Session = answer is null ? t.Session : answer.Session is { } ran ? ran with { Turns = t.Turns.Count + 1 } : null,
             });
             foreach (var change in cards.Where(c => c.Role == ChangeRole)) _ = RunChangeAsync(_cards[change.Text]); // Auto: it starts at once (a compare's all together)
             if (answer?.Open is { Count: > 0 } opens && repo == _repo) OpenAll(repo, opens);
@@ -782,7 +786,7 @@ internal sealed partial class GitPage
             }
             if (pictures.Count == 0 && broken.Count == 0) return first;
             var (again, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [.. history, (true, asked), (false, first.Text)],
-                GitAssist.LookAtDesign(asked, shows, broken), _host.Settings, run.Stop.Token, _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), written, pictures, stepped));
+                GitAssist.LookAtDesign(asked, shows, broken), _host.Settings, run.Stop.Token, _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), written, pictures, stepped, session: first.Session));
             if (again is null)
             {
                 Log.Write("git ask: the look at the design failed: " + error);

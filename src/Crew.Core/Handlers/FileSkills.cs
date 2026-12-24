@@ -104,25 +104,38 @@ public static class FileSkills
     /// The prompt's part about skills: the list with each one's path, then in full the open (or attached) file's and
     /// those <paramref name="request"/> (what the developer asked) is about. Nothing when there are none.
     /// </summary>
-    public static void Append(StringBuilder b, IReadOnlyList<FileSkill>? skills, FileSkill? open = null, string? openText = null, string? openFile = null, string? request = null)
+    /// <param name="given">A session carried on: the slugs whose skill it already has. Only a skill it lacks is added, no list.</param>
+    /// <returns>The slugs given in full.</returns>
+    public static IReadOnlyList<string> Append(StringBuilder b, IReadOnlyList<FileSkill>? skills, FileSkill? open = null, string? openText = null, string? openFile = null,
+        string? request = null, IReadOnlyCollection<string>? given = null)
     {
-        if (skills is not { Count: > 0 }) return;
+        if (skills is not { Count: > 0 }) return [];
+        var full = new List<string>();
+        bool Has(FileSkill s) => given?.Contains(s.Slug, StringComparer.OrdinalIgnoreCase) == true;
+        if (given is null) AppendList(b, skills);
+        if (open is not null && openText is { Length: > 0 } && !Has(open))
+        {
+            b.AppendLine($"The skill for {(openFile is { Length: > 0 } f ? f : "the open file")} ({open.Name}), so you needn't read it:");
+            b.AppendLine(openText);
+            full.Add(open.Slug);
+        }
+        if (request is not { Length: > 0 }) return full;
+        foreach (var s in Asked(skills, request))
+        {
+            if (Has(s) || full.Contains(s.Slug) || Text(s) is not { } text) continue;
+            b.AppendLine($"The skill for {s.Name} files, so you needn't read it:");
+            b.AppendLine(text);
+            full.Add(s.Slug);
+        }
+        return full;
+    }
+
+    private static void AppendList(StringBuilder b, IReadOnlyList<FileSkill> skills)
+    {
         b.AppendLine("File skills: Crew's file handlers say how to read, create and change these kinds of file. Before you read, create or");
         b.AppendLine("change one, read its skill (a format guessed from its name won't open in Crew): given below, else from Crew's tool");
         b.AppendLine("get_file_skill, else the file here. They're outside the repository: if you can't read one, use the tool, and don't");
         b.AppendLine("ask the developer to change their permissions for it.");
         foreach (var s in skills) b.AppendLine($"- {s.Name} ({string.Join(", ", s.Takes)}): {s.Path}");
-        if (open is not null && openText is { Length: > 0 })
-        {
-            b.AppendLine($"The skill for {(openFile is { Length: > 0 } f ? f : "the open file")} ({open.Name}), so you needn't read it:");
-            b.AppendLine(openText);
-        }
-        if (request is not { Length: > 0 }) return;
-        foreach (var s in Asked(skills, request))
-        {
-            if ((openText is { Length: > 0 } && s.Path == open?.Path) || Text(s) is not { } text) continue;
-            b.AppendLine($"The skill for {s.Name} files, so you needn't read it:");
-            b.AppendLine(text);
-        }
     }
 }

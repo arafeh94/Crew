@@ -54,6 +54,7 @@ public sealed class AiLogPage
         public required TextBlock Line { get; init; }
         public required TextBlock Model { get; init; }
         public required TextBlock Tokens { get; init; }
+        public required TextBlock Cached { get; init; }
         public required TextBlock Duration { get; init; }
         public required FontIcon Chevron { get; init; }
         public required StackPanel Body { get; init; }
@@ -224,11 +225,15 @@ public sealed class AiLogPage
         var p = Theme.Current;
         long tin = calls.Sum(c => c.TokensIn), tout = calls.Sum(c => c.TokensOut);
         _tokens.Value.Text = AiLog.Short(tin + tout);
-        _tokens.Sub.Text = $"{AiLog.Short(tin)} in · {AiLog.Short(tout)} out";
+        var cached = calls.Sum(c => c.TokensCached);
+        _tokens.Sub.Text = cached > 0 ? $"{AiLog.Short(calls.Sum(c => c.TokensNew))} new · {AiLog.Short(cached)} cached · {AiLog.Short(tout)} out"
+            : $"{AiLog.Short(tin)} in · {AiLog.Short(tout)} out";
 
         var running = calls.Count(c => c.Running);
         _calls.Value.Text = calls.Count.ToString(CultureInfo.CurrentCulture);
-        _calls.Sub.Text = running > 0 ? $"{running} running now" : "none running";
+        var asked = calls.Sum(c => (long)c.Calls);
+        _calls.Sub.Text = asked > 0 ? ModelCalls(asked) + (running > 0 ? $" · {running} running" : "")
+            : running > 0 ? $"{running} running now" : "none running";
         _calls.Sub.Foreground = Theme.B(running > 0 ? p.AccentText : p.Text2);
 
         var failed = calls.Where(c => c.Failed).ToList();
@@ -265,7 +270,9 @@ public sealed class AiLogPage
         var model = T(12, p.Text2);
         var tokens = T(12, p.Text2);
         tokens.HorizontalTextAlignment = TextAlignment.Right;
-        tokens.Width = 130;
+        var cached = T(12, p.Text3);
+        cached.HorizontalTextAlignment = TextAlignment.Right;
+        var spent = new StackPanel { Spacing = 3, Width = 140, VerticalAlignment = VerticalAlignment.Center, Children = { tokens, cached } };
         var duration = T(12, p.Text2);
         duration.HorizontalTextAlignment = TextAlignment.Right;
         duration.Width = 56;
@@ -283,7 +290,7 @@ public sealed class AiLogPage
         var grid = new Grid { ColumnSpacing = 12 };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        UIElement[] cells = [dot, texts, chip, tokens, duration, chevron];
+        UIElement[] cells = [dot, texts, chip, spent, duration, chevron];
         for (var i = 0; i < cells.Length; i++)
         {
             Grid.SetColumn((FrameworkElement)cells[i], i);
@@ -296,7 +303,7 @@ public sealed class AiLogPage
         var row = new Row
         {
             Card = card, Dot = dot, Time = time, Feature = feature, Issue = issue, Line = line, Model = model,
-            Tokens = tokens, Duration = duration, Chevron = chevron, Body = body,
+            Tokens = tokens, Cached = cached, Duration = duration, Chevron = chevron, Body = body,
         };
         Pressable(header, () => Toggle(row));
         Fill(row, call);
@@ -315,7 +322,15 @@ public sealed class AiLogPage
         row.Issue.Text = c.IssueKey ?? "";
         row.Issue.Visibility = c.IssueKey is null ? Visibility.Collapsed : Visibility.Visible;
         row.Model.Text = Who(c);
-        row.Tokens.Text = c.Tokens > 0 ? $"{AiLog.Short(c.TokensIn)} in · {AiLog.Short(c.TokensOut)} out" : "—";
+        // Relay says how much came from the cache and how often the model was called: a second line. Others: in and out.
+        var split = c.Calls > 0 || c.TokensCached > 0;
+        row.Tokens.Text = c.Tokens == 0 ? "—" : split ? $"{AiLog.Short(c.TokensNew)} new · {AiLog.Short(c.TokensOut)} out"
+            : $"{AiLog.Short(c.TokensIn)} in · {AiLog.Short(c.TokensOut)} out";
+        row.Cached.Text = string.Join(" · ", new[]
+        {
+            c.Calls > 0 ? (c.Calls == 1 ? "1 call" : $"{c.Calls} calls") : null, c.TokensCached > 0 ? AiLog.Short(c.TokensCached) + " cached" : null,
+        }.OfType<string>());
+        row.Cached.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
         Live(row);
         if (row.Open)
         {
@@ -378,6 +393,7 @@ public sealed class AiLogPage
         };
         if (c.Mode is { Length: > 0 } mode) how.Add(mode);
         if (c.Route is { Length: > 0 } route) how.Add("route " + route);
+        if (c.Resumed) how.Add("went on in the same session");
         how.Add($"prompt {c.Prompt.Length.ToString("N0", CultureInfo.CurrentCulture)} characters");
         if (c.Attachments > 0) how.Add(c.Attachments == 1 ? "1 attachment" : $"{c.Attachments} attachments");
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -399,7 +415,22 @@ public sealed class AiLogPage
         Grid.SetColumn(answer, 1);
         panes.Children.Add(prompt);
         panes.Children.Add(answer);
-        return new StackPanel { Spacing = 10, Margin = new Thickness(34, 0, 14, 14), Children = { meta, panes } };
+        var detail = new StackPanel { Spacing = 10, Margin = new Thickness(34, 0, 14, 14), Children = { meta } };
+        if (c.Steps is { Count: > 0 } steps)
+        {
+            var width = steps.Count.ToString(CultureInfo.InvariantCulture).Length;
+            detail.Children.Add(new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new TextBlock { Text = $"Steps · {steps.Count}", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text2) },
+                    Box(string.Join("\n", steps.Select((s, i) => (i + 1).ToString(CultureInfo.InvariantCulture).PadLeft(width) + "  " + OneLine(s))), p.Text2, 200),
+                },
+            });
+        }
+        detail.Children.Add(panes);
+        return detail;
     }
 
     private FrameworkElement Pane(string label, string text, string brush)
@@ -420,18 +451,26 @@ public sealed class AiLogPage
         var shown = text.Length > ShownChars
             ? text[..ShownChars] + $"\n\n… {(text.Length - ShownChars).ToString("N0", CultureInfo.CurrentCulture)} more characters (Copy takes all of it)"
             : text;
+        return new StackPanel { Spacing = 6, Children = { head, Box(shown.Length > 0 ? shown : "(empty)", brush, 360) } };
+    }
+
+    /// <summary>Text as it was sent or came back, in a dark box that scrolls past <paramref name="tall"/>.</summary>
+    private static Border Box(string text, string brush, double tall)
+    {
+        var p = Theme.Current;
         var body = new TextBlock
         {
-            Text = shown.Length > 0 ? shown : "(empty)", FontFamily = SettingsKit.Mono, FontSize = 11.5, LineHeight = 17,
+            Text = text, FontFamily = SettingsKit.Mono, FontSize = 11.5, LineHeight = 17,
             Foreground = Theme.B(brush), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
         };
-        var box = new Border
+        return new Border
         {
             Background = Theme.B(p.Strip), CornerRadius = new CornerRadius(6), Padding = new Thickness(10),
-            Child = new ScrollViewer { Content = body, MaxHeight = 360, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            Child = new ScrollViewer { Content = body, MaxHeight = tall, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
         };
-        return new StackPanel { Spacing = 6, Children = { head, box } };
     }
+
+    private static string ModelCalls(long n) => n == 1 ? "1 model call" : $"{n.ToString("N0", CultureInfo.CurrentCulture)} model calls";
 
     /// <summary>"provider · model", or the route while Relay hasn't said which model answered.</summary>
     private static string Who(AiCall c) =>

@@ -44,6 +44,12 @@ public interface ICrewMcpHost : ICrewApiHost
     /// <summary>The end of a terminal's output as plain text (about <paramref name="chars"/> characters); null when it's gone.</summary>
     string? TerminalTail(string id, int chars);
 
+    /// <summary>
+    /// The database a project's .sql file runs on (its run configuration; no file: the project's one used last): where it is,
+    /// and its tables. An error to show the agent when there is none or it couldn't be read.
+    /// </summary>
+    Task<(string? Where, Sql.SqlSchemaInfo? Schema, string? Error)> DatabaseAsync(string project, string? file, CancellationToken ct);
+
     /// <summary>The file handlers installed from the Marketplace, for their skills (get_file_skill).</summary>
     IReadOnlyList<Handlers.FileHandler> InstalledHandlers { get; }
 
@@ -59,7 +65,7 @@ public interface ICrewMcpHost : ICrewApiHost
 public sealed record CrewTab(string Kind, string Title, string Place, string? IssueKey = null, string? Text = null, bool Cut = false, object? Details = null);
 
 /// <summary>
-/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 29 tools,
+/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 30 tools,
 /// kept few on purpose (each one's schema costs context in every session; a new need is an option on a tool before it
 /// is a tool): show in Crew, Jira read and write (full rights, as the user Crew signs in as; history, workflow, many
 /// issues at once), what Crew knows, pull requests. A failure answers with its own text (Jira's words), not the SDK's
@@ -101,16 +107,20 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     // Three small tools instead of every tool's description and arguments in the agent's context: it finds the tool it
     // needs, reads that one's arguments, and calls it. A call goes through the same tools as /mcp.
 
-    public const string EntryInstructions =
+    private const string EntryStart =
         "Crew is the user's Jira and git companion app, running on this PC. Its tools load when you need them: " +
         "crew_find_tools (a few words: the tools that fit, each with one line), crew_describe_tool (one tool's description " +
         "and arguments), crew_call_tool (runs it with those arguments). They cover: Jira (search, read, create, edit, " +
         "comment, attach files, move, assign issues), the team's board and activity, the user's projects and pull requests (list, merge), " +
         "what the user has open in Crew, showing an issue or a diff in Crew, a file kind's skill, each project's run " +
-        "settings (what ▶ runs, tests, commands), each project's terminals (a ▶ run's server log), and Crew's own browser, which the user watches: open their app, click, " +
+        "settings (what ▶ runs, tests, commands), each project's terminals (a ▶ run's server log), its database's tables and columns, and Crew's own browser, which the user watches: open their app, click, " +
         "type, read its console and network, run scripts, set cookies, take screenshots. Use them instead of guessing. " +
-        "browser and terminal_output are here as they are: call them directly. crew_find_tools shows each other tool's " +
+        "crew_find_tools shows each tool's " +
         "arguments (? marks optional ones), so call it with crew_call_tool at once; describe only when an argument's meaning isn't clear.";
+
+    public static readonly string EntryInstructions = EntryStart +
+        " browser, terminal_output, database_schema and the usual Jira tools (search_issues, get_issue, create_issue, open_issue, " +
+        "attach_files) are here as they are: call them directly, without finding them first.";
 
     /// <summary>The entry point's tool names (for tests).</summary>
     public static readonly IReadOnlyList<string> EntryToolNames = ["crew_find_tools", "crew_describe_tool", "crew_call_tool"];
@@ -119,7 +129,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     /// The tools the entry offers as they are, beside the three: the ones an agent in Ask Claude uses again and again,
     /// where a find and a describe before every call cost a whole round trip each (the conversation sent again).
     /// </summary>
-    public static readonly IReadOnlyList<string> DirectTools = ["browser", "terminal_output"];
+    public static readonly IReadOnlyList<string> DirectTools =
+        ["browser", "terminal_output", "database_schema", "search_issues", "get_issue", "create_issue", "open_issue", "attach_files"];
 
     /// <summary>
     /// The tools that only read (/mcp/entry/read, for an agent in a read-only mode): Jira reads, what Crew knows, pull
@@ -128,7 +139,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     public static readonly IReadOnlySet<string> ReadTools = new HashSet<string>(StringComparer.Ordinal)
     {
         "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
-        "team", "board", "activity", "projects", "list_prs", "current_tab", "get_file_skill", "terminal_output",
+        "team", "board", "activity", "projects", "list_prs", "current_tab", "get_file_skill", "terminal_output", "database_schema",
     };
 
     private McpServerOptions? _entryOptions, _readEntryOptions;
@@ -137,7 +148,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         ? _readEntryOptions ??= new McpServerOptions
         {
             ServerInfo = new Implementation { Name = "crew", Version = "1" },
-            ServerInstructions = EntryInstructions + " Here you can only read: tools that change things aren't offered.",
+            ServerInstructions = EntryStart + " Here you can only read: tools that change things aren't offered.",
             ToolCollection = [.. EntryTools(true)],
         }
         : _entryOptions ??= new McpServerOptions
@@ -158,7 +169,9 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             async ([Description("The tool's name")] string name,
                    [Description("Its arguments, as an object")] JsonElement? arguments = null,
                    CancellationToken ct = default) => await CallToolAsync(name, arguments, readOnly, ct));
-        foreach (var direct in Options.ToolCollection!.Where(t => DirectTools.Contains(t.ProtocolTool.Name) && (!readOnly || ReadTools.Contains(t.ProtocolTool.Name))))
+        // A read-only agent is let use the three above and no other: a tool offered beside them would only be refused.
+        if (readOnly) yield break;
+        foreach (var direct in Options.ToolCollection!.Where(t => DirectTools.Contains(t.ProtocolTool.Name)))
             yield return direct;
     }
 
@@ -207,11 +220,28 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         return $"{t.Name}: {t.Description}\n\nArguments (JSON schema):\n{JsonSerializer.Serialize(t.InputSchema)}";
     }
 
+    /// <summary>The arguments as an object: models also send them as a JSON string, which used to run the tool with none.</summary>
+    private static JsonElement ArgumentsOf(string name, JsonElement? given)
+    {
+        if (given is { ValueKind: JsonValueKind.Object } o) return o;
+        if (given is { ValueKind: JsonValueKind.String } s && s.GetString() is { } text && text.Trim().Length > 0)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object) return doc.RootElement.Clone();
+            }
+            catch (JsonException) { }
+            throw new McpException($"{name}: arguments must be an object, like {{\"key\": \"PROJ-1\"}}.");
+        }
+        return JsonDocument.Parse("{}").RootElement;
+    }
+
     /// <summary>Runs a tool through the full server, as a tools/call to /mcp would, and hands back its result.</summary>
     private async Task<CallToolResult> CallToolAsync(string name, JsonElement? arguments, bool readOnly, CancellationToken ct)
     {
         if (Find(name, readOnly) is not { } tool) throw new McpException(NoTool(name, readOnly));
-        var args = arguments is { ValueKind: JsonValueKind.Object } a ? a : JsonDocument.Parse("{}").RootElement;
+        var args = ArgumentsOf(name, arguments);
         var request = JsonSerializer.Serialize(new
         {
             jsonrpc = "2.0", id = 1, method = "tools/call",
@@ -336,8 +366,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             "origin: all its data) · dialog (accept: true or false, text: a prompt's answer) · emulate (options: {device: iphone|pixel|ipad…, " +
             "width, height, scale, mobile, touch, user_agent, color_scheme: dark|light, reduced_motion, media: print, timezone, locale, " +
             "geolocation: {latitude, longitude}, network: offline|slow-3g|fast-3g|4g|none, cpu: 4, reset: true}; none: what's on) · " +
-            "performance (timings, paints, slow resources, heap) · downloads · screenshot (full: whole page; target: one element; returns a " +
-            "PNG path: read it to see) · tabs · new_tab (url) · switch_tab (tab) · close_tab (tab) · back · forward · reload · devtools.",
+            "performance (timings, paints, slow resources, heap) · downloads · screenshot (full: whole page; target: one element; you " +
+            "see it in the reply, and its PNG's path is there too) · tabs · new_tab (url) · switch_tab (tab) · close_tab (tab) · back · forward · reload · devtools.",
             async ([Description(BrowserCall.Actions)] string action,
                    [Description("The tab to act on (t2, from tabs); default: the one in front")] string? tab = null,
                    [Description("open, new_tab, cookies…: the address; route: a pattern (* any); wait: text the address should contain")] string? url = null,
@@ -380,7 +410,12 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                     Block = block, Options = options, Session = session, Idle = idle,
                 };
                 var reply = await host.BrowserAsync(call, ct);
-                return reply.Image is { } png ? $"{reply.Text}\nScreenshot: {png}" : reply.Text;
+                var said = reply.Image is not { } png ? reply.Text
+                    : reply.Picture is null ? $"{reply.Text}\nScreenshot: {png} (too long a page to show here: read the file, or screenshot one element)"
+                    : $"{reply.Text}\nScreenshot: {png}";
+                var content = new List<ContentBlock> { new TextContentBlock { Text = said } };
+                if (reply.Picture is { } picture) content.Add(ImageContentBlock.FromBytes(picture, "image/jpeg"));
+                return new CallToolResult { Content = content };
             });
         yield return Tool("current_tab", "What the user has open in Crew: the tab in its main area (above the bottom panel; when that is a " +
             "terminal, the tab they had open before it) and what it shows: an issue with its fields and comments, a diff's changed lines, " +
@@ -522,6 +557,13 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 await host.MergePrAsync(repo, number, method, ct));
 
         // Projects' run settings
+        yield return Tool("database_schema", "The tables of the database a project's .sql files run on (its run configuration in Crew, which " +
+            "keeps the password). Without tables: where it is and every table's name. With tables: their columns, types, primary and foreign keys. Read only.",
+            async ([Description("The project's folder or name")] string project,
+                   [Description("The .sql file, from the project's top; default: the database used last")] string? file = null,
+                   [Description("Tables to describe: names, or parts of names")] string[]? tables = null, CancellationToken ct = default) =>
+                await host.DatabaseAsync(project, file, ct) is var (where, schema, error) && schema is not null
+                    ? $"{where}\n{Sql.SqlSchemaText.Of(schema, tables)}" : error ?? "Its tables couldn't be read.");
         yield return Tool("terminal_output", "Reads the terminals of the user's projects in Crew: a project's ▶ run (its server's " +
             "log: requests, errors, stack traces), its commands, its agents. Name the project: its terminal is read (or, with " +
             "several, they're listed). Nothing named: every terminal, by project. filter keeps only the lines holding those words " +

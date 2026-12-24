@@ -502,8 +502,9 @@ public static class BrowserControl
         Directory.CreateDirectory(folder);
         foreach (var old in new DirectoryInfo(folder).GetFiles("*.png").OrderByDescending(f => f.CreationTimeUtc).Skip(40)) old.Delete();
         var file = Path.Combine(folder, $"page-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
-        await File.WriteAllBytesAsync(file, Convert.FromBase64String(shot), ct);
-        return new("Took a screenshot" + (c.Target is { Length: > 0 } t ? " of " + t + "." : c.Full ? " of the whole page." : " of what's in view."), file);
+        var png = Convert.FromBase64String(shot);
+        await File.WriteAllBytesAsync(file, png, ct);
+        return new("Took a screenshot" + (c.Target is { Length: > 0 } t ? " of " + t + "." : c.Full ? " of the whole page." : " of what's in view."), file, await Services.ChatPictures.ForModelAsync(png));
     }
 
     /// <summary>Every cookie of the profile: Storage.getCookies, or Network.getAllCookies where the page's session lacks it.</summary>
