@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dev Toolbox</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <span class="tile g" aria-hidden="true">&#xEC7A;</span>
+  <div class="name"><h1>Dev Toolbox<span id="crewVer" hidden></span></h1><p>Works offline. Nothing you paste is saved or leaves this PC</p></div>
+</header>
+<main>
+  <nav class="card" id="nav" aria-label="Tools"><input class="field" id="find" type="search" placeholder="Find a tool" aria-label="Find a tool" autocomplete="off" spellcheck="false"></nav>
+
+  <section class="tool" id="t-jwt" aria-label="JWT" hidden>
+    <div class="cols">
+      <div class="card pane"><header><h2>Token</h2><button type="button" class="btn" data-paste="jwtIn">Paste</button><button type="button" class="btn" data-clear="jwtIn">Clear</button></header>
+        <div class="over"><pre id="jwtShow" aria-hidden="true"></pre><textarea id="jwtIn" aria-label="Token" placeholder="Paste a JWT" spellcheck="false" autocomplete="off"></textarea></div></div>
+      <div class="stack">
+        <div class="card empty" id="jwtEmpty" style="padding:16px"></div>
+        <div class="state" id="jwtState" hidden><i class="g" aria-hidden="true"></i><div><b></b><span></span></div></div>
+        <div class="card block" id="jwtHead" hidden><header><h2 class="p0">Header</h2><button type="button" class="btn">Copy</button></header><dl class="kv"></dl></div>
+        <div class="card block" id="jwtBody" hidden><header><h2 class="p1">Payload</h2><button type="button" class="btn">Copy</button></header><dl class="kv"></dl></div>
+        <div class="card block" id="jwtSign" hidden><header><h2 class="p2">Signature</h2><span class="tag" id="jwtResult" role="status" hidden></span></header><p id="jwtHow"></p>
+          <form class="check" id="jwtForm"><input class="field" id="jwtSecret" type="password" placeholder="Secret" aria-label="Secret" autocomplete="off"><textarea id="jwtKey" aria-label="Public key" placeholder="-----BEGIN PUBLIC KEY-----" spellcheck="false" hidden></textarea><button class="btn primary">Check</button></form></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tool" id="t-json" aria-label="JSON diff" hidden>
+    <div class="card bar"><span id="jsonSum" role="status" style="display:flex;gap:10px;align-items:center" class="muted"></span><span class="grow"></span>
+      <button type="button" class="btn" id="jsonFormat">Format</button><button type="button" class="btn" id="jsonSwap">Swap</button><button type="button" class="btn primary" id="jsonGo">Compare</button></div>
+    <div class="cols keep" id="jsonCols"></div>
+  </section>
+
+  <section class="tool" id="t-regex" aria-label="Regex" hidden>
+    <div class="card bar"><div class="re"><span class="muted">/</span><input class="field" id="rePattern" placeholder="Pattern" aria-label="Pattern" spellcheck="false" autocomplete="off"><span class="muted">/</span><input class="field" id="reFlags" value="g" aria-label="Flags" spellcheck="false" autocomplete="off"></div><span id="reSum" class="muted" role="status"></span></div>
+    <div class="cols">
+      <div class="card pane"><header><h2>Text</h2><button type="button" class="btn" data-paste="reText">Paste</button></header><textarea id="reText" aria-label="Text to search" placeholder="Text to search" spellcheck="false"></textarea></div>
+      <div class="card pane"><header><h2>Matches</h2></header><pre class="hits" id="reHits"></pre><ul class="list" id="reList" style="flex:1"></ul></div>
+    </div>
+  </section>
+
+  <section class="tool" id="t-time" aria-label="Time" hidden>
+    <div class="card bar"><input class="field mono" id="timeIn" style="flex:1;max-width:420px" placeholder="1798099200 or 2026-12-24 11:00" aria-label="Time or date" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="timeNow">Now</button><span id="timeUnit" class="muted" role="status"></span></div>
+    <div class="card block" id="timeOut" style="padding-top:12px"><dl class="kv"></dl></div>
+  </section>
+
+  <section class="tool" id="t-base64" aria-label="Base64" hidden>
+    <div class="card bar"><span class="muted">Type on either side</span><span class="grow"></span><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="b64Url">For URLs</label></div>
+    <div class="cols">
+      <div class="card pane"><header><h2>Text</h2><button type="button" class="btn" data-paste="b64Text">Paste</button><button type="button" class="btn" data-copy="b64Text">Copy</button></header><textarea id="b64Text" aria-label="Text" spellcheck="false"></textarea></div>
+      <div class="card pane"><header><h2>Base64</h2><button type="button" class="btn" data-paste="b64Code">Paste</button><button type="button" class="btn" data-copy="b64Code">Copy</button></header><textarea id="b64Code" aria-label="Base64" spellcheck="false"></textarea><div class="problem" id="b64Bad" role="status" hidden></div></div>
+    </div>
+  </section>
+
+  <section class="tool" id="t-uuid" aria-label="UUID" hidden>
+    <div class="card bar"><div class="seg" role="group" aria-label="Version" id="uuidVer"><button type="button" data-v="4" aria-pressed="true">Random (v4)</button><button type="button" data-v="7" aria-pressed="false">By time (v7)</button></div><label class="muted" style="display:flex;gap:8px;align-items:center">How many<input class="field" id="uuidN" type="number" min="1" max="500" value="5" style="width:76px"></label><button type="button" class="btn primary" id="uuidGo">Create</button><span class="grow"></span><button type="button" class="btn" data-copy="uuidOut">Copy</button></div>
+    <div class="cols"><div class="card pane"><header><h2>New UUIDs</h2></header><textarea id="uuidOut" aria-label="New UUIDs" readonly></textarea></div>
+      <div class="card pane"><header><h2>Read a UUID</h2></header><div style="padding:0 16px 14px"><input class="field mono" id="uuidIn" style="width:100%" placeholder="Paste a UUID" aria-label="UUID to read" spellcheck="false" autocomplete="off"></div><dl class="kv" id="uuidInfo"></dl></div></div>
+  </section>
+
+  <section class="tool" id="t-hash" aria-label="Hash" hidden>
+    <div class="card pane" style="flex:1;min-height:160px"><header><h2 id="hashName">Text</h2><button type="button" class="btn" id="hashFile">File</button><button type="button" class="btn" data-paste="hashIn">Paste</button><input type="file" id="hashPick" hidden></header><textarea id="hashIn" aria-label="Text to hash" spellcheck="false"></textarea></div>
+    <div class="card block"><header><h2>Hashes</h2></header><dl class="kv" id="hashOut"></dl></div>
+  </section>
+
+  <section class="tool" id="t-colour" aria-label="Colour" hidden>
+    <div class="card bar"><input type="color" class="pick" id="colPick" value="#c2410c" aria-label="Pick a colour"><input class="field mono" id="colIn" value="#C2410C" style="width:230px" aria-label="Colour" spellcheck="false" autocomplete="off"><span class="muted">on</span><input type="color" class="pick" id="colPick2" value="#ffffff" aria-label="Pick the background"><input class="field mono" id="colIn2" value="#FFFFFF" style="width:230px" aria-label="Background colour" spellcheck="false" autocomplete="off"></div>
+    <div class="card block" id="colOut"><dl class="kv" style="padding-top:12px"></dl></div>
+    <div class="card block"><header><h2>Contrast</h2><span id="colTags" style="display:flex;gap:8px" role="status"></span></header><div class="swatch" id="colShow">Sample text</div></div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="dev-mock.js"></script>
+<script src="tools.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

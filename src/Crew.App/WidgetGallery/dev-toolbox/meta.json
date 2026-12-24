@@ -1,0 +1,8 @@
+{
+  "name": "Dev Toolbox",
+  "version": "1.0",
+  "type": "utility",
+  "icon": "\uEC7A",
+  "color": "info",
+  "description": "Eight small tools that work offline: read and check a JWT, compare two JSON texts, test a regex, convert times, Base64, UUIDs, hashes and colours. Nothing you paste is saved or leaves this PC."
+}

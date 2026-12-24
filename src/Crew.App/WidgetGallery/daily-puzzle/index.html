@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily Puzzle</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <span class="tile g" aria-hidden="true">&#xE8D2;</span>
+  <div class="name"><h1>Daily Puzzle<span id="crewVer" hidden></span></h1><p id="sub"></p></div>
+  <div class="seg" role="group" aria-label="View"><button type="button" id="toToday" aria-pressed="true">Today</button><button type="button" id="toPast" aria-pressed="false">Past days</button></div>
+  <button type="button" class="btn" id="rules"><i class="g" aria-hidden="true">&#xE897;</i>Rules</button>
+</header>
+<main>
+  <section id="today">
+    <div class="play">
+      <div class="back" id="back" hidden><button type="button" class="btn" id="leave">Back to today</button><b id="backDate"></b></div>
+      <div class="grid" id="grid" role="group" aria-label="Your guesses"></div>
+      <div class="end" id="end" hidden><b id="endText"></b><span class="muted" id="endNote"></span></div>
+      <div class="keys" id="keys" role="group" aria-label="Keyboard"></div>
+    </div>
+    <aside>
+      <dl class="card nums"><div><dt>Day streak</dt><dd id="nStreak">0</dd></div><div><dt>Played</dt><dd id="nPlayed">0</dd></div><div><dt>Solved</dt><dd id="nSolved">0%</dd></div><div><dt>Average</dt><dd id="nAverage">0</dd></div></dl>
+      <div class="card team" id="team" hidden>
+        <header><h2>Team today</h2><span class="muted">Letters stay hidden</span></header>
+        <ul id="players"></ul>
+        <div class="foot muted" id="foot"></div>
+      </div>
+    </aside>
+  </section>
+  <section id="past" hidden><ul class="card" id="days"></ul></section>
+</main>
+<dialog id="help" aria-labelledby="helpT">
+  <h2 id="helpT">Find the word in six tries</h2>
+  <p>Type a five-letter word and press Enter. The colours show how close you are.</p>
+  <div class="eg"><span class="sq" data-c="2">B</span>The letter is in the right place.</div>
+  <div class="eg"><span class="sq" data-c="1">U</span>The letter is in the word, but elsewhere.</div>
+  <div class="eg"><span class="sq" data-c="0">C</span>The letter isn't in the word.</div>
+  <p>Everyone gets the same word, and a new one comes at midnight. Your team sees your colours, never your letters. Past days you play later don't count for your streak.</p>
+  <form method="dialog"><button class="btn primary">Play</button></form>
+</dialog>
+<div class="sr" id="say" role="status" aria-atomic="true"></div>
+<div class="toast" id="toast" hidden></div>
+<script src="dev-mock.js"></script>
+<script src="words.js"></script>
+<script src="game.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

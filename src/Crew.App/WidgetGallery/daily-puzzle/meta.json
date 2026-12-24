@@ -1,0 +1,8 @@
+{
+  "name": "Daily Puzzle",
+  "version": "1.0",
+  "type": "game",
+  "icon": "\uE8D2",
+  "color": "review",
+  "description": "One five-letter word a day, the same for everyone. Six tries, a streak to keep, and a team board that shows your colours but never your letters. Missed a day? Play it later."
+}
