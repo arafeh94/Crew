@@ -4,17 +4,10 @@ A `.vectorcraft` file is **UTF-8 JSON** (or that same JSON gzip-compressed). You
 any JSON library: VectorCraft doesn't have to be installed. Crew's viewer opens what the structure below describes.
 Don't invent your own layout (an `objects` list, hex colours, SVG path strings): only this structure opens.
 
-## VectorCraft's own tool, when it's installed
+## How to make one
 
-`C:\Program Files\ArtCraft\VectorCraft\vectorcraft-cli.exe` (check that it exists; most machines don't have it):
-
-- `vectorcraft-cli info art.vectorcraft`: what the file holds (artboards, object kinds, fonts) and, when it can't
-  read it, the exact field it choked on. Run it on anything you wrote.
-- `vectorcraft-cli convert art.vectorcraft art.png` (or `.svg`, `.pdf`): draws it, to look at.
-- `vectorcraft-cli run --in art.vectorcraft --cmd ID --params JSON --export art.vectorcraft`: runs VectorCraft's own
-  commands (`vectorcraft-cli commands` lists them).
-
-Without it, edit the JSON yourself (the Python at the end).
+Write the JSON yourself with a short Python script (at the end): the developer looks at it in Crew. **Don't use
+`vectorcraft-cli`**, even when it's installed, and don't explore its commands.
 
 ## The top level
 
@@ -115,7 +108,7 @@ Every object: `{"id": 7, "name": "Sun", "visible": true, "locked": false, "opaci
   `Right`). Area type: `"kind": {"kind": "area", "frame": <a path like a path object's>}`, the text wrapping inside.
 - `runs` split the text into styled pieces; `\n` starts a new line. `tracking` is in thousandths of an em; `leading`
   (points) defaults to 1.2 x `size`. `justify`: `Left`, `Center`, `Right`, `JustifyLeft`, `JustifyAll`.
-- Use fonts installed on the machine (`vectorcraft-cli info` reports missing ones).
+- Use fonts installed on the machine.
 
 ## A whole file that opens
 
@@ -208,4 +201,4 @@ layer.append({"id": new_id, "name": "Dot", "appearance": {"items": [
 save(vc, "art.vectorcraft")
 ```
 
-Then run `vectorcraft-cli info` on it when the tool is there, or open it in Crew to look.
+The developer opens it in Crew to look.

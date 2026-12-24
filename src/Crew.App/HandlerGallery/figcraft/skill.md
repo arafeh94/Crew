@@ -12,18 +12,12 @@ A `.figcraft` file is a **ZIP archive** holding `document.json` (and, when FigCr
 `images/<hash>`). A plain JSON file named `.figcraft` doesn't open: neither in Crew nor in FigCraft. Never invent your
 own layout (a `nodes` list, hex colours, a `palette` block): only the structure below opens.
 
-## Best: FigCraft's own tool, when it's installed
+## How to make one
 
-`C:\Program Files\ArtCraft\FigCraft\figcraft-cli.exe` (check that it exists):
-
-- `figcraft-cli convert design.json design.figcraft`: turns a `document.json` you wrote (below) into a real
-  `.figcraft`, checking it. Delete `design.json` afterwards.
-- `figcraft-cli run steps.json --out design.figcraft` (`--in design.figcraft --out design.figcraft --in-place` to change
-  one): runs FigCraft's own commands; `figcraft-cli commands` lists them. It lays out auto layout for you.
-- `figcraft-cli info design.figcraft`: what a file holds (pages, layers). Run it on your result: when a field is
-  missing it says which. `figcraft-cli render design.figcraft --out design.png` draws it, to look at.
-
-Without it, write `document.json` yourself and zip it (the Python at the end).
+Write `document.json` yourself, as below, and zip it with a short Python script (at the end). That is all it takes: the
+developer looks at it in Crew. **Don't use `figcraft-cli`**, even when it's installed, and don't explore its commands;
+the only use for it is a Figma file (above), which nothing else here can read. Don't render previews to check it: check
+the numbers instead (every child inside its parent, nothing overlapping, text boxes wide enough).
 
 ## document.json
 
@@ -99,7 +93,7 @@ The main one is `"type": "component"` with `"props": {}` and `"prop_order": []`.
 layer: `{"id": 21, "mirror": true, "source": 11, "parent": 20, "children": []}`, adding only the fields that differ
 (`"characters": "Option 2"`). Plain frames are fine for a small design.
 
-## Zip it (without figcraft-cli)
+## Zip it
 
 ```python
 import json, zipfile
