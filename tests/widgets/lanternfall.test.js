@@ -38,3 +38,22 @@ test("two bots finish a match, and neither side always wins", () => {
   const wins = [0, 0]; let longest = 0, fights = 0; for (let seed = 1; seed <= 6; seed++) { const w = S.create({ seed, players: seed % 2 ? [{ side: 0, hero: "warden", bot: "medium" }, { side: 1, hero: "horn", bot: "medium" }] : [{ side: 0, hero: "horn", bot: "medium" }, { side: 1, hero: "warden", bot: "medium" }] }); while (w.over < 0 && w.tick < S.sec(3600)) S.tick(w, [], Bot.think); assert.ok(w.over >= 0, `seed ${seed} never ended`); wins[w.over]++; fights += w.kills[0] + w.kills[1]; longest = Math.max(longest, w.tick / S.TICKS); if (process.env.SAY) console.log(seed, "won by", w.heroes.find(h => h.p === w.over).hero, (w.tick / S.TICKS / 60).toFixed(1), "min", w.kills, w.heroes.map(h => h.lvl)); }
   assert.ok(longest < 3600); assert.ok(fights >= 6, "the bots never fight it out");
 });
+
+// ---------- live matches
+const Room = require(DIR + "room.js"), read = m => Room.read(JSON.stringify(m)), who = (id, side, hero = "warden") => ({ id, name: id, side, hero });
+test("bots fill the empty places, and a side never holds more than three", () => {
+  const s = Room.setup({ size: 2, level: "hard", people: [who("a", 0), who("b", 1, "horn")] }), l = Room.slots(s); assert.deepEqual(l.map(p => [p.side, p.id, p.bot]), [[0, "a", ""], [0, "", "hard"], [1, "b", ""], [1, "", "hard"]]); assert.deepEqual(l.map(p => p.hero), ["warden", "horn", "horn", "warden"]);
+  const t = Room.setup({ size: 1, people: ["a", "b", "c", "d"].map(i => who(i, 0)) }); assert.equal(t.size, 3); assert.equal(t.people.filter(p => p.side === 0).length, 3); assert.equal(Room.slots(t).length, 6); assert.equal(Room.freeSide(s.people), 0);
+});
+test("what comes off the network is checked", () => {
+  assert.equal(Room.setup({ size: 99, level: "god", people: [who("a", 7, "constructor"), who("a", 0), { id: "bad id!" }] }).people.length, 1); assert.equal(Room.setup({ people: [who("a", 0, "toString")] }).people[0].hero, "warden");
+  assert.equal(read({ t: "orders", c: [{ t: "cast", k: "x" }, { t: "buy", id: "sun" }, { t: "left" }] }), null); assert.deepEqual(read({ t: "orders", c: [{ t: "go", x: 1e9, z: "no" }] }).c, [{ t: "go", x: M.W / 2, z: -M.H / 2 }]); assert.deepEqual(read({ t: "turn", n: 5, c: [[9, { t: "left" }], [1, { t: "zap" }]] }), { t: "turn", n: 5, c: [[5, { t: "left" }]] });
+  assert.equal(read({ t: "hello", name: "A", hero: "horn" }).hero, "horn"); assert.equal(read({ t: "hello", name: "A", hero: "x" }).hero, "warden");
+});
+test("a match over the network stays the same battle, and a bot plays on for someone who leaves", () => {
+  const s = Room.setup({ size: 3, people: [who("a", 0), who("b", 1, "horn")] }), make = () => S.create({ seed: 11, players: Room.slots(s).map(p => ({ side: p.side, hero: p.hero, bot: p.bot })) }), a = make(), b = make(); let r = 5; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 5000; i++) { const c = []; if (i % 9 === 0) for (const p of [0, 3]) { const o = Room.order([{ t: "amove", x: rnd() * 80 - 40, z: rnd() * 40 - 20 }, { t: "cast", k: "qwer"[Math.floor(rnd() * 4)], x: rnd(), z: rnd() }][Math.floor(rnd() * 2)]); c.push([p, o]); } if (i === 3000) c.push([3, { t: "left" }]); S.tick(a, c, Bot.think); S.tick(b, read({ t: "turn", n: i + 1, c }).c, Bot.think); if (i % 500 === 0) assert.equal(S.sum(a), S.sum(b), "tick " + i); }
+  assert.equal(S.sum(a), S.sum(b)); assert.equal(b.heroes[3].bot, "medium");
+});
+test("three a side ends too", () => { const w = S.create({ seed: 3, players: Room.slots(Room.setup({ size: 3 })).map(p => ({ side: p.side, hero: p.hero, bot: p.bot })) }); while (w.over < 0 && w.tick < S.sec(3600)) S.tick(w, [], Bot.think); assert.ok(w.over >= 0); if (process.env.SAY) console.log("3v3", w.over, (w.tick / S.TICKS / 60).toFixed(1), "min", w.kills); });
+test("the battle uses nothing that differs between PCs", () => { const fs = require("node:fs"), path = require("node:path"); for (const f of ["map.js", "sim.js", "bot.js"]) { const t = fs.readFileSync(path.join(__dirname, DIR, f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""); assert.doesNotMatch(t, /\*\*|Math\.(random|sin|cos|tan|atan2?|hypot|pow|exp|log)|Date|performance/, f); } });
