@@ -122,6 +122,9 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   `saveBytes(bytes)` replaces its own file (atomically; FigCraft's comments), `writeSidecar(suffix, text)` writes
   `<file><suffix>` beside it (a .fig's `.comments.json`), `saveAs(name, bytes)` saves where the user picks, `ask(text)`
   fills the Git tab's Ask Claude box (never sends) and `timing(text)` logs a `timing:` line.
+  A viewer with `"component": true` (React component, `.tsx` / `.jsx`) draws the file through the project's own Vite:
+  `component/server.mjs`, one process per project (`PreviewServers`), stopped by closing its stdin. Claude writes each
+  component's example once (`PreviewPrompt`), kept in LocalState\previews and never in the repository.
   Their logic is tested with `node --test tests/handlers`; a change bumps the `version`, as for widgets.
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
