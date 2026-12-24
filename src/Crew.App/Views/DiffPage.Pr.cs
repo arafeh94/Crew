@@ -102,10 +102,7 @@ public sealed partial class DiffPage
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
 
         _target.Child = MergeDialog.BranchPill(pr.Pr.Base);
-        var head = Dim("⎇ " + pr.Pr.Head);
-        head.FontFamily = Mono;
-        head.FontSize = 12.5;
-        head.Foreground = Theme.B(p.Text1);
+        var head = HeadBranch(pr);
         var adds = Dim("+" + pr.Additions);
         adds.FontFamily = Mono;
         adds.Foreground = Theme.B(Theme.TextOn(p.Success));
@@ -186,6 +183,36 @@ public sealed partial class DiffPage
         header.Children.Add(tools);
         ShowOpenTalks();
         return header;
+    }
+
+    /// <summary>
+    /// The pull request's branch: a click opens it in the Git tab's Files, checked out and up to date with origin
+    /// (<see cref="GitPage.OpenBranchFilesAsync"/>). Plain text when the Git tab can't show the repo.
+    /// </summary>
+    private FrameworkElement HeadBranch(PrDetails pr)
+    {
+        var p = Theme.Current;
+        var name = new TextBlock
+        {
+            Text = "⎇ " + pr.Pr.Head, FontFamily = Mono, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
+        };
+        if (!_host.Settings.GitUi || !_host.Settings.GitRepos().Contains(pr.Repo))
+        {
+            name.Foreground = Theme.B(p.Text1);
+            return name;
+        }
+        // The name's colour is the button's, so it lights with it; the margin takes the padding back: the row stands as before.
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var button = new Button
+        {
+            Content = name, Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(-6, 0, -6, 0), MinHeight = 0, MinWidth = 0,
+            CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center,
+        };
+        Paint(button, clear, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Text1), Theme.B(p.AccentText), clear, clear);
+        AutomationProperties.SetName(button, $"Open {pr.Pr.Head} in Files");
+        button.Click += (_, _) => App.OpenBranchFiles(pr.Repo, pr.Pr.Head);
+        return button;
     }
 
     private sealed record PrDiff(PrRange Range, IReadOnlyList<DiffFile> Files);

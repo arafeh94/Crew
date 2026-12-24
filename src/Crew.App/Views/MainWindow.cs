@@ -838,6 +838,12 @@ public sealed partial class MainWindow : Window
         if (_gitPage is { } git) _ = git.ViewInFilesAsync(repo, rel, branch, line);
     }
 
+    public void OpenBranchFiles(string repo, string branch)
+    {
+        OpenGitTab();
+        if (_gitPage is { } git) _ = git.OpenBranchFilesAsync(repo, branch);
+    }
+
     /// <summary>Threads at work: their count on the Git button; none at work and some waiting for you: a dot that says so.</summary>
     private void ShowGitThreads(int working, int waiting)
     {
