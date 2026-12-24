@@ -35,7 +35,7 @@ public class WidgetKvTests
     [Fact]
     public async Task Listed_names_come_back_as_the_widget_wrote_them()
     {
-        var fake = new Fake(_ => "{\"keys\":[\"widgets/farm/farms/a1\",\"widgets/farm/farms/b2\"],\"next\":null}");
+        var fake = new Fake(_ => "{\"keys\":[{\"key\":\"widgets/farm/farms/a1\"},{\"key\":\"widgets/farm/farms/b2\"}],\"next\":null}");
         Assert.Equal(["farms/a1", "farms/b2"], await Kv(fake).ListAsync("farms/"));
         Assert.Contains("prefix=widgets%2Ffarm%2Ffarms%2F", fake.Asked[0].RequestUri!.AbsoluteUri);
     }
