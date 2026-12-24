@@ -255,8 +255,9 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
   and the toast's Undo brings them back.
 - The design viewers (FigCraft, Figma) change a file only when someone comments: FigCraft's `document.json` comments,
   or a .fig's `<name>.fig.comments.json` beside it. The design itself is never changed there (Ask Claude does that).
-- The FigCraft viewer's **Play** (`_shared/design/design-play.js`) follows a design's click and delay links to a screen,
-  back or to a web page; overlays, variables, hover links and smart animate aren't played yet.
+- The FigCraft viewer's **Play** runs a design's prototype: `_shared/design/design-play.js` has the rules (links,
+  variables, component states, smart animate; tested in node), `design-player.js` shows them. It draws a changed copy
+  of the model and never writes the file. Not played: video actions, controller buttons, scrolling inside a frame.
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 

@@ -1730,9 +1730,9 @@
       else if (act === "in" || act === "out") zoomTo(Z.step(view.z, act === "in" ? 1 : -1));
     });
 
-    // ---------------------------------------------------------------- playing (design-play.js; a format that has it)
+    // ---------------------------------------------------------------- playing (design-player.js; a format that has it)
 
-    const player = opts.play && self.CrewDesignPlay ? self.CrewDesignPlay.player({
+    const player = opts.play && self.CrewDesignPlayer ? self.CrewDesignPlayer({
       root, stage, renderer, bar: q(".crew-bar"),
       model: () => model, page, selected: () => selected, colors: () => colors,
       images: (id) => { imagesReady(id); },
@@ -1929,6 +1929,7 @@
       if (pan) { e.preventDefault(); setView({ z: view.z, x: view.x + pan[0], y: view.y + pan[1] }, true); }
     });
     self.addEventListener("keyup", (e) => {
+      if (player && player.on) player.keyUp(e);
       if (e.key === "Alt") { altDown = false; reoverlay(); }
       if (e.key === " ") { spaceDown = false; stage.classList.remove("dv-pan"); }
     });
@@ -1952,7 +1953,7 @@
         if (!seen.has(st.family)) seen.set(st.family, new Set());
         seen.get(st.family).add(`${italic ? "italic " : ""}${weight}`);
       };
-      for (const n of model.nodes.values()) {
+      for (const n of [...model.nodes.values(), ...(model.extra ? model.extra.values() : [])]) {
         if (!n.text) continue;
         note(n.text.style);
         for (const r of n.text.runs || []) note({ ...n.text.style, ...r.style });

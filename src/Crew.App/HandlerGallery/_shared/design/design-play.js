@@ -1,9 +1,16 @@
-// Playing a design's prototype in the design viewer: one screen (a top-level frame) at a time, its links followed on a
-// click or after a delay, or stepped through in order when it has none. The loaders give each layer its `links`
-// ([{ on: "click"|"delay", ms, action: { type: "navigate"|"back"|"url", dest, url }, transition }]) and each page its
-// `flows` ([{ name, start }]) and `stage` (the colour behind a playing prototype). What isn't played yet (overlays,
-// variables, conditions, hover and key links) the loaders leave out; smart animate plays as a dissolve.
-// Loaded by the FigCraft viewer page (window.CrewDesignPlay) and by the node tests (module.exports: the pure part).
+// Playing a design's prototype: the rules, without a page (design-player.js shows them). Which screens play, what a
+// layer's links do, variables and expressions, the design as it is after variables and component states changed it
+// (live), and the in-between pictures of a smart animate (tween). The file's own model is never changed.
+// The loaders give each layer
+//   links: [{ on, ms, key, actions }], on: click · down · up · press (while pressed) · hover (while hovering) · enter ·
+//     leave · drag · delay · key · keyup; key: { code, shift, ctrl, alt, meta } (code: the browser's keyCode)
+//   binds: { field: variable id } (visible, characters, opacity, width, height, cornerRadius, radii/<i>, strokeWeight,
+//     fontSize, gap, padding/<i>, fills/<i>, strokes/<i>) and modes: { collection id: mode id }
+// each page flows: [{ name, start }] and stage (the colour behind a playing prototype), and actions of these types:
+//   navigate { dest, keepScroll } · back · url { url } · overlay { dest, place } · swap { dest, place } · close ·
+//   scroll { dest, offset } · state { dest } · set { variable, expr } · mode { collection, mode } ·
+//   if { blocks: [{ when, actions }] } — with `transition` (null: at once) where it moves something.
+// Loaded by the FigCraft viewer page (window.CrewDesignPlay) and by the node tests (module.exports).
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(require("./design-core.js"));
   else root.CrewDesignPlay = make(root.CrewDesign);
@@ -11,9 +18,27 @@
   "use strict";
 
   const SCREENS = new Set(["frame", "component", "instance"]);
-  const MAX_MS = 10000, MAX_DELAY = 600000, MAX_BACK = 500;
+  const CONTAINERS = new Set(["frame", "component", "instance", "group", "section", "componentSet"]);
+  const MAX_MS = 10000, MAX_DELAY = 600000, MAX_DEPTH = 32, MAX_TEXT = 20000;
 
-  // ---------------------------------------------------------------- pure: screens, flows and links
+  // ---------------------------------------------------------------- links
+
+  /** Every action in a list, those inside conditions too. */
+  function* actionsIn(list, depth) {
+    for (const a of list || []) {
+      yield a;
+      if (a.type === "if" && (depth || 0) < MAX_DEPTH) for (const b of a.blocks) yield* actionsIn(b.actions, (depth || 0) + 1);
+    }
+  }
+
+  /** A layer's links: its own, and for a copy its component's for what it has none of its own. */
+  function linksOf(model, n) {
+    const own = n.links || [];
+    if (n.type !== "instance" || !n.instance) return own;
+    const main = model.nodes.get(n.instance.main);
+    if (!main || !main.links || !main.links.length) return own;
+    return own.length ? own.concat(main.links.filter((l) => !own.some((o) => o.on === l.on))) : main.links;
+  }
 
   /** The page's screens: its visible top-level frames (a section's too), in reading order: rows down, then across. */
   function screensOf(model, page) {
@@ -37,17 +62,18 @@
     return out;
   }
 
-  /** The screens a start leads to through navigate links, itself first, nearest first. */
+  /** The screens a start leads to, itself first, nearest first; through its popups and component states too. */
   function reachable(model, start) {
-    const out = [], seen = new Set();
-    if (!model.nodes.has(start)) return out;
-    seen.add(start);
-    out.push(start);
-    for (let i = 0; i < out.length; i++) {
-      for (const n of D.walk(model, out[i])) {
-        for (const l of n.links || []) {
-          const to = l.action.type === "navigate" ? l.action.dest : null;
-          if (to != null && !seen.has(to) && model.nodes.has(to)) { seen.add(to); out.push(to); }
+    if (!model.nodes.has(start)) return [];
+    const out = [start], queue = [start], seen = new Set([start]);
+    for (let i = 0; i < queue.length; i++) {
+      for (const n of D.walk(model, queue[i])) {
+        for (const l of linksOf(model, n)) {
+          for (const a of actionsIn(l.actions)) {
+            if (a.dest == null || a.type === "scroll" || !model.nodes.has(a.dest)) continue;
+            if (a.type === "navigate" && !out.includes(a.dest)) out.push(a.dest);
+            if (!seen.has(a.dest)) { seen.add(a.dest); queue.push(a.dest); }
+          }
         }
       }
     }
@@ -62,7 +88,7 @@
       const n = model.nodes.get(f.start);
       if (!n || !n.visible) continue;
       const screens = reachable(model, f.start);
-      if (screens.length > 1) lists.push({ name: f.name || n.name || "Flow", screens });
+      if (screens.length > 1 || hotspots(model, f.start).length) lists.push({ name: f.name || n.name || "Flow", screens });
     }
     // A link may lead to a frame that isn't at the top of the page: it plays too.
     const full = all.slice();
@@ -81,8 +107,7 @@
     return lists.length ? { list: 0, screen: lists[0].screens[0] } : null;
   }
 
-  const clickOf = (n) => (n.links || []).find((l) => l.on === "click") || null;
-
+  /** Whether a point (page space) is in a layer's box. */
   function inside(model, n, x, y) {
     if (n.type === "group" || n.type === "boolean") {
       const b = D.bounds(model, n.id);
@@ -94,47 +119,157 @@
     return lx >= 0 && ly >= 0 && lx <= n.width && ly <= n.height;
   }
 
-  /** The click link at a point (page space) of a screen: the front layer's, else the nearest around it. */
-  function linkAt(model, id, x, y) {
+  /** The layers with one of these links under a point (page space): the front one first, then those around it. */
+  function under(model, id, x, y, kinds) {
     const n = model.nodes.get(id);
-    if (!n || !n.visible) return null;
+    if (!n || !n.visible) return [];
     const inBox = inside(model, n, x, y);
+    const mine = inBox && linksOf(model, n).some((l) => kinds.includes(l.on)) ? [id] : [];
     if (inBox || !n.clip) {
       for (let i = n.children.length - 1; i >= 0; i--) {
-        const l = linkAt(model, n.children[i], x, y);
-        if (l) return l;
+        const c = under(model, n.children[i], x, y, kinds);
+        if (c.length) return c.concat(mine);
       }
     }
-    return inBox ? clickOf(n) : null;
+    return mine;
   }
 
-  /** The layers of a screen a click does something on. */
+  const PRESSES = ["click", "down", "up", "press", "drag"];
+
+  /** The layers of a screen a press does something on. */
   function hotspots(model, id) {
     const out = [];
     const add = (k) => {
       const n = model.nodes.get(k);
       if (!n || !n.visible) return;
-      if (clickOf(n)) out.push(k);
+      if (linksOf(model, n).some((l) => PRESSES.includes(l.on))) out.push(k);
       for (const c of n.children) add(c);
     };
     add(id);
     return out;
   }
 
-  /** The screen's own link that runs by itself. One that would open a web page doesn't: that needs a click. */
-  function delayOf(model, id) {
-    const n = model.nodes.get(id);
-    return ((n && n.links) || []).find((l) => l.on === "delay" && l.action.type !== "url") || null;
+  /** The links of a screen that run by themselves: its own and its component copies'. [{ node, state, index, link }] */
+  function delaysOf(model, id) {
+    const out = [];
+    const add = (k) => {
+      const n = model.nodes.get(k);
+      if (!n || !n.visible) return;
+      if (k === id || n.type === "instance") {
+        linksOf(model, n).forEach((link, index) => { if (link.on === "delay") out.push({ node: k, state: n.instance ? n.instance.main : null, index, link }); });
+      }
+      for (const c of n.children) add(c);
+    };
+    add(id);
+    return out;
   }
 
-  /** How far along a move is at t (0…1). */
+  /** The copy a "change to" link changes: the nearest around the layer whose component is in the same set, else the nearest. */
+  function instanceFor(model, id, dest) {
+    const set = (model.nodes.get(dest) || {}).parent;
+    let first = null;
+    for (let n = model.nodes.get(id); n; n = n.parent != null ? model.nodes.get(n.parent) : null) {
+      if (n.type !== "instance" || !n.instance) continue;
+      if (first == null) first = n.id;
+      const main = model.nodes.get(n.instance.main);
+      if (set != null && main && main.parent === set) return n.id;
+    }
+    return first;
+  }
+
+  // ---------------------------------------------------------------- keys
+
+  const CODES = {
+    backspace: 8, tab: 9, enter: 13, return: 13, escape: 27, esc: 27, space: 32, spacebar: 32, " ": 32, pageup: 33, pagedown: 34,
+    end: 35, home: 36, left: 37, arrowleft: 37, up: 38, arrowup: 38, right: 39, arrowright: 39, down: 40, arrowdown: 40,
+    insert: 45, delete: 46, del: 46, ";": 186, "=": 187, plus: 187, "+": 187, ",": 188, "-": 189, minus: 189, ".": 190, "/": 191,
+    "`": 192, "[": 219, "\\": 220, "]": 221, "'": 222,
+  };
+  const MODS = { shift: "shift", ctrl: "ctrl", control: "ctrl", alt: "alt", option: "alt", cmd: "meta", command: "meta", meta: "meta", win: "meta" };
+  const MOD_CODES = { 16: "shift", 17: "ctrl", 18: "alt", 91: "meta", 92: "meta", 93: "meta" };
+
+  /** A key as FigCraft writes it ("Shift+K", "Escape") → { code, shift, ctrl, alt, meta }; null for a controller's. */
+  function keyNamed(text) {
+    const s = String(text || "");
+    if (!s || /^gamepad\b/i.test(s)) return null;
+    const out = { code: 0, shift: false, ctrl: false, alt: false, meta: false };
+    const parts = s === "+" ? ["+"] : s.replace(/\+\+$/, "+plus").split("+");
+    for (const p of parts) {
+      const k = p.length > 1 ? p.trim().toLowerCase() : p.toLowerCase();
+      const f = /^f(\d{1,2})$/.exec(k);
+      if (MODS[k] && parts.length > 1) out[MODS[k]] = true;
+      else if (/^[a-z0-9]$/.test(k)) out.code = k.toUpperCase().charCodeAt(0);
+      else if (f && f[1] >= 1 && f[1] <= 12) out.code = 111 + Number(f[1]);
+      else if (CODES[k]) out.code = CODES[k];
+    }
+    return out.code ? out : null;
+  }
+
+  /** Figma's list of key codes ([16, 75]) → the same. */
+  function keyCoded(codes) {
+    const out = { code: 0, shift: false, ctrl: false, alt: false, meta: false };
+    for (const c of codes || []) if (MOD_CODES[c]) out[MOD_CODES[c]] = true; else out.code = Number(c) || 0;
+    return out.code ? out : null;
+  }
+
+  const keyIs = (k, e) => !!k && e.keyCode === k.code && !!e.shiftKey === k.shift && !!e.ctrlKey === k.ctrl && !!e.altKey === k.alt && !!e.metaKey === k.meta;
+
+  /** The links a key press runs on a screen, with their layers: [{ node, link }]. */
+  function keyLinks(model, id, on, e) {
+    const out = [];
+    const add = (k) => {
+      const n = model.nodes.get(k);
+      if (!n || !n.visible) return;
+      for (const link of linksOf(model, n)) if (link.on === on && keyIs(link.key, e)) out.push({ node: k, link });
+      for (const c of n.children) add(c);
+    };
+    add(id);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- transitions
+
+  /** A cubic Bézier's y at x = t (CSS's cubic-bezier). */
+  function bezier([x1, y1, x2, y2], t) {
+    const at = (a, b, s) => 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s;
+    let lo = 0, hi = 1, s = t;
+    for (let i = 0; i < 24; i++) { if (at(x1, x2, s) < t) lo = s; else hi = s; s = (lo + hi) / 2; }
+    return at(y1, y2, s);
+  }
+
+  /** A spring's way from 0 to 1, its settling time stretched over t = 0…1. */
+  function spring([mass, stiffness, damping], t) {
+    const w = Math.sqrt(stiffness / mass), z = damping / (2 * Math.sqrt(stiffness * mass));
+    const s = t * (6 / (Math.min(z, 1) * w));
+    if (z >= 1) return 1 - Math.exp(-w * s) * (1 + w * s);
+    const wd = w * Math.sqrt(1 - z * z);
+    return 1 - Math.exp(-z * w * s) * (Math.cos(wd * s) + ((z * w) / wd) * Math.sin(wd * s));
+  }
+
+  const CURVES = { easeInBack: [0.3, -0.05, 0.7, -0.5], easeOutBack: [0.45, 1.45, 0.8, 1], easeInOutBack: [0.7, -0.4, 0.4, 1.4] };
+  const SPRINGS = { gentle: [1, 100, 15], quick: [1, 300, 20], bouncy: [1, 600, 15], slow: [1, 80, 20] };
+
+  /** How far along a move is at t (0…1). A back curve or a spring goes past 1 on its way. */
   function ease(name, t) {
     if (t <= 0) return 0;
     if (t >= 1) return 1;
+    if (name && typeof name === "object") return name.spring ? spring(name.spring, t) : bezier(name.bezier, t);
     if (name === "linear") return t;
     if (name === "easeIn") return t * t * t;
     if (name === "easeInOut") return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    if (CURVES[name]) return bezier(CURVES[name], t);
+    if (SPRINGS[name]) return spring(SPRINGS[name], t);
     return 1 - Math.pow(1 - t, 3);
+  }
+
+  const between = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /** An easing from numbers: { bezier: [x1, y1, x2, y2] } or { spring: [mass, stiffness, damping] }; null when they aren't. */
+  function curve(kind, list) {
+    const v = Array.from(list || [], Number);
+    if (kind === "bezier" && v.length === 4 && v.every(Number.isFinite)) return { bezier: [between(v[0], 0, 1), between(v[1], -5, 5), between(v[2], 0, 1), between(v[3], -5, 5)] };
+    if (kind === "spring" && v.length === 3 && v.every((x) => Number.isFinite(x) && x > 0)) return { spring: v };
+    return null;
   }
 
   const DIRS = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
@@ -152,387 +287,487 @@
     if (tr.type === "slideIn") return { from: going(0.3), to: coming, front: "to" };
     if (tr.type === "moveIn") return { from: still, to: coming, front: "to" };
     if (tr.type === "slideOut" || tr.type === "moveOut") return { from: going(1), to: still, front: "from" };
-    return { from: still, to: { x: 0, y: 0, a: k }, front: "to" };
+    return { from: still, to: { x: 0, y: 0, a: between(k, 0, 1) }, front: "to" };
   }
 
   /** A transition as a loader reads it, its numbers kept within reason; null is instant. */
   function transition(type, direction, ms, easing) {
-    const d = Math.min(MAX_MS, Math.max(0, Number(ms) || 0));
+    const d = between(Number(ms) || 0, 0, MAX_MS);
     if (!type || type === "instant" || !d) return null;
-    const known = ["push", "slideIn", "slideOut", "moveIn", "moveOut"].includes(type);
+    const known = ["push", "slideIn", "slideOut", "moveIn", "moveOut", "smartAnimate"].includes(type);
     return { type: known ? type : "dissolve", direction: DIRS[direction] ? direction : "left", ms: d, easing: easing || "easeOut" };
   }
-  const delay = (ms) => Math.min(MAX_DELAY, Math.max(0, Number(ms) || 0));
+  const delay = (ms) => between(Number(ms) || 0, 0, MAX_DELAY);
 
-  // ---------------------------------------------------------------- the player
+  // ---------------------------------------------------------------- variables and expressions
 
-  /**
-   * The player in a mounted viewer. host: { root, bar, stage, renderer, model(), page(), selected(), colors(), images(id),
-   * link(href), leave() }. Returns { on, start(), stop(), refresh(), changed() }.
-   */
-  function player(host) {
-    const doc = document;
-    const ico = (g) => `<span class="crew-ico" aria-hidden="true">${g}</span>`;
-    const bar = doc.createElement("div");
-    bar.className = "crew-bar dv-playbar";
-    bar.setAttribute("role", "toolbar");
-    bar.setAttribute("aria-label", "Prototype");
-    bar.hidden = true;
-    bar.innerHTML = `
-<div class="dv-playside"><select class="dv-flow" aria-label="Flow"></select></div>
-<button type="button" class="crew-btn crew-icon" data-p="prev" aria-label="Previous frame">${ico("\uE76B")}</button>
-<span class="dv-pct" aria-live="polite"></span>
-<button type="button" class="crew-btn crew-icon" data-p="next" aria-label="Next frame">${ico("\uE76C")}</button>
-<div class="dv-playside dv-playend">
-  <button type="button" class="crew-btn crew-icon" data-p="restart" aria-label="Restart">${ico("\uE72C")}</button>
-  <span class="dv-sep" aria-hidden="true"></span>
-  <button type="button" class="crew-btn" data-p="fit">Fit</button>
-  <button type="button" class="crew-btn" data-p="one">100%</button>
-  <span class="dv-sep" aria-hidden="true"></span>
-  <button type="button" class="crew-btn" data-p="stop">${ico("\uE71A")}<span>Stop</span></button>
-</div>`;
-    host.bar.after(bar);
-    const layer = doc.createElement("div");
-    layer.className = "dv-play";
-    layer.hidden = true;
-    const canvas = doc.createElement("canvas");
-    canvas.setAttribute("aria-hidden", "true");
-    layer.appendChild(canvas);
-    host.stage.appendChild(layer);
-    const ctx = canvas.getContext("2d");
-    const flow = bar.querySelector(".dv-flow"), count = bar.querySelector(".dv-pct");
-    const b = (p) => bar.querySelector(`[data-p=${p}]`);
+  /** What playing changed: variables' values, collections' modes, and which component each copy shows. */
+  const state = () => ({ vars: new Map(), modes: new Map(), states: new Map() });
 
-    let on = false, model = null, lists = [], list = 0, at = null;
-    let back = []; // [{ id, tr }] screens Back returns to, with the transition that left them
-    let fit = true, scroll = [0, 0];
-    let W = 1, H = 1, dpr = 1;
-    let raf = 0, timer = 0;
-    let anim = null; // { from, to, tr, reverse, t0 }
-    let flash = 0; // when the hotspots were last flashed
-    let shot = null; // { key, canvas }: the screen as drawn, for frames that only fade the hotspots
-
-    const calm = () => self.matchMedia && self.matchMedia("(prefers-reduced-motion:reduce)").matches;
-    const screens = () => (lists[list] ? lists[list].screens : []);
-
-    /** Where a screen is on the stage: { z, x, y } from page space, and its box in CSS px. */
-    function place(id, off) {
-      const box = D.bounds(model, id) || [0, 0, 1, 1];
-      const pad = 24;
-      const z = fit ? Math.min(2, Math.max(0.02, Math.min((W - 2 * pad) / box[2], (H - 2 * pad) / box[3]))) : 1;
-      const w = box[2] * z, h = box[3] * z;
-      const o = off || [0, 0];
-      const x = w <= W ? (W - w) / 2 : -o[0], y = h <= H ? (H - h) / 2 : -o[1];
-      return { z, x: x - box[0] * z, y: y - box[1] * z, box: [x, y, w, h] };
+  function table(model) {
+    if (!model._vars) {
+      const v = model.variables || {};
+      model._vars = {
+        byId: new Map((v.variables || []).map((x) => [x.id, x])),
+        sets: new Map((v.collections || []).map((c) => [c.id, c])),
+      };
     }
-
-    function render(id, off) {
-      const c = doc.createElement("canvas");
-      c.width = canvas.width;
-      c.height = canvas.height;
-      const cx = c.getContext("2d");
-      const p = place(id, off);
-      cx.beginPath();
-      cx.rect(p.box[0] * dpr, p.box[1] * dpr, p.box[2] * dpr, p.box[3] * dpr);
-      cx.clip();
-      const n = model.nodes.get(id);
-      const parent = n.parent != null && model.nodes.has(n.parent) ? D.absolute(model, n.parent) : D.IDENTITY;
-      const s = p.z * dpr;
-      try { host.renderer.draw(cx, model, id, D.multiply([s, 0, 0, s, p.x * dpr, p.y * dpr], parent), [0, 0, c.width, c.height], null); } catch (err) { console.error(err); }
-      return c;
-    }
-
-    function current() {
-      const key = `${at}|${fit}|${scroll}|${canvas.width}x${canvas.height}`;
-      if (!shot || shot.key !== key) shot = { key, canvas: render(at, scroll) };
-      return shot.canvas;
-    }
-
-    function ask() { if (on && !raf) raf = requestAnimationFrame(draw); }
-
-    function draw(now) {
-      raf = 0;
-      if (!on) return;
-      const p = host.page();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = p && p.stage ? D.rgba(p.stage) : host.colors().page;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      if (anim) {
-        const t = Math.min(1, Math.max(0, now - anim.t0) / anim.tr.ms);
-        const e = ease(anim.tr.easing, t);
-        const m = mix(anim.tr, anim.reverse ? 1 - e : e);
-        // Going back plays the transition the other way: the screen returned to is the one it left.
-        const shots = anim.reverse ? { from: anim.to, to: anim.from } : { from: anim.from, to: anim.to };
-        const a = shots.from.box, c = shots.to.box;
-        const u = D.unionBounds([a, c]);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(u[0] * dpr, u[1] * dpr, u[2] * dpr, u[3] * dpr);
-        ctx.clip();
-        for (const k of m.front === "to" ? ["from", "to"] : ["to", "from"]) {
-          ctx.globalAlpha = m[k].a;
-          ctx.drawImage(shots[k].canvas, m[k].x * u[2] * dpr, m[k].y * u[3] * dpr);
-        }
-        ctx.restore();
-        if (t >= 1) { anim = null; arrive(); }
-        ask();
-        return;
-      }
-      ctx.drawImage(current(), 0, 0);
-      const age = now - flash;
-      if (flash && age < 700) { drawHotspots(1 - Math.max(0, age - 250) / 450); ask(); } else flash = 0;
-    }
-
-    function drawHotspots(alpha) {
-      const p = place(at, scroll);
-      const color = host.colors().info;
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.beginPath();
-      ctx.rect(...p.box);
-      ctx.clip();
-      for (const id of hotspots(model, at)) {
-        const n = model.nodes.get(id);
-        let m = D.absolute(model, id), box = [0, 0, n.width, n.height];
-        if (n.type === "group" || n.type === "boolean") { m = D.IDENTITY; box = D.bounds(model, id); }
-        if (!box) continue;
-        const [x, y, w, h] = box;
-        ctx.beginPath();
-        [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].forEach(([px, py], i) => {
-          const [qx, qy] = D.apply(m, px, py);
-          ctx[i ? "lineTo" : "moveTo"](qx * p.z + p.x, qy * p.z + p.y);
-        });
-        ctx.closePath();
-        ctx.fillStyle = ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.22 * alpha;
-        ctx.fill();
-        ctx.globalAlpha = alpha;
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    /** The screen is up: its own delay starts counting. */
-    function arrive() {
-      clearTimeout(timer);
-      const l = delayOf(model, at);
-      if (l) timer = setTimeout(() => { if (on && !anim) follow(l); }, l.ms);
-    }
-
-    function go(id, tr, reverse) {
-      if (!model.nodes.has(id)) return;
-      clearTimeout(timer);
-      flash = 0;
-      const was = at, off = scroll;
-      const from = tr && was != null && was !== id && !calm() ? { canvas: current(), box: place(was, off).box } : null;
-      at = id;
-      scroll = [0, 0];
-      layer.classList.remove("dv-hand");
-      anim = from ? { from, to: { canvas: current(), box: place(id, scroll).box }, tr, reverse: !!reverse, t0: performance.now() } : null;
-      mark();
-      host.images(id);
-      if (!anim) arrive();
-      ask();
-    }
-
-    function forward(id, tr) {
-      if (id === at) return;
-      back.push({ id: at, tr });
-      if (back.length > MAX_BACK) back.shift();
-      go(id, tr);
-    }
-
-    function follow(l) {
-      const a = l.action;
-      if (a.type === "navigate") forward(a.dest, l.transition);
-      else if (a.type === "back") { const b0 = back.pop(); if (b0) go(b0.id, b0.tr, true); }
-      else if (a.type === "url") host.link(a.url);
-    }
-
-    function step(by) {
-      const s = screens(), i = s.indexOf(at) + by;
-      if (i >= 0 && i < s.length) forward(s[i], null);
-    }
-    function restart() {
-      back = [];
-      go(screens()[0], null);
-    }
-
-    function mark() {
-      const s = screens(), i = s.indexOf(at);
-      count.textContent = `${i + 1} / ${s.length}`;
-      b("prev").disabled = i <= 0;
-      b("next").disabled = i < 0 || i >= s.length - 1;
-      b("fit").setAttribute("aria-pressed", String(fit));
-      b("one").setAttribute("aria-pressed", String(!fit));
-    }
-
-    function size() {
-      const r = host.stage.getBoundingClientRect();
-      W = Math.max(1, Math.round(r.width));
-      H = Math.max(1, Math.round(r.height));
-      dpr = Math.max(1, self.devicePixelRatio || 1);
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
-      shot = null;
-      if (anim) { anim = null; arrive(); }
-      pan(0, 0);
-      ask();
-    }
-
-    function pan(dx, dy) {
-      if (at == null || !model) return;
-      const [, , w, h] = place(at).box;
-      const next = [Math.min(Math.max(0, w - W), Math.max(0, scroll[0] + dx)), Math.min(Math.max(0, h - H), Math.max(0, scroll[1] + dy))];
-      if (next[0] !== scroll[0] || next[1] !== scroll[1]) { scroll = next; ask(); }
-    }
-    function zoom(whole) {
-      fit = whole;
-      scroll = [0, 0];
-      if (anim) { anim = null; arrive(); }
-      mark();
-      ask();
-    }
-
-    function options() {
-      flow.textContent = "";
-      lists.forEach((l, i) => {
-        const o = doc.createElement("option");
-        o.value = String(i);
-        o.textContent = l.name;
-        flow.appendChild(o);
-      });
-      flow.value = String(list);
-    }
-
-    /** Plays the page shown. False when it has no frame to play. */
-    function start() {
-      const m = host.model();
-      const all = listsOf(m, host.page());
-      const s = startOf(m, all, host.selected());
-      if (!s) return false;
-      model = m;
-      lists = all;
-      list = s.list;
-      on = true;
-      back = [];
-      at = null;
-      fit = true;
-      shot = null;
-      host.bar.hidden = true;
-      bar.hidden = false;
-      layer.hidden = false;
-      host.root.classList.add("dv-playing");
-      options();
-      size();
-      go(s.screen, null);
-      host.stage.focus({ preventScroll: true });
-      return true;
-    }
-
-    function stop() {
-      if (!on) return;
-      on = false;
-      clearTimeout(timer);
-      cancelAnimationFrame(raf);
-      raf = 0;
-      anim = shot = model = null;
-      back = [];
-      canvas.width = canvas.height = 1;
-      bar.hidden = true;
-      layer.hidden = true;
-      host.bar.hidden = false;
-      host.root.classList.remove("dv-playing");
-      host.leave();
-    }
-
-    /** The file was read again while it plays: goes on at the same screen when it's still there. */
-    function changed() {
-      if (!on) return;
-      const m = host.model();
-      const all = listsOf(m, host.page());
-      const name = lists[list] ? lists[list].name : "";
-      const i = all.findIndex((l) => l.name === name && l.screens.includes(at));
-      const j = i >= 0 ? i : all.findIndex((l) => l.screens.includes(at));
-      if (j < 0) { stop(); return; }
-      model = m;
-      lists = all;
-      list = j;
-      back = back.filter((x) => m.nodes.has(x.id));
-      anim = null;
-      options();
-      mark();
-      refresh();
-      pan(0, 0);
-      arrive();
-    }
-
-    /** A picture arrived, or the theme changed. */
-    function refresh() {
-      shot = null;
-      ask();
-    }
-
-    bar.addEventListener("click", (e) => {
-      const t = e.target.closest("[data-p]");
-      if (!t) return;
-      const p = t.dataset.p;
-      if (p === "stop") stop();
-      else if (p === "restart") restart();
-      else if (p === "fit" || p === "one") zoom(p === "fit");
-      else step(p === "next" ? 1 : -1);
-    });
-    flow.addEventListener("change", () => {
-      list = Number(flow.value) || 0;
-      restart();
-      host.stage.focus({ preventScroll: true });
-    });
-
-    const pointAt = (e) => {
-      const r = layer.getBoundingClientRect();
-      const p = place(at, scroll);
-      const sx = e.clientX - r.left, sy = e.clientY - r.top;
-      return D.contains(p.box, sx, sy) ? [(sx - p.x) / p.z, (sy - p.y) / p.z] : null;
-    };
-    const linkUnder = (e) => { const q = pointAt(e); return q ? linkAt(model, at, q[0], q[1]) : null; };
-    layer.addEventListener("click", (e) => {
-      if (!on || anim) return;
-      const l = linkUnder(e);
-      if (l) follow(l);
-      else if (hotspots(model, at).length) { flash = performance.now(); ask(); }
-    });
-    layer.addEventListener("pointermove", (e) => { if (on && !anim) layer.classList.toggle("dv-hand", !!linkUnder(e)); });
-    layer.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      e.stopPropagation(); // the canvas under it doesn't move
-      if (!on || anim || e.ctrlKey || e.metaKey) return;
-      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1;
-      if (e.shiftKey && !e.deltaX) pan(e.deltaY * k, 0); else pan(e.deltaX * k, e.deltaY * k);
-    }, { passive: false });
-    new ResizeObserver(() => { if (on) size(); }).observe(host.stage);
-
-    /** A key while playing; true when it was the player's. */
-    function key(e) {
-      const k = e.key;
-      if (k === "Escape") { stop(); return true; }
-      if (e.target === flow) return false; // the picker's own arrows
-      if (e.ctrlKey || e.metaKey) { if (k === "0") { zoom(false); return true; } return false; }
-      if (e.altKey) return false;
-      if (e.shiftKey && e.code === "Digit1") zoom(true);
-      else if (e.shiftKey && e.code === "Digit0") zoom(false);
-      else if (k === "ArrowRight" || k === "PageDown") step(1);
-      else if (k === "ArrowLeft" || k === "PageUp") step(-1);
-      else if (k === "ArrowDown") pan(0, 60);
-      else if (k === "ArrowUp") pan(0, -60);
-      else if (k === "Home" || /^r$/i.test(k)) restart();
-      else return false;
-      return true;
-    }
-
-    return { get on() { return on; }, get screen() { return at; }, start, stop, refresh, changed, key };
+    return model._vars;
   }
 
-  return { screensOf, reachable, listsOf, startOf, linkAt, hotspots, delayOf, ease, mix, transition, delay, player };
+  /** The mode a collection is in for a layer: the layer's own or one around it, then the one played, then the screen's. */
+  function modeOf(model, st, nodeId, collection) {
+    let screen;
+    for (let n = model.nodes.get(nodeId), i = 0; n && i < 1000; i++) {
+      const m = n.modes && n.modes[collection];
+      const up = n.parent != null ? model.nodes.get(n.parent) : null;
+      if (m != null) { if (up) return m; screen = m; }
+      n = up;
+    }
+    if (st.modes.has(collection)) return st.modes.get(collection);
+    if (screen != null) return screen;
+    const set = table(model).sets.get(collection);
+    return set && set.modes[0] ? set.modes[0].id : null;
+  }
+
+  /** A variable's value for a layer. mode: a given one. undefined when there is none. */
+  function valueOf(model, st, id, nodeId, mode, depth) {
+    const v = table(model).byId.get(id);
+    if (!v || (depth || 0) > MAX_DEPTH) return undefined;
+    if (mode == null && st.vars.has(id)) return st.vars.get(id);
+    const m = mode != null ? mode : modeOf(model, st, nodeId, v.collection);
+    const values = v.values || {};
+    const val = m in values ? values[m] : Object.values(values)[0];
+    if (val && typeof val === "object" && "alias" in val) return valueOf(model, st, val.alias, nodeId, null, (depth || 0) + 1);
+    return val === null ? undefined : val;
+  }
+
+  const wordOf = (v) => (typeof v === "number" ? String(Number(v.toFixed(6))) : String(v));
+  const same = (a, b) => (a && b && typeof a === "object" && typeof b === "object" ? ["r", "g", "b", "a"].every((k) => Math.abs((a[k] == null ? 1 : a[k]) - (b[k] == null ? 1 : b[k])) < 1e-4) : a === b);
+
+  /** An expression's value for a layer: { value } · { variable, mode? } · { modeOf } · { op, args }. undefined when it has none. */
+  function evaluate(model, st, e, nodeId, depth) {
+    if (!e || (depth || 0) > MAX_DEPTH) return undefined;
+    if ("value" in e) return e.value;
+    if (e.variable != null) return valueOf(model, st, e.variable, nodeId, e.mode);
+    if (e.modeOf != null) {
+      const set = table(model).sets.get(e.modeOf), id = modeOf(model, st, nodeId, e.modeOf);
+      const m = set && set.modes.find((x) => x.id === id);
+      return m ? m.name : undefined;
+    }
+    const v = (e.args || []).map((x) => evaluate(model, st, x, nodeId, (depth || 0) + 1));
+    if (!v.length || v.some((x) => x === undefined)) return undefined;
+    const [a, b] = v;
+    const numbers = v.every((x) => typeof x === "number");
+    const n = (x) => (numbers && Number.isFinite(x) ? x : undefined);
+    switch (e.op) {
+      case "add": return numbers ? n(v.reduce((x, y) => x + y)) : v.every((x) => typeof x !== "object") ? v.map(wordOf).join("").slice(0, MAX_TEXT) : undefined;
+      case "subtract": return n(a - b);
+      case "multiply": return n(v.reduce((x, y) => x * y));
+      case "divide": return n(a / b);
+      case "negate": return n(-a);
+      case "equals": return same(a, b);
+      case "notEqual": return !same(a, b);
+      case "less": return numbers ? a < b : undefined;
+      case "lessOrEqual": return numbers ? a <= b : undefined;
+      case "greater": return numbers ? a > b : undefined;
+      case "greaterOrEqual": return numbers ? a >= b : undefined;
+      case "and": return v.every((x) => x === true);
+      case "or": return v.some((x) => x === true);
+      case "not": return typeof a === "boolean" ? !a : undefined;
+      default: return undefined;
+    }
+  }
+
+  /** What a "set variable" action sets it to, or undefined when that isn't a value of the variable's type. */
+  function settingOf(model, st, a, nodeId) {
+    const v = table(model).byId.get(a.variable);
+    if (!v) return undefined;
+    let x = evaluate(model, st, a.expr, nodeId);
+    if (v.type === "color") {
+      if (typeof x === "string") x = D.parseHex(x) || undefined;
+      return x && typeof x === "object" && Number.isFinite(x.r) ? x : undefined;
+    }
+    if (v.type === "string") return x === undefined || typeof x === "object" ? undefined : wordOf(x);
+    if (v.type === "number") return typeof x === "number" ? x : undefined;
+    if (v.type === "boolean") return typeof x === "boolean" ? x : undefined;
+    return undefined;
+  }
+
+  /** The actions a condition runs: those of the first block that holds (one without a condition always does). */
+  function blockOf(model, st, a, nodeId) {
+    for (const b of a.blocks) if (!b.when || evaluate(model, st, b.when, nodeId) === true) return b.actions;
+    return [];
+  }
+
+  // ---------------------------------------------------------------- the design as played
+
+  /**
+   * The model with what playing changed: copies showing another component, and layers bound to changed variables. Layers
+   * that change are new objects; the rest are the file's own. textSize(layer) → { width, height } of its text laid out.
+   */
+  function live(model, st, textSize) {
+    const nodes = new Map(model.nodes);
+    for (const [id, n] of model.extra || []) if (!nodes.has(id)) nodes.set(id, n);
+    const out = { nodes, variables: model.variables, _vars: table(model) };
+    if (!st.states.size && !st.vars.size && !st.modes.size) return out;
+    const mine = new Set(); // the layers already copied here
+    const dirty = new Set(); // auto-layout frames to lay out again
+    const edit = (id) => {
+      const n = nodes.get(id);
+      if (!n || mine.has(id)) return n;
+      const c = { ...n, transform: n.transform.slice() };
+      if (n.text) c.text = { ...n.text, _layout: null };
+      nodes.set(id, c);
+      mine.add(id);
+      return c;
+    };
+    const touch = (id) => { if (id != null) dirty.add(id); };
+
+    for (const [id, to] of st.states) showState(id, to);
+
+    if (st.vars.size || st.modes.size) {
+      const known = new Map();
+      const changed = (id, depth) => {
+        if (known.has(id)) return known.get(id);
+        const v = out._vars.byId.get(id);
+        if (!v || depth > MAX_DEPTH) return false;
+        const yes = st.vars.has(id) || st.modes.has(v.collection)
+          || Object.values(v.values || {}).some((x) => x && typeof x === "object" && "alias" in x && changed(x.alias, depth + 1));
+        known.set(id, yes);
+        return yes;
+      };
+      for (const n of [...nodes.values()]) {
+        for (const field in n.binds || {}) {
+          if (!changed(n.binds[field], 0)) continue;
+          const v = valueOf(out, st, n.binds[field], n.id);
+          if (v !== undefined) setField(edit(n.id), field, v);
+        }
+      }
+    }
+    layOut();
+    return out;
+
+    /** A text layer's box around its new text; the side it's aligned to stays put. */
+    function fitText(n) {
+      const kind = n.text.autoResize;
+      if (kind !== "widthAndHeight" && kind !== "height") return;
+      const s = textSize(n);
+      if (kind === "widthAndHeight") {
+        const share = n.text.alignH === "center" ? 0.5 : n.text.alignH === "right" ? 1 : 0;
+        n.transform[4] += (n.width - s.width) * share;
+        n.width = s.width;
+      }
+      n.height = s.height;
+      touch(n.parent);
+    }
+
+    function setText(n, characters) {
+      const first = (n.text.runs || []).find((r) => r.start === 0);
+      n.text = { ...n.text, characters, runs: [], glyphs: null, _layout: null, style: first ? { ...n.text.style, ...first.style } : n.text.style };
+      fitText(n);
+    }
+
+    function setField(n, field, v) {
+      const [name, at] = field.split("/");
+      const num = typeof v === "number" && Number.isFinite(v) ? v : null;
+      const i = Number(at) || 0;
+      const resized = () => { n.geometry = null; touch(n.parent); if (n.layout) touch(n.id); };
+      if (name === "visible") { if (typeof v === "boolean") { n.visible = v; touch(n.parent); } }
+      else if (name === "characters") { if (n.text && typeof v !== "object") setText(n, wordOf(v)); }
+      else if (name === "fills" || name === "strokes") {
+        if (!v || typeof v !== "object" || !Number.isFinite(v.r)) return;
+        n[name] = n[name].map((p, k) => (k === i && p.type === "solid" ? { ...p, color: { r: v.r, g: v.g, b: v.b, a: v.a == null ? 1 : v.a } } : p));
+      } else if (num == null) return;
+      else if (name === "opacity") n.opacity = between(num / 100, 0, 1);
+      else if (name === "cornerRadius") { n.radii = [num, num, num, num].map((r) => Math.max(0, r)); n.geometry = null; }
+      else if (name === "radii") { n.radii = (n.radii || [0, 0, 0, 0]).map((r, k) => (k === i ? Math.max(0, num) : r)); n.geometry = null; }
+      else if (name === "width" || name === "height") { n[name] = between(num, 0, 1e5); resized(); }
+      else if (name === "strokeWeight") { if (n.stroke) { n.stroke = { ...n.stroke, weight: Math.max(0, num) }; n.geometry = null; } }
+      else if (name === "fontSize") {
+        if (!n.text || num <= 0) return;
+        n.text = { ...n.text, glyphs: null, _layout: null, style: { ...n.text.style, size: num }, runs: (n.text.runs || []).map((r) => ({ ...r, style: { ...r.style, size: num } })) };
+        fitText(n);
+      } else if (n.layout && name === "gap") { n.layout = { ...n.layout, gap: num }; touch(n.id); }
+      else if (n.layout && name === "padding") { n.layout = { ...n.layout, padding: n.layout.padding.map((p, k) => (k === i ? num : p)) }; touch(n.id); }
+    }
+
+    /** Layers by their names' path under a layer ("Row/Label", the second of a name "Row/Label#1"). */
+    function named(id, path, into) {
+      const n = nodes.get(id), count = {};
+      for (const c of n ? n.children : []) {
+        const k = nodes.get(c);
+        if (!k) continue;
+        const i = (count[k.name] = (count[k.name] || 0) + 1) - 1;
+        const p = `${path}/${k.name}${i ? `#${i}` : ""}`;
+        into.set(p, k);
+        named(c, p, into);
+      }
+      return into;
+    }
+
+    /** A copy shows another component: that one's layers, with what this copy had changed (texts, colours, hidden layers). */
+    function showState(id, to) {
+      const n = nodes.get(id), comp = nodes.get(to);
+      if (!n || !comp || !n.instance || n.instance.main === to) return;
+      const main = nodes.get(n.instance.main);
+      const had = named(id, "", new Map()), was = main ? named(main.id, "", new Map()) : new Map();
+      const differs = (a, b, k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
+      const copy = (src, parent, path, depth) => {
+        const s = nodes.get(src);
+        const cid = `${id}~${to}~${src}`;
+        const c = { ...s, id: cid, parent, children: [], transform: s.transform.slice() };
+        if (s.text) c.text = { ...s.text, _layout: null };
+        nodes.set(cid, c);
+        mine.add(cid);
+        const mineWas = had.get(path), mainWas = was.get(path);
+        if (mineWas && mainWas && mineWas.type === c.type) {
+          if (differs(mineWas, mainWas, "fills")) c.fills = mineWas.fills;
+          if (mineWas.visible !== mainWas.visible) { c.visible = mineWas.visible; touch(parent); }
+          if (c.text && mineWas.text && mainWas.text && mineWas.text.characters !== mainWas.text.characters) setText(c, mineWas.text.characters);
+        }
+        if (depth < MAX_DEPTH) c.children = kidsOf(s, cid, path, depth + 1);
+        return cid;
+      };
+      const kidsOf = (s, parent, path, depth) => {
+        const count = {};
+        return s.children.filter((k) => nodes.has(k)).map((k) => {
+          const name = nodes.get(k).name;
+          const i = (count[name] = (count[name] || 0) + 1) - 1;
+          return copy(k, parent, `${path}/${name}${i ? `#${i}` : ""}`, depth);
+        });
+      };
+      const c = edit(id);
+      const kept = (k) => main && differs(n, main, k);
+      for (const k of ["fills", "strokes", "stroke", "radii", "effects", "opacity"]) if (!kept(k)) c[k] = comp[k];
+      for (const k of ["smoothing", "clip", "layout", "binds", "geometry"]) c[k] = comp[k];
+      if (!main || (main.width === n.width && main.height === n.height)) {
+        if (c.width !== comp.width || c.height !== comp.height) touch(c.parent);
+        c.width = comp.width;
+        c.height = comp.height;
+      } else { c.geometry = null; if (c.layout) touch(id); }
+      c.instance = { ...n.instance, main: to };
+      c.children = kidsOf(comp, id, "", 1);
+    }
+
+    // Auto layout, where a layer in it changed: rows and columns (a wrapping or grid frame stays as it was).
+    function layOut() {
+      const depth = (id) => { let d = 0; for (let n = nodes.get(id); n && n.parent != null && d < 1000; n = nodes.get(n.parent)) d++; return d; };
+      for (let left = 5000; dirty.size && left > 0; left--) {
+        let id = null, deep = -1;
+        for (const k of dirty) { const d = depth(k); if (d > deep) { deep = d; id = k; } }
+        dirty.delete(id);
+        const f = nodes.get(id);
+        if (!f) continue;
+        if (f.type === "group") { touch(f.parent); continue; }
+        if (f.layout && !f.layout.wrap && (f.layout.mode === "horizontal" || f.layout.mode === "vertical")) arrange(id);
+      }
+    }
+
+    function arrange(id) {
+      const f = edit(id), L = f.layout, row = L.mode === "horizontal";
+      const M = row ? "width" : "height", C = row ? "height" : "width";
+      const sm = row ? "sizingH" : "sizingV", sc = row ? "sizingV" : "sizingH";
+      const kids = f.children.map((c) => nodes.get(c)).filter((c) => c && c.visible && !(c.child && c.child.absolute));
+      const line = L.strokesIncluded && f.stroke && f.stroke.align === "inside" && f.strokes.some((p) => p.visible) ? f.stroke.weight : 0;
+      const [pt, pr, pb, pl] = L.padding.map((p) => (p || 0) + line);
+      const m0 = row ? pl : pt, m1 = row ? pr : pb, c0 = row ? pt : pl, c1 = row ? pb : pr;
+      const hugM = !!f.child && f.child[sm] === "hug", hugC = !!f.child && f.child[sc] === "hug";
+      const size = (k, dim, v) => {
+        if (Math.abs(k[dim] - v) < 0.01) return;
+        const n = edit(k.id);
+        n[dim] = Math.max(0, v);
+        n.geometry = null;
+        if (n.text && dim === "width" && n.text.autoResize === "height") { n.text._layout = null; n.height = textSize(n).height; }
+        if (n.layout) dirty.add(n.id);
+      };
+      const now = (k) => nodes.get(k.id);
+      if (!hugC) for (const k of kids) if (k.child && k.child[sc] === "fill") size(k, C, f[C] - c0 - c1);
+      const gaps = L.gap * Math.max(0, kids.length - 1);
+      if (!hugM) {
+        const fill = kids.filter((k) => k.child && k.child[sm] === "fill");
+        const rest = f[M] - m0 - m1 - gaps - kids.filter((k) => !fill.includes(k)).reduce((s, k) => s + now(k)[M], 0);
+        for (const k of fill) size(k, M, rest / fill.length);
+      }
+      const used = kids.reduce((s, k) => s + now(k)[M], 0);
+      const was = [f.width, f.height];
+      if (hugM) f[M] = used + gaps + m0 + m1;
+      if (hugC && kids.length) f[C] = Math.max(...kids.map((k) => now(k)[C])) + c0 + c1;
+      const spread = L.mainAlign === "spaceBetween" && kids.length > 1 && !hugM;
+      const gap = spread ? (f[M] - m0 - m1 - used) / (kids.length - 1) : L.gap;
+      const free = f[M] - m0 - m1 - used - gap * Math.max(0, kids.length - 1);
+      let at = m0 + (L.mainAlign === "center" ? free / 2 : L.mainAlign === "max" ? free : 0);
+      for (const k0 of kids) {
+        const k = edit(k0.id);
+        const room = f[C] - c0 - c1 - k[C];
+        const across = c0 + (L.crossAlign === "center" ? room / 2 : L.crossAlign === "max" ? room : 0);
+        k.transform[row ? 4 : 5] = at;
+        k.transform[row ? 5 : 4] = across;
+        at += k[M] + gap;
+      }
+      if (was[0] !== f.width || was[1] !== f.height) { f.geometry = null; touch(f.parent); }
+    }
+  }
+
+  // ---------------------------------------------------------------- smart animate
+
+  const mid = (a, b, k) => a + (b - a) * k;
+  const mids = (a, b, k) => a.map((v, i) => mid(v, b[i], k));
+  const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+  function midColor(a, b, k) {
+    const c = {};
+    for (const x of ["r", "g", "b", "a"]) c[x] = between(mid(a[x] == null ? 1 : a[x], b[x] == null ? 1 : b[x], k), 0, 1);
+    return c;
+  }
+
+  /** Paints part-way: solid colours go from one to the other; others are laid over, coming in. */
+  function midPaints(a, b, k) {
+    const x = (a || []).filter((p) => p.visible !== false), y = (b || []).filter((p) => p.visible !== false);
+    if (equal(x, y)) return b || [];
+    const op = (p) => (p.opacity == null ? 1 : p.opacity);
+    if (x.length === y.length && x.every((p, i) => p.type === "solid" && y[i].type === "solid")) {
+      return y.map((p, i) => ({ ...p, color: midColor(x[i].color, p.color, k), opacity: between(mid(op(x[i]), op(p), k), 0, 1) }));
+    }
+    const t = between(k, 0, 1);
+    return [...x.map((p) => (y.length ? p : { ...p, opacity: op(p) * (1 - t) })), ...y.map((p) => ({ ...p, opacity: op(p) * t }))];
+  }
+
+  const plainStyle = (s) => ({ ...s, fills: null, size: 0 });
+
+  /** Whether one layer can become the other by moving and resizing; otherwise one fades into the other. */
+  function morphs(a, b) {
+    if (a.text || b.text) {
+      return !!a.text && !!b.text && a.text.characters === b.text.characters && equal(plainStyle(a.text.style), plainStyle(b.text.style))
+        && equal(a.text.runs, b.text.runs) && (a.text.style.size === b.text.style.size || !(a.text.glyphs || b.text.glyphs));
+    }
+    if (b.type === "vector" || b.type === "boolean") return a.width === b.width && a.height === b.height && equal(a.shape, b.shape) && a.children.length === b.children.length;
+    return true;
+  }
+
+  /**
+   * A smart animate from one screen (or the same one before a change) to another: layers with the same name in the same
+   * place of the tree move, resize and recolour; the others fade. Returns at(k) → { nodes, root }: the model to draw at
+   * k (0…1, eased), its root at the origin.
+   */
+  function tween(from, rootA, to, rootB) {
+    const A = from.nodes, B = to.nodes;
+    const fixed = new Map(); // layers the same all the way: under one that fades, or unchanged
+    const memo = new Map();
+    const still = (id) => {
+      if (memo.has(id)) return memo.get(id);
+      const n = A.get(id);
+      const yes = !!n && n === B.get(id) && n.children.every(still);
+      memo.set(id, yes);
+      return yes;
+    };
+    const keep = (N, id, prefix, parent) => {
+      const n = N.get(id);
+      const c = prefix || n.parent !== parent ? { ...n, id: prefix + id, parent, children: n.children.filter((k) => N.has(k)).map((k) => prefix + k) } : n;
+      fixed.set(c.id, c);
+      for (const k of n.children) if (N.has(k)) keep(N, k, prefix, c.id);
+      return c;
+    };
+    const kind = (n) => (CONTAINERS.has(n.type) ? "container" : n.type);
+    const seen = (N, n) => n.children.map((c) => N.get(c)).filter((c) => c && c.visible);
+
+    function pair(a, b, parent) {
+      if (a === b && still(b.id)) { keep(B, b.id, "", parent); return { id: b.id }; }
+      if (!morphs(a, b)) return { id: b.id, fadeOut: keep(A, a.id, "a:", parent), fadeIn: keep(B, b.id, "", parent), a, b };
+      const p = { id: b.id, a, b, parent, kids: [] };
+      const olds = seen(A, a), used = new Set(), at = new Map();
+      for (const c of seen(B, b)) {
+        const o = olds.find((x) => !used.has(x) && x.id === c.id) || olds.find((x) => !used.has(x) && x.name === c.name && kind(x) === kind(c));
+        if (o) { used.add(o); const q = pair(o, c, b.id); at.set(o, q); p.kids.push(q); } else p.kids.push({ id: c.id, fadeIn: keep(B, c.id, "", b.id) });
+      }
+      // What goes away keeps its place: just above the layer it was above.
+      olds.forEach((o, i) => {
+        if (used.has(o)) return;
+        const q = { id: `a:${o.id}`, fadeOut: keep(A, o.id, "a:", b.id) };
+        const below = i ? p.kids.indexOf(at.get(olds[i - 1])) : -1;
+        p.kids.splice(below + 1, 0, q);
+        at.set(o, q);
+      });
+      return p;
+    }
+    const plan = pair({ ...A.get(rootA), visible: true }, { ...B.get(rootB), visible: true }, null);
+
+    return (k) => {
+      const nodes = new Map(fixed);
+      const t = between(k, 0, 1);
+      const faded = (n, share, tr) => { nodes.set(n.id, { ...n, opacity: (n.opacity == null ? 1 : n.opacity) * share, transform: tr || n.transform }); return n.id; };
+      const put = (p) => {
+        if (!p.a) {
+          if (p.fadeOut) return [faded(p.fadeOut, 1 - t)];
+          if (p.fadeIn) return [faded(p.fadeIn, t)];
+          return [p.id];
+        }
+        const { a, b } = p;
+        const transform = p.parent === null ? [1, 0, 0, 1, 0, 0] : mids(a.transform, b.transform, k);
+        if (p.fadeOut) return [faded(p.fadeOut, 1 - t, transform), faded(p.fadeIn, t, transform)];
+        const width = Math.max(0, mid(a.width, b.width, k)), height = Math.max(0, mid(a.height, b.height, k));
+        const none = [0, 0, 0, 0];
+        const n = {
+          ...b, parent: p.parent, transform, width, height, visible: true,
+          opacity: between(mid(a.opacity == null ? 1 : a.opacity, b.opacity == null ? 1 : b.opacity, k), 0, 1),
+          radii: a.radii || b.radii ? mids(a.radii || none, b.radii || none, k).map((r) => Math.max(0, r)) : null,
+          fills: midPaints(a.fills, b.fills, k), strokes: midPaints(a.strokes, b.strokes, k),
+          stroke: a.stroke && b.stroke ? { ...b.stroke, weight: Math.max(0, mid(a.stroke.weight, b.stroke.weight, k)) } : b.stroke || a.stroke,
+          effects: midEffects(a.effects || [], b.effects || [], k),
+          geometry: a.width === b.width && a.height === b.height && equal(a.radii, b.radii) && equal(a.stroke, b.stroke) ? b.geometry : null,
+        };
+        if (b.text) n.text = a.text.style.size === b.text.style.size ? { ...b.text, _layout: null } : { ...b.text, _layout: null, style: { ...b.text.style, size: Math.max(0.5, mid(a.text.style.size, b.text.style.size, k)) } };
+        n.children = p.kids.flatMap(put);
+        nodes.set(n.id, n);
+        return [n.id];
+      };
+      const root = put(plan)[0];
+      return { nodes, root };
+    };
+  }
+
+  function midEffects(a, b, k) {
+    if (equal(a, b)) return b;
+    const clear = (e) => ({ ...e, color: e.color ? { ...e.color, a: 0 } : e.color, radius: /blur/i.test(e.type) ? 0 : e.radius });
+    const out = [];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const fits = a[i] && b[i] && a[i].type === b[i].type;
+      const pairs = fits ? [[a[i], b[i]]] : [a[i] && [a[i], clear(a[i])], b[i] && [clear(b[i]), b[i]]].filter(Boolean);
+      for (const [x, y] of pairs) {
+        out.push({
+          ...y, visible: x.visible !== false || y.visible !== false,
+          color: x.color && y.color ? midColor(x.color, y.color, k) : y.color,
+          offset: x.offset && y.offset ? mids(x.offset, y.offset, k) : y.offset,
+          radius: Math.max(0, mid(x.radius || 0, y.radius || 0, k)), spread: mid(x.spread || 0, y.spread || 0, k),
+        });
+      }
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- popups
+
+  const PLACES = {
+    center: [0.5, 0.5], topLeft: [0, 0], topCenter: [0.5, 0], topRight: [1, 0],
+    bottomLeft: [0, 1], bottomCenter: [0.5, 1], bottomRight: [1, 1],
+  };
+
+  /**
+   * Where a popup of w × h goes, in the screen's units. place: { position, offset, anchor }; view: the part of the screen
+   * on show; trigger: the box of the layer that opened it.
+   */
+  function popupAt(place, w, h, view, trigger) {
+    const t = trigger || view;
+    if (place.position === "manual") return place.offset ? [t[0] + place.offset[0], t[1] + place.offset[1]] : [t[0], t[1] + t[3]];
+    const [fx, fy] = PLACES[place.position] || PLACES.center;
+    const box = place.anchor === "triggerInside" || place.anchor === "triggerOutside" ? t : view;
+    const x = box[0] + (box[2] - w) * fx;
+    if (place.anchor === "triggerOutside" && fy !== 0.5) return [x, fy ? box[1] + box[3] : box[1] - h];
+    return [x, box[1] + (box[3] - h) * fy];
+  }
+
+  return {
+    screensOf, reachable, listsOf, startOf, linksOf, actionsIn, under, inside, hotspots, delaysOf, instanceFor, keyNamed, keyCoded, keyLinks,
+    ease, curve, mix, transition, delay, state, valueOf, evaluate, settingOf, blockOf, live, tween, popupAt,
+  };
 });
