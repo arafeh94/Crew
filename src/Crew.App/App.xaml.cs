@@ -567,6 +567,13 @@ public partial class App : Application
         _main!.ViewInFiles(repo, rel, branch, line);
     }
 
+    /// <summary>A pull request's branch in the Git tab's Files, checked out: see <see cref="GitPage.OpenBranchFilesAsync"/>.</summary>
+    public static void OpenBranchFiles(string repo, string branch)
+    {
+        ShowMain();
+        _main!.OpenBranchFiles(repo, branch);
+    }
+
     public static void OpenPullRequests()
     {
         ShowMain();
