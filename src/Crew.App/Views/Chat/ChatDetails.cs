@@ -94,6 +94,9 @@ internal sealed class ChatDetails
         Hint(_add, "Add people to this chat");
         _rename = CrewButton(ChatGlyphs.Rename, "Rename");
         _rename.Click += (_, _) => OpenRename();
+        // A person's four fit the pane's 268 px on one line (they ran over it, and Issues was cut off).
+        foreach (var b in new[] { _call, _video }) { b.Width = b.Height = 32; b.Padding = new Thickness(0); }
+        foreach (var b in new[] { _teams, _issues, _add, _rename }) { b.Height = 32; b.Padding = new Thickness(10, 0, 11, 0); }
         _buttons.Children.Add(_call);
         _buttons.Children.Add(_video);
         _buttons.Children.Add(_teams);
