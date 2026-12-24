@@ -9,11 +9,18 @@
   /** The match as the host set it: how many a side, the bots' level, and the people with their side and hero. */
   function setup(m) {
     const seen = new Set(), on = [0, 0], people = (Array.isArray(m.people) ? m.people : []).slice(0, CrewRoom.MAX).map(p => { if (!isObj(p)) return null; const id = account(p.id); if (!id || seen.has(id)) return null; seen.add(id); let side = int(p.side, 0, 1); if (on[side] >= MOST) side = 1 - side; on[side]++; return { id, name: name(p.name), side, hero: hero(p.hero), ready: !!p.ready }; }).filter(Boolean);
-    const n = Math.max(int(m.size, 1, MOST), ...on); return { size: SIZES.find(v => v >= n), level: LEVELS.includes(m.level) ? m.level : "medium", people };
+    const n = Math.max(int(m.size, 1, MOST), ...on); return { size: SIZES.find(v => v >= n), level: LEVELS.includes(m.level) ? m.level : "medium", mix: int(m.mix, 0, 1e6), people };
   }
-  /** Everyone in the battle, Dawn first: the people, then bots in the empty places, with the hero their side has least of. */
+  /** Everyone in the battle, Dawn first: the people, then bots in the empty places. `mix` shuffles whom the bots play, so
+      matches differ: each side gets someone to stand in front, someone to shoot, then help, and nobody is there twice. */
+  const FRONT = ["Guardian", "Brawler", "Fighter"], BACK = ["Mage", "Archer"], HELP = ["Support", "Assassin"], role = h => Sim.HEROES[h].role;
   function slots(s) {
-    const out = []; for (const side of [0, 1]) { const mine = s.people.filter(p => p.side === side).map(p => ({ ...p, bot: "" })); while (mine.length < s.size) { const n = h => mine.filter(p => p.hero === h).length, order = side ? [...HEROES].reverse() : HEROES, pick = order.reduce((a, h) => n(h) < n(a) ? h : a); mine.push({ id: "", name: "Bot", side, hero: pick, ready: true, bot: s.level }); } out.push(...mine); } return out;
+    let r = (s.mix || 0) + 7; const next = n => (r = (Math.imul(r, 48271) >>> 0) % 2147483647, r % n), used = new Set(s.people.map(p => p.hero)), sides = [0, 1].map(side => s.people.filter(p => p.side === side).map(p => ({ ...p, bot: "" })));
+    for (let i = 0; i < s.size; i++) for (const mine of sides) {
+      if (mine.length >= s.size) continue; const have = l => mine.filter(p => l.includes(role(p.hero))).length, want = [FRONT, BACK, HELP].reduce((a, l) => have(l) < have(a) ? l : a), fresh = HEROES.filter(h => !used.has(h)), best = fresh.filter(h => want.includes(role(h)) && !mine.some(p => role(p.hero) === role(h))), l = best.length ? best : fresh, hero = l[next(l.length)];
+      used.add(hero); mine.push({ id: "", name: "Bot", side: sides.indexOf(mine), hero, ready: true, bot: s.level });
+    }
+    return sides.flat();
   }
   /** The side a newcomer goes to: the one with fewer people. */
   const freeSide = people => people.filter(p => p.side === 0).length <= people.filter(p => p.side === 1).length ? 0 : 1;
