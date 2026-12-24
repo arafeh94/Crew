@@ -95,7 +95,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         // What the model does on the way is kept with the call: it's what tells a dear answer from a cheap one.
         var steps = new List<string>();
         if (call is not null && r.OnStep is { } follow)
-            r = r with { OnStep = step => { lock (steps) steps.Add(step); follow(step); } };
+            r = r with { OnStep = step => { lock (steps) steps.Add(AiLog.ShortStep(step)); follow(step); } };
         List<string> Steps() { lock (steps) return [.. steps]; }
         var sw = Stopwatch.StartNew();
         try

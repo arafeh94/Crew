@@ -31,6 +31,11 @@ namespace Crew.Core.Handlers;
 /// A text viewer that sends HTTP requests (meta.json "http": true, the Postman viewer): Crew sends them for it
 /// (<see cref="ViewerHttp"/>), as Postman's app does, so a page's CORS rules don't apply. Refused for any other viewer.
 /// </param>
+/// <param name="Component">
+/// A text viewer that draws the file's component (meta.json "component": true): Crew runs the project's own Vite for it
+/// and has Claude write the component's example (<see cref="Previews.PreviewServers"/>). Refused for any other viewer.
+/// Its Preview is picked per file, never remembered for the type: the first one of a file asks Claude.
+/// </param>
 /// <param name="Commands">
 /// What the viewer adds to its files' menus (meta.json "commands": [{"id", "label", "icon"}]): the Files tree's
 /// right-click and the code's menu run one by showing the file in Preview and telling the page its id.
@@ -52,7 +57,7 @@ public sealed record FileHandler(
     IReadOnlyList<string> Extensions, IReadOnlyList<string> Filenames, IReadOnlyList<string> Prefixes,
     bool Binary = false, bool Preview = false, bool Preinstalled = false, string? Color = null, string? Version = null,
     string? Editor = null, string? Writes = null, bool Database = false, IReadOnlyList<HandlerCommand>? Commands = null,
-    string? Completion = null, string? Language = null, bool Formats = false, string? Skill = null, bool Http = false)
+    string? Completion = null, string? Language = null, bool Formats = false, string? Skill = null, bool Http = false, bool Component = false)
 {
     public bool IsViewer => Kind == HandlerKinds.Viewer;
 }
@@ -119,7 +124,8 @@ public static class HandlerGallery
                 Language: Str("language") is { } lang && System.Text.RegularExpressions.Regex.IsMatch(lang, "^[a-z][a-z0-9-]{0,31}$") ? lang : null,
                 Formats: kind == HandlerKinds.Viewer && !binary && Flag("format") && OwnFile(dir, Str("completion"), ".js") is not null,
                 Skill: File.Exists(Path.Combine(dir, FileSkills.FileName)) ? Path.Combine(dir, FileSkills.FileName) : null,
-                Http: kind == HandlerKinds.Viewer && !binary && Flag("http"));
+                Http: kind == HandlerKinds.Viewer && !binary && Flag("http"),
+                Component: kind == HandlerKinds.Viewer && !binary && Flag("component"));
         }
         catch (Exception e) when (e is JsonException or IOException) { return null; }
     }

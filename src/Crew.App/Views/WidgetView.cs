@@ -215,7 +215,11 @@ public sealed class WidgetView : Grid
         };
         core.NavigationStarting += async (_, e) =>
         {
-            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var to) && to.Host == Host) return;
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var to) && to.Host == Host)
+            {
+                WidgetHost.Instance.StopKvWatches(this); // the page that listened is going away
+                return;
+            }
             e.Cancel = true;
             if (to is not null && to.Scheme is "http" or "https") await OpenLinkAsync(to);
         };

@@ -914,11 +914,4 @@ internal sealed partial class GitPage
             Toast(_root, "Couldn't open VS Code: " + First(ex.Message), error: true);
         }
     }
-
-    private void CopyText(string text)
-    {
-        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        package.SetText(text);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-    }
 }

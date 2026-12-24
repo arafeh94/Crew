@@ -122,6 +122,15 @@ html,body{height:100%;overflow:hidden}
 .dv-pins{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .dv-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--crew-text2,#a3a3a3);pointer-events:none}
 
+/* playing a prototype: its own bar, the panels away, the screen over the canvas */
+.dv-playing .dv-side,.dv-playing .dv-pins{display:none}
+.dv-playside{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:4px}
+.dv-playend{justify-content:flex-end}
+.dv-flow{height:28px;width:152px;min-width:0;padding:0 8px;border-radius:6px;border:1px solid var(--crew-border,#343434);
+  background:var(--crew-card2,#2b2b2b);color:var(--crew-text1,#ededed);font-size:13px;cursor:pointer}
+.dv-play{position:absolute;inset:0;z-index:40;cursor:default}
+.dv-play.dv-hand{cursor:pointer}
+
 /* comment pins: a round bubble with the author's initials, its point at the spot */
 .dv-pin{position:absolute;left:0;top:0;width:28px;height:28px;margin:-28px 0 0 0;pointer-events:auto;cursor:pointer;
   border-radius:14px 14px 14px 2px;background:var(--crew-card2,#2b2b2b);border:2px solid var(--crew-page,#1a1a1a);

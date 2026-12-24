@@ -751,6 +751,7 @@ public partial class App : Application
         if (_quitting) return;
         _quitting = true;
         Terminals.CloseAll();
+        Views.GitPage.PreviewServers.Dispose();
         _loop?.Stop();
         LocalApi.Stop();
         _tray?.Dispose();

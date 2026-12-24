@@ -5,9 +5,9 @@
 // the archive is copied as it was), so FigCraft shows them too.
 // Loaded by index.html (window.CrewFigcraft) and by the node tests (module.exports).
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make(require("../_shared/design/design-zip.js"), require("../_shared/design/design-core.js"));
-  else root.CrewFigcraft = make(root.CrewZip, root.CrewDesign);
-})(typeof self !== "undefined" ? self : this, function (Zip, D) {
+  if (typeof module === "object" && module.exports) module.exports = make(require("../_shared/design/design-zip.js"), require("../_shared/design/design-core.js"), require("../_shared/design/design-play.js"));
+  else root.CrewFigcraft = make(root.CrewZip, root.CrewDesign, root.CrewDesignPlay);
+})(typeof self !== "undefined" ? self : this, function (Zip, D, Play) {
   "use strict";
 
   const DOC = "document.json";
@@ -130,6 +130,95 @@
     };
   }
 
+  // ---------------------------------------------------------------- the prototype (design-play.js says what it takes)
+
+  const TRIGGERS = {
+    onClick: "click", mouseDown: "down", mouseUp: "up", onPress: "press", onHover: "hover", mouseEnter: "enter", mouseLeave: "leave",
+    onDrag: "drag", afterDelay: "delay", keyPress: "key", keyRelease: "keyup",
+  };
+  const idOf = (v) => (v == null ? null : String(v));
+
+  function easingOf(e) {
+    if (typeof e === "string") return camel(e);
+    const b = e && e.customBezier, s = e && e.customSpring;
+    return (b && Play.curve("bezier", [b.x1, b.y1, b.x2, b.y2])) || (s && Play.curve("spring", [s.mass, s.stiffness, s.damping])) || null;
+  }
+
+  function expression(e, depth) {
+    if (!e || typeof e !== "object" || depth > 32) return null;
+    if (e.inMode) return { variable: idOf(e.inMode.variable), mode: idOf(e.inMode.mode) };
+    if (e.mode) return { modeOf: idOf(e.mode.collection) };
+    if (e.op && typeof e.op === "object") return { op: String(e.op.op), args: (Array.isArray(e.op.args) ? e.op.args : []).map((x) => expression(x, depth + 1)) };
+    if (e.value && typeof e.value === "object") return e.value.type === "alias" ? { variable: idOf(e.value.value) } : { value: e.value.type === "color" ? color(e.value.value) : e.value.value };
+    return null;
+  }
+
+  function actions(list, tr, depth) {
+    const out = [];
+    for (const a of Array.isArray(list) ? list : []) {
+      const type = camel((a && a.type) || "");
+      const dest = a ? idOf(a.dest) : null;
+      if (type === "navigate" && dest) out.push({ type, dest, keepScroll: !!(a.preserve_scroll || a.preserveScroll), transition: tr });
+      else if (type === "back") out.push({ type, transition: tr });
+      else if (type === "closeOverlay") out.push({ type: "close" });
+      else if (type === "openUrl" && a.url) out.push({ type: "url", url: String(a.url) });
+      else if ((type === "openOverlay" || type === "swapOverlay") && dest) {
+        out.push({
+          type: type === "openOverlay" ? "overlay" : "swap", dest, transition: tr,
+          place: type === "swapOverlay" && a.position == null ? null : {
+            position: camel(a.position || "center"), offset: pair(a.offset, null), anchor: camel(a.anchor || "screen"),
+            closeOutside: a.close_on_outside !== false, background: color(a.background),
+          },
+        });
+      } else if (type === "scrollTo" && dest) out.push({ type: "scroll", dest, offset: pair(a.offset, [0, 0]), transition: tr });
+      else if (type === "changeTo" && dest) out.push({ type: "state", dest, transition: tr });
+      else if (type === "setVariable" && a.variable != null) {
+        const v = a.value;
+        const alias = v && typeof v === "object" && (v.alias != null ? v.alias : v.type === "alias" ? v.value : null);
+        const plain = v && typeof v === "object" ? (v.type === "color" ? color(v.value) : "value" in v ? v.value : color(v)) : v;
+        const expr = a.expr ? expression(a.expr, 0) : alias != null && alias !== false ? { variable: String(alias) } : { value: plain };
+        out.push({ type: "set", variable: String(a.variable), expr });
+      } else if (type === "setVariableMode" && a.collection != null && a.mode != null) out.push({ type: "mode", collection: String(a.collection), mode: String(a.mode) });
+      else if (type === "conditional" && depth < 32) {
+        out.push({ type: "if", blocks: (Array.isArray(a.blocks) ? a.blocks : []).map((b) => ({ when: b.condition ? expression(b.condition, 0) || { value: false } : null, actions: actions(b.actions, tr, depth + 1) })) });
+      }
+    }
+    return out;
+  }
+
+  /** A layer's interactions → the links Crew plays. */
+  function links(list) {
+    const out = [];
+    for (const i of Array.isArray(list) ? list : []) {
+      const t = i && i.trigger && typeof i.trigger === "object" ? i.trigger : {};
+      const on = TRIGGERS[camel(t.type || "")];
+      const key = on === "key" || on === "keyup" ? Play.keyNamed(t.key) : null;
+      if (!on || ((on === "key" || on === "keyup") && !key)) continue;
+      const tr = i.transition && typeof i.transition === "object" ? i.transition : {};
+      const todo = actions(i.actions, Play.transition(camel(tr.type || ""), tr.direction, i.duration_ms, easingOf(i.easing)), 0);
+      if (todo.length) out.push({ on, ms: Play.delay(on === "delay" ? t.ms : i.delay_ms), key, actions: todo });
+    }
+    return out;
+  }
+
+  const FIELDS = { fill: "fills/0", stroke: "strokes/0", paddingTop: "padding/0", paddingRight: "padding/1", paddingBottom: "padding/2", paddingLeft: "padding/3" };
+  const PLAIN = new Set(["visible", "characters", "opacity", "width", "height", "cornerRadius", "strokeWeight", "fontSize", "gap"]);
+
+  /** The variables a layer's fields follow, by the names design-play.js uses. */
+  function binds(bound) {
+    const out = {};
+    for (const [k, v] of Object.entries(bound && typeof bound === "object" ? bound : {})) {
+      const m = /^(fills|strokes)\/(\d+)\/color$/.exec(k);
+      const f = camel(k.replace(/\//g, "_"));
+      if (m) out[`${m[1]}/${m[2]}`] = String(v);
+      else if (FIELDS[f]) out[FIELDS[f]] = String(v);
+      else if (PLAIN.has(f)) out[f] = String(v);
+      else if (f === "paddingHorizontal") out["padding/1"] = out["padding/3"] = String(v);
+      else if (f === "paddingVertical") out["padding/0"] = out["padding/2"] = String(v);
+    }
+    return out;
+  }
+
   const TYPES = { booleanOp: "boolean", boolean_op: "boolean", component_set: "componentSet" };
 
   // ---------------------------------------------------------------- the model
@@ -189,6 +278,16 @@
       return out;
     }
 
+    /** A copy's own interactions (not its component's, which follow the component it shows); inside a copy, its source's. */
+    function ownInteractions(id) {
+      for (let r = raws[String(id)], i = 0; r && i < 64; r = raws[String(r.source)], i++) {
+        if (Array.isArray(r.interactions) && r.interactions.length) return r.interactions;
+        const up = raws[String(r.source)];
+        if (!up || !up.mirror || !up.kind || up.kind.type !== "instance") return [];
+      }
+      return [];
+    }
+
     const nodes = new Map();
     const pages = [];
     const pageIds = Array.isArray(doc.pages) ? doc.pages.map(String) : Object.values(raws).filter((n) => n.type === "page").map((n) => String(n.id));
@@ -231,6 +330,9 @@
         bound: r.bound && typeof r.bound === "object" ? { ...r.bound } : {},
         styleRefs: r.styles && typeof r.styles === "object" ? { ...r.styles } : {},
         overrides: res.overrides,
+        links: links(type === "instance" ? ownInteractions(id) : r.interactions),
+        binds: binds(r.bound),
+        modes: r.var_modes && typeof r.var_modes === "object" ? { ...r.var_modes } : null,
         source: r.source_id != null ? String(r.source_id) : null,
         description: typeof r.description === "string" ? r.description : "",
       };
@@ -281,6 +383,8 @@
         id: String(p.id),
         name: p.name == null ? "Page" : String(p.name),
         background: color(p.background),
+        stage: color(p.prototype && p.prototype.background),
+        flows: (Array.isArray(p.flows) ? p.flows : []).filter((f) => f && f.start != null).map((f) => ({ name: String(f.name || ""), start: String(f.start) })),
         children: [],
         divider: /^-/.test(String(p.name || "")) && !(p.children && p.children.length),
       };
