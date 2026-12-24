@@ -17,6 +17,6 @@
   const river = (x, z) => Math.abs(x * 11 - z * 7) / Math.sqrt(170);
   /** Both sides' buildings and the lanterns along the lane (side 0 Dawn, 1 Gloam, -1 unlit). */
   const PLACES = []; const both = (k, s, off) => { for (const p of [0, 1]) { const [x, z] = at(p ? LEN - s : s, p ? -off : off); PLACES.push({ k, p, x, z, s: p ? LEN - s : s }); } };
-  both("keep", 5, 0); both("shrine", 24, -4.6); both("shrine", 43, 4.6); both("post", 15, 5.2); both("post", 33, 5.2); both("post", 51, -5.2); { const [x, z] = at(LEN / 2 - 4.4, 5.4); PLACES.push({ k: "post", p: -1, x, z, s: LEN / 2 }); }
+  both("keep", 5, 0); both("shrine", 24, -4.6); both("shrine", 43, 4.6); both("post", 15, 5.2); both("post", 33, 5.2); both("post", 51, -5.2); for (const q of [-1, 1]) { const [x, z] = at(LEN / 2 + q * 4.4, -q * 5.4); PLACES.push({ k: "post", p: -1, x, z, s: LEN / 2 }); }
   return { P, S, LEN, HALF, near, at, river, PLACES, W: 120, H: 84 };
 });
