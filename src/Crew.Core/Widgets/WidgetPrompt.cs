@@ -294,5 +294,23 @@ public static class WidgetPrompt
         | `crew.cloud.get(name)` | The file's details (no content), or null. |
         | `crew.cloud.list(folder?)` | What a folder holds, files and folders, one level (the widget's top folder when none). |
         | `crew.cloud.remove(name)` | Deletes a file or a folder with everything in it (to the user's OneDrive recycle bin). True if there was one. |
+
+        ## The team's shared store
+
+        Values every teammate with this gallery widget sees, online, on Crew's own server: scores, shared boards, game
+        progress. Everyone on the team can read, change and delete them, so never put secrets or private data there,
+        and give each person their own names ("players/<accountId>", from `crew.context()`), written only by them: two
+        people saving one name overwrite each other, the last one wins. A widget sees only its own names. Up to 16 MB a
+        value. It needs the team store set up (Settings → Jira → Team store): check `crew.kv.status()` first, and keep
+        working locally (`crew.storage`) when it isn't ready. Save after a pause, not on every click or frame.
+
+        | Call | What |
+        |---|---|
+        | `crew.kv.status()` | `{ready, error}`: `error` is what the user has to do. |
+        | `crew.kv.get(name, as?)` | The value, or null if there is none. `as`: "json" (default), "text", "blob", "bytes" or "dataUrl". |
+        | `crew.kv.set(name, value, {ttl}?)` | Saves an object or array (as JSON), text, or a Blob, ArrayBuffer or typed array. Read text back with "text". `ttl`: seconds until it expires (never, when left out). |
+        | `crew.kv.remove(name)` | Deletes it. True if there was one. |
+        | `crew.kv.list(prefix?)` | The names starting with `prefix`, at most 5000. |
+        | `crew.kv.watch(prefix, fn)` | Calls `fn({kind, name})` as names starting with `prefix` change on any PC: "put" (read it for the new value), "delete", "expire", and "ready" or "reset" (load everything again). Resolves to a function that stops it. |
         """;
 }
