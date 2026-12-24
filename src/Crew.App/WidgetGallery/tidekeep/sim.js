@@ -42,7 +42,7 @@
   /** o: {map, seed, goods, tides, peace (ticks), players: [{name, team, bot: ""|"easy"|"medium"|"hard"}]} (2 to 4). */
   function create(o) {
     const m = Maps.build(o.map), [high, low] = TIDES[o.tides] || TIDES.normal;
-    const w = { map: o.map, tick: 0, seed: o.seed >>> 0, land: m.land, homes: m.at, high, lowFor: low, peace: Math.max(0, o.peace | 0), at: new Int32Array(N * N), ladders: new Int8Array(N * N).fill(-1), next: 1, list: [], by: new Map(), ev: [], fields: new Map(), version: 1, low: false, players: [], over: null };
+    const w = { map: o.map, tick: 0, seed: o.seed >>> 0, land: m.land, homes: m.at, high, lowFor: low, peace: Math.max(0, o.peace | 0), from: Math.max(0, (o.peace | 0) - high), at: new Int32Array(N * N), ladders: new Int8Array(N * N).fill(-1), next: 1, list: [], by: new Map(), ev: [], fields: new Map(), version: 1, low: false, players: [], over: null };
     o.players.forEach((p, i) => {
       const s = START[o.goods] || START.normal, P = { i, name: p.name, team: p.team, bot: p.bot || "", alive: true, people: 14, homes: 0, busy: 0, mood: 60, meal: 2, tax: 2, fed: true, queue: [], rally: null, count: {}, troops: 0, mind: {}, stats: { trained: 0, lost: 0, killed: 0, drowned: 0 }, alarm: -999 };
       GOODS.forEach((g, j) => { P[g] = s[j]; }); w.players.push(P); const [x, y] = m.at[i];
@@ -56,8 +56,9 @@
   function changed(w) { w.version++; w.fields.clear(); }
 
   // ---------- the tide
-  /** {low, left}: whether the sandbars are dry, and the ticks until that turns. */
-  function tide(w, t = w.tick) { const c = w.high + w.lowFor, q = t % c; return q < w.high ? { low: false, left: w.high - q } : { low: true, left: c - q }; }
+  /** {low, left}: whether the sandbars are dry, and the ticks until that turns. Peace is the sea staying up: the first
+   *  low tide comes when it ends, so nobody can cross before. */
+  function tide(w, t = w.tick) { if (t < w.from) return { low: false, left: w.from + w.high - t }; const c = w.high + w.lowFor, q = (t - w.from) % c; return q < w.high ? { low: false, left: w.high - q } : { low: true, left: c - q }; }
   function turnTide(w) {
     const low = tide(w).low; if (low === w.low) return; w.low = low; if (!low) w.ladders.fill(-1); changed(w);   // the sea takes the ladders with it
     w.ev.push({ t: "tide", low });

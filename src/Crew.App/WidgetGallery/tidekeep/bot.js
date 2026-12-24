@@ -32,7 +32,7 @@
     if (T.low && T.left > w.lowFor * .55 && army.length >= L.army && w.tick > w.peace) {
       const near = Maps.byId(w.map).bars.filter(b => b.includes(p)).map(b => b[0] === p ? b[1] : b[0]).filter(q => w.players[q] && w.players[q].alive && Sim.foes(w, p, q)); let to = w.players[near[0]];
       for (const q of near) if (w.players[q].troops < to.troops) to = w.players[q]; if (!to) to = w.players.find(q => q.alive && q.team !== P.team);
-      if (to && M.out !== Math.floor(w.tick / (w.high + w.lowFor))) { M.out = Math.floor(w.tick / (w.high + w.lowFor)); const go = army.filter(e => !e.up || Sim.rand(w) < .5).map(e => e.id); M.away = go; give({ t: "attack", ids: go, id: to.keep }); }
+      if (to && M.out !== Math.floor((w.tick - w.from) / (w.high + w.lowFor))) { M.out = Math.floor((w.tick - w.from) / (w.high + w.lowFor)); const go = army.filter(e => !e.up || Sim.rand(w) < .5).map(e => e.id); M.away = go; give({ t: "attack", ids: go, id: to.keep }); }
     } else if (idle.length && w.tick % 100 < L.every) { const men = idle.filter(e => !e.up && e.k === "archer"), rest = idle.filter(e => e.k !== "archer" && (e.x - hx) ** 2 + (e.y - hy) ** 2 > 90 && (e.x - hx) ** 2 + (e.y - hy) ** 2 < 500); if (men.length && have.stairs) give({ t: "man", ids: men.map(e => e.id), x: hx, y: hy + RING }); if (rest.length) give({ t: "amove", ids: rest.map(e => e.id), x: hx, y: hy + 5 }); }
   }
   return { LEVEL, PLAN, wallPlan, think };
