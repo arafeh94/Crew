@@ -1,0 +1,8 @@
+{
+  "name": "Lanternfall",
+  "version": "1.0",
+  "type": "game",
+  "icon": "\uE945",
+  "color": "warning",
+  "description": "A lane battle by lantern light. Lead your guards across the river, light lanterns to push back the dark, bring down the enemy's shrines and break the keep. Two heroes, four abilities each, a shop, and bots at three strengths."
+}
