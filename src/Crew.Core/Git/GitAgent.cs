@@ -29,6 +29,30 @@ public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgen
 
     /// <summary>Another model answered than the one asked (it hit its limit or failed): one line saying so.</summary>
     public string? Fallback { get; init; }
+
+    /// <summary>The session it was answered in, for the next question to carry on; null when Relay named none.</summary>
+    public GitSession? Session { get; init; }
+}
+
+/// <summary>
+/// The model's session behind a thread's last answer. The next question carries it on, so Claude still knows what it read
+/// and found out, instead of starting over from the last few turns cut short.
+/// </summary>
+/// <param name="Provider">The provider, model and mode it was asked with: another one can't carry it on.</param>
+/// <param name="Context">How full it was, in tokens.</param>
+/// <param name="Skills">The skills it was given in full.</param>
+/// <param name="Turns">How many turns the thread had with that answer: the ones after it are new to the session.</param>
+public sealed record GitSession(string Id, string Provider, string? Model, string Mode, DateTimeOffset At, long Context,
+    IReadOnlyList<string>? Skills = null, int Turns = 0)
+{
+    /// <summary>How long the prompt cache keeps a session: after it, all of it would be paid for in full again.</summary>
+    public static readonly TimeSpan Keep = TimeSpan.FromMinutes(55);
+    /// <summary>Past this many tokens every step of an answer resends too much: a new session starts from the last turns.</summary>
+    public const long MaxContext = 100_000;
+
+    public bool Carries(ModelRef m, string mode, DateTimeOffset now) => !m.IsAuto && Id.Length > 0
+        && string.Equals(Provider, m.Provider, StringComparison.OrdinalIgnoreCase) && string.Equals(Model, m.Model, StringComparison.OrdinalIgnoreCase)
+        && Mode == mode && now - At < Keep && Context is > 0 and < MaxContext;
 }
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>

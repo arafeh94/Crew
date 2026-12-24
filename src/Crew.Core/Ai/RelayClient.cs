@@ -70,21 +70,43 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             : text);
     }
 
-    /// <summary>Asks once, recorded in the AI log (<see cref="AiLog.Current"/>) from start to answer.</summary>
+    /// <summary>
+    /// Asks once. A session to carry on that is gone (its CLI cleaned it up) is asked again in a new one, with the
+    /// request's whole prompt (<see cref="AskRequest.FreshPrompt"/>).
+    /// </summary>
     public async Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
     {
+        var a = await AskLoggedAsync(r, ct);
+        return r is { Session: not null, FreshPrompt: { } whole } && SessionGone(a)
+            ? await AskLoggedAsync(r with { Session = null, FreshPrompt = null, Prompt = whole }, ct)
+            : a;
+    }
+
+    /// <summary>The model was never asked, because the session to carry on isn't there ("No conversation found with session ID").</summary>
+    public static bool SessionGone(AskResult a) => a is { Error: { } why, TokensIn: 0, TokensOut: 0 }
+        && (why.Contains("conversation found", StringComparison.OrdinalIgnoreCase) || why.Contains("session", StringComparison.OrdinalIgnoreCase)
+            || why.Contains("[resume]", StringComparison.Ordinal));
+
+    /// <summary>One ask, recorded in the AI log (<see cref="AiLog.Current"/>) from start to answer.</summary>
+    private async Task<AskResult> AskLoggedAsync(AskRequest r, CancellationToken ct)
+    {
         var log = AiLog.Current;
-        var call = log?.Start("ask", r.Prompt, r.Route, r.Provider, r.Model, r.Mode, r.Attachments?.Count ?? 0);
+        var call = log?.Start("ask", r.Prompt, r.Route, r.Provider, r.Model, r.Mode, r.Attachments?.Count ?? 0, r.Session is not null);
+        // What the model does on the way is kept with the call: it's what tells a dear answer from a cheap one.
+        var steps = new List<string>();
+        if (call is not null && r.OnStep is { } follow)
+            r = r with { OnStep = step => { lock (steps) steps.Add(step); follow(step); } };
+        List<string> Steps() { lock (steps) return [.. steps]; }
         var sw = Stopwatch.StartNew();
         try
         {
             var a = await AskOnceAsync(r, ct);
-            if (call is not null) log!.End(call, AiLog.AnswerOf(a), a.Error, a.Provider, a.Model, a.DurationMs, a.TokensIn, a.TokensOut);
+            if (call is not null) log!.End(call, AiLog.AnswerOf(a), a.Error, a.Provider, a.Model, a.DurationMs, a.TokensIn, a.TokensOut, a.TokensCached, a.Calls, Steps());
             return a;
         }
         catch (Exception ex)
         {
-            if (call is not null) log!.End(call, null, ex is OperationCanceledException ? "Cancelled" : ex.Message, null, null, sw.ElapsedMilliseconds);
+            if (call is not null) log!.End(call, null, ex is OperationCanceledException ? "Cancelled" : ex.Message, null, null, sw.ElapsedMilliseconds, steps: Steps());
             throw;
         }
     }
@@ -100,6 +122,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Attachments is { Count: > 0 } files) args["attachments"] = files.Select(f => new Dictionary<string, object?> { ["path"] = f }).ToList();
         var cwd = r.Cwd ?? (r.Tools || NoToolsFolder is null ? null : NoTools.Folder(NoToolsFolder));
         if (cwd is not null) args["cwd"] = cwd;
+        if (r.Session is { Length: > 0 } session) args["session"] = session;
         if (r.OnText is not null || r.OnStep is not null) args["stream"] = true; // else Relay sends nothing before the answer
 
         var limit = r.TimeLimit is { } l && l > TimeSpan.Zero ? (l < WorkTimeout ? l : WorkTimeout) : CallTimeout;
@@ -304,7 +327,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             if (error is null && r.TryGetProperty("error", out var eo) && eo.ValueKind == JsonValueKind.Object)
                 error = Str(eo, "message") ?? eo.GetRawText();
             long Num(string name) => r.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var v) ? v : 0;
-            return new AskResult(Str(r, "answer"), json, Str(r, "provider"), Str(r, "model"), error, duration, Num("tokens_in"), Num("tokens_out"));
+            return new AskResult(Str(r, "answer"), json, Str(r, "provider"), Str(r, "model"), error, duration, Num("tokens_in"), Num("tokens_out"),
+                Num("tokens_cached"), (int)Math.Min(int.MaxValue, Num("calls")), Num("context"), Str(r, "session"));
         }
     }
 

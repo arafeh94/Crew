@@ -2,10 +2,10 @@
 
 Crew opens every design file as a FigCraft design: `.figcraft`, `.fig`, `.figma` and `.xfig`. What's inside decides
 how it reads, not the name: a FigCraft document (below), or a Figma file (Figma's "Save local copy": a ZIP holding
-`canvas.fig`, or bytes starting `fig-kiwi`). A Figma file can't be written: its comments live beside it in
-`<name>.comments.json`, and to change the design make a `.figcraft` from it (`figcraft-cli convert design.fig
-design.figcraft`) and say so in one line. Read a Figma file with `figcraft-cli info design.fig` or `figcraft-cli
-convert design.fig design.json` (outside the repository); never decode its bytes yourself. A text file starting
+`canvas.fig`, or bytes starting `fig-kiwi`). You can't read or write a Figma file: Crew shows it
+to the developer, and its comments live beside it in `<name>.comments.json`. Never decode its bytes yourself. Work from
+its comments and what the developer says or shows you (a screenshot); to change such a design, make a new `.figcraft`
+beside it and say so in one line. A text file starting
 `#FIG 3.2` is an Xfig drawing, an unrelated old format: Crew can't show it.
 
 A `.figcraft` file is a **ZIP archive** holding `document.json` (and, when FigCraft saves it, `thumbnail.png` and
@@ -15,8 +15,7 @@ own layout (a `nodes` list, hex colours, a `palette` block): only the structure 
 ## How to make one
 
 Write `document.json` yourself, as below, and zip it with a short Python script (at the end). That is all it takes: the
-developer looks at it in Crew. **Don't use `figcraft-cli`**, even when it's installed, and don't explore its commands;
-the only use for it is a Figma file (above), which nothing else here can read. Don't render
+developer looks at it in Crew. Don't look for a design program or command-line tool to do it with. Don't render
 previews yourself: check the numbers (every child inside its parent, nothing overlapping, text boxes wide enough). In
 Ask Claude, Crew then draws the file and shows you the picture, so you can fix what looks wrong.
 

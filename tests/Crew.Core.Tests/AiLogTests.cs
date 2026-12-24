@@ -35,6 +35,27 @@ public class AiLogTests : IDisposable
     }
 
     [Fact]
+    public void A_call_keeps_its_model_calls_cached_tokens_and_steps_and_older_lines_still_load()
+    {
+        var log = Log();
+        var call = log.Start("ask", "q", null, "claude", "opus", "auto", resumed: true);
+        log.End(call, "a", null, "claude", "opus", 10, 1000, 50, tokensCached: 900, calls: 7, steps: ["Reading a.cs", "Running dotnet test"]);
+
+        var kept = Assert.Single(Log().Day(AiLog.DayOf(Now))); // read back from the file
+        Assert.Equal((7, 900L, 100L, true), (kept.Calls, kept.TokensCached, kept.TokensNew, kept.Resumed));
+        Assert.Equal(["Reading a.cs", "Running dotnet test"], kept.Steps!);
+
+        var file = Directory.GetFiles(_dir).Single();
+        var plain = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllLines(file)[^1])!.AsObject();
+        foreach (var name in new[] { "TokensCached", "Calls", "Steps", "Resumed", "TokensNew" })
+            foreach (var key in plain.Select(p => p.Key).Where(k => k.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList()) plain.Remove(key);
+        File.WriteAllText(file, plain.ToJsonString() + "\n");
+        var old = Assert.Single(Log().Day(AiLog.DayOf(Now)));
+        Assert.Equal((0, 0L, 1000L), (old.Calls, old.TokensCached, old.TokensIn));
+        Assert.Null(old.Steps);
+    }
+
+    [Fact]
     public void Without_a_label_a_call_is_Other_and_the_innermost_label_wins_but_Default_keeps_the_outer_one()
     {
         var log = Log();
