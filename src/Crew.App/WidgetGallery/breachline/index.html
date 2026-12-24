@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breachline</title>
+<style>
+  /* Breachline. The menu and cards take Crew's theme (--crew-*), with dark fallbacks when opened outside Crew. What is
+     drawn over the game (the HUD) keeps one dark look in both themes, so it reads the same over every map. */
+  :root {
+    --bg: var(--crew-page, #1a1a1a); --panel: var(--crew-card, #222); --panel2: var(--crew-card2, #2b2b2b); --line: var(--crew-border, #3a3a3a);
+    --text: var(--crew-text1, #ededed); --muted: var(--crew-text2, #a3a3a3); --faint: var(--crew-text3, #8a8a8a); --accent: var(--crew-accent, #ea6a34);
+    --accent-hover: var(--crew-accent-hover, #f07c4a); --on-accent: var(--crew-on-accent, #000); --ok: var(--crew-success, #4cc986); --bad: var(--crew-critical, #f58989);
+    --keep: #45b8ac; --cut: #e27a9c; --gold: #f4d26a; --hud: rgba(20,20,20,.84); --hudline: #3a3a3a; --hudtext: #f1f1f1; --hudmuted: #b0b0b0;
+    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 400 13px/1.4 var(--sans); overflow: hidden; user-select: none; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  button { font: 600 13px var(--sans); color: inherit; } button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; } h1 { font-size: 26px; letter-spacing: -.01em; } h2 { font-size: 20px; } h3 { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .btn { height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; } .btn:hover { border-color: var(--faint); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .btn.primary:hover { background: var(--accent-hover); }
+  .row { display: flex; gap: 8px; align-items: center; } .grow { flex: 1; } .muted { color: var(--muted); }
+  #menu { position: fixed; inset: 0; overflow: auto; background: var(--bg); display: grid; place-items: center; padding: 20px; }
+  .sheet { width: min(1080px, 100%); display: flex; flex-direction: column; gap: 18px; }
+  .maps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .map { padding: 8px 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 3px; } .map:hover { border-color: var(--faint); }
+  .map[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } .map canvas { width: 100%; aspect-ratio: 5 / 4; border-radius: 6px; background: #1b1d20; margin-bottom: 4px; } .map b { font-size: 14px; padding: 0 3px; } .map span { font-weight: 400; font-size: 12.5px; color: var(--muted); padding: 0 3px; }
+  .lower { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; } .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); }
+  .seg button { all: unset; font: 600 13px var(--sans); padding: 4px 12px; border-radius: 5px; cursor: pointer; color: var(--muted); } .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); } .seg button:focus-visible { outline: 2px solid var(--accent); }
+  .keys { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 7px 10px; align-items: center; color: var(--muted); } kbd { font: 600 12px var(--sans); padding: 2px 7px; border-radius: 5px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); white-space: nowrap; justify-self: start; }
+  .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100% - 32px)); padding: 22px 24px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; z-index: 6; }
+  #loading { position: fixed; inset: 0; background: var(--bg); display: grid; place-content: center; gap: 12px; z-index: 7; text-align: center; } .bone { width: 260px; height: 8px; border-radius: 4px; background: var(--line); animation: bone 1.2s ease-in-out infinite; } @keyframes bone { 50% { opacity: .4; } }
+  /* over the game */
+  #hud { position: fixed; inset: 0; pointer-events: none; color: var(--hudtext); font-variant-numeric: tabular-nums; } .p { position: absolute; background: var(--hud); border-radius: 8px; }
+  #radar { left: 12px; top: 12px; width: 210px; height: 178px; padding: 8px; } #radar canvas { width: 100%; height: 100%; } #where { position: absolute; left: 14px; top: 194px; font-weight: 600; text-shadow: 0 1px 3px #000; }
+  #top { left: 50%; top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 7px 14px; } .pips { display: flex; gap: 4px; } .pips i { width: 14px; height: 18px; border-radius: 4px; background: #3d3d3d; } .pips.k i.on { background: var(--keep); } .pips.c i.on { background: var(--cut); }
+  #top b { font-size: 20px; } #clock { text-align: center; min-width: 84px; } #clock b { display: block; line-height: 1.15; } #clock span { font-size: 11.5px; font-weight: 600; color: var(--hudmuted); white-space: nowrap; }
+  .k { color: var(--keep); } .c { color: var(--cut); } #feed { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; } #feed div { background: var(--hud); border-radius: 6px; padding: 5px 11px; font-weight: 600; } #feed em { font-style: normal; font-weight: 400; color: var(--hudmuted); margin: 0 8px; } #feed .mine { box-shadow: inset 0 0 0 1px #8a8a8a; }
+  #vital { left: 12px; bottom: 12px; padding: 9px 16px; display: flex; gap: 20px; align-items: center; } .v { display: flex; align-items: center; gap: 9px; } .v span { color: var(--hudmuted); } .v b { font-size: 23px; min-width: 40px; } .bar { width: 64px; height: 6px; border-radius: 3px; background: #3d3d3d; overflow: hidden; } .bar i { display: block; height: 100%; background: #4cc986; }
+  #cash { left: 12px; bottom: 72px; padding: 5px 12px; color: var(--gold); font-weight: 600; font-size: 14px; } #ammo { right: 12px; bottom: 12px; min-width: 220px; padding: 9px 16px; display: flex; align-items: center; justify-content: space-between; } #ammo b { font-size: 26px; } #ammo .low { color: #ff9a8a; }
+  #slots { position: absolute; right: 12px; bottom: 74px; display: flex; gap: 5px; } #slots div { background: var(--hud); border-radius: 6px; padding: 5px 10px; font-weight: 600; font-size: 12px; border: 1px solid transparent; color: var(--hudmuted); } #slots .on { border-color: var(--accent); color: var(--hudtext); } #slots kbd { background: none; border: 0; padding: 0 5px 0 0; color: var(--hudmuted); }
+  #cross { position: absolute; left: 50%; top: 50%; } #cross i { position: absolute; background: #f2fff8; box-shadow: 0 0 0 1px rgba(0,0,0,.55); } #hitm { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; opacity: 0; background: linear-gradient(45deg, transparent 47%, #fff 47% 53%, transparent 53%), linear-gradient(-45deg, transparent 47%, #fff 47% 53%, transparent 53%); -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); } #hitm.head { filter: sepia(1) saturate(8) hue-rotate(-30deg); }
+  #tell { position: absolute; left: 50%; bottom: 21%; transform: translateX(-50%); text-align: center; } #tell div { background: var(--hud); border-radius: 8px; padding: 7px 14px; font-weight: 600; } #job { width: 240px; height: 8px; border-radius: 4px; background: rgba(20,20,20,.84); margin: 8px auto 0; overflow: hidden; } #job i { display: block; height: 100%; background: var(--gold); }
+  #banner { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); background: var(--hud); border-radius: 10px; padding: 12px 28px; text-align: center; min-width: 280px; } #banner b { font-size: 22px; display: block; } #banner span { color: var(--hudmuted); }
+  #hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse, transparent 52%, rgba(190,40,40,.75)); } #blind { position: absolute; inset: 0; background: #fff; opacity: 0; } #from { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; } #from i { position: absolute; left: -26px; top: -110px; width: 52px; height: 9px; border-radius: 50% 50% 0 0; background: #ff6d5a; }
+  #scope { position: absolute; inset: 0; background: radial-gradient(circle at center, transparent 0 min(40vh, 40vw), #050505 calc(min(40vh, 40vw) + 2px)); } #scope::before, #scope::after { content: ""; position: absolute; background: rgba(0,0,0,.8); } #scope::before { left: 50%; top: 0; bottom: 0; width: 1px; } #scope::after { top: 50%; left: 0; right: 0; height: 1px; }
+  #buy, #board { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #1a1a1a; color: var(--hudtext); border: 1px solid var(--hudline); border-radius: 12px; z-index: 4; }
+  #buy { width: min(860px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; } #buy .money { color: var(--gold); font-size: 20px; font-weight: 700; } #buy h3 { color: var(--hudmuted); } .shop { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .shop.four { grid-template-columns: repeat(4, 1fr); }
+  .item { all: unset; box-sizing: border-box; cursor: pointer; border: 1px solid var(--hudline); border-radius: 8px; background: #232323; overflow: hidden; } .item:hover { border-color: #8a8a8a; } .item:focus-visible { outline: 2px solid var(--accent); } .item.own { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } .item.no { opacity: .5; cursor: default; } .item img { width: 100%; height: 74px; object-fit: contain; background: #565b60; display: block; padding: 7px 12px; } .item div { display: flex; justify-content: space-between; padding: 7px 12px 0; font-weight: 600; } .item u { text-decoration: none; color: var(--gold); } .item.no u { color: #f58989; } .item p { padding: 0 12px 9px; color: var(--hudmuted); font-size: 12px; }
+  #board { width: min(820px, calc(100% - 24px)); padding: 18px 20px; } #board table { width: 100%; border-collapse: collapse; margin-top: 10px; background: #222; border-radius: 8px; overflow: hidden; } #board th { font-weight: 400; font-size: 12px; color: var(--hudmuted); text-align: right; padding: 7px 14px; } #board th:first-child, #board td:first-child { text-align: left; } #board th:first-child { font-weight: 600; font-size: 14px; } #board td { text-align: right; padding: 6px 14px; border-top: 1px solid #333; } #board tr.you td { background: #303030; font-weight: 600; } #board tr.out td { color: #8f8f8f; } .rounds { display: flex; gap: 4px; } .rounds i { flex: 1; max-width: 46px; height: 20px; border-radius: 4px; background: #2e2e2e; font: 600 11px/20px var(--sans); text-align: center; color: #9a9a9a; } .rounds .rk { background: var(--keep); color: #111; } .rounds .rc { background: var(--cut); color: #111; }
+  @media (max-width: 860px) { .maps { grid-template-columns: repeat(3, 1fr); } .lower { grid-template-columns: 1fr; } #radar { width: 150px; height: 128px; } #where { top: 144px; } #top .pips { display: none; } .bar { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" hidden>
+  <div id="hurt"></div><div id="scope" hidden></div><div id="cross"><i></i><i></i><i></i><i></i></div><div id="hitm"></div><div id="from"><i></i></div>
+  <div class="p" id="radar"><canvas width="388" height="324"></canvas></div><div id="where"></div>
+  <div class="p" id="top"><div class="pips" id="pa"></div><b id="sa"></b><div id="clock"><b></b><span></span></div><b id="sb"></b><div class="pips" id="pb"></div></div>
+  <div id="feed"></div><div id="banner" hidden><b></b><span></span></div><div id="tell"><div hidden></div><div id="job" hidden style="padding:0"><i></i></div></div>
+  <div class="p" id="cash"></div><div class="p" id="vital"><div class="v"><span>Health</span><b id="hp"></b><div class="bar"><i id="hpb"></i></div></div><div class="v"><span>Armour</span><b id="ar"></b></div></div>
+  <div id="slots"></div><div class="p" id="ammo"><div><div id="gname" style="font-weight:600"></div><span id="gnote" style="color:var(--hudmuted);font-size:12px"></span></div><div><b id="mag"></b> <span id="left" style="color:var(--hudmuted)"></span></div></div><div id="blind"></div>
+</div>
+<div id="buy" hidden></div><div id="board" hidden></div>
+<div id="menu"><div class="sheet">
+  <div class="row"><div><h1>Breachline <span id="crewVer" hidden style="font-size:12px;font-weight:400;color:var(--faint)"></span></h1><p class="muted">Keepers against Cutters, with bots, in short rounds.</p></div><div class="grow"></div><button class="btn primary" id="start">Start</button></div>
+  <div class="maps" id="maps"></div>
+  <div class="lower"><div class="box"><h2 id="mname"></h2><p class="muted" id="mgoal"></p><p id="mtwist"></p><h3>Controls</h3><div class="keys"><kbd>W A S D</kbd><span>Move</span><kbd>Mouse</kbd><span>Aim and shoot</span><kbd>Space</kbd><span>Jump</span><kbd>C</kbd><span>Crouch</span><kbd>Shift</kbd><span>Walk quietly</span><kbd>R</kbd><span>Reload</span><kbd>E</kbd><span>Plant, switch off, free</span><kbd>B</kbd><span>Buy</span><kbd>1 2 3 4 5</kbd><span>Weapons and gear</span><kbd>Tab</kbd><span>Scores</span><kbd>Right click</kbd><span>Scope</span><kbd>Esc</kbd><span>Pause</span></div></div>
+    <div class="box" id="opts"></div></div>
+</div></div>
+<div class="card" id="pause" hidden><h2>Paused</h2><div class="opt"><span class="muted">Mouse speed</span><input type="range" id="sens" min="2" max="40" step="1"></div><div class="opt"><span class="muted">Sound</span><input type="range" id="vol" min="0" max="100"></div><div class="row"><button class="btn primary" id="resume">Resume</button><button class="btn" id="full">Full</button><div class="grow"></div><button class="btn" id="quit">Leave</button></div></div>
+<div class="card" id="over" hidden><h2></h2><p class="muted"></p><div class="row"><button class="btn primary" id="again">Again</button><button class="btn" id="back">Maps</button></div></div>
+<div id="loading" hidden><h2></h2><div class="bone"></div></div>
+<script src="vendor/three.js"></script><script src="maps.js"></script><script src="sim.js"></script><script src="bot.js"></script><script src="models.js"></script><script src="world.js"></script><script src="fx.js"></script><script src="sound.js"></script><script src="app.js"></script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
+</script>
+</body>
+</html>
