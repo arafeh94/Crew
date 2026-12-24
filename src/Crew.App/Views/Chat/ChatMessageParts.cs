@@ -42,7 +42,8 @@ internal static class ChatBlocks
     };
 
     /// <param name="lines">Puts a block's lines in a text, one under the other.</param>
-    public static StackPanel Build(IReadOnlyList<Markup.Block> blocks, ChatInk ink, Action<TextBlock, IReadOnlyList<string>> lines)
+    /// <param name="menu">The message's right-click menu, on every text (<see cref="ChatCopyMenu"/>).</param>
+    public static StackPanel Build(IReadOnlyList<Markup.Block> blocks, ChatInk ink, Action<TextBlock, IReadOnlyList<string>> lines, MenuFlyout menu)
     {
         var t = Theme.Current;
         var panel = new StackPanel { Spacing = 8 };
@@ -89,13 +90,13 @@ internal static class ChatBlocks
                     panel.Children.Add(Code(c));
                     break;
                 case Markup.Panel p:
-                    panel.Children.Add(Build(Markup.Parse(p.Text), ink, lines));
+                    panel.Children.Add(Build(Markup.Parse(p.Text), ink, lines, menu));
                     break;
                 case Markup.Expand e:
                     var title = Words([e.Title]);
                     title.FontWeight = FontWeights.SemiBold;
                     panel.Children.Add(title);
-                    panel.Children.Add(Build(Markup.Parse(e.Text), ink, lines));
+                    panel.Children.Add(Build(Markup.Parse(e.Text), ink, lines, menu));
                     break;
             }
         return panel;
@@ -103,6 +104,7 @@ internal static class ChatBlocks
         TextBlock Words(IReadOnlyList<string> of)
         {
             var text = Text(ink);
+            text.ContextFlyout = menu;
             lines(text, of);
             return text;
         }
@@ -174,7 +176,7 @@ internal static class ChatBlocks
                 VerticalAlignment = VerticalAlignment.Center,
             });
             bar.Children.Add(copy);
-            var words = new TextBlock { FontFamily = Mono, FontSize = 12.5, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap, Foreground = Theme.B(t.Text1) };
+            var words = new TextBlock { FontFamily = Mono, FontSize = 12.5, IsTextSelectionEnabled = true, ContextFlyout = menu, TextWrapping = TextWrapping.NoWrap, Foreground = Theme.B(t.Text1) };
             foreach (var (kind, piece) in CodeColours.Split(c.Text, c.Language))
             {
                 var run = new Run { Text = piece };

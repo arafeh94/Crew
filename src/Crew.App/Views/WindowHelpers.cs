@@ -357,6 +357,15 @@ internal static partial class WindowHelpers
         return b;
     }
 
+    /// <summary>Puts words on the clipboard (every menu's Copy).</summary>
+    public static void CopyText(string text)
+    {
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(text);
+        try { Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }
+        catch (Exception ex) { Log.Write("copy: " + ex.Message); } // another app holds the clipboard
+    }
+
     /// <summary>
     /// A menu's item: its words, its icon, the keys that do the same shown on its right (<paramref name="keys"/>), and
     /// off when it can't be used now. One look for every menu (the Git tab's files and changes, Run configurations,

@@ -8,9 +8,9 @@
 // version 1), which changeSidecar() writes (only the change it's asked for: other threads and fields stay as written).
 // Loaded by the FigCraft viewer page for .fig files (window.CrewFigLoader) and by the node tests (module.exports).
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make(require("./fig-kiwi.js"), require("../_shared/design/design-core.js"));
-  else root.CrewFigLoader = make(root.CrewFigKiwi, root.CrewDesign);
-})(typeof self !== "undefined" ? self : this, function (K, D) {
+  if (typeof module === "object" && module.exports) module.exports = make(require("./fig-kiwi.js"), require("../_shared/design/design-core.js"), require("../_shared/design/design-play.js"));
+  else root.CrewFigLoader = make(root.CrewFigKiwi, root.CrewDesign, root.CrewDesignPlay);
+})(typeof self !== "undefined" ? self : this, function (K, D, Play) {
   "use strict";
 
   // ---------------------------------------------------------------- values
@@ -34,6 +34,119 @@
   const matrix = (t) => (t && typeof t === "object"
     ? [num(t.m00, 1), num(t.m10, 0), num(t.m01, 0), num(t.m11, 1), num(t.m02, 0), num(t.m12, 0)]
     : [1, 0, 0, 1, 0, 0]);
+
+  // ---------------------------------------------------------------- the prototype (design-play.js says what it takes)
+
+  const EASINGS = {
+    LINEAR: "linear", IN_CUBIC: "easeIn", OUT_CUBIC: "easeOut", INOUT_CUBIC: "easeInOut", IN_BACK_CUBIC: "easeInBack",
+    OUT_BACK_CUBIC: "easeOutBack", INOUT_BACK_CUBIC: "easeInOutBack", GENTLE_SPRING: "gentle",
+  };
+  const TRIGGERS = {
+    ON_CLICK: "click", MOUSE_DOWN: "down", MOUSE_UP: "up", ON_PRESS: "press", ON_HOVER: "hover", MOUSE_IN: "enter", MOUSE_ENTER: "enter",
+    MOUSE_OUT: "leave", MOUSE_LEAVE: "leave", DRAG: "drag", AFTER_TIMEOUT: "delay", ON_KEY_DOWN: "key",
+  };
+  const FUNCTIONS = {
+    ADDITION: "add", SUBTRACTION: "subtract", MULTIPLY: "multiply", DIVIDE: "divide", NEGATE: "negate", EQUALS: "equals", NOT_EQUAL: "notEqual",
+    LESS_THAN: "less", LESS_THAN_OR_EQUAL: "lessOrEqual", GREATER_THAN: "greater", GREATER_THAN_OR_EQUAL: "greaterOrEqual", AND: "and", OR: "or", NOT: "not",
+  };
+  const BINDS = {
+    VISIBLE: "visible", TEXT_DATA: "characters", OPACITY: "opacity", WIDTH: "width", HEIGHT: "height", CORNER_RADIUS: "cornerRadius",
+    RECTANGLE_TOP_LEFT_CORNER_RADIUS: "radii/0", RECTANGLE_TOP_RIGHT_CORNER_RADIUS: "radii/1", RECTANGLE_BOTTOM_RIGHT_CORNER_RADIUS: "radii/2",
+    RECTANGLE_BOTTOM_LEFT_CORNER_RADIUS: "radii/3", STROKE_WEIGHT: "strokeWeight", FONT_SIZE: "fontSize", STACK_SPACING: "gap",
+    STACK_PADDING_TOP: "padding/0", STACK_PADDING_RIGHT: "padding/1", STACK_PADDING_BOTTOM: "padding/2", STACK_PADDING_LEFT: "padding/3",
+  };
+  const aliasOf = (v) => (v && v.alias && v.alias.guid ? guid(v.alias.guid) : null);
+
+  /** The variables a layer's fields and colours follow, by the names design-play.js uses. */
+  function binds(r) {
+    const out = {};
+    for (const e of (r.variableConsumptionMap && r.variableConsumptionMap.entries) || []) {
+      const id = e && e.variableData && aliasOf(e.variableData.value);
+      if (id && BINDS[e.variableField]) out[BINDS[e.variableField]] = id;
+    }
+    for (const [list, name] of [[r.fillPaints, "fills"], [r.strokePaints, "strokes"]]) {
+      (list || []).forEach((p, i) => { const id = p && p.colorVar && aliasOf(p.colorVar.value); if (id) out[`${name}/${i}`] = id; });
+    }
+    return out;
+  }
+
+  function modes(r) {
+    const list = (r.variableModeBySetMap && r.variableModeBySetMap.entries) || [];
+    if (!list.length) return null;
+    const out = {};
+    for (const e of list) if (e.variableSetID && guid(e.variableSetID.guid)) out[guid(e.variableSetID.guid)] = guid(e.variableModeID);
+    return out;
+  }
+
+  /** A variable's data or an expression over them. */
+  function expression(d, depth) {
+    const v = d && d.value;
+    if (!v || depth > 32) return null;
+    if (aliasOf(v)) return { variable: aliasOf(v) };
+    if (v.expressionValue) {
+      const e = v.expressionValue, args = e.expressionArguments || [];
+      if (e.expressionFunction === "VAR_MODE_LOOKUP") return { variable: args[0] && aliasOf(args[0].value), mode: args[1] && args[1].value ? args[1].value.textValue : null };
+      return { op: FUNCTIONS[e.expressionFunction] || "", args: args.map((x) => expression(x, depth + 1)) };
+    }
+    if (v.colorValue) return { value: color(v.colorValue) };
+    if (v.textValue != null) return { value: String(v.textValue) };
+    if (v.textDataValue) return { value: String(v.textDataValue.characters || "") };
+    // A zero or false may be left out of the file: the data's type says which it is.
+    if (d.dataType === "BOOLEAN" || v.boolValue != null) return { value: !!v.boolValue };
+    if (d.dataType === "FLOAT" || v.floatValue != null) return { value: num(v.floatValue, 0) };
+    return null;
+  }
+
+  /** Figma's transition ("PUSH_FROM_RIGHT", "MOVE_OUT_TO_LEFT", "DISSOLVE") with the way things move ("left"). */
+  function transitionOf(a) {
+    const type = String(a.transitionType || "");
+    const m = /^(PUSH|MOVE|SLIDE)_(FROM|OUT_TO)_(LEFT|RIGHT|TOP|BOTTOM)$/.exec(type);
+    const ms = num(a.transitionDuration, 0) * 1000, easing = (a.easingType === "CUSTOM_CUBIC" && Play.curve("bezier", a.easingFunction)) || EASINGS[a.easingType] || "easeOut";
+    if (!m) return Play.transition(!type || type === "INSTANT_TRANSITION" ? null : type === "SMART_ANIMATE" ? "smartAnimate" : "dissolve", null, ms, easing);
+    const other = { LEFT: "right", RIGHT: "left", TOP: "bottom", BOTTOM: "top" };
+    const kind = m[1] === "PUSH" ? "push" : lower(m[1]) + (m[2] === "FROM" ? "In" : "Out");
+    return Play.transition(kind, m[2] === "FROM" ? other[m[3]] : lower(m[3]), ms, easing);
+  }
+
+  /** place(id): how a frame opens as a popup (Figma keeps that on the frame). */
+  function actions(list, place, depth) {
+    const out = [];
+    for (const a of Array.isArray(list) ? list : []) {
+      if (!a) continue;
+      const dest = guid(a.transitionNodeID), how = a.connectionType, nav = a.navigationType || "NAVIGATE";
+      if (how === "INTERNAL_NODE" && dest) {
+        const transition = transitionOf(a);
+        if (nav === "NAVIGATE") out.push({ type: "navigate", dest, keepScroll: !!a.transitionPreserveScroll, transition });
+        else if (nav === "OVERLAY" || nav === "SWAP") {
+          const p = place(dest), at = a.overlayRelativePosition;
+          out.push({ type: nav === "SWAP" ? "swap" : "overlay", dest, transition, place: { ...p, offset: p.position === "manual" && at ? [num(at.x, 0), num(at.y, 0)] : null } });
+        } else if (nav === "SCROLL_TO") out.push({ type: "scroll", dest, offset: [0, 0], transition });
+        else if (nav === "SWAP_STATE") out.push({ type: "state", dest, transition });
+      } else if (how === "BACK") out.push({ type: "back", transition: transitionOf(a) });
+      else if (how === "CLOSE") out.push({ type: "close" });
+      else if (how === "URL" && a.connectionURL) out.push({ type: "url", url: String(a.connectionURL) });
+      else if (how === "SET_VARIABLE" && a.targetVariable && a.targetVariable.id) out.push({ type: "set", variable: guid(a.targetVariable.id.guid), expr: expression(a.targetVariableData, 0) });
+      else if (how === "SET_VARIABLE_MODE" && a.targetVariableSetID) out.push({ type: "mode", collection: guid(a.targetVariableSetID.guid), mode: guid(a.targetVariableModeID) });
+      else if (how === "CONDITIONAL" && depth < 32) {
+        out.push({ type: "if", blocks: (a.conditionalActions || []).map((b) => ({ when: b.condition ? expression(b.condition, 0) || { value: false } : null, actions: actions(b.actions, place, depth + 1) })) });
+      }
+    }
+    return out;
+  }
+
+  /** A layer's prototypeInteractions → the links Crew plays. */
+  function links(list, place) {
+    const out = [];
+    for (const i of Array.isArray(list) ? list : []) {
+      if (!i || i.isDeleted) continue;
+      const e = i.event || {}, on = TRIGGERS[e.interactionType || "ON_CLICK"], k = e.keyTrigger;
+      const key = on === "key" && k && (k.triggerDevice == null || k.triggerDevice === "KEYBOARD") ? Play.keyCoded(k.keyCodes) : null;
+      if (!on || (on === "key" && !key)) continue;
+      const todo = actions(i.actions, place, 0);
+      if (todo.length) out.push({ on, ms: Play.delay(num(e.transitionTimeout, 0) * 1000), key, actions: todo });
+    }
+    return out;
+  }
 
   const hexOf = (bytes) => Array.from(bytes || [], (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -362,6 +475,16 @@
     const nodes = new Map();
     let unknown = 0;
 
+    /** How a frame opens as a popup: where, over what, and whether a click outside closes it. */
+    function placeOf(id) {
+      const r = raws.get(id) || {}, bg = r.overlayBackgroundAppearance || {};
+      return {
+        position: camel(r.overlayPositionType || "CENTER"), offset: null, anchor: "screen",
+        closeOutside: r.overlayBackgroundInteraction === "CLOSE_ON_CLICK_OUTSIDE",
+        background: bg.backgroundType === "SOLID_COLOR" ? color(bg.backgroundColor) : null,
+      };
+    }
+
     function convert(nc, id, parentId, pageId, ctx) {
       // ctx: the instance being drawn ({ top, path, over, derived, assign }) or null for the file's own layers.
       let r = nc;
@@ -414,6 +537,9 @@
         styleRefs: {},
         overrides: ctx ? overridden(ctx.over.get(ctx.path.concat(keyOf(nc)).join(";"))) : [],
         source: ctx ? guid(nc.guid) : null,
+        links: links(r.prototypeInteractions, placeOf),
+        binds: binds(r),
+        modes: modes(r),
         description: typeof r.description === "string" ? r.description : "",
       };
       const parentRaw = ctx ? null : parentId && raws.get(parentId);
@@ -579,6 +705,8 @@
         id,
         name: cv.name == null ? "Page" : String(cv.name),
         background: cv.backgroundEnabled === false ? null : color(cv.backgroundColor),
+        stage: color(cv.prototypeBackgroundColor),
+        flows: [],
         children: [],
         divider: /^-+$/.test(String(cv.name || "").trim()) && !(kids.get(id) || []).length,
       };
@@ -588,8 +716,33 @@
         const n = convert(craw, c, null, id, null);
         if (n) page.children.push(n.id);
       }
+      // Flows start at frames of the page (a section's too), in the order Figma lists them.
+      const starts = [];
+      const lookIn = (ids) => {
+        for (const c of ids) {
+          const s = raws.get(c).prototypeStartingPoint;
+          if (s && nodes.has(c)) starts.push({ name: String(s.name || ""), start: c, at: String(s.position || "") });
+          if (nodes.has(c) && nodes.get(c).type === "section") lookIn(kids.get(c) || []);
+        }
+      };
+      lookIn(kids.get(id) || []);
+      page.flows = starts.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((s) => ({ name: s.name, start: s.start }));
       pages.push(page);
     }
+    // A copy may change to a component kept off the pages (a library's): converted too, for playing only.
+    const extra = new Map(), onPages = new Set(nodes.keys());
+    for (let more = true, left = 1000; more && left > 0;) {
+      more = false;
+      for (const n of [...nodes.values()]) {
+        const main = n.type === "instance" && n.instance ? raws.get(n.instance.main) : null;
+        const all = main && !nodes.has(n.instance.main) ? n.links.concat(links(main.prototypeInteractions, placeOf)) : n.links;
+        const wanted = main && all !== n.links && all.length ? [n.instance.main] : [];
+        for (const l of all) for (const a of Play.actionsIn(l.actions)) if (a.type === "state") wanted.push(a.dest);
+        for (const id of wanted) if (!nodes.has(id) && raws.has(id) && left-- > 0) { convert(raws.get(id), id, null, null, null); more = true; }
+      }
+    }
+    for (const [id, n] of [...nodes]) if (!onPages.has(id)) { extra.set(id, n); nodes.delete(id); }
+
     if (unknown) warnings.push(`${unknown} layer${unknown === 1 ? " is" : "s are"} of a kind this viewer draws as a box (FigJam or newer Figma layers).`);
 
     // Variants and instances' names.
@@ -639,7 +792,7 @@
 
     const name = (file.meta && file.meta.file_name) || (doc && doc.name) || "";
     return {
-      format: "figma", name: String(name), pages, nodes, styles, variables: { collections, variables },
+      format: "figma", name: String(name), pages, nodes, extra, styles, variables: { collections, variables },
       comments: Array.isArray(threads) ? threads : [], currentPage: (pages.find((p) => !p.divider) || pages[0] || {}).id || null,
       fonts: [], warnings, images: typeof images === "function" ? images : () => Promise.resolve(null), imageList: [],
     };

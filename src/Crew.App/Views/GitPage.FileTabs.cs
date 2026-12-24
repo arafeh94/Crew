@@ -101,6 +101,8 @@ internal sealed partial class GitPage
         public bool Loaded, Dirty;
         public string View = "code";
         public FileHandler? Viewer;
+        /// <summary>What a component's Preview says in the foot (Live, Not drawn), and whether it's a problem.</summary>
+        public (string Text, bool Warn)? Preview;
         public string? Text, Note;
         public Encoding? Encoding;
         public DateTime Stamp;
@@ -157,7 +159,8 @@ internal sealed partial class GitPage
         {
             if (_activeTab is not { Viewer: not null, Text: not null } t) return;
             var view = Views[i];
-            _viewPick[System.IO.Path.GetExtension(t.Path)] = view;
+            // A component's first Preview asks Claude: picked file by file, not for every .tsx after it.
+            if (!t.Viewer.Component) _viewPick[System.IO.Path.GetExtension(t.Path)] = view;
             SetView(t, view);
         };
         actions.Children.Add(_viewSwitch.Root);
@@ -239,6 +242,7 @@ internal sealed partial class GitPage
         ViewerRequestsIn();
         ViewerSqlIn();
         ViewerHttpIn();
+        ViewerComponentIn();
         _fileCode.Key += key =>
         {
             switch (key)
@@ -860,6 +864,7 @@ internal sealed partial class GitPage
 
     private void ShowFoot()
     {
+        _footInfo.Foreground = Theme.B(P.Text3);
         if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
         if (t.Web is { } web) { _footPath.Text = web.Page.Core?.Source ?? web.Page.Start ?? ""; _footInfo.Text = "Crew's browser · " + web.Page.Id; return; }
         _footPath.Text = Name(t.Repo) + "/" + t.Path;
@@ -875,8 +880,16 @@ internal sealed partial class GitPage
         }
         else
         {
-            if (t.Viewer is { } v) parts.Add(v.Name);
-            if (t.Size > 0) parts.Add(SizeText(t.Size));
+            if (t is { Viewer.Component: true, Preview: { } said })
+            {
+                parts.Add(said.Text);
+                if (said.Warn) _footInfo.Foreground = Theme.B(P.WarningText);
+            }
+            else
+            {
+                if (t.Viewer is { } v) parts.Add(v.Name);
+                if (t.Size > 0) parts.Add(SizeText(t.Size));
+            }
         }
         if (t.Dirty) parts.Add("Unsaved");
         _footInfo.Text = string.Join("    ", parts);

@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>React component</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+#pick{max-width:260px}
+#pick span:first-child{overflow:hidden;text-overflow:ellipsis}
+#pick .crew-ico{font-size:10px;color:var(--crew-text2,#a3a3a3)}
+#ask{height:28px;width:300px;max-width:60%;padding:0 10px;border-radius:6px;border:1px solid var(--crew-border,#343434);
+  background:var(--crew-card,#222);color:var(--crew-text1,#ededed);font-size:13px;outline:none}
+#ask:focus{border-color:var(--crew-accent,#c2410c)}
+#ask::placeholder{color:var(--crew-text2,#a3a3a3)}
+/* Crew's row of segments (Segments.cs): the picked one raised like a card */
+.seg{display:flex;gap:2px;padding:2px;border:1px solid var(--crew-border,#343434);border-radius:8px}
+.seg button{width:34px;height:24px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:6px;
+  background:transparent;color:var(--crew-text2,#a3a3a3);cursor:pointer}
+.seg button:hover{color:var(--crew-text1,#ededed)}
+.seg button[aria-pressed=true]{background:var(--crew-card,#222);border-color:var(--crew-border,#343434);color:var(--crew-text1,#ededed)}
+.seg .crew-ico{font-size:13px}
+#stage{position:relative;flex:1;min-height:0;display:flex;justify-content:center;background:var(--crew-card,#222)}
+#page{width:100%;height:100%;border:0;display:block;background:#fff;flex:none}
+#stage.dark #page{background:#1a1a1a}
+#stage.narrow #page{border-inline:1px solid var(--crew-border,#343434)}
+#over{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;
+  text-align:center;background:var(--crew-card,#222)}
+#over h1{margin:4px 0 0;font-size:15px;font-weight:600}
+#over p{margin:0;max-width:620px;font-size:13px;color:var(--crew-text2,#a3a3a3);overflow-wrap:anywhere}
+#over .warn{font-size:28px;color:var(--crew-warning-text,#e8b931)}
+#over .at{border:0;padding:2px 6px;background:transparent;color:var(--crew-accent-text,#ff9a66);font-family:"Cascadia Mono",Consolas,monospace;
+  font-size:12px;cursor:pointer;border-radius:4px}
+#over .at:hover{text-decoration:underline}
+#over .btns{display:flex;gap:8px;margin-top:10px}
+.crew-btn.primary{background:var(--crew-accent,#c2410c);border-color:var(--crew-accent,#c2410c);color:var(--crew-on-accent,#fff);font-weight:600}
+.crew-btn.primary:hover{background:var(--crew-accent-hover,#d14b13)}
+.bones{width:min(544px,90%);border:1px solid var(--crew-border,#343434);border-radius:12px;padding:20px;display:grid;gap:14px;margin-bottom:14px}
+.bones i{display:block;height:12px;border-radius:6px;background:var(--crew-card2,#2b2b2b);animation:breathe 1.6s ease-in-out infinite}
+.bones i.tall{height:44px;border-radius:8px}
+@keyframes breathe{50%{opacity:.55}}
+#code{position:absolute;inset:0;width:100%;height:100%;padding:14px 16px;border:0;outline:0;resize:none;background:var(--crew-card,#222);
+  color:var(--syntax-plain,var(--crew-text1,#ededed));font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--crew-code-size,13px);
+  line-height:1.5;white-space:pre;tab-size:2}
+</style>
+</head>
+<body>
+<div class="crew-bar">
+  <button type="button" class="crew-btn" id="pick" aria-haspopup="menu" hidden><span id="state"></span><span class="crew-ico" aria-hidden="true">&#xE70D;</span></button>
+  <input id="ask" type="text" maxlength="300" aria-label="New state" placeholder="What should it show? e.g. a long title" hidden>
+  <button type="button" class="crew-btn primary" id="save" hidden>Save</button>
+  <button type="button" class="crew-btn" id="cancel" hidden>Cancel</button>
+  <span class="crew-grow"></span>
+  <div class="seg" id="widths" role="group" aria-label="Width">
+    <button type="button" data-w="phone" data-hint="Phone" aria-label="Phone" aria-pressed="false"><span class="crew-ico" aria-hidden="true">&#xE8EA;</span></button>
+    <button type="button" data-w="tablet" data-hint="Tablet" aria-label="Tablet" aria-pressed="false"><span class="crew-ico" aria-hidden="true">&#xE70A;</span></button>
+    <button type="button" data-w="desktop" data-hint="Desktop" aria-label="Desktop" aria-pressed="true"><span class="crew-ico" aria-hidden="true">&#xE7F4;</span></button>
+  </div>
+  <button type="button" class="crew-ibtn" id="theme" data-hint="Dark" aria-label="Dark"><span class="crew-ico" aria-hidden="true">&#xE708;</span></button>
+  <button type="button" class="crew-ibtn" id="reload" data-hint="Reload" aria-label="Reload"><span class="crew-ico" aria-hidden="true">&#xE72C;</span></button>
+</div>
+<div id="stage">
+  <iframe id="page" aria-label="Component" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+  <div id="over" role="status"></div>
+  <textarea id="code" spellcheck="false" aria-label="Example" hidden></textarea>
+</div>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-menu.js"></script>
+<script src="component.js"></script>
+<script>
+"use strict";
+// The component is drawn in a frame served by the project's own Vite (server.mjs, on this PC only); its runtime
+// (runtime.js) says what came of it. Crew (CrewHandler.component) finds the project, starts the server and has Claude
+// write the example the first time. The frame has an origin of its own: it can't read this page or Crew.
+const $ = (id) => document.getElementById(id);
+const esc = CrewHandler.esc;
+const ASK = 10 * 60 * 1000;      // Claude writing an example
+const QUIET = 25 * 1000;         // a page that says nothing for this long didn't load
+const HIDDEN = 5 * 60 * 1000;    // out of sight this long: the page closes, so the server can stop
+const picked = new Map();        // the state last looked at, by file
+let info = null;                 // {url, file, prefix, root, component, source}
+let names = [], state = "", theme = null, turn = 0, quiet = 0, asking = false, asleep = 0, trouble = null;
+
+const status = (text, warn) => { if (info) CrewHandler.component("status", { text, warn: !!warn }).catch(() => {}); };
+
+function over(html) {
+  $("over").innerHTML = html;
+  $("over").hidden = !html;
+}
+
+function skeleton(title, detail) {
+  over(`<div class="bones" aria-hidden="true"><i style="width:55%"></i><i style="width:25%"></i><i class="tall"></i><i style="width:18%"></i><i class="tall"></i><i class="tall" style="width:38%;justify-self:end"></i></div>`
+    + (title ? `<h1>${esc(title)}</h1><p>${esc(detail)}</p>` : ""));
+}
+
+/** Why there's nothing to see: the words, the line, and what can be done (Fix only for a state Claude can correct). */
+function problem(w, fix) {
+  trouble = fix ? w : null;
+  over(`<span class="crew-ico warn" aria-hidden="true">&#xE7BA;</span><h1>${esc(w.title)}</h1><p>${esc(w.detail)}</p>`
+    + (w.at ? `<button type="button" class="at" data-path="${esc(w.at.path)}" data-line="${w.at.line}">${esc(w.at.path.split("/").pop())}:${w.at.line}</button>` : "")
+    + `<div class="btns">${fix ? `<button type="button" class="crew-btn primary" data-do="fix">Fix</button>` : ""}<button type="button" class="crew-btn" data-do="retry">Retry</button></div>`);
+  status("Not drawn", true);
+}
+
+function bar() {
+  const typing = !$("ask").hidden, editing = !$("code").hidden;
+  $("pick").hidden = typing || editing || !names.length;
+  $("pick").disabled = asking;
+  $("state").textContent = state;
+  $("save").hidden = $("cancel").hidden = !editing;
+}
+
+function load() {
+  if (!info) return;
+  clearTimeout(quiet);
+  skeleton();
+  $("page").src = CrewComponent.pageUrl(info.url, info.file, picked.get(info.file), theme);
+  const mine = turn;
+  quiet = setTimeout(() => { if (mine === turn) problem({ title: "The preview didn't answer", detail: "The project's Vite may still be starting, or it stopped." }, false); }, QUIET);
+}
+
+/** Has Claude write, add or fix (one ask at a time), then the page loads the new example. */
+async function claude(op, args, title, detail) {
+  if (asking) return;
+  const mine = turn;
+  asking = true;
+  bar();
+  skeleton(title, detail);
+  status("Writing an example");
+  try {
+    const r = await CrewHandler.component(op, args, ASK);
+    if (mine !== turn) return;
+    if (r && r.state) picked.set(info.file, r.state);
+    asking = false;
+    load();
+  } catch (e) {
+    if (mine !== turn) return;
+    problem({ title: "The example couldn't be written", detail: e.message }, false);
+  } finally {
+    if (mine === turn) { asking = false; bar(); }
+  }
+}
+
+async function open(source) {
+  const mine = ++turn;
+  clearTimeout(quiet);
+  closeEdit();
+  asking = false;
+  skeleton();
+  try {
+    const found = await CrewHandler.component("open", {}, 90000);
+    if (mine !== turn) return;
+    if (!info || info.file !== found.file || info.url !== found.url) { names = []; state = ""; }
+    info = { ...found, source };
+    bar();
+    if (found.example) load();
+    else await claude("write", {}, `Writing an example for ${found.component === "default" ? found.file.split("/").pop() : found.component}`, "Only the first time. It's kept in Crew, not in the repository.");
+  } catch (e) {
+    if (mine !== turn) return;
+    names = [];
+    bar();
+    problem({ title: "No preview", detail: e.message }, false);
+  }
+}
+
+const tellState = (name) => $("page").contentWindow.postMessage({ type: "crew-preview:state", name }, info.url);
+
+window.addEventListener("message", (e) => {
+  if (e.source !== $("page").contentWindow || !e.data || e.data.type !== "crew-preview" || !info || asking) return;
+  const m = e.data;
+  if (m.kind === "key") {
+    // Crew's keys pressed in the component go on as if pressed here (crew-handler.js sends them to Crew).
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: String(m.key), code: String(m.code), ctrlKey: !!m.ctrlKey, shiftKey: !!m.shiftKey, altKey: !!m.altKey, bubbles: true, cancelable: true }));
+    return;
+  }
+  clearTimeout(quiet);
+  if (m.kind === "states" && Array.isArray(m.names)) {
+    names = m.names.map(String).slice(0, 40);
+    // The page came again by itself (an edit saved) in the state of its address: back to the one picked since.
+    const want = picked.get(info.file);
+    if (want && want !== m.state && names.includes(want)) { tellState(want); return; }
+    state = String(m.state);
+    picked.set(info.file, state);
+    bar();
+  } else if (m.kind === "drawn") { trouble = null; over(""); status("Live"); }
+  else if (m.kind === "empty" || m.kind === "error") problem(CrewComponent.explain(m, info), true);
+});
+
+$("over").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.path) CrewHandler.open(b.dataset.path, +b.dataset.line);
+  else if (b.dataset.do === "retry") open(info ? info.source : "");
+  else if (b.dataset.do === "fix" && trouble) claude("fix", { state, error: trouble.error }, "Correcting the example", trouble.title);
+});
+
+$("pick").addEventListener("click", () => {
+  const r = $("pick").getBoundingClientRect();
+  CrewMenu.open(r.left, r.bottom + 4, CrewComponent.menu(names, state), {
+    label: "States", head: "States",
+    pick(id) {
+      CrewMenu.close();
+      if (id === "new") { $("ask").hidden = false; $("ask").value = ""; bar(); $("ask").focus(); }
+      else if (id === "edit") edit();
+      else {
+        const name = names[+id.slice(1)];
+        picked.set(info.file, name);
+        skeleton();
+        // A page that failed to load has no runtime to hear it: load it again.
+        if (trouble) load();
+        else tellState(name);
+      }
+    },
+  });
+});
+
+const closeAsk = () => { $("ask").hidden = true; bar(); };
+$("ask").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeAsk(); $("pick").focus(); }
+  if (e.key !== "Enter" || !$("ask").value.trim()) return;
+  const text = $("ask").value.trim();
+  closeAsk();
+  claude("add", { text }, "Adding a state", text);
+});
+$("ask").addEventListener("blur", closeAsk);
+
+async function edit() {
+  try { $("code").value = (await CrewHandler.component("read")).text; }
+  catch (e) { CrewHandler.toast(e.message, true); return; }
+  $("code").hidden = false;
+  bar();
+  $("code").focus();
+  $("code").setSelectionRange(0, 0);
+  $("code").scrollTop = 0;
+}
+function closeEdit() { $("code").hidden = true; $("ask").hidden = true; bar(); }
+async function saveEdit() {
+  try { await CrewHandler.component("save", { text: $("code").value }); closeEdit(); load(); }
+  catch (e) { CrewHandler.toast(e.message, true); }
+}
+$("save").addEventListener("click", saveEdit);
+$("cancel").addEventListener("click", closeEdit);
+$("code").addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "s" && e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); saveEdit(); }
+  else if (e.key === "Escape") closeEdit();
+  else if (e.key === "Tab" && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); document.execCommand("insertText", false, "  "); }
+});
+
+$("widths").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  for (const x of $("widths").children) x.setAttribute("aria-pressed", String(x === b));
+  const w = CrewComponent.WIDTHS[b.dataset.w];
+  $("page").style.width = w ? `min(${w}px,100%)` : "100%";
+  $("stage").classList.toggle("narrow", !!w);
+});
+$("theme").addEventListener("click", () => {
+  theme = theme === "dark" ? "light" : "dark";
+  const next = theme === "dark" ? "Light" : "Dark";
+  $("theme").dataset.hint = next;
+  $("theme").setAttribute("aria-label", next);
+  $("theme").firstElementChild.textContent = theme === "dark" ? "\uE706" : "\uE708";
+  $("stage").classList.toggle("dark", theme === "dark");
+  if (info && names.length && !asking) load();
+});
+$("reload").addEventListener("click", () => { if (!asking) open(info ? info.source : ""); });
+
+// Out of sight for a while (another tab, Code): the component's page closes; back in sight, it opens again.
+new IntersectionObserver(([v]) => {
+  clearTimeout(asleep);
+  if (!v.isIntersecting) asleep = setTimeout(() => { if (!asking) { $("page").src = "about:blank"; asleep = -1; } }, HIDDEN);
+  else if (asleep === -1) { asleep = 0; open(info ? info.source : ""); }
+}).observe($("stage"));
+
+CrewHandler.onFile(async (file) => {
+  const source = await CrewHandler.text();
+  // The same file shown again (back from Code) keeps its page.
+  if (info && file.path === info.prefix + info.file && names.length && !trouble && asleep !== -1) { info.source = source; status("Live"); return; }
+  if (asleep === -1) asleep = 0;
+  await open(source);
+});
+</script>
+</body>
+</html>

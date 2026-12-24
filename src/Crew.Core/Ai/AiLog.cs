@@ -245,6 +245,16 @@ public sealed class AiLog
         _ => (n / 1_000_000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "M",
     };
 
+    /// <summary>
+    /// A step as the log keeps it: its first line, at most 100 characters. A whole command can hold a password or a
+    /// long script; the conversation shows it while it runs, the log on disk doesn't keep it.
+    /// </summary>
+    public static string ShortStep(string step)
+    {
+        var line = step.Split('\n')[0].TrimEnd();
+        return line.Length > 100 ? line[..100].TrimEnd() + "…" : line.Length < step.TrimEnd().Length ? line + "…" : line;
+    }
+
     /// <summary>What an ask's answer was for the log: its text, or its JSON when the text is empty.</summary>
     public static string? AnswerOf(AskResult r) =>
         r.Answer is { Length: > 0 } text ? text : r.Json is { } j ? JsonSerializer.Serialize(j, new JsonSerializerOptions { WriteIndented = true }) : r.Answer;

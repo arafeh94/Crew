@@ -5,7 +5,7 @@
 //        · crew:key {key, code, ctrlKey, shiftKey, altKey, metaKey} · crew:ask {text} · crew:timing {text}
 //   asked, answered with crew:reply {id, ok, error, code, saved, name, data}:
 //        crew:saveBytes {id, doc, bytes, base} · crew:sidecar {id, doc, suffix, text, base} · crew:saveAs {id, name, bytes}
-//        · crew:sql {id, doc, op, args}
+//        · crew:sql / crew:http / crew:component {id, doc, op, args}
 //   in, later: crew:command {id} (a command of meta.json "commands" picked in a menu, after the file it's for)
 // view is "preview" (the handler's index.html) or "editor" (the page meta.json's "editor" names, which may be index.html
 // itself). An editor sends the file's whole new text (edit); Crew puts it in the same document the Code view edits, so it
@@ -575,6 +575,17 @@
     return request({ type: "crew:http", doc: file.doc, op: String(op), args: args || {} }, Math.min(timeout, 300000) + 15000).then((r) => r.data);
   }
 
+  /**
+   * Asks Crew about the file's component (a viewer whose meta.json says "component": true): resolves with the answer's
+   * data, rejects with why not. `op`: open (its project's server, started → {url, file, prefix, root, component,
+   * example}), write / add ({text}) / fix ({state, error}) (Claude writes the example), read → {text}, save ({text}),
+   * status ({text, warn}: the file view's foot).
+   */
+  function component(op, args, timeout) {
+    if (!file) return Promise.reject(new Error("No file yet."));
+    return request({ type: "crew:component", doc: file.doc, op: String(op), args: args || {} }, timeout || 30000).then((r) => r.data);
+  }
+
   /** A command of the viewer's (meta.json "commands") picked in Crew's menus: fn(id). */
   function onCommand(fn) { fns.command.push(fn); }
 
@@ -633,7 +644,7 @@
   else setTimeout(ready, 0);
 
   Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, edit, toast, fail, clearFail, keepScroll, morph, hideHint,
-    saveBytes, writeSidecar, saveAs, ask, timing, sql, http, onCommand });
+    saveBytes, writeSidecar, saveAs, ask, timing, sql, http, component, onCommand });
   // Live getters: Object.assign would copy today's values (null) instead.
   return Object.defineProperties(api, {
     file: { get: () => file, enumerable: true },

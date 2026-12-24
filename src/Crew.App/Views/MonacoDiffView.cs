@@ -180,6 +180,8 @@ internal sealed class MonacoDiffView
     /// environments) and its arguments. Answered with <see cref="ViewerData"/>.
     /// </summary>
     public event Action<int, string, string, JsonElement>? ViewerHttp;
+    /// <summary>The component viewer asked something of a file's project (request, the file's key, op, args): <see cref="ViewerData"/> answers.</summary>
+    public event Action<int, string, string, JsonElement>? ViewerComponent;
     /// <summary>A viewer's command picked in the code's menu (Show UML): the tab's key and the command's id.</summary>
     public event Action<string, string>? ViewerCommandPicked;
     /// <summary>Ctrl+Shift+F in an open file: search, starting from the selected text ("" when none).</summary>
@@ -685,6 +687,10 @@ internal sealed class MonacoDiffView
                 case "viewerHttp":
                     if (ViewerHttp is null) ViewerData(I("req"), false, null, "Crew can't send requests from here.");
                     else ViewerHttp(I("req"), S("path"), S("op"), m.TryGetProperty("args", out var httpArgs) ? httpArgs.Clone() : default);
+                    break;
+                case "viewerComponent":
+                    if (ViewerComponent is null) ViewerData(I("req"), false, null, "Components can't be previewed here.");
+                    else ViewerComponent(I("req"), S("path"), S("op"), m.TryGetProperty("args", out var componentArgs) ? componentArgs.Clone() : default);
                     break;
                 case "viewerCommandPicked": ViewerCommandPicked?.Invoke(S("path"), S("id")); break;
                 case "viewerTiming": Log.Write("timing: " + ViewerWrites.Line(S("text"))); break;

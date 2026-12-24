@@ -122,6 +122,9 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   `saveBytes(bytes)` replaces its own file (atomically; FigCraft's comments), `writeSidecar(suffix, text)` writes
   `<file><suffix>` beside it (a .fig's `.comments.json`), `saveAs(name, bytes)` saves where the user picks, `ask(text)`
   fills the Git tab's Ask Claude box (never sends) and `timing(text)` logs a `timing:` line.
+  A viewer with `"component": true` (React component, `.tsx` / `.jsx`) draws the file through the project's own Vite:
+  `component/server.mjs`, one process per project (`PreviewServers`), stopped by closing its stdin. Claude writes each
+  component's example once (`PreviewPrompt`), kept in LocalState\previews and never in the repository.
   Their logic is tested with `node --test tests/handlers`; a change bumps the `version`, as for widgets.
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
@@ -255,6 +258,9 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
   and the toast's Undo brings them back.
 - The design viewers (FigCraft, Figma) change a file only when someone comments: FigCraft's `document.json` comments,
   or a .fig's `<name>.fig.comments.json` beside it. The design itself is never changed there (Ask Claude does that).
+- The FigCraft viewer's **Play** runs a design's prototype: `_shared/design/design-play.js` has the rules (links,
+  variables, component states, smart animate; tested in node), `design-player.js` shows them. It draws a changed copy
+  of the model and never writes the file. Not played: video actions, controller buttons, scrolling inside a frame.
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 

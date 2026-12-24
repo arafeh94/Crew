@@ -101,7 +101,8 @@ public sealed class KvClient(HttpClient http, KvCredential credential, string ba
         using var res = await SendAsync(HttpMethod.Get, url, null, ct);
         using var doc = JsonDocument.Parse(await res!.Content.ReadAsStreamAsync(ct));
         var keys = doc.RootElement.TryGetProperty("keys", out var k) && k.ValueKind == JsonValueKind.Array
-            ? k.EnumerateArray().Select(e => e.GetString() ?? "").ToList()
+            // Each is {"key", "size", "content_type", …}; a bare name is taken too.
+            ? k.EnumerateArray().Select(e => (e.ValueKind == JsonValueKind.Object ? e.GetProperty("key") : e).GetString() ?? "").ToList()
             : [];
         var next = doc.RootElement.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
         return new KvPage(keys, string.IsNullOrEmpty(next) ? null : next);
