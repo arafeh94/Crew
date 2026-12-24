@@ -30,7 +30,9 @@ public sealed class Tray : IDisposable
             NoLeftClickDelay = true,
             LeftClickCommand = new Command(App.ShowMain),
         };
-        _icon.ForceCreate();
+        // Not its default, efficiency mode: that puts all of Crew, and the browser, terminals and agents it starts, at
+        // Windows' lowest priority on slowed cores, so everything stuttered whenever the PC was busy.
+        _icon.ForceCreate(enablesEfficiencyMode: false);
     }
 
     public void Update(PollResult r)

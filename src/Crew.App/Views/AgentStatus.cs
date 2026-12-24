@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// What an agent is doing, in its conversation right under the last message (design T1): its name, the steps it took
 /// (quiet, with a tick), the one it's on (bold, a pulsing dot), and how long it has been at it with the model. Once the
 /// answer is being written the steps fold into "N steps", which opens them. One row per step, built when the step
-/// comes and kept; hidden once it's done. The page tells it each step and what it's on.
+/// comes and kept; hidden once it's done. A step is one line: a click opens a long command whole. The page tells it each step and what it's on.
 /// </summary>
 internal sealed class AgentStatus
 {
@@ -23,8 +23,9 @@ internal sealed class AgentStatus
     private readonly Button _fold;
     private readonly TextBlock _foldText = new() { FontSize = 12.5 };
     private readonly FontIcon _foldIcon = new() { Glyph = "\uE76C", FontSize = 9 };
-    private readonly TextBlock _label = new() { FontSize = 13.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _detail = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _label = new() { FontSize = 13.5, FontWeight = FontWeights.SemiBold };
+    private readonly TextBlock _detail = new() { FontSize = 13 };
+    private readonly StepLine _current;
     private readonly TextBlock _meta = new() { FontSize = 11.5, Margin = new Thickness(20, 0, 0, 0) };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Storyboard _pulse = new();
@@ -55,16 +56,9 @@ internal sealed class AgentStatus
         Storyboard.SetTarget(fade, dot);
         Storyboard.SetTargetProperty(fade, "Opacity");
         _pulse.Children.Add(fade);
-        var current = new Grid { ColumnSpacing = 8 };
-        foreach (var w in new[] { new GridLength(12), GridLength.Auto, new GridLength(1, GridUnitType.Star) })
-            current.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        Grid.SetColumn(_label, 1);
-        Grid.SetColumn(_detail, 2);
-        current.Children.Add(dot);
-        current.Children.Add(_label);
-        current.Children.Add(_detail);
+        _current = new StepLine(dot, _label, _detail);
 
-        Root = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed, Children = { _name, _fold, _done, current, _meta } };
+        Root = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed, Children = { _name, _fold, _done, _current.Root, _meta } };
         _clock.Tick += (_, _) => ShowClock();
         // Not ticking or pulsing for a page that isn't on screen.
         Root.Unloaded += (_, _) => { _clock.Stop(); _pulse.Stop(); };
@@ -91,12 +85,16 @@ internal sealed class AgentStatus
         var done = onStep ? steps.Count - 1 : steps.Count;
         for (var i = _rows.Count; i < done; i++)
         {
-            var row = StepRow(steps[i]);
-            _rows.Add(row);
-            _done.Children.Add(row);
+            var p = Theme.Current;
+            var line = new StepLine(Tick(), new TextBlock { FontSize = 13, Foreground = Theme.B(p.Text3) },
+                new TextBlock { FontSize = 12.5, Foreground = Theme.B(p.Text3) });
+            var (verb, what) = Split(steps[i]);
+            line.Set(verb, what);
+            _rows.Add(line.Root);
+            _done.Children.Add(line.Root);
         }
-        if (onStep) (_label.Text, _detail.Text) = Split(steps[^1]);
-        else (_label.Text, _detail.Text) = (label, detail);
+        var (now, on) = onStep ? Split(steps[^1]) : (label, detail);
+        _current.Set(now, on);
         _name.Visibility = _writing ? Visibility.Collapsed : Visibility.Visible; // the answer above it carries the name
         Arrange();
         Root.Visibility = Visibility.Visible;
@@ -124,24 +122,6 @@ internal sealed class AgentStatus
         _done.Visibility = _rows.Count - hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private FrameworkElement StepRow(string step)
-    {
-        var p = Theme.Current;
-        var (verb, what) = Split(step);
-        var row = new Grid { ColumnSpacing = 8 };
-        foreach (var w in new[] { new GridLength(12), GridLength.Auto, new GridLength(1, GridUnitType.Star) })
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        var v = new TextBlock { Text = verb, FontSize = 13, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var t = new TextBlock { Text = what, FontSize = 12.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(v, 1);
-        Grid.SetColumn(t, 2);
-        row.Children.Add(Tick());
-        row.Children.Add(v);
-        row.Children.Add(t);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, step);
-        return row;
-    }
-
     private static FontIcon Tick() => new() { Glyph = "\uE73E", FontSize = 11, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>"Reading src/app.rs" → ("Reading", "src/app.rs"): the verb, and what it acts on.</summary>
@@ -156,5 +136,53 @@ internal sealed class AgentStatus
         var t = DateTimeOffset.Now - _started;
         var time = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
         _meta.Text = string.Join(" · ", new[] { time, _by }.Where(x => !string.IsNullOrEmpty(x)));
+    }
+
+    /// <summary>
+    /// A step's row: its mark, the verb and what it acts on, cut to one line. A click shows all of it (a long command,
+    /// every line of a script) and another folds it; the right-click menu copies it.
+    /// </summary>
+    private sealed class StepLine
+    {
+        private readonly TextBlock _verb, _what;
+        private string _full = "";
+        private bool _open;
+
+        public Border Root { get; }
+
+        public StepLine(FrameworkElement mark, TextBlock verb, TextBlock what)
+        {
+            (_verb, _what) = (verb, what);
+            _what.TextTrimming = TextTrimming.CharacterEllipsis;
+            var row = new Grid { ColumnSpacing = 8 };
+            foreach (var w in new[] { new GridLength(12), GridLength.Auto, new GridLength(1, GridUnitType.Star) })
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            // The mark stays by the first line when the row is open.
+            row.Children.Add(new Grid { Height = 18, VerticalAlignment = VerticalAlignment.Top, Children = { mark } });
+            Grid.SetColumn(_verb, 1);
+            Grid.SetColumn(_what, 2);
+            row.Children.Add(_verb);
+            row.Children.Add(_what);
+            Root = WindowHelpers.Pressable(new Border { Background = Theme.B(Theme.Current.Card2, 0), CornerRadius = new CornerRadius(4), Child = row },
+                () => { _open = !_open; Draw(); });
+            var menu = new MenuFlyout();
+            menu.Items.Add(WindowHelpers.MenuItem("Copy", "\uE8C8", () => WindowHelpers.CopyText(_full)));
+            Root.ContextFlyout = menu;
+        }
+
+        public void Set(string verb, string what)
+        {
+            if (_verb.Text == verb && _full == what) return; // the same step: open stays open
+            (_verb.Text, _full, _open) = (verb, what, false);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, $"{verb} {what}".Trim());
+            Draw();
+        }
+
+        private void Draw()
+        {
+            var end = _full.IndexOf('\n');
+            _what.Text = _open || end < 0 ? _full : _full[..end].TrimEnd() + " …";
+            _what.TextWrapping = _open ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        }
     }
 }

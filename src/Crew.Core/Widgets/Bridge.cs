@@ -19,6 +19,7 @@ public static class Bridge
             "comment", "attachment", "download", "buttons", "tabButtons", "show", "jiraProjects", "reportBug",
             "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
             "cloudStatus", "cloudList", "cloudGet", "cloudRead", "cloudSave", "cloudRemove",
+            "kvStatus", "kvGet", "kvSet", "kvRemove", "kvList", "kvWatch", "kvUnwatch",
             "remindersSet", "remindersRemove", "remindersList",
             "gitBranches", "gitLog",
         };
@@ -149,6 +150,22 @@ public static class Bridge
               read: (name, as) => call('cloudRead', name).then(got => fromCloud(got, as || 'text')),
               save: (name, data, options) => toCloud(data).then(d => call('cloudSave', name, d, options || {})),
               remove: name => call('cloudRemove', name),
+            }),
+            kv: Object.freeze({
+              status: () => call('kvStatus'),
+              get: (name, as) => call('kvGet', name).then(got => fromCloud(got, as || 'json')),
+              set: (name, value, options) => toCloud(value === undefined ? null : value).then(d => call('kvSet', name, d, options || {})),
+              remove: name => call('kvRemove', name),
+              list: prefix => call('kvList', prefix || ''),
+              // Listens before it asks, so the first event can't be missed; resolves to the function that stops it.
+              watch: (prefix, fn) => {
+                const id = 'w' + (++next);
+                const on = e => { if (e && e.watch === id) fn({ kind: e.kind, name: e.name }); };
+                if (!handlers.has('kv')) handlers.set('kv', new Set());
+                handlers.get('kv').add(on);
+                const drop = () => handlers.get('kv').delete(on);
+                return call('kvWatch', id, prefix || '').then(() => () => { drop(); return call('kvUnwatch', id); }, e => { drop(); throw e; });
+              },
             }),
             files: Object.freeze({
               list: folder => call('filesList', folder || ''),

@@ -137,4 +137,12 @@ public class AiLogTests : IDisposable
         var r = RelayClient.ParseAsk("""{"answer":"ok","provider":"p","model":"m","tokens_in":10940,"tokens_out":27,"duration_ms":3404}""", 5);
         Assert.Equal((10940L, 27L), (r.TokensIn, r.TokensOut));
     }
+
+    [Fact]
+    public void A_long_command_is_kept_short_in_the_log()
+    {
+        Assert.Equal("Running git status", AiLog.ShortStep("Running git status"));
+        Assert.Equal("Running python -c \"…", AiLog.ShortStep("Running python -c \"\nprint(1)\""));
+        Assert.Equal(new string('a', 100) + "…", AiLog.ShortStep(new string('a', 300)));
+    }
 }
