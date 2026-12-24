@@ -1,7 +1,8 @@
 {
   "name": "Sahra",
-  "version": "1.6",
-  "icon": "\uE7C4",
+  "version": "1.7",
+  "type": "game",
+  "icon": "\uD83C\uDCA1",
   "color": "info",
   "description": "Card nights and Dama with your team: Tarneeb, Leekha and Trix (with doubles on the Q♠, 10♦, K♥ and queens), and Turkish Dama. Play the bots, or host a table, invite teammates from your Crew team and let bots fill the empty seats."
 }
