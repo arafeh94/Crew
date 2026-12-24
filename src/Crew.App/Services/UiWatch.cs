@@ -11,7 +11,8 @@ namespace Crew.App.Services;
 /// <para>
 /// It also gets Crew out of a freeze it can't leave by itself: WinUI's dispatcher queue stops running anything (no
 /// redraw, no await coming back) while the UI thread sits idle and still answers Win32 messages. It happened during
-/// Review with Claude and three times before, and only a restart ended it. After <see cref="StoppedAfter"/> with no
+/// Review with Claude and several times since: the queue's wake message was lost, so after about a second it's sent
+/// again (<see cref="UiQueueWake"/>) and Crew goes on. If that doesn't help, after <see cref="StoppedAfter"/> with no
 /// answer from the queue but answers from the thread (so it isn't busy), Crew saves a small dump of itself
 /// (crew-stuck.dmp beside crew.log) and starts again, its tabs as they were.
 /// </para>
@@ -26,6 +27,9 @@ public static class UiWatch
 
     /// <summary>How long the queue runs nothing, the thread idle, before Crew starts again.</summary>
     public static readonly TimeSpan StoppedAfter = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long the queue runs nothing before it's checked for a lost wake (<see cref="UiQueueWake"/>).</summary>
+    private const int WakeAfterMs = 1000;
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
@@ -60,6 +64,18 @@ public static class UiWatch
             if (!ui.TryEnqueue(DispatcherQueuePriority.High, answered.Set)) return; // the UI thread is gone
             if (answered.Wait(BlockedMs)) { (silent, declined) = (TimeSpan.Zero, false); continue; }
             var doing = Volatile.Read(ref _doing); // what the UI thread is busy with now
+            // The queue runs nothing though its thread is idle: it lost its wake. Sent again, it goes on where it was.
+            if (!answered.Wait(WakeAfterMs) && ThreadAnswers() && !answered.Wait(250) && ThreadAnswers() && !answered.IsSet)
+            {
+                LogWindows();
+                if (UiQueueWake.Send(_uiThread) && answered.Wait(2000))
+                {
+                    Log.Write($"lag: the UI queue had stopped (its wake was lost), woken again after {Stopwatch.GetElapsedTime(asked).TotalMilliseconds:0} ms");
+                    (silent, declined) = (TimeSpan.Zero, false);
+                    continue;
+                }
+                Log.Write("lag: the UI queue stopped and a new wake didn't start it");
+            }
             // A freeze people see ("Not responding" comes at 5 s): read what the UI thread runs, at most once a minute.
             if (!answered.Wait(StackMs - BlockedMs) && Stopwatch.GetElapsedTime(_lastStack).TotalSeconds > 60)
             {
