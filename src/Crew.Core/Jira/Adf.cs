@@ -215,9 +215,10 @@ public static class Adf
                 return;
             case "codeBlock":
                 var lang = n.TryGetProperty("attrs", out var ca) && ca.TryGetProperty("language", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
-                sb.Append("```").Append(lang).Append('\n');
-                if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb, raw: true);
-                sb.Append("\n```\n\n");
+                var code = new System.Text.StringBuilder();
+                if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, code, raw: true);
+                var fence = Fence.Around(code.ToString());
+                sb.Append(fence).Append(lang).Append('\n').Append(code).Append('\n').Append(fence).Append("\n\n");
                 return;
             case "mediaSingle":
                 if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb);

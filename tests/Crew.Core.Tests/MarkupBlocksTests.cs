@@ -34,4 +34,19 @@ public class MarkupBlocksTests
         Assert.Equal(["Here:", "```\na\n\nb"], Markup.Blocks("Here:\n\n```\na\n\nb"));
         Assert.Empty(Markup.Blocks("\n\n"));
     }
+
+    [Fact]
+    public void A_code_block_in_a_longer_fence_stays_one_block()
+    {
+        const string inner = "```chat-ui\n{\"a\": [\n\n]}\n```";
+        const string text = "On its own lines:\n\n````\n" + inner + "\n````\n\nafter `x`";
+        var blocks = Markup.Parse(text);
+        Assert.Equal(3, blocks.Count);
+        Assert.Equal(inner, Assert.IsType<Markup.CodeBlock>(blocks[1]).Text);
+        Assert.Equal(["On its own lines:", "````\n" + inner + "\n````", "after `x`"], Markup.Blocks(text));
+        const string writing = "````\n```js\nx\n```\n**y";
+        Assert.Equal(writing, Markup.CloseOpen(writing)); // still inside the outer one
+        Assert.Equal("````", Fence.Around(inner));
+        Assert.Equal("```", Fence.Around("x = 1"));
+    }
 }

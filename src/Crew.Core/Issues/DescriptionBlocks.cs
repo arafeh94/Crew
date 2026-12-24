@@ -136,14 +136,14 @@ public static partial class DescriptionBlocks
                 blocks.Add(new Box(string.Join("\n", box)));
                 continue;
             }
-            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            if (Jira.Fence.Opens(trimmed) is > 0 and var ticks)
             {
                 Flush();
                 var code = new List<string> { line };
                 for (i++; i < lines.Length; i++)
                 {
                     code.Add(lines[i]);
-                    if (lines[i].Trim().StartsWith("```", StringComparison.Ordinal)) break;
+                    if (Jira.Fence.Closes(lines[i], ticks)) break;
                 }
                 blocks.Add(new Code(string.Join("\n", code)));
                 continue;

@@ -77,12 +77,12 @@ public static partial class Markup
         {
             var line = lines[i];
             var trimmed = line.Trim();
-            if (trimmed.StartsWith("```"))
+            if (Fence.Opens(trimmed) is > 0 and var ticks)
             {
                 Flush();
-                var lang = trimmed[3..].Trim();
+                var lang = trimmed[ticks..].Trim();
                 var code = new List<string>();
-                for (i++; i < lines.Length && !lines[i].Trim().StartsWith("```"); i++) code.Add(lines[i]);
+                for (i++; i < lines.Length && !Fence.Closes(lines[i], ticks); i++) code.Add(lines[i]);
                 blocks.Add(new CodeBlock(lang.Length == 0 ? null : lang.ToLowerInvariant(), string.Join("\n", code).TrimEnd()));
                 continue;
             }
@@ -182,7 +182,7 @@ public static partial class Markup
     public static string CloseOpen(string text)
     {
         var lines = text.Split('\n');
-        if (lines.Count(l => l.TrimStart().StartsWith("```")) % 2 == 1) return text; // in a code block: as it is
+        if (Fence.Open(lines) > 0) return text; // in a code block: as it is
         var line = lines[^1].TrimEnd();
         if (line.Count(c => c == '`') % 2 == 1) line = line.EndsWith('`') ? line[..^1].TrimEnd() : line + "`";
         var outside = Regex.Replace(line, "`[^`]*`", "");
@@ -203,11 +203,11 @@ public static partial class Markup
         var blocks = new List<string>();
         var lines = text.Replace("\r\n", "\n").Split('\n');
         var block = new List<string>();
-        var inCode = false;
+        var code = 0; // the backticks of the code block it is in
         var blank = false;
         foreach (var line in lines)
         {
-            if (!inCode && line.Trim().Length == 0)
+            if (code == 0 && line.Trim().Length == 0)
             {
                 if (block.Count > 0) blank = true;
                 continue;
@@ -220,7 +220,7 @@ public static partial class Markup
             else if (blank) block.Add("");
             blank = false;
             block.Add(line);
-            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal)) inCode = !inCode;
+            code = Fence.Next(code, line);
         }
         if (block.Count > 0) blocks.Add(string.Join("\n", block));
         return blocks;

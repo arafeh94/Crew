@@ -98,7 +98,7 @@ public static partial class ChatText
                 case "pre":
                     pre = 0;
                     NewLine();
-                    Now().Append("```").Append(Language(Attr(piece.Attrs, "class"))).Append('\n').Append(text.Trim('\n')).Append("\n```\n");
+                    Now().Append(Jira.Fence.Around(text)).Append(Language(Attr(piece.Attrs, "class"))).Append('\n').Append(text.Trim('\n')).Append('\n').Append(Jira.Fence.Around(text)).Append('\n');
                     break;
                 case "td":
                 case "th":
