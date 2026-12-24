@@ -14,7 +14,7 @@
   const ITEMS = [{ id: "dagger", name: "Dagger", cost: 450, does: "Strike 18% faster", haste: .18 }, { id: "mace", name: "Mace", cost: 600, does: "+22 attack", atk: 22 }, { id: "shield", name: "Shield", cost: 650, does: "+220 health, +5 armour", hp: 220, armour: 5 }, { id: "lamp", name: "Hand Lantern", cost: 400, does: "See further, mana comes back faster", see: 4, manaRe: 2.5 }, { id: "estoc", name: "Estoc", cost: 1300, does: "+48 attack", atk: 48 }, { id: "hammer", name: "War Hammer", cost: 1500, does: "+30 attack, blows slow", atk: 30, slows: true }], MOST = 6;
   const GUARD = { hp: 330, atk: 17, armour: 1, speed: 3.7, reach: 1.9, every: 1.2, r: .5 }, SHRINE = { hp: 1500, atk: 105, armour: 9, reach: 8.6, every: 1.35, r: 2.4 }, KEEP = { hp: 2600, atk: 0, armour: 8, reach: 0, every: 9, r: 3.1 }, SEE = { hero: 10.5, guard: 6.5, shrine: 11, keep: 13, post: 9 };
   const XP = [0, 180, 420, 720, 1080, 1500, 1980, 2520, 3120, 3800], LEARN = ["q", "e", "w", "q", "q", "r", "e", "e", "w", "r"], rank = (h, k) => LEARN.slice(0, h.lvl).filter(x => x === k).length;
-  const far = (a, b) => Math.sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2);
+  const sq = v => v * v, far = (a, b) => Math.sqrt(sq(a.x - b.x) + sq(a.z - b.z));
 
   /** A new battle. players: [{side, hero, bot: "easy"|"medium"|"hard"|""}] in the order their orders name them. */
   function create({ seed = 1, players }) {
@@ -30,12 +30,12 @@
     const K = h.K, n = h.lvl - 1, sum = k => h.items.reduce((a, i) => a + (ITEMS[i][k] || 0), 0), a = h.max ? h.hp / h.max : 1, b = h.maxMana ? h.mana / h.maxMana : 1;
     h.max = Math.round(K.hp + K.hpUp * n + sum("hp")); h.maxMana = Math.round(K.mana + K.manaUp * n); h.hp = h.max * a; h.mana = h.maxMana * b; h.atk = K.atk + K.atkUp * n + sum("atk"); h.armour = K.armour + K.armourUp * n + sum("armour"); h.haste = 1 + sum("haste"); h.see = SEE.hero + sum("see"); h.manaRe = K.manaRe + .15 * n + sum("manaRe"); h.hpRe = K.hpRe + .35 * n; h.slows = h.items.some(i => ITEMS[i].slows);
   }
-  const home = p => Map_.at(p ? Map_.LEN - 9 : 9), atHome = h => { const [x, z] = home(h.p); return (h.x - x) ** 2 + (h.z - z) ** 2 < 64; };
+  const home = p => Map_.at(p ? Map_.LEN - 9 : 9), atHome = h => { const [x, z] = home(h.p); return sq(h.x - x) + sq(h.z - z) < 64; };
   function spawn(h, i = 0) { const [x, z] = home(h.p); h.x = x + (i % 3 - 1) * 1.6; h.z = z + 1.2; h.fx = h.p ? -1 : 1; h.fz = 0; h.hp = h.max; h.mana = h.maxMana; h.dead = 0; h.order = null; h.tg = 0; h.act = null; h.push = h.stun = h.slow = h.weak = h.rage = h.nodie = h.shield = h.shieldT = h.wind = 0; }
 
   const foes = (a, b) => b.p >= 0 && a.p !== b.p, solid = e => e.k !== "post", alive = e => e && !e.dead && (e.k === "post" || e.hp > 0), size = e => e.K ? e.K.r : .4;
   /** Whether a side sees a place: near its lit lanterns, its buildings and its people. */
-  function sees(w, p, x, z) { for (const e of w.list) { if (e.p !== p || e.dead) continue; const r = e.k === "hero" ? e.see : SEE[e.k]; if ((e.x - x) ** 2 + (e.z - z) ** 2 < r * r) return true; } return false; }
+  function sees(w, p, x, z) { for (const e of w.list) { if (e.p !== p || e.dead) continue; const r = e.k === "hero" ? e.see : SEE[e.k]; if (sq(e.x - x) + sq(e.z - z) < r * r) return true; } return false; }
   /** A keep's lantern is safe while one of its shrines stands. */
   const safe = (w, e) => e.k === "keep" && w.list.some(q => q.k === "shrine" && q.p === e.p && !q.dead) || e.k === "shrine" && w.list.some(q => q.k === "shrine" && q.p === e.p && !q.dead && (e.p ? q.s < e.s : q.s > e.s));
 
@@ -89,7 +89,7 @@
 
   // ---------- moving
   function walk(w, e, x, z, stop) {
-    let gx = x, gz = z; const d0 = Math.sqrt((x - e.x) ** 2 + (z - e.z) ** 2); if (d0 <= stop) return true;
+    let gx = x, gz = z; const d0 = Math.sqrt(sq(x - e.x) + sq(z - e.z)); if (d0 <= stop) return true;
     if (d0 > 9) { const a = Map_.near(e.x, e.z), b = Map_.near(x, z); if (Math.abs(a.s - b.s) > 8) { [gx, gz] = Map_.at(a.s + (b.s > a.s ? 6 : -6)); } }
     let dx = gx - e.x, dz = gz - e.z, d = Math.sqrt(dx * dx + dz * dz) || 1; dx /= d; dz /= d;
     for (const q of w.solid) { if (q === e || q.dead) continue; const ox = q.x - e.x, oz = q.z - e.z, r = size(q) + size(e) + .5, on = ox * dx + oz * dz; if (on < 0 || on > r + 2.6 || on > d) continue; const side = ox * dz - oz * dx; if (Math.abs(side) < r) { const s = side > 0 ? 1 : -1, k = 1.25 * (1 - on / (r + 2.6)); dx -= dz * s * k; dz += dx * s * k; const l = Math.sqrt(dx * dx + dz * dz) || 1; dx /= l; dz /= l; } }
@@ -123,7 +123,7 @@
   /** One step. orders: [[player, order]]. Returns what happened, for the picture and the sound. */
   function tick(w, orders, think) {
     w.tick++; w.events = []; w.solid = w.list.filter(e => e.k === "shrine" || e.k === "keep"); if (w.over >= 0) return w.events;
-    for (const [i, c] of orders || []) obey(w, w.heroes[i], c); if (think) for (const h of w.heroes) if (h.bot) for (const c of think(w, h) || []) obey(w, h, c);
+    for (const [i, c] of orders || []) if (c.t === "left") { if (w.heroes[i]) w.heroes[i].bot = "medium"; } else obey(w, w.heroes[i], c); if (think) for (const h of w.heroes) if (h.bot) for (const c of think(w, h) || []) obey(w, h, c);
     if (w.tick % WAVE === sec(4)) for (const p of [0, 1]) for (let i = 0; i < 4; i++) { const [x, z] = Map_.at(p ? Map_.LEN - 11 + i * 1.3 : 11 - i * 1.3, (i % 2 ? 1 : -1) * .9), up = 1 + Math.min(1.2, w.tick / sec(900)); add(w, { k: "guard", p, x, z, K: GUARD, hp: GUARD.hp * up, max: GUARD.hp * up, fx: p ? -1 : 1, fz: 0 }); }
     for (const e of w.list) {
       if (e.k === "post") continue; if (e.dead) { if (e.k === "hero" && w.tick >= e.back) { spawn(e, e.who); w.events.push({ t: "back", id: e.id }); } continue; }

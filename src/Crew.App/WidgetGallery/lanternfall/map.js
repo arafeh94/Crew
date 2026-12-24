@@ -2,13 +2,14 @@
 // picture both read it. Metres; x goes right, z towards the viewer. The two halves mirror each other through the middle.
 // Loaded by index.html (window.LanternMap) and by the node tests.
 (function (root, make) { if (typeof module === "object" && module.exports) module.exports = make(); else root.LanternMap = make(); })(typeof self !== "undefined" ? self : this, function () {
+  const sq = v => v * v;   // never v ** 2: PCs may round it differently
   const P = [[-52, 30], [-39, 26], [-25, 13], [-11, 7], [0, 0], [11, -7], [25, -13], [39, -26], [52, -30]], S = [0], HALF = 6.4;
-  for (let i = 1; i < P.length; i++) S.push(S[i - 1] + Math.sqrt((P[i][0] - P[i - 1][0]) ** 2 + (P[i][1] - P[i - 1][1]) ** 2));
+  for (let i = 1; i < P.length; i++) S.push(S[i - 1] + Math.sqrt(sq(P[i][0] - P[i - 1][0]) + sq(P[i][1] - P[i - 1][1])));
   const LEN = S[S.length - 1];
   /** The lane's nearest point: how far off it (d), how far along from Dawn's keep (s), and where (x, z). */
   function near(x, z) {
     let best = null;
-    for (let i = 1; i < P.length; i++) { const [a, b] = P[i - 1], u = P[i][0] - a, v = P[i][1] - b, l = u * u + v * v, t = Math.max(0, Math.min(1, ((x - a) * u + (z - b) * v) / l)), X = a + u * t, Z = b + v * t, d = (x - X) ** 2 + (z - Z) ** 2; if (!best || d < best.d) best = { d, s: S[i - 1] + (S[i] - S[i - 1]) * t, x: X, z: Z }; }
+    for (let i = 1; i < P.length; i++) { const [a, b] = P[i - 1], u = P[i][0] - a, v = P[i][1] - b, l = u * u + v * v, t = Math.max(0, Math.min(1, ((x - a) * u + (z - b) * v) / l)), X = a + u * t, Z = b + v * t, d = sq(x - X) + sq(z - Z); if (!best || d < best.d) best = { d, s: S[i - 1] + (S[i] - S[i - 1]) * t, x: X, z: Z }; }
     best.d = Math.sqrt(best.d); return best;
   }
   /** The point `s` along the lane, `off` metres to its right (seen from Dawn). */
