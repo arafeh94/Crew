@@ -45,12 +45,14 @@ test("the recipients are found by first and last name, not by a shared surname",
     { id: "4", displayName: "Dr. Mohamad Arafeh" },
     { id: "5", displayName: "Mohamad Ahmad" },
   ];
-  assert.strictEqual(SE.pick(hammoud, people).person.id, "3");
-  assert.strictEqual(SE.pick(arafeh, people).person.id, "4");
+  assert.strictEqual(SE.pick(hammoud, people).people[0].id, "3");
+  assert.strictEqual(SE.pick(arafeh, people).people[0].id, "4");
   assert.match(SE.pick(arafeh, [people[0]]).error, /isn't in/);
   const two = [{ id: "a", displayName: "Ahmad Hammoud" }, { id: "b", displayName: "Ahmad Ali Hammoud" }];
-  assert.strictEqual(SE.pick(hammoud, two).person.id, "a"); // the exact name wins
-  assert.match(SE.pick(hammoud, [two[1], { id: "c", displayName: "Ahmad Hammoud Jr" }]).error, /More than one/);
+  const ids = list => SE.pick(hammoud, list).people.map(p => p.id);
+  assert.deepStrictEqual(ids(two), ["a"]); // the exact name wins
+  assert.deepStrictEqual(ids([...two, { id: "d", displayName: "Ahmad Hammoud" }, two[0]]), ["a", "d"]); // the same name twice: both, once each
+  assert.deepStrictEqual(ids([two[1], { id: "c", displayName: "Ahmad Hammoud Jr" }]), ["b", "c"]);
 });
 
 test("the messages carry the JSON in a code block, escaped, split into parts when long", () => {

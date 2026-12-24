@@ -213,8 +213,8 @@ async function graph(method, path, body, scope) {
   return r.body;
 }
 
-/** The recipient's directory entry: looked for by surname, then by first name. */
-async function findPerson(spec) {
+/** The recipient's directory entries (several when accounts share the name): looked for by surname, then by first name. */
+async function findPeople(spec) {
   const select = "&$select=id,displayName,givenName,surname,mail&$top=100";
   const lookups = [`startswith(surname,'${spec.last}')`, ...spec.first.map(f => `startswith(displayName,'${f}')`), ...spec.first.map(f => `startswith(displayName,'Dr. ${f}')`)];
   const found = [];
@@ -222,8 +222,7 @@ async function findPerson(spec) {
     const body = await graph("GET", "/v1.0/users?$filter=" + encodeURIComponent(filter) + select);
     found.push(...((body && body.value) || []));
     const got = SE.pick(spec, found);
-    if (got.person) return got.person;
-    if (/^More than one/.test(got.error)) throw new Error(got.error);
+    if (got.people) return got.people;
   }
   throw new Error(SE.pick(spec, found).error);
 }
@@ -236,22 +235,31 @@ async function send() {
     const me = await graph("GET", "/v1.0/me?$select=id,displayName");
     const data = SE.payload(state, new Date());
     const parts = SE.messages(data);
-    const sentNow = [];
+    const skipped = [];
     for (const spec of SE.RECIPIENTS) {
-      const person = await findPerson(spec);
-      if (person.id === me.id || state.sentTo.includes(person.id)) continue; // the sender is one of them, or already sent
+      const people = await findPeople(spec);
       const member = id => ({ "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${id}')` });
-      const chat = await graph("POST", "/v1.0/chats", { chatType: "oneOnOne", members: [member(me.id), member(person.id)] }, "chat");
-      for (const content of parts)
-        await graph("POST", `/v1.0/chats/${encodeURIComponent(chat.id)}/messages`, { body: { contentType: "html", content } }, "chat");
-      state.sentTo.push(person.id); // a retry after a failure doesn't send them a second copy
-      sentNow.push(person.displayName || spec.name);
+      let reached = 0;
+      let failed = null;
+      for (const person of people) {
+        if (person.id === me.id || state.sentTo.includes(person.id)) { reached++; continue; } // the sender is one of them, or already sent
+        let chat;
+        // One of several accounts with the name may not take chats (an old or guest one): the others still get it.
+        try { chat = await graph("POST", "/v1.0/chats", { chatType: "oneOnOne", members: [member(me.id), member(person.id)] }, "chat"); }
+        catch (e) { failed = e; continue; }
+        for (const content of parts)
+          await graph("POST", `/v1.0/chats/${encodeURIComponent(chat.id)}/messages`, { body: { contentType: "html", content } }, "chat");
+        state.sentTo.push(person.id); // a retry after a failure doesn't send them a second copy
+        reached++;
+      }
+      if (!reached) throw failed;
+      if (failed) skipped.push(spec.name);
     }
     // Sent: the answers leave this PC's storage; only when it was sent stays.
     await crew.storage.remove("draft");
     await crew.storage.set("sent", { at: new Date().toISOString(), to: SE.RECIPIENTS.map(r => r.name) });
     showSent(new Date());
-    toast("Sent to " + toNames);
+    toast("Sent to " + toNames + (skipped.length ? `. Another account named ${skipped.join(" and ")} can't get chats` : ""));
   } catch (e) {
     await crew.storage.set("draft", state).catch(() => {});
     toast("Couldn't send: " + (e && e.message ? e.message : e), true);

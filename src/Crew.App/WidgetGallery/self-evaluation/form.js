@@ -229,15 +229,16 @@ function matches(spec, p) {
   return spec.first.includes(first) && lasts.includes(spec.last);
 }
 
-/** The one person in the list who is the recipient: {person}, or {error} when nobody or several are. */
+/**
+ * The accounts in the list that are the recipient: {people}, or {error} when nobody is. The exact name wins over a
+ * longer one; several accounts with the same name are all returned, and each gets the answers.
+ */
 function pick(spec, people) {
   const seen = new Set();
   const found = people.filter(p => p && p.id && !seen.has(p.id) && seen.add(p.id) && matches(spec, p));
-  if (found.length === 1) return { person: found[0] };
   if (!found.length) return { error: `${spec.name} isn't in your organisation's Teams` };
   const exact = found.filter(p => { const d = words(p.displayName); return d.length === 2 && spec.first.includes(d[0]) && d[1] === spec.last; });
-  if (exact.length === 1) return { person: exact[0] };
-  return { error: `More than one ${spec.name} in Teams: ${found.map(p => p.displayName).join(", ")}` };
+  return { people: exact.length ? exact : found };
 }
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
