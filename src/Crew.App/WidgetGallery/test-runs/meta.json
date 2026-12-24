@@ -1,0 +1,8 @@
+{
+  "name": "Test Runs",
+  "version": "1.0",
+  "type": "utility",
+  "icon": "\uE9D5",
+  "color": "success",
+  "description": "Checklists for the tasks waiting on QA. Mark each step passed or failed, add a note and a screenshot, and turn a failed step into a Jira bug you check before it is sent. Your team sees every run and how far it is."
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Test Runs</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <span class="tile g" aria-hidden="true">&#xE9D5;</span>
+  <div class="name"><h1>Test Runs<span id="crewVer" hidden></span></h1><p id="sub">Checklists for the tasks waiting on QA</p></div>
+  <button type="button" class="btn" id="back" hidden><i class="g" aria-hidden="true">&#xE72B;</i>All runs</button>
+  <button type="button" class="btn primary" id="finish" hidden><i class="g" aria-hidden="true">&#xE73E;</i>Finish</button>
+  <button type="button" class="btn primary" id="new"><i class="g" aria-hidden="true">&#xE710;</i>New run</button>
+</header>
+<main id="home">
+  <div class="bar"><div class="seg" role="group" aria-label="Whose runs"><button type="button" id="mine" aria-pressed="false">Mine</button><button type="button" id="team" aria-pressed="true">Team</button></div><span class="grow"></span><input class="field" id="find" placeholder="Find a task" aria-label="Find a task" autocomplete="off"></div>
+  <section class="card runs" id="runs"></section>
+  <h2>Templates</h2>
+  <div class="templates" id="templates"></div>
+</main>
+<main id="run" hidden>
+  <section class="card steps">
+    <header><span class="tag" id="env"></span><span class="muted" id="progress"></span><span class="grow"></span><span class="meter" id="meter"><i></i><u></u></span></header>
+    <ol id="steps"></ol>
+  </section>
+  <section class="card detail" id="detail"></section>
+</main>
+<dialog id="newBox" aria-labelledby="newT"><form id="newForm">
+  <h2 id="newT">New run</h2>
+  <label>Task<input class="field" id="nTask" placeholder="Find a task by its key or title" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="nTasks"></label>
+  <ul id="nTasks" role="listbox" aria-label="Tasks"></ul>
+  <div class="two"><label>Environment<input class="field" id="nEnv" list="envs" maxlength="24"></label><label>Tester<select class="field" id="nWho"></select></label></div>
+  <datalist id="envs"><option>dev</option><option>uat</option><option>app</option></datalist>
+  <label>Start from<select class="field" id="nTemplate"></select></label>
+  <label>Steps, one on each line<textarea id="nSteps" rows="8"></textarea></label>
+  <p class="bad" id="nBad" role="alert"></p>
+  <div class="acts"><button class="btn primary">Create</button><button type="button" class="btn" id="nSave">Save template</button><span class="grow"></span><button type="button" class="btn" id="nNo">Cancel</button></div>
+</form></dialog>
+<dialog id="ask" aria-labelledby="askT"><form method="dialog"><h2 id="askT"></h2><p id="askP"></p><input class="field" id="askIn" hidden maxlength="40"><div class="acts"><button class="btn primary" value="yes" id="askYes"></button><button class="btn" value="no" formnovalidate>Cancel</button></div></form></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="dev-mock.js"></script>
+<script src="runs.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
