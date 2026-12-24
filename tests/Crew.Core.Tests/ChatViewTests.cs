@@ -196,10 +196,10 @@ public class ChatViewTests
         Assert.False(ChatView.HashTyped("C#", 2));
         Assert.False(ChatView.HashTyped("see", 3));
 
-        Assert.Equal(("see PROJ-12 ", 12), ChatView.PutKey("see #", 5, "PROJ-12", hash: 4));
-        Assert.Equal(("PROJ-12 is done", 8), ChatView.PutKey("# is done", 1, "PROJ-12", hash: 0));
-        Assert.Equal(("about PROJ-3 ", 13), ChatView.PutKey("about", 5, "PROJ-3")); // the # button: at the caret, a space before
-        Assert.Equal(("PROJ-3 ", 7), ChatView.PutKey("", 0, "PROJ-3"));
+        Assert.Equal(("see #PROJ-12 ", 13), ChatView.PutKey("see #", 5, "PROJ-12", hash: 4));
+        Assert.Equal(("#PROJ-12 is done", 9), ChatView.PutKey("# is done", 1, "PROJ-12", hash: 0));
+        Assert.Equal(("about #PROJ-3 ", 14), ChatView.PutKey("about", 5, "PROJ-3")); // the # button: at the caret, a space before
+        Assert.Equal(("#PROJ-3 ", 8), ChatView.PutKey("", 0, "PROJ-3"));
     }
 
     [Fact]
@@ -237,13 +237,23 @@ public class ChatViewTests
     }
 
     [Fact]
+    public void Only_a_hashed_key_is_shared_as_a_card()
+    {
+        Assert.Equal([new ChatSpan(ChatSpanKind.Text, "see "), new ChatSpan(ChatSpanKind.Issue, "#PROJ-1", "PROJ-1")], ChatView.Spans("see #PROJ-1", null, ["PROJ"]));
+        IReadOnlyList<string> Keys(string text) => ChatView.KeysOf(Post("a", text, Now), ["PROJ"]);
+        Assert.Equal(["PROJ-1", "PROJ-2"], Keys("#PROJ-1, (#PROJ-2) and #PROJ-1 again, not PROJ-3 or #OTHER-4"));
+        Assert.Empty(Keys("{\"key\": \"PROJ-1\"}"));
+        Assert.Empty(Keys("https://corp.atlassian.net/browse/PROJ-1 and https://example.com/page#PROJ-2"));
+    }
+
+    [Fact]
     public void A_chat_names_its_issues_newest_message_first()
     {
         var posts = new[]
         {
-            Post("a", "PROJ-1 and PROJ-2", Now.AddMinutes(-10)),
-            Post("b", "PROJ-3, also https://corp.atlassian.net/browse/PROJ-1", Now),
-            Post("c", "OTHER-9", Now.AddMinutes(-5)),
+            Post("a", "#PROJ-1 and #PROJ-2", Now.AddMinutes(-10)),
+            Post("b", "#PROJ-3, also #PROJ-1", Now),
+            Post("c", "#OTHER-9", Now.AddMinutes(-5)),
         };
         Assert.Equal(["PROJ-3", "PROJ-1", "PROJ-2"], ChatView.KeysIn(posts, ["PROJ"]));
         Assert.Equal(["PROJ-1", "PROJ-2"], ChatView.KeysOf(posts[0], ["PROJ"]));

@@ -8,7 +8,7 @@ namespace Crew.Core.Teams;
 /// <summary>
 /// Teams chat text both ways: a message's HTML as plain text for Crew (line breaks and links kept, entities decoded,
 /// emoji from their alt text, mentions as "@Name"), Crew's plain text as the HTML Teams takes (escaped, line breaks as
-/// &lt;br&gt;, links clickable, "@Name" as a mention), and the issue keys a message names (for the issue cards under it).
+/// &lt;br&gt;, links clickable, "@Name" as a mention), and the issue keys a message names.
 /// </summary>
 public static partial class ChatText
 {
