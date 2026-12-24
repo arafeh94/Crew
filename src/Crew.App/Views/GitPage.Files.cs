@@ -881,13 +881,12 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Crew's own terminal (the default one in Settings → Terminals), started in a folder. <paramref name="console"/>:
+    /// PowerShell in Crew's own terminal, started in a folder. <paramref name="console"/>:
     /// exactly there (not Project settings' working folder), in the bottom panel.
     /// </summary>
     private void OpenTerminalAt(string folder, bool console = false)
     {
-        var p = Terminals.DefaultProfile(_host.Settings);
-        if (Crew.Core.Settings.CommandInputs.Parse(p.Command).Count > 0) p = Terminals.DefaultProfiles()[0]; // one that asks for inputs first: the plain one
+        var p = Terminals.DefaultProfiles()[0]; // PowerShell, whatever Settings' default is (that may be an agent)
         // The repo's own: in Project settings' working folder; any terminal of it with the project's environment
         // (its .env files and variables, its venv active).
         if (!console && _repo.Length > 0 && string.Equals(folder.TrimEnd('\\', '/'), _repo.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
