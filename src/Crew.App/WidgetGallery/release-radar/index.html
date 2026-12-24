@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Release Radar</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <span class="tile g" aria-hidden="true">&#xE81E;</span>
+  <div class="name"><h1>Release Radar<span id="crewVer" hidden></span></h1><p>What is on each branch, and what is waiting</p></div>
+  <div class="seg" role="group" aria-label="Show"><button type="button" id="byTask" aria-pressed="true">Tasks</button><button type="button" id="byCommit" aria-pressed="false">Commits</button></div>
+  <button type="button" class="btn" id="refresh"><i class="g" aria-hidden="true">&#xE72C;</i>Refresh</button>
+</header>
+<main>
+  <nav class="card" aria-label="Repositories">
+    <h2>Repositories</h2>
+    <ul id="repos"></ul>
+    <button type="button" class="btn" id="choose">Choose</button>
+  </nav>
+  <div class="side">
+    <div id="envs"></div>
+    <section class="card list">
+      <header><h2 id="listT">Tasks on their way</h2><button type="button" class="btn small" id="branches">Branches</button><div class="seg" role="group" aria-label="Which"><button type="button" id="toWaiting" aria-pressed="true">Waiting</button><button type="button" id="toReleased" aria-pressed="false">Released</button></div></header>
+      <div class="rows" id="rows"></div>
+      <footer id="next" hidden><div><b>Next release</b><p id="nextT"></p><p class="muted">Release Radar only reads branches. It never merges or pushes.</p></div><button type="button" class="btn primary" id="copy"><i class="g" aria-hidden="true">&#xE8C8;</i>Copy notes</button></footer>
+    </section>
+  </div>
+</main>
+<dialog id="chooseBox" aria-labelledby="chooseT"><form method="dialog"><h2 id="chooseT">Repositories to show</h2><p class="muted">These are the project folders in Crew's Settings. Add one there and it shows here.</p><div id="chooseList"></div><button class="btn primary">Done</button></form></dialog>
+<dialog id="branchBox" aria-labelledby="branchT"><form id="branchForm"><h2 id="branchT">Branches a release passes</h2><p class="muted">In order, the newest work first, with commas between them.</p><input class="field" id="branchIn" aria-label="Branches, in order" autocomplete="off" spellcheck="false"><p id="branchBad" class="bad" role="alert"></p><div class="acts"><button class="btn primary">Save</button><button type="button" class="btn" id="branchReset">Usual ones</button><button type="button" class="btn" id="branchNo">Cancel</button></div></form></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="dev-mock.js"></script>
+<script src="radar.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "Release Radar",
+  "version": "1.0",
+  "type": "utility",
+  "icon": "\uE81E",
+  "color": "accent",
+  "description": "What is on each branch of your projects, and which Jira tasks are still waiting to reach the next one. Tasks or commits, waiting or released, with release notes to copy. It only reads branches: it never merges or pushes."
+}

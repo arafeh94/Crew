@@ -40,6 +40,9 @@ public sealed class WidgetHost
     /// <summary>crew.jiraProjects' names: read from Jira once each while Crew runs.</summary>
     private readonly Crew.Core.Jira.ProjectNames _projects = new(() => AppHost.Instance.Jira);
 
+    /// <summary>crew.git: at most four commands at a time, so a widget reading many projects leaves the rest of Crew room.</summary>
+    private readonly WidgetGit _git = new(new Crew.Core.Git.LimitedRunner(new Crew.Core.Git.ProcessGitRunner(), 4));
+
     private Task<CoreWebView2Environment>? _env;
     private ClockState? _clock;
     private long _lastNotification;
@@ -615,6 +618,24 @@ public sealed class WidgetHost
                     return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
                 case "download":
                     return Bridge.Reply(call.Id, await DownloadAsync(view, Arg(0), Arg(1)));
+                case "gitBranches":
+                {
+                    var repo = WidgetGit.Repo(AppHost.Instance.Settings.ProjectPaths, Arg(0));
+                    var fetched = false;
+                    if (a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object && a[1].TryGetProperty("fetch", out var ask) && ask.ValueKind == JsonValueKind.True)
+                    {
+                        try { await AppHost.Instance.Git.FetchNowAsync(repo, CancellationToken.None); fetched = true; }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { /* offline: the branches as last fetched */ }
+                    }
+                    return Bridge.Reply(call.Id, new { fetched, branches = await _git.BranchesAsync(repo, CancellationToken.None) });
+                }
+                case "gitLog":
+                {
+                    var o = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : default;
+                    string? Text(string n) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    var limit = o.ValueKind == JsonValueKind.Object && o.TryGetProperty("limit", out var l) && l.TryGetInt32(out var most) ? most : 300;
+                    return Bridge.Reply(call.Id, await _git.LogAsync(WidgetGit.Repo(AppHost.Instance.Settings.ProjectPaths, Arg(0)), Text("on") ?? "", Text("missingFrom"), limit, CancellationToken.None));
+                }
                 case "jiraProjects":
                     return Bridge.Reply(call.Id, await _projects.ForAsync(AppHost.Instance.Settings.ProjectKeys, CancellationToken.None));
                 case "reportBug":

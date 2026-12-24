@@ -250,6 +250,16 @@ public static class WidgetPrompt
         | `crew.files.reveal(name)` | Shows it in File Explorer. |
         | `crew.files.export(name)` | Saves a copy in Downloads. |
 
+        ## Git
+
+        Reads the project folders set up in Crew (`crew.context().repos`), never any other. It only reads: nothing here
+        changes a branch or a file. Branches are the remote's (named without "origin/"), as last fetched.
+
+        | Call | What |
+        |---|---|
+        | `crew.git.branches(repo, {fetch?})` | `{fetched, branches: [{name, sha, at, author, subject}]}`, the newest first. `fetch: true` asks the remote for news first (seconds on a big project; `fetched` is false when it couldn't, and the branches are as they were). |
+        | `crew.git.log(repo, {on, missingFrom?, limit?})` | The newest commits on the branch `on`: `[{sha, parents, at, author, subject, body, applied}]`. With `missingFrom`, only those that branch doesn't have; `applied` marks one it does have under another id (a cherry-pick). At most 1000. |
+
         ## Reminders
 
         Notifications at a time, kept by Crew: they fire while the widget's page sleeps or its tab is closed, and one

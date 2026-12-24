@@ -20,6 +20,7 @@ public static class Bridge
             "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
             "cloudStatus", "cloudList", "cloudGet", "cloudRead", "cloudSave", "cloudRemove",
             "remindersSet", "remindersRemove", "remindersList",
+            "gitBranches", "gitLog",
         };
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -131,6 +132,10 @@ public static class Bridge
               set: (key, value) => call('storageSet', key, value === undefined ? null : value),
               remove: key => call('storageRemove', key),
               keys: () => call('storageKeys'),
+            }),
+            git: Object.freeze({
+              branches: (repo, options) => call('gitBranches', String(repo || ''), options || {}),
+              log: (repo, options) => call('gitLog', String(repo || ''), options || {}),
             }),
             reminders: Object.freeze({
               set: (id, reminder) => call('remindersSet', String(id), Object.assign({}, reminder || {}, { at: reminder && reminder.at instanceof Date ? reminder.at.getTime() : reminder && reminder.at })),
