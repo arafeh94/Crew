@@ -579,7 +579,7 @@ public static class ActionControls
     /// Image files dragged onto the card are attached. Registered with handledEventsToo: the comment box
     /// handles drags itself (for text) and would otherwise swallow file drops.
     /// </summary>
-    internal static void AcceptImageDrops(UIElement card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError, bool anyFile = false)
+    internal static void AcceptImageDrops(UIElement card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError, bool anyFile = false, long most = 0)
     {
         card.AllowDrop = true;
         card.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) =>
@@ -596,8 +596,8 @@ public static class ActionControls
             var deferral = e.GetDeferral();
             try
             {
-                var files = await Images.FromItemsAsync(await e.DataView.GetStorageItemsAsync(), anyFile);
-                if (files.Count == 0) showError("Only images can be attached (png, jpg, gif, bmp, webp).");
+                var files = await Images.FromItemsAsync(await e.DataView.GetStorageItemsAsync(), anyFile, most);
+                if (files.Count == 0) showError(anyFile ? "Folders can't be attached." : "Only images can be attached (png, jpg, gif, bmp, webp).");
                 else add(files);
             }
             catch (Exception ex) { showError("Couldn't attach: " + ex.Message); }

@@ -140,13 +140,16 @@ public sealed class ChatConversation(string chatId)
     /// The first page, as the chat opens: known from now on, with the check asking from its latest change (from
     /// <paramref name="now"/> less a minute when the chat has no messages yet).
     /// </summary>
-    public void Load(MessagePage page, DateTimeOffset now)
+    /// <param name="since">Where the check asks from instead (the chat kept on this PC knows how far it was read).</param>
+    public void Load(MessagePage page, DateTimeOffset now, DateTimeOffset? since = null)
     {
         foreach (var m in page.Messages) _messages[m.Id] = m;
-        _calls.AddRange(page.Calls);
+        foreach (var c in page.Calls)
+            if (!_calls.Contains(c)) _calls.Add(c);
         Live = ChatCalls.Live(_calls, now);
         Since = _messages.Count > 0 ? _messages.Values.Max(m => m.Modified) : now.AddMinutes(-1);
         if (page.Calls.Count > 0 && page.Calls.Max(c => c.At) > Since) Since = page.Calls.Max(c => c.At);
+        if (since is { } from) Since = from;
     }
 
     /// <summary>A message the user sent from Crew: known, so the next check doesn't show it as new.</summary>

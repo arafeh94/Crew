@@ -96,11 +96,15 @@ internal sealed class ChatNewView
             Children = { _noOne, _faces, _names, _line },
         };
         _composer.Send = SendAsync;
+        var drop = DropArea.Zone("Drop to add");
+        Grid.SetRowSpan(drop, 2);
+        DropArea.Accept(_fresh, drop, _composer.Attach, why => Toast(Root!, why, error: true), ChatLimits.FileBytes);
         _fresh.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _fresh.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(_composer.Root, 1);
         _fresh.Children.Add(empty);
         _fresh.Children.Add(_composer.Root);
+        _fresh.Children.Add(drop);
 
         // The middle with one person whose chat exists: that chat, under New chat's header.
         _existing = new ChatThreadView(background);
@@ -151,7 +155,7 @@ internal sealed class ChatNewView
     /// The chat is there (made by the first message, or the one already there where a message went): open it, with
     /// the text to leave in its box when the first message couldn't go (else null).
     /// </summary>
-    public event Action<ChatThread, string?>? Created;
+    public event Action<ChatThread, ChatDraft?>? Created;
 
     /// <summary>The chat shown inside, for a host passing on the engine's news (the one person's chat already there).</summary>
     public ChatThreadView Existing => _existing;
@@ -208,7 +212,7 @@ internal sealed class ChatNewView
         if (existing is not null)
         {
             var draft = _composer.Text;
-            if (_existing.Chat?.Id != existing.Id && draft.Trim().Length > 0) _existing.SetDraft(existing.Id, draft); // what was typed goes along
+            if (_existing.Chat?.Id != existing.Id && (draft.Trim().Length > 0 || _composer.Files.Count > 0)) _existing.SetDraft(existing.Id, new ChatDraft(draft, _composer.Files)); // what was typed goes along
             _fresh.Visibility = Visibility.Collapsed;
             _existing.Root.Visibility = Visibility.Visible;
             var following = _existing.Showing;
@@ -218,6 +222,7 @@ internal sealed class ChatNewView
         }
         if (_existing.Root.Visibility == Visibility.Visible)
         {
+            if (_composer.Files.Count == 0) _composer.Files = _existing.DraftFiles;
             if (_composer.Text.Length == 0) _composer.Text = _existing.Draft; // back to a new chat: the text comes back
             Leave();
         }
@@ -258,7 +263,7 @@ internal sealed class ChatNewView
     /// The first message: the chat is made (one person: their one-to-one chat, which Teams returns when it exists;
     /// two or more: a new group, named when a name was given), then the message goes. True when it went.
     /// </summary>
-    private async Task<bool> SendAsync(string text)
+    private async Task<bool> SendAsync(string text, IReadOnlyList<Crew.Core.Jira.UploadFile> files)
     {
         var picked = Picked();
         if (picked.Count == 0 || _busy) return false;
@@ -296,12 +301,18 @@ internal sealed class ChatNewView
                 return false;
             }
             var chat = made.Value!;
+            if (files.Count > 0)
+            {
+                // Pictures and files take a while: the chat opens and sends them there, where they show how far they are.
+                Created?.Invoke(chat, new ChatDraft(text, files, Send: true));
+                return true;
+            }
             var sent = await TeamsChat.Instance.SendAsync(chat.Id, text, ChatView.Mentioned(text, chat.Members));
             if (!sent.Ok)
             {
                 // The chat is made: it opens with the message still in its box (a second try would make another group).
                 Toast(Root, sent.Error ?? "Couldn't send.", error: true);
-                Created?.Invoke(chat, text);
+                Created?.Invoke(chat, new ChatDraft(text, []));
                 return true;
             }
             Created?.Invoke(chat, null);

@@ -22,6 +22,13 @@ internal sealed class AttachedFiles
     private readonly List<UploadFile> _files = [];
     private readonly Dictionary<UploadFile, FrameworkElement> _rows = new(ReferenceEqualityComparer.Instance);
     private readonly Action<string> _error;
+    private readonly bool _large;
+
+    /// <summary>The largest file taken, in bytes; 0 for any.</summary>
+    public long Most { get; init; }
+
+    /// <summary>The most files taken at once; 0 for any number.</summary>
+    public int Limit { get; init; }
 
     public StackPanel Root { get; } = new() { Spacing = 4, Visibility = Visibility.Collapsed };
 
@@ -33,9 +40,11 @@ internal sealed class AttachedFiles
     public event Action? Changed;
 
     /// <param name="error">Shows a failure (a file that won't open), the way the box around it shows errors.</param>
-    public AttachedFiles(Action<string> error)
+    /// <param name="large">A chat's box: larger pictures, and each file a card beside them with its kind and size.</param>
+    public AttachedFiles(Action<string> error, bool large = false)
     {
         _error = error;
+        _large = large;
         Root.Children.Add(new ScrollViewer
         {
             Content = _tiles,
@@ -53,6 +62,11 @@ internal sealed class AttachedFiles
     public void Add(IEnumerable<UploadFile> files, int at = -1)
     {
         var added = files.ToList();
+        if (Limit > 0 && _files.Count + added.Count > Limit)
+        {
+            _error($"{Limit} files at most in one message.");
+            added = added.Take(Limit - _files.Count).ToList();
+        }
         if (added.Count == 0) return;
         var index = at < 0 ? _files.Count : Math.Min(at, _files.Count);
         _files.InsertRange(index, added);
@@ -89,7 +103,7 @@ internal sealed class AttachedFiles
     private void Shown()
     {
         Root.Visibility = _files.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        ((FrameworkElement)Root.Children[0]).Visibility = _tiles.Visibility = _files.Any(IsImage) ? Visibility.Visible : Visibility.Collapsed;
+        ((FrameworkElement)Root.Children[0]).Visibility = _tiles.Visibility = _files.Any(f => _large || IsImage(f)) ? Visibility.Visible : Visibility.Collapsed;
         Changed?.Invoke();
     }
 
@@ -97,7 +111,8 @@ internal sealed class AttachedFiles
     private void Place(UploadFile file)
     {
         var before = _files.TakeWhile(f => !ReferenceEquals(f, file)).ToList();
-        if (IsImage(file)) _tiles.Children.Insert(before.Count(IsImage), Tile(file));
+        if (_large) _tiles.Children.Insert(before.Count, IsImage(file) ? Tile(file) : Card(file));
+        else if (IsImage(file)) _tiles.Children.Insert(before.Count(IsImage), Tile(file));
         else Root.Children.Insert(1 + before.Count(f => !IsImage(f)), Row(file));
     }
 
@@ -109,8 +124,8 @@ internal sealed class AttachedFiles
         _ = ShowAsync(picture, file.Data);
         var open = Pressable(new Border
         {
-            Width = 56,
-            Height = 56,
+            Width = _large ? 98 : 56,
+            Height = _large ? 70 : 56,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
@@ -123,6 +138,25 @@ internal sealed class AttachedFiles
             catch (Exception ex) { _error("Couldn't open the file: " + ex.Message); }
         });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(open, "Open " + file.FileName);
+        return Removable(file, open);
+    }
+
+    /// <summary>A file in a chat's box: its icon, name, kind and size, with an × at its corner.</summary>
+    private FrameworkElement Card(UploadFile file)
+    {
+        var card = new ChatFileCard(file.FileName, $"{Crew.Core.Teams.ChatView.FileKind(file.FileName)} · {Crew.Core.Teams.ChatView.Size(file.Data.Length)}", async () =>
+        {
+            try { await Images.OpenAsync(file.FileName, file.Data); }
+            catch (Exception ex) { _error("Couldn't open the file: " + ex.Message); }
+        });
+        card.Root.Width = 240;
+        card.Root.Height = 70;
+        return Removable(file, card.Root);
+    }
+
+    private FrameworkElement Removable(UploadFile file, FrameworkElement open)
+    {
+        var p = Theme.Current;
         var remove = IconButton("\uE711", "Remove " + file.FileName);
         remove.Width = remove.Height = 20;
         ((FontIcon)remove.Content).FontSize = 9;
@@ -152,7 +186,7 @@ internal sealed class AttachedFiles
             using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
             await stream.WriteAsync(data.AsBuffer());
             stream.Seek(0);
-            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 112 };
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 196 };
             await bitmap.SetSourceAsync(stream);
             image.Source = bitmap;
         }
@@ -200,7 +234,7 @@ internal sealed class AttachedFiles
             e.Handled = true;
             try
             {
-                var (pasted, plain) = await Images.ReadPasteAsync(Clipboard.GetContent(), anyFile: true);
+                var (pasted, plain) = await Images.ReadPasteAsync(Clipboard.GetContent(), anyFile: true, Most);
                 if (pasted.Count > 0) { Add(pasted); return; }
                 if (!string.IsNullOrEmpty(plain)) box.SelectedText = plain;
                 box.SelectionStart += box.SelectionLength;
@@ -219,7 +253,7 @@ internal sealed class AttachedFiles
         try
         {
             var files = await picker.PickMultipleFilesAsync();
-            if (files.Count > 0) Add(await Images.FromItemsAsync(files, anyFile: true));
+            if (files.Count > 0) Add(await Images.FromItemsAsync(files, anyFile: true, Most));
         }
         catch (Exception ex) { _error("Couldn't attach: " + ex.Message); }
     }

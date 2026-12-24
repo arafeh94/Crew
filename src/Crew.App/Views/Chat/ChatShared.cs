@@ -59,6 +59,8 @@ internal static class ChatGlyphs
     public const string Unpin = "\uE77A";
     public const string PullRequest = "\uE8AB"; // the branch mark, as in the Pull Requests page
     public const string Emoji = "\uE76E";
+    public const string Attach = "\uE723";
+    public const string Link = "\uE71B";
     public const string Task = "\uE73A"; // a ticked box: an issue or task
     public const string File = "\uE8A5";
     public const string Issues = "\uE80A"; // tiles: the board

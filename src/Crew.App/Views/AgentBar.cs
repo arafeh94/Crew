@@ -3,7 +3,6 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
@@ -144,7 +143,8 @@ internal sealed class AgentBar
             Grid.SetColumn(e, column);
             toolbar.Children.Add(e);
         }
-        _drop = DropZone();
+        _drop = DropArea.Zone("Drop to attach");
+        _drop.Margin = new Thickness(-4);
         var content = new Grid { Children = { new StackPanel { Spacing = 8, Children = { _context, Files.Root, Input, toolbar, Error } }, _drop } };
         (Root, _) = ComposerKit.Frame(content, Input, p.Card2, 12, new Thickness(10, 10, 8, 8), 3);
         Root.MaxWidth = 820;
@@ -176,57 +176,7 @@ internal sealed class AgentBar
     /// Files dropped anywhere on <paramref name="area"/> attach here (the bar itself, or the whole panel it's in); while
     /// they're dragged over it, the bar says where they'll go.
     /// </summary>
-    public void AcceptDropsOn(UIElement area)
-    {
-        ActionControls.AcceptImageDrops(area, files => { _drop.Visibility = Visibility.Collapsed; Files.Add(files); }, ShowError, anyFile: true);
-        area.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) =>
-        {
-            if (e.DataView.Contains(StandardDataFormats.StorageItems)) _drop.Visibility = Visibility.Visible;
-        }), handledEventsToo: true);
-        // A leave bubbles up from each child crossed: only one past the area's edge ends the drag here.
-        area.AddHandler(UIElement.DragLeaveEvent, new DragEventHandler((_, e) =>
-        {
-            if (area is not FrameworkElement f) return;
-            var at = e.GetPosition(f);
-            if (at.X <= 0 || at.Y <= 0 || at.X >= f.ActualWidth || at.Y >= f.ActualHeight) _drop.Visibility = Visibility.Collapsed;
-        }), handledEventsToo: true);
-        area.AddHandler(UIElement.DropEvent, new DragEventHandler((_, _) => _drop.Visibility = Visibility.Collapsed), handledEventsToo: true);
-    }
-
-    /// <summary>Over the bar while files are dragged: a dashed outline, and what a drop does.</summary>
-    private static Border DropZone()
-    {
-        var p = Theme.Current;
-        var outline = new Rectangle
-        {
-            Stroke = Theme.B(p.AccentText),
-            StrokeThickness = 1.5,
-            StrokeDashArray = [5, 4],
-            RadiusX = 10,
-            RadiusY = 10,
-        };
-        var words = new StackPanel
-        {
-            Spacing = 4,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new FontIcon { Glyph = "\uEB9F", FontSize = 20, Foreground = Theme.B(p.AccentText) },
-                new TextBlock { Text = "Drop to attach", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = "Images and files", FontSize = 12, Foreground = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Center },
-            },
-        };
-        return new Border
-        {
-            Background = Theme.B(p.Card2),
-            CornerRadius = new CornerRadius(10),
-            Margin = new Thickness(-4),
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-            Child = new Grid { Children = { outline, words } },
-        };
-    }
+    public void AcceptDropsOn(UIElement area) => DropArea.Accept(area, _drop, files => Files.Add(files), ShowError);
 
     /// <summary>
     /// What the agent works with, as accent chips over the prompt, in this order. Each is kept by its key and changed

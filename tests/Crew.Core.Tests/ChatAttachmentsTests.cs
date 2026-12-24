@@ -59,6 +59,14 @@ public class ChatAttachmentsTests
     }
 
     [Fact]
+    public void A_files_card_says_what_it_is_and_how_far_it_is()
+    {
+        Assert.Equal("Spreadsheet · 240 KB", $"{ChatView.FileKind("a.XLSX")} · {ChatView.Size(240 * 1024)}");
+        Assert.Equal(("File", "PSD file", "1 KB", "61 MB"), (ChatView.FileKind("a"), ChatView.FileKind("a.psd"), ChatView.Size(3), ChatView.Size(61 * 1048576)));
+        Assert.Equal("Sending · 38 of 61 MB", ChatView.Sending(38 * 1048576 + 5, 61 * 1048576));
+    }
+
+    [Fact]
     public void A_picture_alone_reads_as_one_in_the_list()
     {
         var at = DateTimeOffset.UnixEpoch;

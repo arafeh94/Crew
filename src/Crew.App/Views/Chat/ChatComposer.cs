@@ -1,4 +1,5 @@
 using Crew.App.Services;
+using Crew.Core.Jira;
 using Crew.Core.Teams;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -14,7 +15,7 @@ namespace Crew.App.Views;
 /// The message box at the bottom of a conversation, the same wherever a message is written (a chat, New chat), as the
 /// approved design: one rounded frame the column's width (an accent border while you type), the text (Enter sends,
 /// Shift+Enter a new line, @ a member or a place in code, "@repo.branch.file:line", # a task, both suggested while
-/// typing), and under it its tools (Emoji, Task, Pull request), how to send, and Send. What a send does is its host's
+/// typing), what is attached over it, and under it its tools (Emoji, Attach, Link, Task, Pull request), how to send, and Send. What a send does is its host's
 /// (<see cref="Send"/>): the box empties when the host says it went.
 /// </summary>
 internal sealed class ChatComposer
@@ -27,6 +28,10 @@ internal sealed class ChatComposer
     private readonly SearchPicker _issuePicker = new("", "Search issues") { Command = true };
     private readonly SearchPicker _prPicker = new("", "Search pull requests") { Command = true };
     private Flyout? _emojiFlyout;
+    private readonly Button _attach, _link;
+    private readonly AttachedFiles _files;
+    private readonly Border _allow;
+    private readonly Button _allowGo;
     private int? _hashAt;
     private bool _sending;
 
@@ -39,11 +44,15 @@ internal sealed class ChatComposer
         // The tools under the text: the shared small square buttons, each named on a long hover.
         _emoji = ToolButton(ChatGlyphs.Emoji, "Emoji", 14, 28);
         _emoji.Click += (_, _) => OpenEmoji();
+        _attach = ToolButton(ChatGlyphs.Attach, "Attach", 14, 28);
+        _attach.Click += async (_, _) => await _files!.PickAsync();
+        _link = ToolButton(ChatGlyphs.Link, "Add a link", 14, 28);
+        _link.Click += (_, _) => OpenLink();
         _hash = ToolButton(ChatGlyphs.Task, "Add a task", 14, 28);
         _hash.Click += async (_, _) => { _hashAt = null; await OpenIssuesAsync(_hash); };
         _pr = ToolButton(ChatGlyphs.PullRequest, "Add a pull request", 14, 28);
         _pr.Click += (_, _) => OpenPrs();
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _emoji, _hash, _pr } };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _emoji, _attach, _link, _hash, _pr } };
         var how = new TextBlock
         {
             Text = "Enter to send · Shift+Enter new line",
@@ -86,15 +95,50 @@ internal sealed class ChatComposer
         foot.Children.Add(how);
         foot.Children.Add(_send);
         var inside = new Grid();
-        inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(foot, 1);
+        for (var i = 0; i < 3; i++) inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _files = new AttachedFiles(why => Toast(Root!, why, error: true), large: true) { Most = ChatLimits.FileBytes, Limit = ChatLimits.Files };
+        _files.AcceptPaste(_box);
+        _files.Changed += () => _ = FilesChangedAsync();
+        _files.Root.Margin = new Thickness(0, 0, 0, 6);
+        Grid.SetRow(_box, 1);
+        Grid.SetRow(foot, 2);
+        inside.Children.Add(_files.Root);
         inside.Children.Add(_box);
         inside.Children.Add(foot);
         // One frame the column's whole width: the text, then its tools; an accent border while you type in it.
         var (ring, frame) = ComposerKit.Frame(inside, _box, t.Card, 10, new Thickness(10, 8, 8, 8), 2);
         frame.Tapped += (_, e) => { if (e.OriginalSource is not Button) _box.Focus(FocusState.Pointer); }; // the frame is the box
-        Root = new Border { Padding = new Thickness(0, 8, 0, 0), Child = ring };
+        // Files wait for the user's one-time Allow (pictures don't need it): over the box while one is attached.
+        _allowGo = CrewButton("\uE73E", "Allow", primary: true);
+        _allowGo.VerticalAlignment = VerticalAlignment.Center;
+        _allowGo.Click += async (_, _) => await AllowAsync();
+        var words = new StackPanel
+        {
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "Allow Crew to send files", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(t.Text1), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Teams keeps chat files in your OneDrive. Crew shares each one with this chat only.", FontSize = 12, Foreground = Theme.B(t.Text2), TextWrapping = TextWrapping.Wrap },
+            },
+        };
+        var ask = new Grid { ColumnSpacing = 12 };
+        ask.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ask.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_allowGo, 1);
+        ask.Children.Add(words);
+        ask.Children.Add(_allowGo);
+        _allow = new Border
+        {
+            Background = Theme.B(t.Card2),
+            BorderBrush = Theme.B(t.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 10, 10, 10),
+            Visibility = Visibility.Collapsed,
+            Child = ask,
+        };
+        Root = new Border { Padding = new Thickness(0, 8, 0, 0), Child = new StackPanel { Spacing = 8, Children = { _allow, ring } } };
 
         // First: their Enter picks a person, a place in code or a task before ours sends.
         MentionPopup.Attach(_box, Suggest, refresh: update => _refreshAt = update);
@@ -135,6 +179,87 @@ internal sealed class ChatComposer
         _box.Text = _box.Text[..at] + before + text + after + _box.Text[at..];
         _box.SelectionStart = at + before.Length + text.Length + after.Length;
         _box.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>A file among what is attached (not a picture): it goes through OneDrive, once allowed.</summary>
+    private bool NeedsFiles => _files.Files.Any(f => !ChatPictures.InMessage(f));
+
+    private async Task FilesChangedAsync()
+    {
+        ShowSend();
+        if (NeedsFiles) await TeamsChat.Instance.CheckFilesAllowedAsync();
+        _allow.Visibility = NeedsFiles && TeamsChat.Instance.FilesAllowed != true ? Visibility.Visible : Visibility.Collapsed;
+        ShowSend();
+    }
+
+    private async Task AllowAsync()
+    {
+        _allowGo.IsEnabled = false;
+        try
+        {
+            if (await TeamsChat.Instance.AllowFilesAsync() is { } why) Toast(Root, why, error: true);
+        }
+        finally { _allowGo.IsEnabled = true; }
+        await FilesChangedAsync();
+        Focus();
+    }
+
+    /// <summary>What is attached now (a chat's draft going in or out).</summary>
+    public IReadOnlyList<UploadFile> Files
+    {
+        get => _files.Files.ToList();
+        set
+        {
+            _files.Clear();
+            _files.Add(value);
+        }
+    }
+
+    /// <summary>Attaches files (dropped on the conversation).</summary>
+    public void Attach(IReadOnlyList<UploadFile> files)
+    {
+        _files.Add(files);
+        Focus();
+    }
+
+    /// <summary>Link: the words and the address, put in the box as "[words](address)" (an address alone as it is).</summary>
+    private void OpenLink()
+    {
+        var (start, length) = (_box.SelectionStart, _box.SelectionLength);
+        var text = new TextBox { Text = _box.SelectedText.Trim(), Width = 300 };
+        var address = new TextBox { Width = 300, PlaceholderText = "https://" };
+        var add = CrewButton(ChatGlyphs.Add, "Add", primary: true);
+        add.HorizontalAlignment = HorizontalAlignment.Right;
+        var flyout = new Flyout
+        {
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft,
+            Content = new StackPanel { Spacing = 12, Children = { Field("Text", text), Field("Address", address), add } },
+        };
+        if (FlyoutBase() is { } look) flyout.FlyoutPresenterStyle = look;
+        void Go()
+        {
+            if (ChatText.WebAddress(address.Text) is not { } url)
+            {
+                Toast(add, "That isn't a web address.", error: true);
+                return;
+            }
+            flyout.Hide();
+            // In place of the words that were selected.
+            _box.Text = _box.Text.Remove(Math.Min(start, _box.Text.Length), Math.Min(length, Math.Max(0, _box.Text.Length - start)));
+            _box.SelectionStart = start;
+            Insert(text.Text.Trim() is { Length: > 0 } words ? ChatText.LinkMarkup(words, url) : url);
+        }
+        add.Click += (_, _) => Go();
+        void OnEnter(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key != VirtualKey.Enter) return;
+            e.Handled = true;
+            Go();
+        }
+        text.KeyDown += OnEnter;
+        address.KeyDown += OnEnter;
+        flyout.Opened += (_, _) => (text.Text.Length > 0 ? address : text).Focus(FocusState.Programmatic);
+        flyout.ShowAt(_link);
     }
 
     /// <summary>The faces people use most, in the emoji font: one click puts one in the box.</summary>
@@ -210,10 +335,10 @@ internal sealed class ChatComposer
     public Func<IReadOnlyList<ChatPerson>>? Members { get; set; }
 
     /// <summary>
-    /// Sends the box's text (trimmed) as the host does it: true when it went, and the box empties. Sending is on while
-    /// there is text and nothing else is going out (<see cref="CanSend"/> can hold it).
+    /// Sends the box's text (trimmed) and what is attached as the host does it: true when it went, and the box empties. Sending is on while
+    /// there is something to send and nothing else is going out (<see cref="CanSend"/> can hold it).
     /// </summary>
-    public Func<string, Task<bool>>? Send { get; set; }
+    public Func<string, IReadOnlyList<UploadFile>, Task<bool>>? Send { get; set; }
 
     /// <summary>Whether the host takes a message now (New chat: once someone is picked).</summary>
     public bool CanSend
@@ -234,7 +359,10 @@ internal sealed class ChatComposer
     /// <summary>A new chat in the same place: the # popup's place forgotten.</summary>
     public void Reset() => _hashAt = null;
 
-    private void ShowSend() => _send.IsEnabled = !_sending && _canSend && _box.Text.Trim().Length > 0;
+    private void ShowSend() => _send.IsEnabled = Ready;
+
+    private bool Ready => !_sending && _canSend && (_box.Text.Trim().Length > 0 || _files.Count > 0)
+        && (!NeedsFiles || TeamsChat.Instance.FilesAllowed == true);
 
     /// <summary>
     /// The box empties at once (the chat shows the message while it goes); if it couldn't go, the text comes back.
@@ -243,18 +371,20 @@ internal sealed class ChatComposer
     private async Task SendAsync()
     {
         var text = _box.Text.Trim();
-        if (text.Length == 0 || _sending || !_canSend || Send is not { } send) return;
+        if (!Ready || Send is not { } send) return;
         _sending = OneAtATime;
         _box.Text = "";
+        var files = _files.Take();
         var ok = false;
         try
         {
-            ok = await send(text);
+            ok = await send(text, files);
         }
         finally
         {
             _sending = false;
             if (!ok && _box.Text.Length == 0) _box.Text = text;
+            if (!ok && _files.Count == 0) _files.Add(files);
             ShowSend();
         }
     }

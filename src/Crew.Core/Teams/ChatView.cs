@@ -22,6 +22,35 @@ public record ChatSpan(ChatSpanKind Kind, string Text, string? Value = null, Cha
 /// </summary>
 public static partial class ChatView
 {
+    /// <summary>What a file is, by its ending, in a word or two for its card ("Spreadsheet", "PDF").</summary>
+    public static string FileKind(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".xls" or ".xlsx" or ".xlsm" or ".csv" => "Spreadsheet",
+        ".doc" or ".docx" or ".rtf" or ".odt" => "Document",
+        ".ppt" or ".pptx" => "Presentation",
+        ".pdf" => "PDF",
+        ".zip" or ".7z" or ".rar" or ".gz" or ".tar" => "Archive",
+        ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".svg" => "Picture",
+        ".mp4" or ".mov" or ".mkv" or ".webm" or ".avi" => "Video",
+        ".mp3" or ".wav" or ".m4a" or ".ogg" => "Audio",
+        ".txt" or ".md" or ".log" => "Text",
+        { Length: > 1 } other => other[1..].ToUpperInvariant() + " file",
+        _ => "File",
+    };
+
+    /// <summary>A size in words: "240 KB", "61 MB".</summary>
+    public static string Size(long bytes) => bytes < 1024 * 1024
+        ? $"{Math.Max(1, (bytes + 512) / 1024)} KB" : bytes < 10 * 1024 * 1024
+        ? $"{bytes / 1048576.0:0.#} MB" : $"{(bytes + 524288) / 1048576} MB";
+
+    /// <summary>How far a file has gone: "Sending · 38 of 61 MB".</summary>
+    public static string Sending(long sent, long total)
+    {
+        var (unit, name) = total < 1024 * 1024 ? (1024L, "KB") : (1048576L, "MB");
+        var all = Math.Max(1, (total + unit / 2) / unit);
+        return $"Sending · {Math.Min(all, sent / unit)} of {all} {name}";
+    }
+
     private static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
     /// <summary>Messages from one person this close together run under one name and one time.</summary>

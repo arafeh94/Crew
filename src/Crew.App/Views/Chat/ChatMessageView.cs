@@ -1,4 +1,5 @@
 using Crew.App.Services;
+using Crew.Core.Jira;
 using Crew.Core.Teams;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -12,8 +13,8 @@ namespace Crew.App.Views;
 /// One message in a conversation, built once and changed in place: the bubble (the user's in the accent on the right,
 /// others' on the raised colour on the left), @mentions bold, issue keys and links clickable, the files sent with it,
 /// a card for each issue it names, and the time under the last message of a run. In a group, the sender's face and
-/// first name open each of their runs. A copiable message (one with a code block, <see cref="ChatPost.Copy"/>) has a
-/// Copy in its corner that takes the code exactly, and folds past <see cref="FoldLines"/> lines with Show more.
+/// first name open each of their runs. Formatting shows as in Teams (<see cref="ChatBlocks"/>), pictures under the bubble
+/// (<see cref="ChatPictureStrip"/>); a long formatted one folds with Show more.
 /// </summary>
 internal sealed class ChatMessageView
 {
@@ -23,6 +24,10 @@ internal sealed class ChatMessageView
     /// <summary>A copiable message longer than this many lines shows folded.</summary>
     private const int FoldLines = 12;
 
+    /// <summary>A formatted message (lists, tables, code…) longer than this many lines shows folded, at this height.</summary>
+    private const int RichFoldLines = 16;
+    private const double RichFoldHeight = 260;
+
     private readonly bool _group;
     private readonly Grid _root = new() { ColumnSpacing = 8 };
     private readonly StackPanel _column;
@@ -30,6 +35,12 @@ internal sealed class ChatMessageView
     private readonly TextBlock? _sender;
     private readonly Border _bubble;
     private readonly TextBlock _text;
+    private FrameworkElement? _content;
+    private bool _hasCode;
+    private int _lines;
+    private readonly ChatPictureStrip _pictures;
+    private readonly List<ChatFileCard> _fileCards = [];
+    private StackPanel? _again;
     private readonly Grid _body = new() { ColumnSpacing = 6 };
     private Button? _copy;
     private string? _copyText;
@@ -63,11 +74,11 @@ internal sealed class ChatMessageView
             TextWrapping = TextWrapping.Wrap,
             HorizontalAlignment = HorizontalAlignment.Center, // a short one in the middle of its bubble's least width
             IsTextSelectionEnabled = true,
-            Foreground = Theme.B(mine ? t.OnAccent : t.Text1),
+            Foreground = ChatInk.Of(mine).Text,
         };
         _bubble = new Border
         {
-            Background = Theme.B(mine ? t.Accent : t.Card2),
+            Background = ChatInk.Of(mine).Back,
             // Rounded, not a pill: a one-word message was a blob at 14. The tail corner points at the sender's side.
             CornerRadius = mine ? new CornerRadius(12, 12, 4, 12) : new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(12, 7, 12, 8),
@@ -78,7 +89,7 @@ internal sealed class ChatMessageView
         };
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _body.Children.Add(_text);
+        _pictures = new ChatPictureStrip(mine ? HorizontalAlignment.Right : HorizontalAlignment.Left);
         _meta = new TextBlock
         {
             FontSize = 11,
@@ -105,6 +116,7 @@ internal sealed class ChatMessageView
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_column, _root.ColumnDefinitions.Count - 1);
         _column.Children.Add(_bubble);
+        _column.Children.Add(_pictures.Root);
         _column.Children.Add(_extras);
         _column.Children.Add(_meta);
         _root.Children.Add(_column);
@@ -132,9 +144,10 @@ internal sealed class ChatMessageView
             if (_specialShown is not null) { _column.Children.Remove(_specialShown); _specialShown = null; }
             Fill(post);
             ShowCopy(post);
-            _bubble.Visibility = _text.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _bubble.Visibility = Rich || _text.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         _meta.Text = ChatView.Meta(post, group: !_group); // a group names the sender over the run, a one-to-one chat here
+        _pictures.Show(post.Deleted ? [] : post.Pictures ?? [], _maxWidth);
         ShowExtras(post, special is not null);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_root,
             $"{(post.Mine ? "You" : post.FromName)}: {ChatView.Summary(post)}, {ChatView.Clock(post.At)}");
@@ -161,6 +174,7 @@ internal sealed class ChatMessageView
         if (Math.Abs(width - _maxWidth) < 1) return;
         _maxWidth = width;
         _bubble.MaxWidth = width;
+        _pictures.SetMaxWidth(width);
         foreach (var child in _extras.Children.OfType<FrameworkElement>()) child.MaxWidth = Math.Min(width, 320);
     }
 
@@ -169,58 +183,124 @@ internal sealed class ChatMessageView
 
     private void Fill(ChatPost post)
     {
-        var t = Theme.Current;
-        var mine = post.Mine;
         _text.Inlines.Clear();
+        _text.TextHighlighters.Clear();
+        _hasCode = false;
+        _lines = 0;
+        var ink = ChatInk.Of(post.Mine);
         if (post.Deleted)
         {
             _text.Inlines.Add(new Run { Text = "Message deleted", FontStyle = Windows.UI.Text.FontStyle.Italic });
-            _text.Foreground = Theme.B(mine ? t.OnAccent : t.Text3);
+            _text.Foreground = ink.Quiet;
+            Place(_text);
             return;
         }
-        var link = Theme.B(mine ? t.OnAccent : t.AccentText);
-        foreach (var span in ChatView.Spans(post.Text, post.Mentions, AppHost.Instance.Settings.ProjectKeys, ChatCode.RepoNames(), ChatCode.Branches))
+        _lines = post.Body.Count(c => c == '\n') + 1;
+        var blocks = ChatText.HasFormat(post.Body) ? Markup.Parse(post.Body) : null;
+        if (blocks is not null && blocks.Any(b => b is not Markup.Paragraph))
+        {
+            _hasCode = blocks.Any(b => b is Markup.CodeBlock);
+            Place(new Border { Child = ChatBlocks.Build(blocks, ink, (text, lines) => Write(text, lines, post, ink)) });
+            return;
+        }
+        // Words, with at most bold, links and the like in them: one text, so a selection goes across all of it.
+        if (blocks is null) Words(_text, post.Body, post, ink, Markup.Style.None);
+        else
+            Write(_text, [.. blocks.Cast<Markup.Paragraph>().SelectMany((p, n) => n > 0 ? p.Lines.Prepend("") : p.Lines)], post, ink);
+        Place(_text);
+    }
+
+    /// <summary>What the bubble holds: the text, or a formatted message's blocks.</summary>
+    private void Place(FrameworkElement content)
+    {
+        if (ReferenceEquals(_content, content)) return;
+        if (_content is not null) _body.Children.Remove(_content);
+        _body.Children.Insert(0, _content = content);
+    }
+
+    /// <summary>Lines of Markup into a text: bold, italic, struck, code on a chip, links, and in the words what <see cref="Words"/> finds.</summary>
+    private static void Write(TextBlock text, IReadOnlyList<string> lines, ChatPost post, ChatInk ink)
+    {
+        var chips = new TextHighlighter { Background = ink.Chip, Foreground = ink.Text };
+        var at = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (i > 0) { text.Inlines.Add(new Run { Text = "\n" }); at++; }
+            foreach (var part in Markup.Inlines(lines[i]))
+            {
+                if (part.Has(Markup.Style.Code))
+                {
+                    text.Inlines.Add(new Run { Text = part.Text, FontFamily = ChatBlocks.Mono, FontSize = 12.5 });
+                    chips.Ranges.Add(new TextRange { StartIndex = at, Length = part.Text.Length });
+                }
+                else if (part.Href is { } href && Uri.TryCreate(href, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
+                {
+                    var web = new Hyperlink { Foreground = ink.Link };
+                    web.Inlines.Add(Styled(new Run { Text = part.Text }, part.Style));
+                    web.Click += async (_, _) => await OpenLinkAsync(uri!);
+                    text.Inlines.Add(web);
+                }
+                else Words(text, part.Text, post, ink, part.Style);
+                at += part.Text.Length;
+            }
+        }
+        if (chips.Ranges.Count > 0) text.TextHighlighters.Add(chips);
+    }
+
+    private static Run Styled(Run run, Markup.Style style)
+    {
+        if (style.HasFlag(Markup.Style.Bold)) run.FontWeight = FontWeights.SemiBold;
+        if (style.HasFlag(Markup.Style.Italic)) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
+        if (style.HasFlag(Markup.Style.Strike)) run.TextDecorations |= Windows.UI.Text.TextDecorations.Strikethrough;
+        if (style.HasFlag(Markup.Style.Underline)) run.TextDecorations |= Windows.UI.Text.TextDecorations.Underline;
+        return run;
+    }
+
+    /// <summary>Words into a text, with their mentions, issue keys, places in code and addresses.</summary>
+    private static void Words(TextBlock text, string words, ChatPost post, ChatInk ink, Markup.Style style)
+    {
+        foreach (var span in ChatView.Spans(words, post.Mentions, AppHost.Instance.Settings.ProjectKeys, ChatCode.RepoNames(), ChatCode.Branches))
         {
             switch (span.Kind)
             {
                 case ChatSpanKind.Mention:
-                    var at = new Run { Text = span.Text, FontWeight = FontWeights.SemiBold };
-                    if (!mine && post.MentionsMe) at.Foreground = Theme.B(t.AccentText);
-                    _text.Inlines.Add(at);
+                    var at = Styled(new Run { Text = span.Text }, style | Markup.Style.Bold);
+                    if (!post.Mine && post.MentionsMe) at.Foreground = ink.Link;
+                    text.Inlines.Add(at);
                     break;
                 case ChatSpanKind.Issue when span.Value is { } key:
-                    var issue = new Hyperlink { Foreground = link, UnderlineStyle = UnderlineStyle.None };
-                    issue.Inlines.Add(new Run { Text = span.Text, FontWeight = FontWeights.SemiBold });
-                    issue.Click += (_, _) => IssueDialog.Show(_text, key); // its popup, as the card's
-                    _text.Inlines.Add(issue);
+                    var issue = new Hyperlink { Foreground = ink.Link, UnderlineStyle = UnderlineStyle.None };
+                    issue.Inlines.Add(Styled(new Run { Text = span.Text }, style | Markup.Style.Bold));
+                    issue.Click += (_, _) => IssueDialog.Show(text, key); // its popup, as the card's
+                    text.Inlines.Add(issue);
                     break;
                 case ChatSpanKind.Code when span.Code is { } code:
                     // A place in code: its words in the code font, opening Files at the line.
-                    var place = new Hyperlink { Foreground = link, UnderlineStyle = UnderlineStyle.None };
-                    place.Inlines.Add(new Run { Text = span.Text, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), FontWeight = FontWeights.SemiBold });
-                    place.Click += (_, _) => ChatCode.Open(_text, code);
-                    _text.Inlines.Add(place);
+                    var place = new Hyperlink { Foreground = ink.Link, UnderlineStyle = UnderlineStyle.None };
+                    place.Inlines.Add(new Run { Text = span.Text, FontFamily = ChatBlocks.Mono, FontWeight = FontWeights.SemiBold });
+                    place.Click += (_, _) => ChatCode.Open(text, code);
+                    text.Inlines.Add(place);
                     break;
                 case ChatSpanKind.Link when span.Value is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri):
-                    var web = new Hyperlink { Foreground = link };
-                    web.Inlines.Add(new Run { Text = span.Text });
+                    var web = new Hyperlink { Foreground = ink.Link };
+                    web.Inlines.Add(Styled(new Run { Text = span.Text }, style));
                     web.Click += async (_, _) => await OpenLinkAsync(uri);
-                    _text.Inlines.Add(web);
+                    text.Inlines.Add(web);
                     break;
                 default:
-                    _text.Inlines.Add(new Run { Text = span.Text });
+                    text.Inlines.Add(Styled(new Run { Text = span.Text }, style));
                     break;
             }
         }
     }
 
     /// <summary>
-    /// A copiable message's Copy (in the bubble's corner, the code exactly) and its fold; none for any other. Built
-    /// again only when the code changed (an edit).
+    /// A copiable message's Copy (in the bubble's corner, the code exactly; code blocks have their own) and the fold of a
+    /// long one. Built again only when the code changed (an edit).
     /// </summary>
     private void ShowCopy(ChatPost post)
     {
-        var code = post.Deleted ? null : post.Copy;
+        var code = post.Deleted || _hasCode ? null : post.Copy;
         if (code != _copyText)
         {
             _copyText = code;
@@ -230,13 +310,12 @@ internal sealed class ChatMessageView
             {
                 _copy = RichText.CopyCode(code);
                 _copy.Margin = new Thickness(0, -2, -6, 0);
-                if (_copy.Content is FontIcon icon) icon.Foreground = Theme.B(post.Mine ? Theme.Current.OnAccent : Theme.Current.Text2);
+                if (_copy.Content is FontIcon icon) icon.Foreground = ChatInk.Of(post.Mine).Quiet;
                 Grid.SetColumn(_copy, 1);
                 _body.Children.Add(_copy);
             }
         }
-        var lines = post.Text.Count(c => c == '\n') + 1;
-        var fold = code is not null && lines > FoldLines;
+        var fold = Rich ? _lines > RichFoldLines : code is not null && _lines > FoldLines;
         if (fold && _more is null)
         {
             _more = new ShowMore(_bubble);
@@ -251,12 +330,47 @@ internal sealed class ChatMessageView
         Folded();
     }
 
-    /// <summary>The text cut at <see cref="FoldLines"/> while folded, whole when open or short.</summary>
+    private bool Rich => _content is not null && !ReferenceEquals(_content, _text);
+
+    /// <summary>Cut while folded (text at <see cref="FoldLines"/> lines, blocks at a height), whole when open or short.</summary>
     private void Folded()
     {
         var cut = _more is { Long: true, Open: false };
+        if (Rich) _content!.MaxHeight = cut ? RichFoldHeight : double.PositiveInfinity;
         _text.MaxLines = cut ? FoldLines : 0;
         _text.TextTrimming = cut ? TextTrimming.CharacterEllipsis : TextTrimming.None;
+    }
+
+    /// <summary>How a message of the user's own stands: gone, on its way, or not sent.</summary>
+    public enum Going { Sent, Sending, Failed }
+
+    /// <summary>
+    /// On its way: faded. Not sent (one with pictures or files, which stays here rather than going back to the box): a red
+    /// edge, Retry, and Remove.
+    /// </summary>
+    public void SetGoing(Going going, Action? retry = null, Action? remove = null)
+    {
+        _bubble.Opacity = _pictures.Root.Opacity = going == Going.Sent ? 1 : 0.55;
+        _pictures.Failed(going == Going.Failed);
+        foreach (var card in _fileCards)
+        {
+            card.Root.BorderBrush = Theme.B(going == Going.Failed ? Theme.Current.Critical : Theme.Current.Border);
+            if (going == Going.Failed) card.Set("Not sent");
+        }
+        if (_again is not null) { _column.Children.Remove(_again); _again = null; }
+        if (going != Going.Failed) return;
+        var again = CrewButton("\uE72C", "Retry");
+        again.Click += (_, _) => retry?.Invoke();
+        var drop = CrewButton("\uE74D", "Remove", text: true);
+        drop.Click += (_, _) => remove?.Invoke();
+        _again = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Children = { drop, again } };
+        _column.Children.Insert(_column.Children.IndexOf(_meta), _again);
+    }
+
+    /// <summary>How far a file being sent has gone.</summary>
+    public void FileProgress(int index, long sent, long total)
+    {
+        if (index < _fileCards.Count) _fileCards[index].Set(ChatView.Sending(sent, total), total == 0 ? 1 : (double)sent / total);
     }
 
     /// <summary>Files and issue cards under the bubble: built again only when they changed.</summary>
@@ -268,11 +382,22 @@ internal sealed class ChatMessageView
         var repos = ChatCode.Repos();
         var prs = post.Deleted || special ? [] : ChatText.PrLinks(post.Text)
             .Where(l => repos.ContainsKey(l.Repo)).Take(MaxCards).ToList();
-        var stamp = string.Join("|", keys) + "#" + string.Join("|", files.Select(f => f.Url)) + "#" + string.Join("|", prs.Select(p => p.Url));
+        var stamp = string.Join("|", keys) + "#" + string.Join("|", files.Select(f => f.Name + f.Url)) + "#" + string.Join("|", prs.Select(p => p.Url));
         if (stamp == _extrasFor) return;
         _extrasFor = stamp;
         _extras.Children.Clear();
-        foreach (var file in files) _extras.Children.Add(ChatFileChip.Make(file, Post.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left));
+        _fileCards.Clear();
+        foreach (var file in files)
+        {
+            var card = new ChatFileCard(file.Name, ChatView.FileKind(file.Name), file.Url.Length == 0 ? null : () =>
+            {
+                if (Uri.TryCreate(file.Url, UriKind.Absolute, out var uri)) _ = OpenLinkAsync(uri);
+            });
+            card.Root.MaxWidth = Math.Min(_maxWidth, 320);
+            card.Root.HorizontalAlignment = Post.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            _fileCards.Add(card);
+            _extras.Children.Add(card.Root);
+        }
         foreach (var link in prs)
         {
             var card = ChatPrCard.Make(repos[link.Repo], link.Repo, link.Number, Theme.Current.Page);

@@ -29,7 +29,7 @@ namespace Crew.App.Services;
 /// UI listens to. Events come on a background thread.
 /// </para>
 /// </summary>
-public sealed class TeamsChat
+public sealed partial class TeamsChat
 {
     public static TeamsChat Instance { get; } = new();
 
@@ -152,7 +152,9 @@ public sealed class TeamsChat
         StopRelay();
         Close();
         _inbox.Reset();
-        _client = null;
+        ForgetKept();
+        FilesAllowed = null;
+        _client = _uploader = null;
         _clientFor = null;
         _lastShape = "";
         _quietUntil = _slowUntil = default;
@@ -244,6 +246,12 @@ public sealed class TeamsChat
         ConversationChange? change = null;
         lock (_openGate)
             if (_open is { } open && open.ChatId == chatId) change = open.Apply(changes, DateTimeOffset.UtcNow);
+        // The copy on this PC keeps up. Only the open chat's reads go on from where it was read to.
+        if (Store.Get(chatId) is { } kept)
+        {
+            kept.Merge(changes, asked: change is not null && !changes.More);
+            Save(kept);
+        }
         // Another chat's changes (from something other than the checker): new messages only, not edits of old ones.
         var added = change?.Added ?? changes.Messages.Where(m => !m.Deleted && !m.Edited).ToList();
         if (change is { Any: true }) ConversationChanged?.Invoke(chatId, change);
@@ -259,39 +267,20 @@ public sealed class TeamsChat
         }
     }
 
-    /// <summary>
-    /// Opens a chat: reads its latest messages (newest first) and, while the checker runs, follows its changes
-    /// (<see cref="ConversationChanged"/>). Doesn't mark it read: <see cref="MarkReadAsync"/> does, when the user reads it.
-    /// </summary>
-    public async Task<ChatResult<MessagePage>> OpenAsync(string chatId, CancellationToken ct = default)
-    {
-        var conversation = new ChatConversation(chatId);
-        lock (_openGate) _open = conversation;
-        var page = await RunAsync("open chat", (c, t) => c.MessagesAsync(chatId, FirstPage, t), ct);
-        if (!page.Ok) return page;
-        lock (_openGate)
-            if (_open == conversation) conversation.Load(page.Value!, DateTimeOffset.UtcNow);
-        foreach (var m in page.Value!.Messages) _inbox.Tell(m.Id); // on screen: no toast for these
-        return page;
-    }
-
     /// <summary>Closes the open chat: the checker stops following it.</summary>
     public void Close()
     {
         lock (_openGate) _open = null;
     }
 
-    /// <summary>A chat's earlier messages, before the page's <see cref="MessagePage.Earlier"/> (scrolling back).</summary>
-    public Task<ChatResult<MessagePage>> EarlierAsync(string chatId, DateTimeOffset before, CancellationToken ct = default) =>
-        RunAsync("earlier messages", (c, t) => c.MessagesAsync(chatId, FirstPage, t, before), ct);
-
     /// <summary>
     /// Sends a message as the user; each "@Name" of <paramref name="mentions"/> in the text becomes a Teams mention.
     /// The open chat and the chat list take it at once.
     /// </summary>
-    public async Task<ChatResult<ChatPost>> SendAsync(string chatId, string text, IReadOnlyList<ChatPerson>? mentions = null, CancellationToken ct = default)
+    public async Task<ChatResult<ChatPost>> SendAsync(string chatId, string text, IReadOnlyList<ChatPerson>? mentions = null, CancellationToken ct = default,
+        IReadOnlyList<OutgoingPicture>? pictures = null, IReadOnlyList<SharedFile>? files = null)
     {
-        var sent = await RunAsync("send", (c, t) => c.SendAsync(chatId, text, t, mentions), ct);
+        var sent = await RunAsync("send", (c, t) => (pictures is { Count: > 0 } ? _uploader ?? c : c).SendAsync(chatId, text, t, mentions, pictures, files), ct);
         if (sent.Ok) Posted(chatId, sent.Value!);
         return sent;
     }
@@ -302,6 +291,11 @@ public sealed class TeamsChat
         _inbox.Tell(post.Id);
         lock (_openGate)
             if (_open is { } open && open.ChatId == chatId) open.Sent(post);
+        if (Store.Get(chatId) is { } kept)
+        {
+            kept.Sent(post);
+            Save(kept);
+        }
         if (_inbox.Chats.FirstOrDefault(c => c.Id == chatId) is { } chat)
         {
             _inbox.Put(chat with { Last = post, Updated = post.At });
@@ -511,6 +505,7 @@ public sealed class TeamsChat
     /// </summary>
     public void Follow()
     {
+        if (TeamsClock.Connected) _ = ShowKeptListAsync();
         if (RelayChosen && TeamsClock.Connected)
         {
             StartRelay();
@@ -758,6 +753,11 @@ public sealed class TeamsChat
         {
             _lastShape = shape;
             Changed?.Invoke();
+            if (State == ChatState.Ready && TeamsClock.Connected)
+            {
+                var (store, chats) = (Store, _inbox.Chats);
+                _ = Task.Run(() => store.SaveListAsync(chats));
+            }
         }
         var unread = _inbox.Unread;
         if (Interlocked.Exchange(ref _lastUnread, unread) != unread) UnreadChanged?.Invoke(unread);
@@ -781,13 +781,16 @@ public sealed class TeamsChat
         {
             _inbox.Reset();
             Close();
+            FilesAllowed = null;
             ChatNotifications.Reset("another account"); // the last account's chats: their counts and notifications go
         }
         _clientFor = account;
-        return _client = new ChatClient(_http,
+        ChatClient Make(HttpClient http) => new(http,
             t => TeamsClock.Instance.ChatTokenAsync(false, t),
             me,
             t => TeamsClock.Instance.MeetingTokenAsync(true, t));
+        _uploader = Make(_uploads);
+        return _client = Make(_http);
     }
 
     /// <summary>

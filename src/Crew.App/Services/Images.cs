@@ -30,14 +30,14 @@ public static class Images
     /// (Word, for example, adds a picture of copied text).
     /// </summary>
     /// <param name="anyFile">Files copied in Explorer attach whatever they are (comments), not only images.</param>
-    public static async Task<(IReadOnlyList<UploadFile> Images, string? Text)> ReadPasteAsync(DataPackageView view, bool anyFile = false)
+    public static async Task<(IReadOnlyList<UploadFile> Images, string? Text)> ReadPasteAsync(DataPackageView view, bool anyFile = false, long most = 0)
     {
         var text = view.Contains(StandardDataFormats.Text) ? await view.GetTextAsync() : null;
         if (text is not null && ImagePath(text) is { } path)
             return ([await FromItemsAsync([await StorageFile.GetFileFromPathAsync(path)]) is { Count: > 0 } f ? f[0] : throw new IOException("Couldn't read " + path)], null);
         if (view.Contains(StandardDataFormats.StorageItems))
         {
-            var files = await FromItemsAsync(await view.GetStorageItemsAsync(), anyFile);
+            var files = await FromItemsAsync(await view.GetStorageItemsAsync(), anyFile, most);
             if (files.Count > 0) return (files, null);
         }
         if (view.Contains(StandardDataFormats.Bitmap) && string.IsNullOrWhiteSpace(text))
@@ -55,8 +55,13 @@ public static class Images
     }
 
     /// <param name="anyFile">False: only images are taken. True: every file (non-images upload as plain attachments).</param>
-    public static async Task<IReadOnlyList<UploadFile>> FromItemsAsync(IEnumerable<IStorageItem> items, bool anyFile = false)
+    /// <param name="most">The largest file taken, in bytes (0: any): a larger one is refused before it is read.</param>
+    public static async Task<IReadOnlyList<UploadFile>> FromItemsAsync(IEnumerable<IStorageItem> items, bool anyFile = false, long most = 0)
     {
+        items = items.ToList();
+        if (most > 0)
+            foreach (var f in items.OfType<StorageFile>())
+                if ((await f.GetBasicPropertiesAsync()).Size > (ulong)most) throw new IOException($"{f.Name} is over {most / 1048576} MB.");
         var result = new List<UploadFile>();
         foreach (var f in items.OfType<StorageFile>().Where(f => anyFile || IsImage(f.Name)))
             result.Add(new UploadFile(f.Name, await ReadAsync(f),
@@ -125,7 +130,7 @@ public static class Images
         try
         {
             if (File.Exists(path)) return path;
-            var data = await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, CancellationToken.None);
+            var data = ChatPictures.Is(a) ? await ChatPictures.ReadAsync(a) : await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, CancellationToken.None);
             Directory.CreateDirectory(dir);
             var part = path + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
             try

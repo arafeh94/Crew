@@ -29,6 +29,11 @@ public sealed class TeamsClock
     /// Files.ReadWrite.AppFolder (delegated; users may consent to it themselves).</summary>
     public static readonly string[] StorageScopes = ["https://graph.microsoft.com/Files.ReadWrite.AppFolder"];
 
+    /// <summary>Files sent in a Teams chat (<see cref="TeamsChat.ShareAsync"/>): into the user's OneDrive, as Teams does,
+    /// then shared with the chat. Files.ReadWrite (delegated; users may consent to it themselves): Graph has no smaller
+    /// permission that can share a file. Its own token, asked for only from Allow, the first time a file is sent.</summary>
+    public static readonly string[] FileScopes = ["https://graph.microsoft.com/Files.ReadWrite"];
+
     /// <summary>Teams chats (<see cref="TeamsChat"/>): read, start, rename and add people to chats, mark them read
     /// (Chat.ReadWrite), and send as the user (ChatMessage.Send). Delegated, no admin consent needed. Its own token,
     /// asked for only when chat is first used (not in the sign-in window), so a tenant that refuses it costs only chat.</summary>
@@ -388,6 +393,11 @@ public sealed class TeamsClock
     /// Microsoft's window when chat isn't allowed yet (the user's one-time consent).</summary>
     public Task<string> ChatTokenAsync(bool interactive, CancellationToken ct) =>
         TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, ChatScopes);
+
+    /// <summary>A token for sending files in chats (<see cref="FileScopes"/>). Silent; with <paramref name="interactive"/>,
+    /// Microsoft's window when it isn't allowed yet.</summary>
+    public Task<string> FileTokenAsync(bool interactive, CancellationToken ct) =>
+        TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, FileScopes);
 
     /// <summary>A token for the Crew chat relay (<see cref="ChatRelayScopes"/>). Silent; with <paramref name="interactive"/>,
     /// Microsoft's window when it isn't allowed yet (Settings → Microsoft → Teams chat → Test).</summary>
