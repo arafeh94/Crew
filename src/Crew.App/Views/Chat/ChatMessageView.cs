@@ -10,7 +10,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// One message in a conversation, built once and changed in place: the bubble (the user's in the accent on the right,
+/// One message in a conversation, built once and changed in place: the bubble (the user's in a soft accent on the right,
 /// others' on the raised colour on the left), @mentions bold, issue keys and links clickable, the files sent with it,
 /// a card for each issue it names, and the time under the last message of a run. In a group, the sender's face and
 /// first name open each of their runs. Formatting shows as in Teams (<see cref="ChatBlocks"/>), pictures under the bubble
@@ -79,6 +79,8 @@ internal sealed class ChatMessageView
         _bubble = new Border
         {
             Background = ChatInk.Of(mine).Back,
+            BorderBrush = mine ? ChatInk.Of(mine).Line : null,
+            BorderThickness = new Thickness(mine ? 1 : 0),
             // Rounded, not a pill: a one-word message was a blob at 14. The tail corner points at the sender's side.
             CornerRadius = mine ? new CornerRadius(12, 12, 4, 12) : new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(12, 7, 12, 8),

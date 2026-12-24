@@ -18,7 +18,8 @@ internal sealed record ChatInk(SolidColorBrush Back, SolidColorBrush Text, Solid
     {
         var t = Theme.Current;
         return mine
-            ? new(Theme.B(t.Accent), Theme.B(t.OnAccent), Theme.B(t.OnAccent), Theme.B(t.OnAccent), Theme.B(t.OnAccent, 0x2A), Theme.B(t.OnAccent, 0x66))
+            // The accent turned down, with the page's own text colours: solid, it was loud and hard to read links and code on.
+            ? new(Theme.B(t.Accent, t.Dark ? (byte)0x42 : (byte)0x22), Theme.B(t.Text1), Theme.B(t.AccentText), Theme.B(t.Text2), Theme.B(t.Page), Theme.B(t.Accent, 0x80))
             : new(Theme.B(t.Card2), Theme.B(t.Text1), Theme.B(t.AccentText), Theme.B(t.Text2), Theme.B(t.Page), Theme.B(t.Border));
     }
 }
@@ -150,6 +151,15 @@ internal static class ChatBlocks
             }
             return new Border { BorderBrush = ink.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Child = grid };
         }
+        string? Colour(CodeKind kind) => kind switch
+        {
+            CodeKind.Key => t.InfoText,
+            CodeKind.String => t.SuccessText,
+            CodeKind.Number => t.WarningText,
+            CodeKind.Keyword => t.ReviewText,
+            CodeKind.Comment => t.Text2,
+            _ => null,
+        };
         // Code sits on the page's colour in either bubble, so it reads the same in both.
         Border Code(Markup.CodeBlock c)
         {
@@ -164,10 +174,17 @@ internal static class ChatBlocks
                 VerticalAlignment = VerticalAlignment.Center,
             });
             bar.Children.Add(copy);
+            var words = new TextBlock { FontFamily = Mono, FontSize = 12.5, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap, Foreground = Theme.B(t.Text1) };
+            foreach (var (kind, piece) in CodeColours.Split(c.Text, c.Language))
+            {
+                var run = new Run { Text = piece };
+                if (Colour(kind) is { } hex) run.Foreground = Theme.Shared(hex);
+                words.Inlines.Add(run);
+            }
             var code = new ScrollViewer
             {
                 Padding = new Thickness(12, 2, 12, 10),
-                Content = new TextBlock { Text = c.Text, FontFamily = Mono, FontSize = 12.5, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap, Foreground = Theme.B(t.Text1) },
+                Content = words,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollMode = ScrollMode.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
