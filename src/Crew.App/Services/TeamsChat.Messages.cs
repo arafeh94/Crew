@@ -8,6 +8,10 @@ public sealed partial class TeamsChat
     /// <summary>The messages the user saved (this PC's: Graph can't reach Teams' own Saved).</summary>
     public SavedMessages Saved { get; } = new(Path.Combine(Paths.LocalState, "chat-saved.json"));
 
+    /// <summary>A chat's last messages, read without opening it (the chat on screen stays the one followed).</summary>
+    public Task<ChatResult<MessagePage>> PeekAsync(string chatId, CancellationToken ct = default) =>
+        RunAsync("read chat", (c, t) => c.MessagesAsync(chatId, 30, t), ct);
+
     /// <summary>Sends a message quoting <paramref name="to"/>; the open chat and the list take it at once, as any other.</summary>
     public async Task<ChatResult<ChatPost>> ReplyAsync(ChatPost to, string text, IReadOnlyList<ChatPerson>? mentions = null, CancellationToken ct = default,
         IReadOnlyList<OutgoingPicture>? pictures = null, IReadOnlyList<SharedFile>? files = null)

@@ -34,6 +34,10 @@ internal sealed partial class GitPage
     private readonly Grid _root = new();
 
     private string _repo = "";
+
+    /// <summary>The repository open here, by name, and its branch.</summary>
+    public (string Repo, string Branch) Where => (_repo.Length > 0 ? Name(_repo) : "", _current);
+
     private string _current = "";
     private bool _dirty;
     /// <summary>The branches as shown: the pinned ones first (<see cref="BranchPins"/>), then git's order (<see cref="_branchesRead"/>).</summary>

@@ -344,6 +344,11 @@ public sealed partial class MainWindow : Window
         Grid.SetRowSpan(launcher, 2);
         Grid.SetColumn(launcher, 1);
         root.Children.Add(launcher);
+        // Ask Crew, over everything while open.
+        var ask = (FrameworkElement)AskLayer();
+        Grid.SetRowSpan(ask, 2);
+        Grid.SetColumnSpan(ask, 2);
+        root.Children.Add(ask);
         SyncSidebar();
         if (_dockFolded) FoldDock(true);
         return root;
