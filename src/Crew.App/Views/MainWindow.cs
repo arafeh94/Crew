@@ -1224,6 +1224,18 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _actions.Root.StartBringIntoView());
     }
 
+    /// <summary>Home's New issue box filled with text, to finish and create there.</summary>
+    public void NewIssue(string text)
+    {
+        _tabs.SelectedItem = _home;
+        CloseTaskPanel();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_quick.Offer(text)) WindowHelpers.Toast((FrameworkElement)_quick.Root, "Finish or cancel the open issue first.", error: true);
+            _quick.Root.StartBringIntoView();
+        });
+    }
+
     public Task<Crew.Core.Jira.CreatedIssue?> ReportBug(Crew.Core.Issues.IssueDraft draft, IReadOnlyList<Crew.Core.Jira.UploadFile> files, string from)
     {
         _tabs.SelectedItem = _home;

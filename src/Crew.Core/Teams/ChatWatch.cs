@@ -97,6 +97,16 @@ public sealed class ChatInbox
         }
     }
 
+    /// <summary>The chat marked unread from a message on: unread here at once, as Teams now has it.</summary>
+    public void MarkUnread(string chatId, DateTimeOffset readUntil)
+    {
+        lock (_gate)
+        {
+            Chats = Chats.Select(c => c.Id == chatId ? c with { Unread = true, ReadUntil = readUntil } : c).ToList();
+            if (_known?.GetValueOrDefault(chatId) is { } k) _known[chatId] = k with { Unread = true, ReadUntil = readUntil };
+        }
+    }
+
     /// <summary>Starts over (another account): the next read is a first read again.</summary>
     public void Reset()
     {

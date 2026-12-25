@@ -278,6 +278,13 @@ public partial class App : Application
         _main!.ShowActions();
     }
 
+    /// <summary>Home's New issue box with text in it (a chat message's Create issue).</summary>
+    public static void NewIssue(string text)
+    {
+        ShowMain();
+        _main!.NewIssue(text);
+    }
+
     /// <summary>Shows the main window with the issue open in a tab.</summary>
     /// <param name="select">False: a tab behind the one on screen (a middle click, as a browser's new tab).</param>
     public static void OpenIssue(string issueKey, bool select = true)

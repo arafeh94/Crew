@@ -102,7 +102,27 @@ internal sealed class ChatComposer
         _files.Root.Margin = new Thickness(0, 0, 0, 6);
         Grid.SetRow(_box, 1);
         Grid.SetRow(foot, 2);
-        inside.Children.Add(_files.Root);
+        // Replying: who and what, over the text, with ✕ to send a plain message instead.
+        var stop = ToolButton("\uE711", "Cancel reply", 10, 22);
+        stop.Click += (_, _) => { ReplyTo = null; Focus(); };
+        _replying.TextTrimming = TextTrimming.CharacterEllipsis;
+        _replying.VerticalAlignment = VerticalAlignment.Center;
+        var reply = new Grid { ColumnSpacing = 8 };
+        reply.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        reply.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(stop, 1);
+        reply.Children.Add(_replying);
+        reply.Children.Add(stop);
+        _replyBar = new Border
+        {
+            BorderBrush = Theme.B(t.Accent),
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            Padding = new Thickness(10, 2, 0, 2),
+            Margin = new Thickness(0, 0, 0, 6),
+            Visibility = Visibility.Collapsed,
+            Child = reply,
+        };
+        inside.Children.Add(new StackPanel { Children = { _replyBar, _files.Root } });
         inside.Children.Add(_box);
         inside.Children.Add(foot);
         // One frame the column's whole width: the text, then its tools; an accent border while you type in it.
@@ -352,6 +372,22 @@ internal sealed class ChatComposer
     }
 
     private bool _canSend = true;
+
+    private readonly TextBlock _replying = new() { FontSize = 12, Foreground = Theme.B(Theme.Current.Text2) };
+    private readonly Border _replyBar;
+    private ChatPost? _replyTo;
+
+    /// <summary>The message the next one replies to, shown over the text; null for a plain message.</summary>
+    public ChatPost? ReplyTo
+    {
+        get => _replyTo;
+        set
+        {
+            _replyTo = value;
+            _replyBar.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+            if (value is not null) _replying.Text = $"{ChatView.FirstName(value.FromName)}: {(value.Text.Trim().Length > 0 ? value.Text.ReplaceLineEndings(" ").Trim() : "[file]")}";
+        }
+    }
 
     /// <summary>Puts the caret in the box.</summary>
     public void Focus() => _box.Focus(FocusState.Programmatic);

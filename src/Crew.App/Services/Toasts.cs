@@ -282,6 +282,11 @@ public static class Toasts
     public static void ShowWidget(string title, string body, string widgetId) =>
         Show(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body).BuildNotification());
 
+    /// <summary>A message's Remind me: a click opens its chat. It stays on screen until answered, as a reminder does.</summary>
+    public static void ShowChatReminder(string title, string body, string chatId) =>
+        Show(new AppNotificationBuilder().AddArgument(ChatArg, chatId).SetScenario(AppNotificationScenario.Reminder).AddText(title).AddText(body)
+            .AddButton(new AppNotificationButton("Open").AddArgument(ChatArg, chatId)).BuildNotification());
+
     /// <summary>
     /// An Ask Claude thread ended while Crew was behind (spec 7); a click opens it in the Git tab. One that finished is
     /// a passing note (<see cref="ShowPassing"/>); one that waits for a decision or failed is kept for the Inbox too.

@@ -242,6 +242,7 @@ public sealed class WidgetHost
         var installed = Store.Saved().Select(w => w.Id).ToHashSet();
         App.RunOnUi(() =>
         {
+            foreach (var r in due.Where(r => r.Widget == Views.ChatMessageMenu.Reminders)) Toasts.ShowChatReminder(r.Title, r.Text, r.Id.Split('|')[0]);
             foreach (var r in due.Where(r => installed.Contains(r.Widget)))
             {
                 Log.Write($"widget {r.Widget}: reminder {r.Id} at {r.At:yyyy-MM-dd HH:mm}");
