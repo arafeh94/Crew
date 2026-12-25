@@ -7,6 +7,7 @@ using Crew.Core.Settings;
 using Crew.Core.State;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static Crew.App.Views.WindowHelpers;
@@ -46,6 +47,10 @@ public sealed partial class MainWindow : Window
     private int _searchRun; // which search is current; an older one's result is dropped
     private bool _allowClose;
     private static bool _firstWindow = true;
+
+    /// <summary>Fills the screen the first time it's brought to the front; after that it keeps the size the user gives it.</summary>
+    public bool OpenMaximized { get; set; } = true;
+    public bool IsMaximized => AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
 
     public MainWindow()
     {
@@ -120,6 +125,9 @@ public sealed partial class MainWindow : Window
         // Only coming back from the tray needs a redraw (its "5m ago" times); polls keep a shown window current.
         // Rebuilding the whole board here made every "open this issue" (toasts, the new-issue link, the tray) slow.
         if (!AppWindow.IsVisible) Render();
+        // Still cloaked the first time (HideUntilDrawn), so the small window is never seen.
+        if (OpenMaximized && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+        OpenMaximized = false;
         WindowHelpers.BringToFront(this);
     }
 

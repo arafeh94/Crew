@@ -502,7 +502,7 @@ public partial class App : Application
         Theme.Apply(name);
         if (_main is null) return;
         var old = _main;
-        _main = new MainWindow();
+        _main = new MainWindow { OpenMaximized = old.OpenMaximized || old.IsMaximized }; // as the user had it
         _main.BringToFront();
         old.CloseForQuit();
     }
