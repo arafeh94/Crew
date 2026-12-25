@@ -37,6 +37,44 @@ public sealed class WidgetHost
 
     private readonly List<WidgetView> _views = [];
 
+    private readonly Queue<Func<Task>> _toLoad = new();
+    private bool _mayLoad, _loading;
+
+    /// <summary>
+    /// Loads a widget's page in its turn: one at a time, and none before the main window is drawn
+    /// (<see cref="StartLoading"/>). All of them at once (over twenty browser pages) blocked the UI thread for seconds
+    /// just as the window opened, so it stayed black. UI thread only.
+    /// </summary>
+    public void LoadLater(Func<Task> load)
+    {
+        _toLoad.Enqueue(load);
+        if (_mayLoad) _ = LoadNextAsync();
+    }
+
+    /// <summary>The window is drawn (or stays in the tray): the waiting widgets load now.</summary>
+    public void StartLoading()
+    {
+        if (_mayLoad) return;
+        _mayLoad = true;
+        _ = LoadNextAsync();
+    }
+
+    private async Task LoadNextAsync()
+    {
+        if (_loading) return;
+        _loading = true;
+        try
+        {
+            while (_toLoad.TryDequeue(out var load))
+            {
+                try { await load(); }
+                catch (Exception ex) { Log.Write($"widgets: load: {ex.Message}"); }
+                await Task.Delay(100); // room for clicks and drawing between two
+            }
+        }
+        finally { _loading = false; }
+    }
+
     /// <summary>crew.jiraProjects' names: read from Jira once each while Crew runs.</summary>
     private readonly Crew.Core.Jira.ProjectNames _projects = new(() => AppHost.Instance.Jira);
 

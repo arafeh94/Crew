@@ -45,11 +45,15 @@ public sealed partial class MainWindow : Window
     private string? _foundError;
     private int _searchRun; // which search is current; an older one's result is dropped
     private bool _allowClose;
+    private static bool _firstWindow = true;
 
     public MainWindow()
     {
         Setup(this, "Crew", 1180, 780);
         KeepMinimumSize(this, 1180, 780); // the size it opens at is the smallest it goes
+        PaintBehindPage(this);
+        if (_firstWindow) HideUntilDrawn(this, WidgetHost.Instance.StartLoading); // not a theme change's: Crew would vanish for a moment
+        _firstWindow = false;
         AppWindow.Closing += (w, e) =>
         {
             if (_allowClose) return;
@@ -99,6 +103,8 @@ public sealed partial class MainWindow : Window
         Render();
         _ = LoadWatchedAsync(); // the first poll ran before this window, and the next can be 15 minutes away
         StartWidgets();
+        // Started to the tray, no first frame comes: the widgets run all the same.
+        _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => App.RunOnUi(WidgetHost.Instance.StartLoading), TaskScheduler.Default);
         RestoreTerminals();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
         // The pinned tabs come back once the window is up (issue pages start loading in the background).

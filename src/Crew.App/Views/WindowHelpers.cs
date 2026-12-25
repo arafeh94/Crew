@@ -76,6 +76,103 @@ internal static partial class WindowHelpers
     [DllImport("comctl32.dll")]
     private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    /// <summary>
+    /// Paints the window itself in the theme's page colour, under WinUI's page. WinUI leaves it unpainted, which shows
+    /// black wherever the page isn't drawn yet: the new part after maximizing, for as long as the UI thread is busy.
+    /// A brush on the window's class does nothing here (WinUI answers WM_ERASEBKGND itself), nor does a SystemBackdrop.
+    /// </summary>
+    public static void PaintBehindPage(Window w)
+    {
+        var color = Crew.App.Services.Theme.Parse(Crew.App.Services.Theme.Current.Page);
+        var brush = CreateSolidBrush((uint)(color.R | color.G << 8 | color.B << 16)); // kept as long as the window, as its proc is
+        void Fill(IntPtr h, IntPtr dc)
+        {
+            if (GetClientRect(h, out var area)) FillRect(dc, ref area, brush);
+        }
+        SubclassProc proc = (h, msg, wParam, lParam, id, data) =>
+        {
+            if (msg == WmEraseBackground)
+            {
+                Fill(h, wParam);
+                return 1;
+            }
+            var result = DefSubclassProc(h, msg, wParam, lParam);
+            if (msg == WmWindowPosChanged && GetDC(h) is var dc && dc != IntPtr.Zero)
+            {
+                Fill(h, dc);
+                ReleaseDC(h, dc);
+            }
+            return result;
+        };
+        KeptProcs.Add(proc);
+        SetWindowSubclass(WindowNative.GetWindowHandle(w), proc, 2, 0);
+    }
+
+    /// <summary>
+    /// Keeps the window off the screen (cloaked: it's shown and draws, but isn't seen) until its first frame is drawn,
+    /// so Crew starts with its page and not an empty window. <paramref name="drawn"/> runs then. A window that takes
+    /// over <see cref="CloakAtMost"/> shows anyway; one that isn't shown (started to the tray) waits, cloaked, until it is.
+    /// </summary>
+    public static void HideUntilDrawn(Window w, Action drawn)
+    {
+        var hwnd = WindowNative.GetWindowHandle(w);
+        Cloak(hwnd, true);
+        var watching = false;
+        void Watch()
+        {
+            if (watching || !w.AppWindow.IsVisible) return;
+            watching = true;
+            var started = Environment.TickCount64;
+            // From its own thread: the UI thread may be what's busy.
+            var limit = new Timer(_ => Cloak(hwnd, false), null, CloakAtMost, Timeout.InfiniteTimeSpan);
+            var frames = 0;
+            void Rendered(object? sender, RenderedEventArgs e)
+            {
+                if (++frames < 2) return; // the first can come before the page's own
+                CompositionTarget.Rendered -= Rendered;
+                limit.Dispose();
+                Cloak(hwnd, false);
+                Log.Write($"timing: window drawn in {Environment.TickCount64 - started} ms");
+                drawn();
+            }
+            CompositionTarget.Rendered += Rendered;
+        }
+        w.AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) Watch(); };
+        Watch();
+    }
+
+    private static readonly TimeSpan CloakAtMost = TimeSpan.FromSeconds(4);
+
+    private static void Cloak(IntPtr hwnd, bool on)
+    {
+        var value = on ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, ref value, sizeof(int));
+    }
+
+    private const uint WmEraseBackground = 0x0014, WmWindowPosChanged = 0x0047;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ClientArea { public int Left, Top, Right, Bottom; }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hwnd, out ClientArea area);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr dc, ref ClientArea area, IntPtr brush);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+
     /// <summary>Caption buttons (min/max/close) in the theme's colours, as tall as a tab strip in the title bar.</summary>
     public static void ThemeCaptionButtons(Window w)
     {
