@@ -242,7 +242,7 @@ public sealed class ActionsPanel
     /// </summary>
     private UIElement Buttons(ActionCard c, string key)
     {
-        var row = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
         void Add(string glyph, string label, Action<Button> click, bool primary = false)
         {
             var b = CrewButton(glyph, label, primary);
@@ -270,7 +270,9 @@ public sealed class ActionsPanel
         Add("\uE77B", "Assign", b => Assign(b, key));
         Add("\uE8A7", "Open", b => IssueDialog.Show(b, key));
         Add("\uE711", "Dismiss", _ => _host.MarkActionDone(Crew.Core.State.ActionTaken.TargetOf(key, c.Person), "Dismissed"));
-        return row;
+        var line = ArrowScroll(row); // one line, whatever the panel's width
+        line.Margin = new Thickness(0, 6, 0, 0);
+        return line;
     }
 
     private void Say(string message, bool error = false) => Toast((FrameworkElement)Root, message, error);

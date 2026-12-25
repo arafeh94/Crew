@@ -1636,6 +1636,43 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// A row of buttons kept on one line: when it doesn't fit, ‹ and › at its ends move it along (so do the wheel and
+    /// touch, <see cref="SidewaysScroll"/>). An arrow with nothing more on its side is greyed, not removed, so the row
+    /// doesn't jump under the pointer.
+    /// </summary>
+    public static FrameworkElement ArrowScroll(FrameworkElement content)
+    {
+        var scroll = SidewaysScroll(content);
+        var back = ToolButton("\uE76B", "Previous buttons", 11);
+        var on = ToolButton("\uE76C", "More buttons", 11);
+        back.Visibility = on.Visibility = Visibility.Collapsed;
+        var row = new Grid { ColumnSpacing = 4 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(scroll, 1);
+        Grid.SetColumn(on, 2);
+        row.Children.Add(back);
+        row.Children.Add(scroll);
+        row.Children.Add(on);
+        void Place()
+        {
+            // Against the whole row's width, not what the arrows leave: they'd come and go in turns near the limit.
+            back.Visibility = on.Visibility = content.ActualWidth > row.ActualWidth + 1 ? Visibility.Visible : Visibility.Collapsed;
+            back.IsEnabled = scroll.HorizontalOffset > 1;
+            on.IsEnabled = scroll.HorizontalOffset < content.ActualWidth - scroll.ViewportWidth - 1;
+        }
+        void Move(int way) => scroll.ChangeView(scroll.HorizontalOffset + way * scroll.ViewportWidth * 0.7, null, null);
+        back.Click += (_, _) => Move(-1);
+        on.Click += (_, _) => Move(1);
+        scroll.ViewChanged += (_, _) => Place();
+        scroll.SizeChanged += (_, _) => Place();
+        content.SizeChanged += (_, _) => Place();
+        row.SizeChanged += (_, _) => Place();
+        return row;
+    }
+
+    /// <summary>
     /// Hover for a row or card with controls inside. Enter and exit bubble up from those controls, so a plain
     /// PointerExited fires while the pointer is still on the row (moving from one of its buttons to another), and
     /// whatever the row changes on hover flashes off and on. <paramref name="enter"/> runs once when the pointer comes
