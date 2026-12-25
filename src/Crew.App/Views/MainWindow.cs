@@ -60,7 +60,6 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             w.Hide();
         };
-        _actions.NewTaskFor = _quick.Prefill;
         _quick.ShowCreated = key =>
         {
             if (_panel is { } open) return open.Key == key.ToUpperInvariant(); // opened while Jira was creating it: theirs stays

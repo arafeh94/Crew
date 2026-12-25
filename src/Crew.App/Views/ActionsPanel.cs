@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Ai;
+using Crew.Core.Issues;
 using Crew.Core.Settings;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -9,7 +10,7 @@ using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
-/// <summary>AI action cards: what to follow up on, with a ready comment. Click = copy comment + open Jira.</summary>
+/// <summary>AI action cards: what the person using Crew should do next on their own issues, with the buttons to do it.</summary>
 public sealed class ActionsPanel
 {
     private readonly AppHost _host = AppHost.Instance;
@@ -53,10 +54,6 @@ public sealed class ActionsPanel
         _hint.Text = text;
         _hint.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
-
-    /// <summary>Fills the New issue box (set by the window).</summary>
-    public Action<string, TeamMember?>? NewTaskFor { get; set; }
-
 
     private async Task GenerateAsync(bool force = false)
     {
@@ -105,12 +102,12 @@ public sealed class ActionsPanel
     {
         _cards.Children.Clear();
         SetHint("");
-        _cards.Children.Add(SummaryCallout(b.Headline));
-        // Cards carried out since the AI wrote them (the reply, move or assign they asked for) leave the list and wait
-        // under a collapsed "Done" section. An older action doesn't count: the AI saw it and still asked.
+        if (b.Headline.Length > 0) _cards.Children.Add(SummaryCallout(b.Headline));
+        // Cards acted on since the AI wrote them (any reply, move or assign on the issue: a card has buttons for all of
+        // them) leave the list and wait under a collapsed "Done" section. An older action doesn't count: the AI saw it and still asked.
         _taken.Clear();
         foreach (var c in b.Cards)
-            if (Crew.Core.Ai.CardDone.For(c, _host.State.Actions(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), suggestedAt), suggestedAt) is { } t)
+            if (_host.State.Actions(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), suggestedAt).FirstOrDefault(a => a.Kind is "comment" or "moved" or "assigned" or "unassigned" or "done") is { } t)
                 _taken[c] = t;
         var done = b.Cards.Where(_taken.ContainsKey).ToList();
         var open = b.Cards.Except(done).ToList();
@@ -129,7 +126,7 @@ public sealed class ActionsPanel
                 Children = { Text($"Nothing changed since {meta}: showing the saved suggestions.", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)), again },
             });
         }
-        else _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
+        else if (b.Cards.Count > 0) _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)));
     }
 
     private bool _doneOpen; // the Done section stays open across redraws once opened
@@ -164,10 +161,6 @@ public sealed class ActionsPanel
         return new StackPanel { Spacing = 8, Children = { link, list } };
     }
 
-    // Fixed colours so the ranking reads the same in light and dark themes (theme "critical" is pale pink in dark).
-    /// <summary>A soft pill (tinted background, coloured text): priority, done tags, health.</summary>
-    private static Border Pill(string text, string hex) => MergeDialog.Pill(text, Theme.Soft(hex), Theme.B(Theme.TextOn(hex)), caps: false);
-
     /// <summary>The AI's one-line summary of all cards: a quiet neutral block in the theme's surface colour.</summary>
     private static UIElement SummaryCallout(string text) => new Border
     {
@@ -184,13 +177,11 @@ public sealed class ActionsPanel
             },
         },
     };
+    /// <summary>One card: the issue, the user's role on it, why it needs them, what to do, and the buttons to do it.</summary>
     private UIElement CardView(ActionCard c)
     {
-        var priorityHex = Theme.Priority(c.Priority);
-        var barWidth = c.Priority == "high" ? 5.0 : 3.0;
-        var brush = Theme.B(priorityHex);
-
-        // Header: key · person (trims) · pills. A grid, not a horizontal stack, so the pills never run off the card.
+        var key = c.IssueKey!;
+        // Header: key · person (trims) · role. A grid, not a horizontal stack, so the role never runs off the card.
         var top = new Grid { ColumnSpacing = 8 };
         void Add(FrameworkElement e, GridLength width)
         {
@@ -198,221 +189,142 @@ public sealed class ActionsPanel
             Grid.SetColumn(e, top.ColumnDefinitions.Count - 1);
             top.Children.Add(e);
         }
-        if (c.IssueKey is { } key)
+        var jump = new HyperlinkButton
         {
-            // The key opens the issue in a popup under it (the shared IssueDialog); the rest of the card opens the actions.
-            var jump = new HyperlinkButton
-            {
-                Content = new TextBlock { Text = key, FontWeight = FontWeights.SemiBold },
-                Padding = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            jump.Click += (_, _) => IssueDialog.Show(jump, key);
-            Add(jump, GridLength.Auto);
-        }
+            Content = new TextBlock { Text = key, FontWeight = FontWeights.SemiBold },
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        jump.Click += (_, _) => IssueDialog.Show(jump, key);
+        Add(jump, GridLength.Auto);
         var person = Text(c.Person, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
         person.VerticalAlignment = VerticalAlignment.Center;
         person.TextWrapping = TextWrapping.NoWrap;
         person.TextTrimming = TextTrimming.CharacterEllipsis;
         Add(person, new GridLength(1, GridUnitType.Star));
-        Add(Pill(c.Priority.ToUpperInvariant(), priorityHex), GridLength.Auto);
+        if (c.Role is { Length: > 0 } role) Add(RolePill(role), GridLength.Auto);
+        var done = _taken.TryGetValue(c, out var taken);
+        if (done) Add(ActionControls.TakenPill(taken!), GridLength.Auto);
 
-        if (_taken.TryGetValue(c, out var taken)) Add(TakenPill(taken), GridLength.Auto);
-
-        var body = new StackPanel { Spacing = 4 };
+        var body = new StackPanel { Spacing = 5 };
         body.Children.Add(top);
         body.Children.Add(Highlighted(c.Issue, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
-        var action = Highlighted("→ " + c.Action, "BodyStrongTextBlockStyle");
-        if (c.Priority == "low") action.Foreground = Theme.B(Theme.Current.Text2);
-        body.Children.Add(action);
-        if ((c.Comment ?? c.Actions?.FirstOrDefault(a => a.Comment is not null)?.Comment) is { } comment)
+        body.Children.Add(Highlighted("→ " + c.Action, "BodyStrongTextBlockStyle"));
+        if (c.Actions?.FirstOrDefault(a => a.Comment is not null)?.Comment is { } comment)
         {
             var quote = Text($"“{comment}”", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
             quote.FontStyle = Windows.UI.Text.FontStyle.Italic;
             body.Children.Add(quote);
         }
-
-        var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(barWidth) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new Border { Background = brush, CornerRadius = new CornerRadius(2) });
-        Grid.SetColumn(body, 1);
-        row.Children.Add(body);
-
-        var button = new Button
+        if (!done) body.Children.Add(Buttons(c, key));
+        return new Border
         {
-            Content = row,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(10),
             Background = Theme.B(Theme.Current.Card2),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 12, 14, 13),
+            Opacity = done ? 0.6 : 1,
+            Child = body,
         };
-        // Calm hover: the card keeps its colour (the default hover fill flashed); only a thin border shows.
-        var cardBrush = Theme.B(Theme.Current.Card2);
-        button.Resources["ButtonBackgroundPointerOver"] = cardBrush;
-        button.Resources["ButtonBackgroundPressed"] = cardBrush;
-        button.Resources["ButtonBorderBrushPointerOver"] = Brush("CrewDivider");
-        button.Resources["ButtonBorderBrushPressed"] = Brush("CrewDivider");
-        button.Resources["ButtonForegroundPointerOver"] = Theme.B(Theme.Current.Text1);
-        button.Resources["ButtonForegroundPressed"] = Theme.B(Theme.Current.Text1);
-        if (c.Priority == "high")
-        {
-            button.BorderBrush = Theme.B(priorityHex, 0x70);
-            button.BorderThickness = new Thickness(1);
-        }
-
-        button.Flyout = ActionFlyout(c, button);
-        if (taken is not null) button.Opacity = 0.6;
-        return button;
     }
 
-
-    private static Border TakenPill(Crew.Core.State.ActionTaken t) => ActionControls.TakenPill(t);
-
-    /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a link to the issue tab.</summary>
-    private Flyout ActionFlyout(ActionCard c, FrameworkElement card)
+    /// <summary>"You: QA": the user's role on the issue, as its people field is named in Jira.</summary>
+    private static Border RolePill(string role)
     {
-        var flyout = new Flyout { FlyoutPresenterStyle = ActionControls.WideFlyout() };
-        var panel = new StackPanel { Spacing = 16, Width = 540 };
+        var text = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "You: ", Foreground = Theme.B(Theme.Current.Text2) });
+        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = role, Foreground = Theme.B(Theme.Current.Text1), FontWeight = FontWeights.SemiBold });
+        return new Border { Background = Brush("CrewChipBackground"), CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2, 9, 3), VerticalAlignment = VerticalAlignment.Center, Child = text };
+    }
 
-        // Header: "KEY – Title" on the left; who's on it and the priority on the right.
-        var header = new Grid { ColumnSpacing = 12 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = c.IssueKey is { } k ? IssueTitle(k, flyout) : Text(c.Person, "BodyStrongTextBlockStyle");
-        ((FrameworkElement)left).VerticalAlignment = VerticalAlignment.Center;
-        header.Children.Add(left);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top };
-        if (c.IssueKey is not null) right.Children.Add(ActionControls.Chip(c.Person));
-        right.Children.Add(Pill(c.Priority.ToUpperInvariant(), Theme.Priority(c.Priority)));
-        Grid.SetColumn(right, 1);
-        header.Children.Add(right);
-
-        var title = Highlighted(c.Action, "SubtitleTextBlockStyle");
-        title.FontSize = 18;
-        var why = Highlighted(c.Issue, "BodyTextBlockStyle", Theme.B(Theme.Current.Text2));
-        panel.Children.Add(header);
-        panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, -4, 0, -4) });
-        panel.Children.Add(new StackPanel { Spacing = 6, Children = { title, why } });
-
-        var person = ActionControls.Member(c.Person);
-        var first = true;
+    /// <summary>
+    /// The card's buttons: what the AI suggests first (its best one filled), then the same ones on every card: Reply,
+    /// Move, Assign, Open, Dismiss. None changes Jira by itself: each opens the text, a confirmation or a picker first.
+    /// </summary>
+    private UIElement Buttons(ActionCard c, string key)
+    {
+        var row = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+        void Add(string glyph, string label, Action<Button> click, bool primary = false)
+        {
+            var b = CrewButton(glyph, label, primary);
+            b.Click += (_, _) => click(b);
+            row.Children.Add(b);
+        }
+        var replied = false;
         foreach (var a in c.Actions ?? [])
         {
+            var first = row.Children.Count == 0;
             var spec = new ActionSpec(a.Type, a.Label, null, a.Comment, a.Transition, ActionControls.Member(a.Assignee));
-            panel.Children.Add(ActionControls.Build(spec, c.IssueKey, person, msg =>
+            switch (a.Type)
             {
-                flyout.Hide();
-                SetHint(msg);
-            }, NewTaskFor, primary: first));
-            first = false;
+                case SupportedActions.Comment when !replied:
+                    replied = true;
+                    Add("\uE90A", "Reply", b => Reply(b, key, a.Comment), first);
+                    break;
+                case SupportedActions.Transition: Add("\uE72A", a.Transition!, b => Confirm(b, key, spec), first); break;
+                case SupportedActions.Assign: Add("\uE8FA", a.Assignee!, b => Confirm(b, key, spec), first); break;
+                case SupportedActions.Unassign: Add("\uE8F8", "Unassign", b => Confirm(b, key, spec), first); break;
+            }
         }
-        if (first) panel.Children.Add(Text("No action available for this card.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text2)));
-
-        // Footer: the issue link on the left; Dismiss (quiet, away from the main action) on the right.
-        panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, 2, 0, 0) });
-        var footer = new Grid { ColumnSpacing = 12 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (c.IssueKey is { } key)
-        {
-            var details = new HyperlinkButton
-            {
-                Padding = new Thickness(0),
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 13 }, new TextBlock { Text = $"Show {key}" } },
-                },
-            };
-            // The issue in a popup at the card (the shared IssueDialog, its open button gives the full tab), once this popup
-            // has closed: the link goes with it, and a popup anchored to it would close at once.
-            details.Click += (_, _) =>
-            {
-                void Open(object? s, object e) { flyout.Closed -= Open; IssueDialog.Show(card, key); }
-                flyout.Closed += Open;
-                flyout.Hide();
-            };
-            details.VerticalAlignment = VerticalAlignment.Center;
-            footer.Children.Add(details);
-        }
-        var target = Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person);
-        if (_host.State.LastAction(target, DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays)) is null)
-        {
-            var dismiss = CrewButton("\uE711", "Dismiss", text: true);
-            dismiss.VerticalAlignment = VerticalAlignment.Center;
-            dismiss.Click += (_, _) => { flyout.Hide(); _host.MarkActionDone(target, "Dismissed"); };
-            Grid.SetColumn(dismiss, 1);
-            footer.Children.Add(dismiss);
-        }
-        if (footer.Children.Count > 0) panel.Children.Add(footer);
-        else panel.Children.RemoveAt(panel.Children.Count - 1); // no footer: drop its divider
-        flyout.Content = panel;
-        return flyout;
+        if (!replied) Add("\uE90A", "Reply", b => Reply(b, key, null));
+        Add("\uE8AB", "Move", b => _ = MoveAsync(b, key));
+        Add("\uE77B", "Assign", b => Assign(b, key));
+        Add("\uE8A7", "Open", b => IssueDialog.Show(b, key));
+        Add("\uE711", "Dismiss", _ => _host.MarkActionDone(Crew.Core.State.ActionTaken.TargetOf(key, c.Person), "Dismissed"));
+        return row;
     }
-    /// <summary>
-    /// "KEY – Title", so the lead knows what the card is about. The title comes from the board when the issue is
-    /// there, else from Jira the first time the card opens (a skeleton line meanwhile).
-    /// </summary>
-    private UIElement IssueTitle(string key, Flyout flyout)
+
+    private void Say(string message, bool error = false) => Toast((FrameworkElement)Root, message, error);
+
+    /// <summary>The issue's own comment box in a popup, with the AI's text in it to change before it's sent.</summary>
+    private void Reply(Button at, string key, string? text) =>
+        Popup(at, done => ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Reply", null, text ?? "", null, null), key, null, done, null, primary: true, bare: true));
+
+    /// <summary>What the button will do, with the button that does it.</summary>
+    private void Confirm(Button at, string key, ActionSpec spec) =>
+        Popup(at, done => ActionControls.Build(spec, key, null, done, null, primary: true));
+
+    private void Popup(Button at, Func<Action<string>, UIElement> content)
     {
-        var summary = new Microsoft.UI.Xaml.Documents.Run { Foreground = Theme.B(Theme.Current.Text2), FontWeight = FontWeights.Normal };
-        var text = new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap,
-            MaxLines = 2,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            FontSize = 15,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = key });
-        text.Inlines.Add(summary);
-        // Stretching holder: gives the text a finite width, so a long title wraps instead of running under the chips.
-        var holder = new ContentControl
-        {
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            IsTabStop = false,
-        };
+        var flyout = new Flyout { FlyoutPresenterStyle = ActionControls.WideFlyout() };
+        flyout.Content = new Border { Width = 460, Child = content(message => { flyout.Hide(); Say(message); }) };
+        flyout.ShowAt(at);
+    }
 
-        var known = _host.State.LoadBoard().FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Summary;
-        if (known is not null) { summary.Text = " \u2013 " + known; holder.Content = text; return holder; }
-
-        var loading = new Grid { ColumnSpacing = 10 };
-        loading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        loading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var bone = Bone(180, 12);
-        bone.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(bone, 1);
-        loading.Children.Add(text);
-        loading.Children.Add(bone);
-        holder.Content = loading;
-        var asked = false;
-        flyout.Opening += async (_, _) =>
+    /// <summary>The shared move picker, from the status the issue is in now.</summary>
+    private async Task MoveAsync(Button at, string key)
+    {
+        at.IsEnabled = false;
+        try
         {
-            if (asked) return;
-            asked = true;
+            var status = (await _host.Jira.GetIssueAsync(key, CancellationToken.None)).Status; // the card can be hours old
+            var moves = await _host.MovesAsync(key, status, CancellationToken.None);
+            if (MovePicker.Build(key, status, await MovePicker.MenuAsync(key, status, moves)) is not { } pick) { Say(MovePicker.Nowhere(key, status)); return; }
+            pick.Changed += async id =>
+            {
+                try { Say($"{key} moved to {(await _host.TransitionAsync(key, id, CancellationToken.None, moves)).ToStatus}."); }
+                catch (Exception ex) { Say($"Couldn't move {key}: {ex.Message}", error: true); }
+            };
+            pick.OpenAt(at);
+        }
+        catch (Exception ex) { Say("Couldn't read the next statuses: " + ex.Message, error: true); }
+        finally { at.IsEnabled = true; }
+    }
+
+    /// <summary>The shared people picker: a pick assigns the issue.</summary>
+    private void Assign(Button at, string key)
+    {
+        var picker = new PeoplePicker(pickGroups: false) { Placeholder = "Assign" };
+        picker.Set([], _host.Settings.Team, "");
+        picker.Changed += async id =>
+        {
+            if (_host.Settings.Team.FirstOrDefault(m => m.AccountId == id) is not { } member) return;
             try
             {
-                var issue = await _host.Jira.GetIssueAsync(key, CancellationToken.None);
-                summary.Text = " \u2013 " + issue.Summary;
+                await _host.AssignAsync(key, member, CancellationToken.None);
+                Say($"{key} assigned to {PeopleNames.Of(member)}.");
             }
-            catch (Exception) { } // the key alone still works
-            loading.Children.Clear();
-            holder.Content = text;
+            catch (Exception ex) { Say($"Couldn't assign {key}: {ex.Message}", error: true); }
         };
-        return holder;
-    }
-
-    private static string Url(ActionCard c, CrewSettings s)
-    {
-        if (c.IssueKey is { } key) return s.IssueUrl(key);
-        var member = s.Team.FirstOrDefault(m => m.DisplayName.Equals(c.Person, StringComparison.OrdinalIgnoreCase));
-        var jql = member is null
-            ? $"project in ({string.Join(",", s.ProjectKeys)}) ORDER BY updated DESC"
-            : $"assignee = \"{member.AccountId}\" AND statusCategory != Done ORDER BY updated DESC";
-        return $"{s.JiraBaseUrl.TrimEnd('/')}/issues/?jql={Uri.EscapeDataString(jql)}";
+        picker.OpenAt(at);
     }
 }

@@ -14,23 +14,19 @@ namespace Crew.Core.Ai;
 /// </summary>
 public static class Fingerprint
 {
-    public static string Actions(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events,
+    public static string Actions(IReadOnlyList<Board.MyDeadline> mine, IReadOnlyList<CrewEvent> events,
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments, CrewSettings s, DateTimeOffset now,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
         IReadOnlyDictionary<string, Git.GitFacts>? git = null)
     {
         var sb = Common(s, now);
+        sb.Append("mine:").Append(s.MyAccountId).Append('\n');
         if (git is not null)
             foreach (var (_, g) in git.OrderBy(kv => kv.Key, StringComparer.Ordinal)) AppendGit(sb, g);
-        if (openWork is not null)
-            foreach (var (who, byStatus) in openWork.OrderBy(kv => kv.Key, StringComparer.Ordinal))
-                foreach (var (status, n) in byStatus.OrderBy(kv => kv.Key, StringComparer.Ordinal))
-                    sb.Append("w:").Append(who).Append('|').Append(status).Append('=').Append(n).Append('\n');
-        sb.Append("stale:").Append(s.StaleDays).Append('\n');
-        foreach (var i in board.OrderBy(i => i.Key, StringComparer.Ordinal))
+        foreach (var d in mine.OrderBy(d => d.Issue.Key, StringComparer.Ordinal))
         {
-            sb.Append(i.Key).Append('|').Append(i.Status).Append('|').Append(i.Assignee?.AccountId).Append('|')
-              .Append(Time(i.Updated)).Append('|').Append(i.DescriptionChars).Append('|').Append(i.SubtasksDone).Append('/').Append(i.SubtasksTotal);
+            var i = d.Issue;
+            sb.Append(i.Key).Append('|').Append(string.Join(",", d.Roles)).Append('|').Append(i.Status).Append('|').Append(i.Assignee?.AccountId).Append('|')
+              .Append(Time(i.Updated)).Append('|').Append(i.Due).Append('|').Append(i.DescriptionChars).Append('|').Append(i.SubtasksDone).Append('/').Append(i.SubtasksTotal);
             if (comments is not null && comments.TryGetValue(i.Key, out var list))
                 foreach (var c in list.OrderBy(c => c.Created)) sb.Append('|').Append(Time(c.Created)).Append(c.Text.Length);
             sb.Append('\n');
@@ -55,7 +51,7 @@ public static class Fingerprint
     private static StringBuilder Common(CrewSettings s, DateTimeOffset now)
     {
         var sb = new StringBuilder();
-        sb.Append("v6|").Append(s.AiProvider).Append('/').Append(s.AiModel).Append('\n');
+        sb.Append("v7|").Append(s.AiProvider).Append('/').Append(s.AiModel).Append('\n');
         foreach (var m in s.Team) sb.Append("m:").Append(m.AccountId).Append('=').Append(m.DisplayName).Append('\n');
         return sb;
     }
