@@ -15,11 +15,17 @@ public sealed partial class MainWindow
 {
     private readonly AskBox _ask = new();
 
-    private UIElement AskLayer()
+    private UIElement AskLayer(UIElement window)
     {
-        var open = new KeyboardAccelerator { Key = VirtualKey.Space, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
-        open.Invoked += (_, e) => { e.Handled = true; OpenAsk(); };
-        _tabs.KeyboardAccelerators.Add(open);
+        // Before the focused element sees the keys, so not a KeyboardAccelerator: on a tab, the strip's list takes
+        // Ctrl+Space as "unselect", and Crew was left with no page (black).
+        window.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Space || !Down(VirtualKey.Control) || !Down(VirtualKey.Shift) || Down(VirtualKey.Menu)) return;
+            e.Handled = true;
+            if (!e.KeyStatus.WasKeyDown) OpenAsk();
+        };
+        static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         AskKey.Pressed += OpenAsk;
         return _ask.Root;
     }

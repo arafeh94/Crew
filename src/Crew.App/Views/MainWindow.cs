@@ -227,6 +227,7 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _home.Focus(FocusState.Pointer));
         }
         _tabs.Loaded += FirstFocus;
+        _tabs.SelectionChanged += (_, _) => KeepSelected();
         _tabs.SelectionChanged += (_, e) => TrackMainSelection(e); // first: a docked tab picked goes to the bottom panel
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
@@ -345,7 +346,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(launcher, 1);
         root.Children.Add(launcher);
         // Ask Crew, over everything while open.
-        var ask = (FrameworkElement)AskLayer();
+        var ask = (FrameworkElement)AskLayer(root);
         Grid.SetRowSpan(ask, 2);
         Grid.SetColumnSpan(ask, 2);
         root.Children.Add(ask);
@@ -450,6 +451,19 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(page,
             shown ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         if (shown) Canvas.SetZIndex(page, 1); else Canvas.SetZIndex(page, -1);
+    }
+
+    /// <summary>
+    /// A tab is always selected: the strip is a list, and Ctrl+Space or Ctrl+click on its selected tab unselects it,
+    /// which hid every page (a black window). Looked at once the change settles: a tab being moved is out for a moment.
+    /// </summary>
+    private void KeepSelected()
+    {
+        if (_tabs.SelectedItem is not null) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_tabs.SelectedItem is null && !_moving) _tabs.SelectedItem = PreviousMainTab(null);
+        });
     }
 
     private bool _homeGuarded;
