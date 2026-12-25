@@ -22,37 +22,75 @@ public sealed record AskPlace(AskPlaceKind Kind, string Label, string Id, string
 public sealed record AskRead(string What, string Id);
 
 /// <summary>Something to do, shown for approval. Which fields count depends on <see cref="Type"/> (<see cref="AskSteps"/>).</summary>
-/// <param name="Issue">The issue it's about, for a move, a comment or an assignment.</param>
-/// <param name="To">The status, the person, or the chat or person a message goes to.</param>
-/// <param name="Text">The comment, the message or the new issue's words.</param>
-public sealed record AskStep(string Type, string Issue, string To, string Text);
+/// <param name="Issue">The issues it's about by key, "A-1,A-2"; empty when <see cref="Jql"/> picks them.</param>
+/// <param name="To">The status, the person, the priority, the date, the chat, or the Jira call ("PUT /rest/api/3/issue/{key}").</param>
+/// <param name="Text">The comment, the message, the new issue's words or the Jira call's JSON.</param>
+/// <param name="Jql">The issues it's about as a Jira search, for "all the tasks in QA": Crew runs it and shows what it found.</param>
+/// <param name="Title">What a Jira call does, in words.</param>
+public sealed record AskStep(string Type, string Issue, string To, string Text, string Jql = "", string Title = "");
 
 /// <summary>A button under the answer: its short label and what it asks Crew.</summary>
 public sealed record AskNext(string Label, string Say);
 
 public sealed record AskReply(string Answer, IReadOnlyList<string> Issues, IReadOnlyList<AskNext> Next, IReadOnlyList<AskStep> Steps);
 
-public sealed record AskTurn(string Question, string Answer);
+/// <param name="Results">What approved Crew tools gave back.</param>
+public sealed record AskTurn(string Question, string Answer, string Results = "");
 
 /// <param name="Open">The projects' open issues (names and facts only).</param>
 /// <param name="Chats">The chats' names, newest first, and whether each is unread.</param>
 public sealed record AskFacts(string Me, string? MyAccountId, DateTimeOffset Now, AskPlace Place, IReadOnlyList<JiraIssue> Open,
-    IReadOnlyList<string> People, IReadOnlyList<(string Name, bool Unread)> Chats, IReadOnlyList<string> Repos);
+    IReadOnlyList<(string Name, string AccountId)> People, IReadOnlyList<(string Name, bool Unread)> Chats, IReadOnlyList<string> Repos,
+    IReadOnlyList<string> Statuses, IReadOnlyList<string> Projects, string Tools = "");
 
-public static class AskSteps
+public static partial class AskSteps
 {
-    public const string Move = "move", Comment = "comment", Assign = "assign", Message = "message", Create = "create";
-    public static readonly string[] All = [Move, Comment, Assign, Message, Create];
+    public const string Move = "move", Comment = "comment", Assign = "assign", Priority = "priority", Due = "due", Message = "message",
+        Create = "create", Merge = "merge", Open = "open", Jira = "jira", Tool = "tool";
+    public static readonly string[] All = [Move, Comment, Assign, Priority, Due, Message, Create, Merge, Open, Jira, Tool];
+
+    /// <summary>An assignment to nobody.</summary>
+    public const string Nobody = "nobody";
 
     /// <summary>The step has everything its type needs.</summary>
-    public static bool Complete(AskStep s) => s.Type switch
+    public static bool Complete(AskStep s)
     {
-        Move or Assign => s.Issue.Length > 0 && s.To.Length > 0,
-        Comment => s.Issue.Length > 0 && s.Text.Length > 0,
-        Message => s.To.Length > 0 && s.Text.Length > 0,
-        Create => s.Text.Length > 0,
-        _ => false,
-    };
+        var which = s.Issue.Length > 0 || s.Jql.Length > 0;
+        return s.Type switch
+        {
+            Move or Assign or Priority => which && s.To.Length > 0,
+            Due => which && (s.To.Length == 0 || DateOnly.TryParseExact(s.To, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)),
+            Comment => which && s.Text.Length > 0,
+            Message => s.To.Length > 0 && s.Text.Length > 0,
+            Create => s.Text.Length > 0,
+            Merge => Pull(s.To) is not null,
+            Open => s.To.Length > 0,
+            Jira => Call(s.To) is { } c && (which || !c.Path.Contains("{key}", StringComparison.Ordinal)) && IsJson(s.Text),
+            Tool => s.To.Length > 0 && (s.Text.Length == 0 || s.Text.StartsWith('{') && IsJson(s.Text)),
+            _ => false,
+        };
+    }
+
+    /// <summary>It only shows something in Crew and changes nothing: it needs no approval.</summary>
+    public static bool Shows(AskStep s) => s.Type == Open || s.Type == Tool && s.To is "open_issue" or "open_diff" or "open_tab";
+
+    /// <summary>"PUT /rest/api/3/issue/{key}" as its method and path; null when it isn't a change to Jira.</summary>
+    public static (string Method, string Path)? Call(string to) =>
+        CallShape().Match(to.Trim()) is { Success: true } m && !m.Groups[2].Value.Contains("..", StringComparison.Ordinal) ? (m.Groups[1].Value, m.Groups[2].Value) : null;
+
+    /// <summary>"backend#412" as its repository and number.</summary>
+    public static (string Repo, int Number)? Pull(string to) =>
+        to.LastIndexOf('#') is var at and > 0 && int.TryParse(to[(at + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? (to[..at].Trim(), n) : null;
+
+    private static bool IsJson(string text)
+    {
+        if (text.Length == 0) return true;
+        try { using var _ = JsonDocument.Parse(text); return true; }
+        catch (JsonException) { return false; }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(POST|PUT|DELETE) (/rest/\S+)$")]
+    private static partial System.Text.RegularExpressions.Regex CallShape();
 }
 
 /// <summary>
@@ -62,10 +100,10 @@ public static class AskSteps
 /// </summary>
 public static class AskCrew
 {
-    public const int Rounds = 3, MaxReads = 5, MaxSteps = 5, MaxNext = 2, MaxIssues = 6;
-    private const int OpenShown = 150, ChatsShown = 25, ReadChars = 7000, SelectedChars = 3000, TurnsKept = 4;
+    public const int Rounds = 5, MaxReads = 5, MaxSteps = 30, MaxNext = 2, MaxIssues = 6;
+    private const int OpenShown = 150, ChatsShown = 25, ReadChars = 12_000, SelectedChars = 3000, TurnsKept = 4;
 
-    public static readonly string[] Readable = ["issue", "chat", "search", "inbox", "pull_requests", "commits", "page"];
+    public static readonly string[] Readable = ["issue", "chat", "search", "jql", "jira", "inbox", "pull_requests", "commits", "page", "tool", "tool_help"];
 
     private static readonly JsonElement Schema = JsonDocument.Parse("""
         {
@@ -73,14 +111,14 @@ public static class AskCrew
           "required": ["read", "answer", "issues", "next", "steps"],
           "properties": {
             "read": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["what", "id"],
-              "properties": { "what": { "type": "string", "enum": ["issue", "chat", "search", "inbox", "pull_requests", "commits", "page"] }, "id": { "type": "string" } } } },
+              "properties": { "what": { "type": "string", "enum": ["issue", "chat", "search", "jql", "jira", "inbox", "pull_requests", "commits", "page", "tool", "tool_help"] }, "id": { "type": "string" } } } },
             "answer": { "type": "string" },
             "issues": { "type": "array", "items": { "type": "string" } },
             "next": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["label", "say"],
               "properties": { "label": { "type": "string" }, "say": { "type": "string" } } } },
-            "steps": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["type", "issue", "to", "text"],
-              "properties": { "type": { "type": "string", "enum": ["move", "comment", "assign", "message", "create"] },
-                "issue": { "type": "string" }, "to": { "type": "string" }, "text": { "type": "string" } } } }
+            "steps": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["type", "issue", "jql", "to", "text", "title"],
+              "properties": { "type": { "type": "string", "enum": ["move", "comment", "assign", "priority", "due", "message", "create", "merge", "open", "jira", "tool"] },
+                "issue": { "type": "string" }, "jql": { "type": "string" }, "title": { "type": "string" }, "to": { "type": "string" }, "text": { "type": "string" } } } }
           }
         }
         """).RootElement;
@@ -126,19 +164,28 @@ public static class AskCrew
         b.AppendLine("- Say only what the data shows. When it doesn't show the answer, say so; never guess a fact, a date or a reason.");
         b.AppendLine("- issues: keys of the issues the answer is about, most important first, 6 at most. [] when none.");
         b.AppendLine($"- steps: only what {f.Me} asked to have done, in order. For a question: []. Each is shown for approval, so nothing is done yet: never say it is done.");
-        b.AppendLine("  move: issue, to = the status. comment: issue, text. assign: issue, to = the person. message: to = a person's or a chat's name, text. create: text = the new issue's words. Fields a step doesn't use are \"\".");
+        b.AppendLine("  Whatever is asked can be a step: there is no limit on what or how many. The kinds:");
+        b.AppendLine("  move: to = the status. assign: to = the person, or \"nobody\". priority: to = its name. due: to = yyyy-MM-dd, or \"\" to clear it. comment: text.");
+        b.AppendLine("  message: to = a person's or a chat's name, text. create: text = one new issue's words. merge: to = repository#number, text = merge, squash or rebase. open: to = an issue key, repository#number, a chat's name, or inbox, git, pull_requests, reports, settings.");
+        b.AppendLine("  jira: anything else in Jira (labels, titles, descriptions, links, sprints, versions, watchers, deleting, several new issues): to = the REST call, \"PUT /rest/api/3/issue/{key}\", text = its JSON body or \"\", title = what it does in a few plain words. {key} is each issue's key. Use only fields and ids you know or have read.");
+        b.AppendLine("  tool: one of Crew's own tools listed below, for what the kinds above can't do (Crew's browser, a project's run settings, a diff, attaching files): to = its name, text = its arguments as a JSON object, title = what it does in a few plain words. When its arguments aren't plain from the list, read its tool_help first. After it runs you get what it returned and can go on with the next steps.");
+        b.AppendLine("  Which issues (move, assign, priority, due, comment, jira): issue = the keys, \"KEY-1,KEY-2\", only when the request names them or means the tab. For a group (\"all tasks in QA\", \"my bugs\"), leave issue \"\" and give jql: Crew runs it and does the step for every issue it finds. One step for a group, never one per issue, and never keys picked from the list below: it can be cut short.");
+        b.AppendLine("  jql: only the condition, no project and no ORDER BY; the statuses below in quotes, every one that fits the words (\"in QA\" can be several); people by account id; me = currentUser().");
+        b.AppendLine("  Fields a step doesn't use are \"\".");
         b.AppendLine($"  Texts are written as {f.Me}, short, and hold no promise, date or fact that {f.Me} or the data didn't give. Names are written exactly as listed below.");
         b.AppendLine("  When it's unclear which issue or person is meant, give no step and ask in answer.");
         b.AppendLine("- next: up to 2 useful follow-ups as buttons: label (3 words at most, \"Ask Nour\") and say (the full request, naming the issue). [] when nothing is useful.");
-        b.AppendLine("- You can't change code, schedule work or make rules yet: say so when asked.");
+        b.AppendLine("- Not possible here yet: changing code, work at a later time, rules that keep running. Say so when asked.");
         if (last) b.AppendLine("- read: []. Answer now with what you have.");
         else
         {
             b.AppendLine("- read: when the data below isn't enough, name what you need (5 at most) and leave the rest empty; you are asked again with it. Otherwise [].");
-            b.AppendLine("  issue: id = key (description, comments, history). chat: id = the chat's name (its last messages). search: id = words, to find issues, closed ones too.");
+            b.AppendLine("  issue: id = key (description, comments, history). chat: id = the chat's name (its last messages). search: id = words, to find issues, closed ones too. jql: id = a condition as in steps: how many it finds and the first 100.");
+            b.AppendLine("  jira: id = a REST path to GET (\"/rest/api/3/issue/KEY-1/editmeta\"), for ids and fields a jira step needs.");
+            b.AppendLine("  tool: id = a tool marked [reads], a space, then its arguments as a JSON object: get_issue {\"key\": \"KEY-1\"}. Any other tool is a step. tool_help: id = a tool's name, its full description and arguments.");
             b.AppendLine("  inbox: notifications. pull_requests: the open ones. commits: id = a repository's name, its latest commits. page: what the tab shows now.");
         }
-        b.AppendLine("Answer as JSON with exactly these keys: {\"read\": [{\"what\": \"issue\", \"id\": \"KEY-1\"}], \"answer\": \"\", \"issues\": [\"KEY-1\"], \"next\": [{\"label\": \"\", \"say\": \"\"}], \"steps\": [{\"type\": \"move\", \"issue\": \"KEY-1\", \"to\": \"\", \"text\": \"\"}]}");
+        b.AppendLine("Answer as JSON with exactly these keys: {\"read\": [{\"what\": \"issue\", \"id\": \"KEY-1\"}], \"answer\": \"\", \"issues\": [\"KEY-1\"], \"next\": [{\"label\": \"\", \"say\": \"\"}], \"steps\": [{\"type\": \"move\", \"issue\": \"KEY-1\", \"jql\": \"\", \"to\": \"\", \"text\": \"\", \"title\": \"\"}]}");
         b.AppendLine();
 
         b.AppendLine("The tab it was asked from (\"this\", \"it\", \"here\" mean it, unless the request names something else)");
@@ -153,9 +200,13 @@ public static class AskCrew
             b.AppendLine(string.Join(" | ", i.Key, Cut(i.Summary, 90), i.Status, f.MyAccountId is not null && i.Assignee?.AccountId == f.MyAccountId ? f.Me + " (me)" : i.Assignee?.DisplayName ?? "nobody",
                 i.Priority ?? "", i.Updated.ToString("MM-dd", CultureInfo.InvariantCulture), i.Due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""));
         b.AppendLine();
-        b.AppendLine("People: " + string.Join(", ", f.People));
+        b.AppendLine("Projects: " + string.Join(", ", f.Projects));
+        b.AppendLine("Statuses, in order: " + string.Join(", ", f.Statuses));
+        b.AppendLine("People (name = account id): " + string.Join(", ", f.People.Select(p => $"{p.Name} = {p.AccountId}")));
         if (f.Chats.Count > 0) b.AppendLine("Chats: " + string.Join(", ", f.Chats.Take(ChatsShown).Select(c => c.Unread ? c.Name + " (unread)" : c.Name)));
         if (f.Repos.Count > 0) b.AppendLine("Repositories: " + string.Join(", ", f.Repos));
+
+        if (f.Tools.Length > 0) b.AppendLine("\nCrew's tools: name(arguments, ? = optional): what it does\n" + f.Tools);
 
         foreach (var (r, text) in known)
         {
@@ -167,7 +218,7 @@ public static class AskCrew
         {
             b.AppendLine();
             b.AppendLine("Earlier in this conversation");
-            foreach (var t in before.TakeLast(TurnsKept)) b.AppendLine($"{f.Me}: {Cut(t.Question, 400)}\nYou: {Cut(t.Answer, 600)}");
+            foreach (var t in before.TakeLast(TurnsKept)) b.AppendLine($"{f.Me}: {Cut(t.Question, 400)}\nYou: {Cut(t.Answer, 600)}{(t.Results.Length > 0 ? "\nResults (data):\n" + Cut(t.Results, ReadChars) : "")}");
         }
         b.AppendLine();
         b.AppendLine("Request: " + question.Trim());
@@ -196,7 +247,9 @@ public static class AskCrew
     {
         static string Key(string? s) => Board.BoardPins.IsKey(s) ? s!.Trim().ToUpperInvariant() : "";
         var steps = (raw.Steps ?? []).OfType<AskStep>()
-            .Select(s => new AskStep(s.Type ?? "", Key(s.Issue), s.To?.Trim() ?? "", s.Text?.Trim() ?? ""))
+            .Select(s => new AskStep(s.Type ?? "", string.Join(",", (s.Issue ?? "").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Select(Key).Where(k => k.Length > 0).Distinct()),
+                s.To?.Trim() ?? "", s.Text?.Trim() ?? "", s.Jql?.Trim() ?? "", s.Title?.Trim() ?? ""))
+            .Select(s => s.Issue.Length > 0 ? s with { Jql = "" } : s)
             .Where(AskSteps.Complete).Distinct().Take(MaxSteps).ToList();
         var next = steps.Count > 0 ? [] : (raw.Next ?? []).OfType<AskNext>()
             .Where(n => !string.IsNullOrWhiteSpace(n.Label) && !string.IsNullOrWhiteSpace(n.Say)).Select(n => new AskNext(Cut(n.Label, 28), n.Say.Trim())).Take(MaxNext).ToList();

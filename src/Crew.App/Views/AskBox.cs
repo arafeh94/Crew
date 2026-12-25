@@ -187,7 +187,8 @@ internal sealed class AskBox
 
     // ---- Asking ----
 
-    private async Task AskAsync(string question)
+    /// <param name="goOn">Carries on with the same request, now that its approved Crew tools have given their results.</param>
+    private async Task AskAsync(string question, bool goOn = false)
     {
         question = question.Trim();
         if (_running || question.Length == 0) return;
@@ -199,18 +200,27 @@ internal sealed class AskBox
         _choose.Visibility = Visibility.Collapsed;
         var doing = Small("", Theme.Current.Text2);
         Show(doing, SkeletonLines(3));
-        AskHost.Recent.Add(question, DateTimeOffset.Now);
+        if (!goOn) AskHost.Recent.Add(question, DateTimeOffset.Now);
         try
         {
-            var (reply, error) = await AskHost.AskAsync(question, _place, [.. _turns], line => _root.DispatcherQueue.TryEnqueue(() => { if (Mine()) doing.Text = line + "…"; }), cts.Token);
+            var (reply, error) = await AskHost.AskAsync(goOn ? question + "\n(The steps approved so far ran; their results are above. Answer from them, or give only the steps still missing.)" : question, _place, [.. _turns], line => _root.DispatcherQueue.TryEnqueue(() => { if (Mine()) doing.Text = line + "…"; }), cts.Token);
             if (!Mine()) return;
             if (reply is null) { ShowError(question, error ?? "No answer came back."); return; }
             var issues = IssuesAsync(reply.Issues, cts.Token);
             var steps = await AskHost.PrepareAsync(reply.Steps, cts.Token);
             var shown = await issues;
             if (!Mine()) return;
-            _turns.Add(new AskTurn(question, reply.Answer + (reply.Steps.Count > 0 ? " (proposed: " + string.Join("; ", reply.Steps.Select(x => $"{x.Type} {x.Issue} {x.To} {x.Text}")) + ")" : "")));
-            ShowReply(reply, shown, steps);
+            // Only opening something changes nothing: no approval to ask for.
+            if (steps is [{ Ready: true } only] && AskSteps.Shows(only.Step))
+            {
+                _asking = null;
+                Close();
+                try { await AskHost.RunAsync(steps[0], (_, _) => { }, CancellationToken.None); }
+                catch (Exception ex) { Toast(_root, ex.Message, error: true); }
+                return;
+            }
+            _turns.Add(new AskTurn(question, reply.Answer + (reply.Steps.Count > 0 ? " (proposed: " + string.Join("; ", reply.Steps.Select(x => $"{x.Type} {x.Issue}{x.Jql} {x.To} {x.Text}")) + ")" : "")));
+            ShowReply(question, reply, shown, steps);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -252,12 +262,12 @@ internal sealed class AskBox
         Show(Words("Couldn't answer: " + why), again);
     }
 
-    private void ShowReply(AskReply reply, IReadOnlyList<JiraIssue> issues, AskTodo[] steps)
+    private void ShowReply(string question, AskReply reply, IReadOnlyList<JiraIssue> issues, AskTodo[] steps)
     {
         Show();
         if (reply.Answer.Length > 0) _body.Children.Add(Words(reply.Answer));
         foreach (var i in steps.Length == 0 ? issues : []) _body.Children.Add(IssueCard(i));
-        if (steps.Length > 0) { ShowSteps(steps); return; }
+        if (steps.Length > 0) { ShowSteps(question, steps); return; }
         if (reply.Next.Count == 0) return;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var n in reply.Next)
@@ -280,17 +290,18 @@ internal sealed class AskBox
 
     // ---- Steps to approve ----
 
-    private void ShowSteps(AskTodo[] steps)
+    private void ShowSteps(string question, AskTodo[] steps)
     {
         var go = CrewButton("\uE73E", "", primary: true);
         var cancel = new Button { Content = "Cancel" };
-        cancel.Click += (_, _) => Close();
+        CancellationTokenSource? stop = null;
+        cancel.Click += (_, _) => { if (_running) stop?.Cancel(); else Close(); };
         void Update()
         {
             var left = steps.Where(s => s.On && !s.Done).ToList();
             Relabel(go, "\uE73E", left.Count switch { 1 when steps.Length == 1 => Verb(left[0]), 2 when steps.Length == 2 => "Do both", 0 or 1 => "Do it", _ => $"Do all {left.Count}" });
             go.IsEnabled = !_running && left.Count > 0 && left.All(s => s.Ready);
-            cancel.IsEnabled = !_running;
+            cancel.Content = _running ? "Stop" : "Cancel";
         }
         var cards = steps.Select(s => new StepCard(s, Update)).ToList();
         foreach (var c in cards) _body.Children.Add(c.Root);
@@ -300,29 +311,36 @@ internal sealed class AskBox
             _running = true;
             _box.IsEnabled = false;
             var ok = true;
+            var cts = stop = new CancellationTokenSource();
             foreach (var c in cards) c.Lock(true);
             Update();
-            // In order, and no further once one fails: a message can speak of a move that didn't happen. A new issue's
-            // box comes last, as it takes the user to Home.
-            foreach (var c in cards.Where(c => c.Todo is { On: true, Done: false }).OrderBy(c => c.Todo.Type == AskSteps.Create))
+            // In order, and no further once one fails: a message can speak of a move that didn't happen. What takes the
+            // user elsewhere (a new issue's box, a tab) comes last.
+            foreach (var c in cards.Where(c => c.Todo is { On: true, Done: false }).OrderBy(c => Leaves(c.Todo)))
             {
                 try
                 {
                     c.Todo.Error = null;
-                    if (c.Todo.Type == AskSteps.Create) { _running = false; _box.IsEnabled = true; Close(); }
-                    await AskHost.RunAsync(c.Todo);
+                    if (Leaves(c.Todo)) { _running = false; _box.IsEnabled = true; Close(); }
+                    await AskHost.RunAsync(c.Todo, c.Progress, cts.Token);
                     c.Todo.Done = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    c.Todo.Error = c.Todo.ForIssues ? $"Stopped: {c.Todo.Finished.Count} of {c.Todo.Issues.Count} done." : "Stopped. Part of it may be done.";
+                    ok = false;
                 }
                 catch (Exception ex)
                 {
                     c.Todo.Error = ex.Message;
                     ok = false;
-                    Log.Write($"ask crew: {c.Todo.Type} failed: {ex.Message}");
+                    Log.Write($"ask crew: {c.Todo.Type} failed: {ex.Message.ReplaceLineEndings(" ")}");
                 }
                 c.Refresh();
                 if (!ok) break;
             }
             _running = false;
+            stop = null;
             _box.IsEnabled = true;
             foreach (var c in cards) c.Lock(false);
             Update();
@@ -331,8 +349,11 @@ internal sealed class AskBox
             {
                 go.Visibility = Visibility.Collapsed;
                 cancel.Content = "Close";
-                _turns.Add(new AskTurn("(I approved the steps)", "Done: " + string.Join("; ", steps.Where(s => s.Done).Select(s => $"{s.Type} {s.Issue}".Trim()))));
             }
+            _turns.Add(new AskTurn("(I approved the steps)", string.Join("; ", steps.Select(s => $"{s.Type} {(s.Issues.Count is > 0 and <= 10 ? string.Join(",", s.Issues.Select(i => i.Key)) : "")}: {(s.Done ? "done" : s.Error ?? "not done")}")),
+                string.Join("\n", steps.Where(s => s.Result.Length > 0).Select(s => $"{s.Step.To}: {s.Result}"))));
+            // A tool's result is what the request was after, or what its next step needs.
+            if (ok && steps.Any(s => s.Result.Length > 0)) { _ = AskAsync(question, goOn: true); return; }
             _box.Focus(FocusState.Programmatic);
             _box.SelectAll();
         };
@@ -340,9 +361,12 @@ internal sealed class AskBox
         _body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { go, cancel } });
     }
 
+    private static bool Leaves(AskTodo t) => t.Type == AskSteps.Create || AskSteps.Shows(t.Step);
+
     private static string Verb(AskTodo t) => t.Type switch
     {
-        AskSteps.Move => "Move", AskSteps.Comment => "Comment", AskSteps.Assign => "Assign", AskSteps.Message => "Send", _ => "Open New issue",
+        AskSteps.Move => t.Issues.Count > 1 ? $"Move {t.Issues.Count}" : "Move", AskSteps.Comment => "Comment", AskSteps.Assign => t.Unassign ? "Unassign" : "Assign",
+        AskSteps.Message => "Send", AskSteps.Create => "Open New issue", AskSteps.Merge => "Merge", _ => "Do it",
     };
 
     /// <summary>One step: on or off, what it does, and Edit (its status, its person or its words).</summary>
@@ -355,6 +379,10 @@ internal sealed class AskBox
         private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _words = new() { FontSize = 14, Foreground = Theme.B(Theme.Current.Text2), TextWrapping = TextWrapping.Wrap };
         private readonly TextBox _edit = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 180, Visibility = Visibility.Collapsed };
+        /// <summary>A group's issues, all of them, scrolling; in Edit a line each, a removed line is left out.</summary>
+        private readonly TextBlock _list = new() { FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text2), TextWrapping = TextWrapping.Wrap };
+        private readonly ScrollViewer _listHost;
+        private readonly TextBlock _note = new() { FontSize = 12.5, Foreground = Theme.B(Theme.Current.WarningText), TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _error = new() { FontSize = 12.5, Foreground = Theme.B(Theme.Current.CriticalText), TextWrapping = TextWrapping.Wrap };
         private readonly Button _change = new() { Content = "Edit", FontSize = 12.5, Padding = new Thickness(8, 3, 8, 3), MinHeight = 0 };
 
@@ -364,12 +392,24 @@ internal sealed class AskBox
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_on, "Do this step");
             _on.IsChecked = todo.On;
             _on.Click += (_, _) => { todo.On = _on.IsChecked == true; changed(); };
-            _edit.Text = todo.Text;
-            _edit.TextChanged += (_, _) => { todo.Text = _edit.Text; changed(); };
+            _listHost = new ScrollViewer { Content = _list, MaxHeight = 170, Padding = new Thickness(0, 0, 12, 0) };
+            _found = todo.Issues;
+            _edit.Text = EditsList ? Lines(todo.Issues) : todo.Text;
+            _edit.TextChanged += (_, _) =>
+            {
+                if (_edit.Visibility != Visibility.Visible) return;
+                if (EditsList)
+                {
+                    var kept = _edit.Text.Split(['\r', '\n']).Select(l => l.Trim().Split(' ')[0].ToUpperInvariant()).ToHashSet();
+                    todo.Issues = _found.Where(i => kept.Contains(i.Key)).ToList();
+                }
+                else todo.Text = _edit.Text;
+                changed();
+            };
             _change.Click += (_, _) =>
             {
                 // Someone still to be picked comes before the words.
-                if (todo.Type is AskSteps.Move or AskSteps.Assign || todo is { Type: AskSteps.Message, Chat: null, Person: null }) Pick(changed);
+                if (Picks) Pick(changed);
                 else
                 {
                     var editing = _edit.Visibility == Visibility.Visible;
@@ -385,46 +425,94 @@ internal sealed class AskBox
             Grid.SetColumn(_title, 1);
             left.Children.Add(mark);
             left.Children.Add(_title);
-            Root = Card(new StackPanel { Spacing = 8, Children = { Between(left, _change), _words, _edit, _error } });
+            Root = Card(new StackPanel { Spacing = 8, Children = { Between(left, _change), _words, _listHost, _edit, _note, _error } });
             Refresh();
         }
+
+        private IReadOnlyList<JiraIssue> _found;
+
+        /// <summary>Edit changes which issues of a group it's for (a group's comment keeps Edit for its words).</summary>
+        private bool EditsList => Todo.Issues.Count + _found.Count > 1 && Todo.Type != AskSteps.Comment;
+
+        /// <summary>Edit is a choice: a single issue's status or person, or one that is still missing.</summary>
+        private bool Picks => Todo switch
+        {
+            { Type: AskSteps.Move } => Todo.Moves.Count > 0 && (_found.Count == 1 || !Todo.Ready),
+            { Type: AskSteps.Assign } => _found.Count == 1 || !Todo.Ready,
+            { Type: AskSteps.Message } => !Todo.Ready && Todo is { Chat: null, Person: null },
+            _ => false,
+        };
+
+        private bool Editable => Picks || EditsList || Todo.Type is AskSteps.Comment or AskSteps.Message or AskSteps.Create;
+
+        private static string Lines(IEnumerable<JiraIssue> all) => string.Join("\n", all.Select(i => $"{i.Key}  {i.Summary.ReplaceLineEndings(" ")}"));
 
         private void Pick(Action changed)
         {
             var move = Todo.Type == AskSteps.Move;
             var picker = new SearchPicker("", move ? "Search statuses" : "Search people") { Command = true };
             var team = AppHost.Instance.Settings.Team;
-            picker.Set(move ? Todo.Moves.DistinctBy(m => m.ToStatus).Select(m => new SearchPicker.Choice(m.Id, m.ToStatus)).ToList()
+            picker.Set(move ? Todo.Moves.Values.SelectMany(m => m).Select(m => m.ToStatus).Distinct().Select(m => new SearchPicker.Choice(m, m)).ToList()
                 : team.Select(m => new SearchPicker.Choice(m.AccountId, PeopleNames.Of(m))).ToList(), "");
             picker.Changed += id =>
             {
-                if (move) Todo.Move = Todo.Moves.FirstOrDefault(m => m.Id == id);
-                else Todo.Person = team.FirstOrDefault(m => m.AccountId == id);
                 Todo.Error = null;
+                if (move) { Todo.Issues = _found; Todo.Note = null; AskHost.SetStatus(Todo, id); }
+                else Todo.Person = team.FirstOrDefault(m => m.AccountId == id);
                 Refresh();
                 changed();
             };
             picker.OpenAt(_change);
         }
 
-        public void Lock(bool on) => _on.IsEnabled = _change.IsEnabled = _edit.IsEnabled = !on;
+        public void Lock(bool on)
+        {
+            _on.IsEnabled = _change.IsEnabled = _edit.IsEnabled = !on;
+            if (!on || _edit.Visibility != Visibility.Visible) return;
+            _edit.Visibility = Visibility.Collapsed; // what runs is what shows
+            Refresh();
+        }
+
+        public void Progress(int done, int all)
+        {
+            if (all > 1) _words.Text = $"{done} of {all}";
+            _words.Visibility = all > 1 ? Visibility.Visible : _words.Visibility;
+        }
 
         public void Refresh()
         {
             var t = Todo;
-            var to = t.Chat is { } c ? c.Kind == ChatKind.OneOnOne ? c.Title : $"{c.Title} · {c.Members.Count + 1} people" : t.Person is { } who ? PeopleNames.Of(who) : t.Wanted;
+            var many = t.Issues.Count > 1;
+            var on = t.Issues.Count == 1 ? t.Issues[0].Key : $"{t.Issues.Count} tasks";
+            var to = t.Chat is { } c ? c.Kind == ChatKind.OneOnOne ? c.Title : $"{c.Title} · {c.Members.Count + 1} people" : t.Person is { } who ? PeopleNames.Of(who) : t.Step.To;
             _title.Text = t.Type switch
             {
-                AskSteps.Move => "Move " + t.Issue, AskSteps.Comment => "Comment on " + t.Issue, AskSteps.Assign => $"Assign {t.Issue} to {to}",
-                AskSteps.Message => "Message " + to, _ => "Open New issue with this",
+                AskSteps.Move => $"Move {on} to {(t.Status.Length > 0 ? t.Status : t.Step.To)}", AskSteps.Comment => "Comment on " + on,
+                AskSteps.Assign => t.Unassign ? "Unassign " + on : $"Assign {on} to {to}", AskSteps.Priority => $"Set {on} to {t.Step.To} priority",
+                AskSteps.Due => t.Step.To.Length > 0 ? $"Make {on} due {t.Step.To}" : "Clear the due date of " + on,
+                AskSteps.Message => "Message " + to, AskSteps.Merge => "Merge " + t.Step.To, AskSteps.Open => "Open " + t.Step.To,
+                AskSteps.Jira => (t.Step.Title.Length > 0 ? t.Step.Title : "Change Jira") + (t.ForIssues ? " · " + on : ""), 
+                AskSteps.Tool => t.Step.Title.Length > 0 ? t.Step.Title : t.Step.To, _ => "Open New issue with this",
             };
             var editing = _edit.Visibility == Visibility.Visible && !t.Done;
-            _words.Text = t.Type == AskSteps.Move ? $"{t.Status}  \u2192  {t.Move?.ToStatus ?? "?"}" : t.Text;
-            _words.Visibility = t.Type == AskSteps.Assign || editing ? Visibility.Collapsed : Visibility.Visible;
+            _words.Text = t.Type switch
+            {
+                AskSteps.Move => string.Join(", ", t.Issues.GroupBy(i => i.Status).Select(g => many ? $"{g.Count()} from {g.Key}" : $"{g.Key}  \u2192  {t.Status}")),
+                AskSteps.Merge => t.Text.Length > 0 ? t.Text : "merge",
+                AskSteps.Jira or AskSteps.Tool => t.Step.To + (t.Text.Length > 0 ? "\n" + t.Text : ""), // exactly what is sent
+                AskSteps.Comment or AskSteps.Message or AskSteps.Create => t.Text,
+                _ => many ? "" : t.Issues.FirstOrDefault()?.Summary ?? "",
+            };
+            _words.Visibility = _words.Text.Length == 0 || editing && !EditsList ? Visibility.Collapsed : Visibility.Visible;
+            _list.Text = many ? Lines(t.Issues) : "";
+            _listHost.Visibility = many && !(editing && EditsList) ? Visibility.Visible : Visibility.Collapsed;
             if (!editing) _edit.Visibility = Visibility.Collapsed;
-            _change.Content = editing ? "Done" : t.Ready || t.Type is AskSteps.Comment or AskSteps.Create ? "Edit" : "Pick";
-            _change.Visibility = _on.Visibility = t.Done ? Visibility.Collapsed : Visibility.Visible;
+            _change.Content = editing ? "Done" : t.Ready || !Picks ? "Edit" : "Pick";
+            _change.Visibility = t.Done || !Editable ? Visibility.Collapsed : Visibility.Visible;
+            _on.Visibility = t.Done ? Visibility.Collapsed : Visibility.Visible;
             _done.Visibility = t.Done ? Visibility.Visible : Visibility.Collapsed;
+            _note.Text = t.Note ?? "";
+            _note.Visibility = t.Note is null || t.Done && t.Type is AskSteps.Jira or AskSteps.Tool ? Visibility.Collapsed : Visibility.Visible;
             _error.Text = t.Error ?? "";
             _error.Visibility = t.Error is null ? Visibility.Collapsed : Visibility.Visible;
         }

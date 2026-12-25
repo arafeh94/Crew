@@ -14,7 +14,7 @@ public class AskCrewTests
     private static JiraIssue Issue(string key, string title, string who) => new(key, title, "In Progress", new JiraUser(who, who), "High", Now, null, 0, 0);
 
     private static AskFacts Facts(AskPlace? place = null) => new("Mona", "Mona", Now, place ?? AskPlace.Everything,
-        [Issue("INS-2", "Slow search", "Layla"), Issue("INS-1", "Import fails", "Mona")], ["Layla Hammoud", "Nour Saadieh"], [("Release team", true)], ["backend"]);
+        [Issue("INS-2", "Slow search", "Layla"), Issue("INS-1", "Import fails", "Mona")], [("Layla Hammoud", "id-layla"), ("Nour Saadieh", "id-nour")], [("Release team", true)], ["backend"], ["To Do", "In QA", "Ready For Release"], ["INS"]);
 
     private static AskResult Says(string json) => new(json, JsonDocument.Parse(json).RootElement, "p", "m", null, 1);
 
@@ -64,6 +64,44 @@ public class AskCrewTests
         var (reply, _) = await Ask(relay);
         Assert.Equal([new AskStep("move", "INS-1", "In review", ""), new AskStep("message", "", "Layla Hammoud", "Ready for review.")], reply!.Steps);
         Assert.Empty(reply.Next); // the steps' own buttons are enough
+    }
+
+    [Fact]
+    public async Task A_group_is_a_search_and_anything_else_a_jira_call()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(Says("""
+            {"read":[],"answer":"One go.","issues":[],"next":[],"steps":[
+              {"type":"move","issue":"","jql":"status = \"In QA\"","to":"Ready For Release","text":"","title":""},
+              {"type":"priority","issue":"INS-1, ins-2","jql":"status = Done","to":"High","text":"","title":""},
+              {"type":"jira","issue":"INS-1","jql":"","to":"PUT /rest/api/3/issue/{key}","text":"{\"update\":{}}","title":"Add a label"},
+              {"type":"jira","issue":"","jql":"","to":"PUT /rest/api/3/issue/{key}","text":"","title":"No issue"},
+              {"type":"jira","issue":"INS-1","jql":"","to":"GET /rest/api/3/issue/{key}","text":"","title":"Not a change"},
+              {"type":"jira","issue":"INS-1","jql":"","to":"DELETE https://evil.test/rest/","text":"","title":"Elsewhere"},
+              {"type":"merge","issue":"","jql":"","to":"backend#412","text":"squash","title":""},
+              {"type":"due","issue":"INS-1","jql":"","to":"tomorrow","text":"","title":""}]}
+            """));
+        var (reply, _) = await Ask(relay);
+        Assert.Equal(["move", "priority", "jira", "merge"], reply!.Steps.Select(x => x.Type));
+        Assert.Equal("status = \"In QA\"", reply.Steps[0].Jql);
+        Assert.Equal(("INS-1,INS-2", ""), (reply.Steps[1].Issue, reply.Steps[1].Jql)); // named issues, never a wider search beside them
+        Assert.Contains("Layla Hammoud = id-layla", relay.Requests[0].Prompt);
+        Assert.Contains("Ready For Release", relay.Requests[0].Prompt);
+    }
+
+    [Fact]
+    public async Task Crews_own_tools_are_steps_and_showing_something_needs_no_approval()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(Says("""
+            {"read":[],"answer":"","issues":[],"next":[],"steps":[
+              {"type":"tool","issue":"","jql":"","to":"browser","text":"{\"action\":\"open\"}","title":"Open the app"},
+              {"type":"tool","issue":"","jql":"","to":"open_diff","text":"","title":"Show it"},
+              {"type":"tool","issue":"","jql":"","to":"browser","text":"[1]","title":"Not an object"}]}
+            """));
+        var (reply, _) = await Ask(relay);
+        Assert.Equal(["browser", "open_diff"], reply!.Steps.Select(x => x.To));
+        Assert.Equal([false, true], reply.Steps.Select(AskSteps.Shows));
     }
 
     [Fact]

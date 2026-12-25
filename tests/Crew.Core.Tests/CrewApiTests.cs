@@ -307,6 +307,18 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Ask_Crew_runs_the_tools_from_inside_and_reads_with_the_reading_ones_only()
+    {
+        var mcp = new CrewMcp(_host, _api);
+        Assert.Contains("[reads] team(", mcp.ToolLines());
+        Assert.DoesNotContain("[reads] delete_issue(", mcp.ToolLines());
+        Assert.InRange(mcp.ToolLines().Length, 1000, 7000); // it is in every question's prompt
+        Assert.NotEmpty(await mcp.RunToolAsync("team", "", readOnly: true, default));
+        await Assert.ThrowsAnyAsync<Exception>(() => mcp.RunToolAsync("open_issue", "{\"key\":\"A-1\"}", readOnly: true, default));
+        Assert.Contains("A-1", await mcp.RunToolAsync("open_issue", "{\"key\":\"A-1\"}", readOnly: false, default));
+    }
+
+    [Fact]
     public async Task Mcp_entry_offers_three_tools_that_find_describe_and_call_the_rest()
     {
         var port = FreePort();
