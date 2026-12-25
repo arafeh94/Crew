@@ -15,7 +15,7 @@ namespace Crew.App.Views;
 /// Ask Crew (Ctrl+Shift+Space, inside Crew's window only): a box over the dimmed page. It starts from the tab it was
 /// opened on, shown as a tag (its ✕ asks about everything), answers a question with the issues behind it, and shows
 /// what it was asked to do as steps to check: nothing runs until the button is clicked (<see cref="AskHost.RunAsync"/>).
-/// Each answer keeps the conversation until the box closes.
+/// Closing only hides it: the conversation, and an answer on its way, are there when it opens again, on any tab, until New.
 /// </summary>
 internal sealed class AskBox
 {
@@ -34,6 +34,9 @@ internal sealed class AskBox
     private readonly List<AskTurn> _turns = [];
     private CancellationTokenSource? _asking;
     private bool _running;
+    /// <summary>A question was asked: its answer (or error) shows, not the suggestions.</summary>
+    private bool _asked;
+    private readonly Button _new = new() { Content = "New", Padding = new Thickness(10, 3, 10, 4), FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
     private DependencyObject? _focusBefore;
 
     public AskBox()
@@ -46,7 +49,7 @@ internal sealed class AskBox
 
         _tagText = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
         var off = ToolButton("\uE711", "Ask about everything", 9, 20);
-        off.Click += (_, _) => { _place = AskPlace.Everything; ShowPlace(); if (_turns.Count == 0 && _asking is null) ShowStart(); _box.Focus(FocusState.Programmatic); };
+        off.Click += (_, _) => { _place = AskPlace.Everything; ShowPlace(); if (!_asked) ShowStart(); _box.Focus(FocusState.Programmatic); };
         _tag = new Border
         {
             Background = Theme.B(p.Card2), CornerRadius = new CornerRadius(6), Padding = new Thickness(9, 3, 4, 3), VerticalAlignment = VerticalAlignment.Center,
@@ -66,7 +69,17 @@ internal sealed class AskBox
         ask.Children.Add(enter);
 
         _choose = Hints(("\u2191\u2193", "Choose"));
-        var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(20, 9, 20, 9), Children = { _choose, Hints(("Esc", "Close")) } };
+        _new.Click += (_, _) =>
+        {
+            if (_running) return;
+            Stop();
+            _turns.Clear();
+            _box.Text = "";
+            ShowStart();
+            _box.Focus(FocusState.Programmatic);
+        };
+        var hints = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Children = { _choose, Hints(("Esc", "Close")) } };
+        var foot = new Grid { Padding = new Thickness(20, 9, 20, 9), Children = { _new, hints } };
         var scroll = new ScrollViewer { Content = _body, Padding = new Thickness(20, 16, 20, 18), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var panel = new Border
         {
@@ -94,21 +107,17 @@ internal sealed class AskBox
         if (IsOpen) { _box.Focus(FocusState.Programmatic); return; }
         _focusBefore = _root.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
         _place = place;
-        _turns.Clear();
-        _box.Text = "";
-        ShowPlace();
-        ShowStart();
+        ShowPlace(); // the next question is about the tab on screen now; the answer shown stays
+        if (!_asked) ShowStart();
         _root.Visibility = Visibility.Visible;
         _box.Focus(FocusState.Programmatic);
+        _box.SelectAll();
     }
 
     public void Close()
     {
         if (!IsOpen || _running) return; // approved steps finish first
-        Stop();
         _root.Visibility = Visibility.Collapsed;
-        _body.Children.Clear();
-        _rows.Clear();
         if (_focusBefore is FrameworkElement { IsLoaded: true } was) was.Focus(FocusState.Programmatic);
         _focusBefore = null;
     }
@@ -152,6 +161,8 @@ internal sealed class AskBox
 
     private void ShowStart()
     {
+        _asked = false;
+        _new.Visibility = Visibility.Collapsed;
         _rows.Clear();
         var (head, tries) = AskCrew.Suggest(_place);
         Show(List(head, tries));
@@ -187,14 +198,19 @@ internal sealed class AskBox
 
     // ---- Asking ----
 
+    /// <param name="about">The tab it was first asked from, when carrying on.</param>
     /// <param name="goOn">Carries on with the same request, now that its approved Crew tools have given their results.</param>
-    private async Task AskAsync(string question, bool goOn = false)
+    private async Task AskAsync(string question, bool goOn = false, AskPlace? about = null)
     {
         question = question.Trim();
         if (_running || question.Length == 0) return;
+        var before = _asked && _asking is null ? _body.Children.ToArray() : null; // the answer on screen
         Stop();
         var cts = _asking = new CancellationTokenSource();
-        bool Mine() => ReferenceEquals(_asking, cts) && IsOpen;
+        bool Mine() => ReferenceEquals(_asking, cts);
+        var place = about ?? _place;
+        _asked = true;
+        _new.Visibility = Visibility.Visible;
         _box.Text = question;
         _rows.Clear();
         _choose.Visibility = Visibility.Collapsed;
@@ -203,7 +219,7 @@ internal sealed class AskBox
         if (!goOn) AskHost.Recent.Add(question, DateTimeOffset.Now);
         try
         {
-            var (reply, error) = await AskHost.AskAsync(goOn ? question + "\n(The steps approved so far ran; their results are above. Answer from them, or give only the steps still missing.)" : question, _place, [.. _turns], line => _root.DispatcherQueue.TryEnqueue(() => { if (Mine()) doing.Text = line + "…"; }), cts.Token);
+            var (reply, error) = await AskHost.AskAsync(goOn ? question + "\n(The steps approved so far ran; their results are above. Answer from them, or give only the steps still missing.)" : question, place, [.. _turns], line => _root.DispatcherQueue.TryEnqueue(() => { if (Mine()) doing.Text = line + "…"; }), cts.Token);
             if (!Mine()) return;
             if (reply is null) { ShowError(question, error ?? "No answer came back."); return; }
             var issues = IssuesAsync(reply.Issues, cts.Token);
@@ -211,16 +227,19 @@ internal sealed class AskBox
             var shown = await issues;
             if (!Mine()) return;
             // Only opening something changes nothing: no approval to ask for.
-            if (steps is [{ Ready: true } only] && AskSteps.Shows(only.Step))
+            // Closed meanwhile, it waits as a step: a tab opening by itself would take the user from their work.
+            if (IsOpen && steps is [{ Ready: true } only] && AskSteps.Shows(only.Step))
             {
                 _asking = null;
+                if (before is not null) Show(before); // "open the first one": the answer it came from is still there after
+                else { _box.Text = ""; ShowStart(); }
                 Close();
                 try { await AskHost.RunAsync(steps[0], (_, _) => { }, CancellationToken.None); }
                 catch (Exception ex) { Toast(_root, ex.Message, error: true); }
                 return;
             }
             _turns.Add(new AskTurn(question, reply.Answer + (reply.Steps.Count > 0 ? " (proposed: " + string.Join("; ", reply.Steps.Select(x => $"{x.Type} {x.Issue}{x.Jql} {x.To} {x.Text}")) + ")" : "")));
-            ShowReply(question, reply, shown, steps);
+            ShowReply(question, place, reply, shown, steps);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -262,12 +281,12 @@ internal sealed class AskBox
         Show(Words("Couldn't answer: " + why), again);
     }
 
-    private void ShowReply(string question, AskReply reply, IReadOnlyList<JiraIssue> issues, AskTodo[] steps)
+    private void ShowReply(string question, AskPlace place, AskReply reply, IReadOnlyList<JiraIssue> issues, AskTodo[] steps)
     {
         Show();
         if (reply.Answer.Length > 0) _body.Children.Add(Words(reply.Answer));
         foreach (var i in steps.Length == 0 ? issues : []) _body.Children.Add(IssueCard(i));
-        if (steps.Length > 0) { ShowSteps(question, steps); return; }
+        if (steps.Length > 0) { ShowSteps(question, place, steps); return; }
         if (reply.Next.Count == 0) return;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var n in reply.Next)
@@ -290,7 +309,7 @@ internal sealed class AskBox
 
     // ---- Steps to approve ----
 
-    private void ShowSteps(string question, AskTodo[] steps)
+    private void ShowSteps(string question, AskPlace place, AskTodo[] steps)
     {
         var go = CrewButton("\uE73E", "", primary: true);
         var cancel = new Button { Content = "Cancel" };
@@ -344,7 +363,6 @@ internal sealed class AskBox
             _box.IsEnabled = true;
             foreach (var c in cards) c.Lock(false);
             Update();
-            if (!IsOpen) return;
             if (ok)
             {
                 go.Visibility = Visibility.Collapsed;
@@ -353,7 +371,8 @@ internal sealed class AskBox
             _turns.Add(new AskTurn("(I approved the steps)", string.Join("; ", steps.Select(s => $"{s.Type} {(s.Issues.Count is > 0 and <= 10 ? string.Join(",", s.Issues.Select(i => i.Key)) : "")}: {(s.Done ? "done" : s.Error ?? "not done")}")),
                 string.Join("\n", steps.Where(s => s.Result.Length > 0).Select(s => $"{s.Step.To}: {s.Result}"))));
             // A tool's result is what the request was after, or what its next step needs.
-            if (ok && steps.Any(s => s.Result.Length > 0)) { _ = AskAsync(question, goOn: true); return; }
+            if (ok && steps.Any(s => s.Result.Length > 0 && !AskSteps.Shows(s.Step))) { _ = AskAsync(question, goOn: true, place); return; }
+            if (!IsOpen) return;
             _box.Focus(FocusState.Programmatic);
             _box.SelectAll();
         };
