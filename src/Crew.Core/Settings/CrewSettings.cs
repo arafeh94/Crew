@@ -346,6 +346,9 @@ public class CrewSettings
     /// <summary>Ask Claude in the Git tab only reads. Off: Auto, for the models that have it (<see cref="Git.GitAssist.ModeFor"/>).</summary>
     public bool GitAskReadOnly { get; set; }
 
+    /// <summary>How many agents Ask Claude may have at once for parts of its work; 0: it works alone.</summary>
+    public int GitAskAgents { get; set; } = 3;
+
     /// <summary>
     /// Deleting a branch in the Git tab: "ask" (a dialog each time), "delete" (its copy on origin goes too) or "keep"
     /// (only this PC's). The dialog's Don't ask again sets it; Settings → Git changes it.
@@ -466,6 +469,9 @@ public class CrewSettings
 
     /// <summary>The Git tab's repository shortcuts (the squares under the repository block): four paths, "" for an empty one.</summary>
     public List<string> GitShortcuts { get; set; } = [];
+
+    /// <summary>Repositories opened as one project in the Git tab (<see cref="Git.LinkedProjects"/>).</summary>
+    public List<Git.LinkedProject> LinkedProjects { get; set; } = [];
 
     /// <summary>Colours chosen for projects, by folder name (#RRGGBB). Projects not listed get a fixed colour of their own.</summary>
     public Dictionary<string, string> ProjectColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);

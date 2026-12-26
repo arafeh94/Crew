@@ -40,12 +40,14 @@ public class CacheTests
     public void ActionsFingerprint_ChangesWhenBoardOrActivityChanges()
     {
         var s = TestSettings();
-        var board = new List<JiraIssue> { Issue(Sara) };
-        var a = Fingerprint.Actions(board, [], null, s, T0);
-        Assert.Equal(a, Fingerprint.Actions([Issue(Sara)], [], null, s, T0.AddDays(1)));
-        Assert.NotEqual(a, Fingerprint.Actions([Issue(Sara) with { Status = "In Review" }], [], null, s, T0));
+        static Crew.Core.Board.MyDeadline[] Mine(JiraIssue i, params string[] roles) => [new(i, roles, false)];
+        var mine = Mine(Issue(Sara), "QA");
+        var a = Fingerprint.Actions(mine, [], null, s, T0);
+        Assert.Equal(a, Fingerprint.Actions(Mine(Issue(Sara), "QA"), [], null, s, T0.AddDays(1)));
+        Assert.NotEqual(a, Fingerprint.Actions(Mine(Issue(Sara) with { Status = "In Review" }, "QA"), [], null, s, T0));
+        Assert.NotEqual(a, Fingerprint.Actions(Mine(Issue(Sara), "Lead"), [], null, s, T0));
         var ev = new CrewEvent("h9", "PROJ-1", "S", EventKind.Started, Sara, Sara, null, null, T0, false);
-        Assert.NotEqual(a, Fingerprint.Actions(board, [ev], null, s, T0));
+        Assert.NotEqual(a, Fingerprint.Actions(mine, [ev], null, s, T0));
     }
 
     [Fact]

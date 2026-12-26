@@ -92,6 +92,7 @@ internal sealed partial class GitPage
     {
         if (_shownDiff is not { } d || _repo.Length == 0) return;
         var repo = _repo;
+        ScopeChat(repo);
         string id;
         if (ReviewCard(d.Commit.Hash) is { } card && _cardThread.TryGetValue(card.Id, out var at) && at.Repo == repo) id = at.Id;
         else

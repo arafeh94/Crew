@@ -12,7 +12,8 @@ namespace Crew.Core.Git;
 public sealed record GitPlan(string Branch, string From, IReadOnlyList<string> Steps, string Message);
 
 /// <summary>A command Ask Claude offers to run in the developer's own folder: Crew runs it in a terminal on a click.</summary>
-public sealed record GitCommand(string Title, string Command);
+/// <param name="Repo">In a linked project: the name of the repository it runs in.</param>
+public sealed record GitCommand(string Title, string Command, string? Repo = null);
 
 /// <summary>How an agent's run ended: what it said, and "passed", "failed" or "not run" for its tests (null: it didn't say).</summary>
 public sealed record GitReport(string Text, string? Tests);
@@ -55,6 +56,12 @@ public sealed record GitSession(string Id, string Provider, string? Model, strin
         && Mode == mode && now - At < Keep && Context is > 0 and < MaxContext;
 }
 
+/// <summary>What Ask Claude is told while a question runs, beside its text and steps (from background threads).</summary>
+/// <param name="HasAgents">Whether a provider can have agents (<see cref="RelayAgents.HasAgents"/>).</param>
+/// <param name="Happened">What the model says before it goes on, and news of its agents.</param>
+/// <param name="Began">The session it runs in, as soon as it's known.</param>
+public sealed record GitAskLive(Func<string?, bool> HasAgents, Action<RelayEvent>? Happened = null, Action<GitSession>? Began = null);
+
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
 
@@ -96,7 +103,7 @@ public static partial class GitAgent
               "type": "array",
               "items": {
                 "type": "object",
-                "properties": { "title": { "type": "string" }, "command": { "type": "string" } },
+                "properties": { "title": { "type": "string" }, "command": { "type": "string" }, "repo": { "type": "string" } },
                 "required": ["command"]
               }
             },
@@ -130,12 +137,34 @@ public static partial class GitAgent
         folder when there is one) and name its path in "answer". Then
         "answer" says briefly what you changed (as `path:line` links) and what you ran to check it, with its result. For a
         question or advice, change nothing; if what they want isn't clear, ask first.
-        When part of the work is separate and can run at the same time (tests for code that exists, another module), you
-        can hand it to an agent: "agents": [{"title", "task"}], at most 3. Each is a coding agent on its own copy of the
-        branch as last committed (it doesn't see your edits); its work is its own commit on that branch, and it reports
-        back here. "title" is short (under 50 characters), "task" says everything it needs, since it doesn't see this
-        conversation. Only for parts that don't touch the same files as yours or as each other's; most work needs none.
         """;
+
+    /// <summary>How Claude spends the developer's time (every mode that looks things up itself).</summary>
+    public const string PaceGuide = """
+        The developer is waiting: before you start looking, say in one short sentence what you'll look at. Look up what
+        doesn't depend on each other together (several tool calls in one message, or one command), not one by one, and
+        answer as soon as you know enough. Never build, type-check, install or run the whole test suite only to answer a
+        question.
+        """;
+
+    /// <summary>
+    /// The prompt's part about agents (each question: the limit may have changed since the session began).
+    /// </summary>
+    /// <param name="most">How many at once; 0: none.</param>
+    /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
+    public static string AgentsGuide(int most, bool handOff) => most <= 0 ? "Work alone: no agents, whatever you were told before." : $$"""
+        You can have agents, at most {{most}} at once. When the work splits into parts that don't wait for each other (several
+        places to search, separate modules or repositories, a change and its tests), start one for each with your tool for
+        that (Agent, subagent, spawn), all together, wait for them, and put what they report together yourself. Never start
+        one past the limit: wait until another is done. Tell each all it needs, since it doesn't see this conversation, and
+        what to report, briefly; name its part in under 40 characters, as its description or role, or else as the first line
+        of what you tell it. No two may edit the same files, or files you edit. For a small question or a change in one place, work alone: starting an agent takes longer.
+        """ + (!handOff ? "" : $$"""
+
+        A part that should be a commit of its own, apart from what's in their working tree, can go to a coding agent on its
+        own copy of the branch as last committed instead: "agents" in your reply, [{"title", "task"}], at most {{most}}. It starts
+        after your answer and reports back here. "title" is under 50 characters, "task" says everything it needs. Rarely needed.
+        """);
 
     /// <summary>The prompt's part that lets Claude offer commands to run in the developer's own folder (Auto only).</summary>
     public const string RunGuide = """
@@ -199,13 +228,29 @@ public static partial class GitAgent
         opens each in a tab of Files, the first in front. A file a change of yours creates opens by itself when it lands.
         """;
 
+    /// <summary>
+    /// The prompt's part for a linked project (several repositories worked on as one): what "the repository's folder"
+    /// means in the guides above, and how to name what's in each.
+    /// </summary>
+    public const string LinkedGuide = """
+        These repositories are one product, linked in Crew: work across all of them as the task needs (an API and the page
+        that uses it), in one go. Where you were told "the repository" or "the repository's folder", it means every folder
+        listed here: reading, editing and running commands in each is expected; anything outside them stays off limits.
+        You start in the first one's folder: reach the others by their full paths (git -C <folder>, or cd there first).
+        Each is its own git repository with its own branch and commits. Before you change one, read its CLAUDE.md or
+        AGENTS.md when it has one: only the first one's was loaded for you.
+        Always name files with their repository first, in "answer" and in "open": `shop_web/src/app.ts:42`. In "run", add
+        "repo", the repository's name, to each command: it runs in that one's folder. For a run's log (terminal_output) name
+        that repository as the project. Never "agents" in your reply here.
+        """;
+
     public const string NextGuide = """
         Add "next": up to 3 follow-ups the developer is likely to want after this answer, each an instruction under 45
         characters ("Add a test for it", "Open a PR"). None when nothing obvious follows.
         """;
 
-    /// <summary>The most agents one answer starts, and the most follow-ups shown.</summary>
-    public const int MaxAgents = 3, MaxNext = 3;
+    /// <summary>The most agents one answer hands work to, whatever the limit, and the most follow-ups shown.</summary>
+    public const int MaxAgents = 8, MaxNext = 3;
 
     /// <summary>The same place in the prompt when Claude only reads.</summary>
     public const string ReadOnlyGuide =
@@ -266,7 +311,8 @@ public static partial class GitAgent
             var title = DiffReview.S(item, "title").Trim();
             if (title.Length == 0) title = command;
             if (title.Length > 40) title = title[..39].TrimEnd() + "…";
-            if (runs.All(r => r.Command != command)) runs.Add(new GitCommand(title, command));
+            var repo = DiffReview.S(item, "repo").Trim();
+            if (runs.All(r => r.Command != command || (r.Repo ?? "") != repo)) runs.Add(new GitCommand(title, command, repo.Length > 0 ? repo : null));
             if (runs.Count == MaxRun) break;
         }
         return runs;

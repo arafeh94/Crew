@@ -83,6 +83,7 @@ internal sealed partial class GitPage
         var repo = _repo;
         var temp = "crew/resolve-" + DateTime.Now.ToString("MMdd-HHmmss");
         if (_aiFolded) FoldAssistant(false);
+        ScopeChat(repo);
         NewThread();
         var run = _resolves[_threadId] = new ResolveRun { Repo = repo, Thread = _threadId, Folder = GitAgent.Folder(repo, temp), Temp = temp, Op = op };
         run.Line = "Starting it again in a worktree";

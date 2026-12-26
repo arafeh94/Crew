@@ -237,6 +237,25 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         return JsonDocument.Parse("{}").RootElement;
     }
 
+    /// <summary>Every tool in one line each, for a prompt (Ask Crew); the ones that only read are marked.</summary>
+    public string ToolLines(int chars = 170) => string.Join("\n", FindTools(null).Split('\n')
+        .Select(l => (ReadTools.Contains(l.Split('(')[0]) ? "[reads] " : "") + (l.Length <= chars ? l : l[..chars] + "\u2026")));
+
+    /// <summary>A tool's description and arguments, in full.</summary>
+    public string ToolHelp(string name) => DescribeTool(name);
+
+    public bool HasTool(string name) => Find(name, false) is not null;
+
+    /// <summary>Runs a tool from inside Crew and gives its words. Throws with what the tool said when it failed.</summary>
+    /// <param name="readOnly">Refuses any tool that isn't in <see cref="ReadTools"/>.</param>
+    public async Task<string> RunToolAsync(string name, string arguments, bool readOnly, CancellationToken ct)
+    {
+        using var args = JsonDocument.Parse(string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments);
+        var result = await CallToolAsync(name, args.RootElement.Clone(), readOnly, ct);
+        var text = string.Join("\n", result.Content.Select(c => c is TextContentBlock t ? t.Text : $"({c.Type})"));
+        return result.IsError == true ? throw new InvalidOperationException(text) : text;
+    }
+
     /// <summary>Runs a tool through the full server, as a tools/call to /mcp would, and hands back its result.</summary>
     private async Task<CallToolResult> CallToolAsync(string name, JsonElement? arguments, bool readOnly, CancellationToken ct)
     {

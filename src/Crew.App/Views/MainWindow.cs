@@ -7,6 +7,7 @@ using Crew.Core.Settings;
 using Crew.Core.State;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static Crew.App.Views.WindowHelpers;
@@ -45,18 +46,25 @@ public sealed partial class MainWindow : Window
     private string? _foundError;
     private int _searchRun; // which search is current; an older one's result is dropped
     private bool _allowClose;
+    private static bool _firstWindow = true;
+
+    /// <summary>Fills the screen the first time it's brought to the front; after that it keeps the size the user gives it.</summary>
+    public bool OpenMaximized { get; set; } = true;
+    public bool IsMaximized => AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
 
     public MainWindow()
     {
         Setup(this, "Crew", 1180, 780);
         KeepMinimumSize(this, 1180, 780); // the size it opens at is the smallest it goes
+        PaintBehindPage(this);
+        if (_firstWindow) HideUntilDrawn(this, WidgetHost.Instance.StartLoading); // not a theme change's: Crew would vanish for a moment
+        _firstWindow = false;
         AppWindow.Closing += (w, e) =>
         {
             if (_allowClose) return;
             e.Cancel = true;
             w.Hide();
         };
-        _actions.NewTaskFor = _quick.Prefill;
         _quick.ShowCreated = key =>
         {
             if (_panel is { } open) return open.Key == key.ToUpperInvariant(); // opened while Jira was creating it: theirs stays
@@ -99,6 +107,8 @@ public sealed partial class MainWindow : Window
         Render();
         _ = LoadWatchedAsync(); // the first poll ran before this window, and the next can be 15 minutes away
         StartWidgets();
+        // Started to the tray, no first frame comes: the widgets run all the same.
+        _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => App.RunOnUi(WidgetHost.Instance.StartLoading), TaskScheduler.Default);
         RestoreTerminals();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
         // The pinned tabs come back once the window is up (issue pages start loading in the background).
@@ -115,6 +125,9 @@ public sealed partial class MainWindow : Window
         // Only coming back from the tray needs a redraw (its "5m ago" times); polls keep a shown window current.
         // Rebuilding the whole board here made every "open this issue" (toasts, the new-issue link, the tray) slow.
         if (!AppWindow.IsVisible) Render();
+        // Still cloaked the first time (HideUntilDrawn), so the small window is never seen.
+        if (OpenMaximized && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+        OpenMaximized = false;
         WindowHelpers.BringToFront(this);
     }
 
@@ -214,6 +227,7 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _home.Focus(FocusState.Pointer));
         }
         _tabs.Loaded += FirstFocus;
+        _tabs.SelectionChanged += (_, _) => KeepSelected();
         _tabs.SelectionChanged += (_, e) => TrackMainSelection(e); // first: a docked tab picked goes to the bottom panel
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
@@ -331,6 +345,11 @@ public sealed partial class MainWindow : Window
         Grid.SetRowSpan(launcher, 2);
         Grid.SetColumn(launcher, 1);
         root.Children.Add(launcher);
+        // Ask Crew, over everything while open.
+        var ask = (FrameworkElement)AskLayer(root);
+        Grid.SetRowSpan(ask, 2);
+        Grid.SetColumnSpan(ask, 2);
+        root.Children.Add(ask);
         SyncSidebar();
         if (_dockFolded) FoldDock(true);
         return root;
@@ -432,6 +451,19 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(page,
             shown ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         if (shown) Canvas.SetZIndex(page, 1); else Canvas.SetZIndex(page, -1);
+    }
+
+    /// <summary>
+    /// A tab is always selected: the strip is a list, and Ctrl+Space or Ctrl+click on its selected tab unselects it,
+    /// which hid every page (a black window). Looked at once the change settles: a tab being moved is out for a moment.
+    /// </summary>
+    private void KeepSelected()
+    {
+        if (_tabs.SelectedItem is not null) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_tabs.SelectedItem is null && !_moving) _tabs.SelectedItem = PreviousMainTab(null);
+        });
     }
 
     private bool _homeGuarded;
@@ -1209,6 +1241,18 @@ public sealed partial class MainWindow : Window
         CloseTaskPanel();
         // After the Home tab is back in the tree (TabView drops an unselected tab's content).
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _actions.Root.StartBringIntoView());
+    }
+
+    /// <summary>Home's New issue box filled with text, to finish and create there.</summary>
+    public void NewIssue(string text)
+    {
+        _tabs.SelectedItem = _home;
+        CloseTaskPanel();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_quick.Offer(text)) WindowHelpers.Toast((FrameworkElement)_quick.Root, "Finish or cancel the open issue first.", error: true);
+            _quick.Root.StartBringIntoView();
+        });
     }
 
     public Task<Crew.Core.Jira.CreatedIssue?> ReportBug(Crew.Core.Issues.IssueDraft draft, IReadOnlyList<Crew.Core.Jira.UploadFile> files, string from)

@@ -77,6 +77,18 @@ public partial class App : Application
         UiWatch.Start(ui); // logs UI freezes ("lag:" in crew.log)
         _ = Task.Run(Crew.Core.Git.GitService.CleanScratch); // the git checks' throwaway objects from earlier runs
         Theme.Apply(AppHost.Instance.Settings.Theme);
+#if CREW_TEST
+        // The test copy: its window and nothing else (no accounts, polling, chats, notifications or updates).
+        _main = new MainWindow();
+        UiTest.Start(_main);
+#else
+        LaunchAll(ui);
+#endif
+    }
+
+#if !CREW_TEST
+    private void LaunchAll(DispatcherQueue ui)
+    {
         Toasts.Register();
         ChatNotifications.Start(); // a chat read in Crew loses its Windows notification
         UiWatch.ReportRestart(); // Crew started again by itself because its window had stopped: says so
@@ -137,6 +149,7 @@ public partial class App : Application
         if (_main is null && Directory.Exists(WidgetHost.Instance.Store.Root) && Directory.EnumerateDirectories(WidgetHost.Instance.Store.Root).Any())
             _main = new MainWindow();
     }
+#endif
 
     /// <summary>The installed package's version (each build\package.ps1 install is a new one); null when run unpackaged.</summary>
     public static string? Version()
@@ -281,6 +294,13 @@ public partial class App : Application
     {
         ShowMain();
         _main!.ShowActions();
+    }
+
+    /// <summary>Home's New issue box with text in it (a chat message's Create issue).</summary>
+    public static void NewIssue(string text)
+    {
+        ShowMain();
+        _main!.NewIssue(text);
     }
 
     /// <summary>Shows the main window with the issue open in a tab.</summary>
@@ -469,7 +489,8 @@ public partial class App : Application
     /// <param name="show">False: its tab is added and what's in front stays (a widget's terminal).</param>
     public static void OpenTerminal(TerminalSession session, bool show = true)
     {
-        if (show || _main is null) ShowMain();
+        // A linked project's run may start much later (it waited for another): Crew stays where it is, also behind another app.
+        if (_main is null || (show && Crew.App.Views.RunsView.SlotOf(session.Id) is null)) ShowMain();
         _main!.OpenTerminalTab(session, show);
     }
 
@@ -508,7 +529,7 @@ public partial class App : Application
         Theme.Apply(name);
         if (_main is null) return;
         var old = _main;
-        _main = new MainWindow();
+        _main = new MainWindow { OpenMaximized = old.OpenMaximized || old.IsMaximized }; // as the user had it
         _main.BringToFront();
         old.CloseForQuit();
     }

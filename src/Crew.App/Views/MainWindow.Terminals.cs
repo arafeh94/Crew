@@ -13,6 +13,11 @@ public sealed partial class MainWindow
     /// <summary>The session's Terminal tab, made if needed. Its icon: running, finished (check) or failed (exit code ≠ 0).</summary>
     public void OpenTerminalTab(TerminalSession session, bool select = true)
     {
+        if (RunsView.SlotOf(session.Id) is { } slot)
+        {
+            OpenRunsTab(slot.Link, slot.Repo, session, select);
+            return;
+        }
         var tag = "term:" + session.Id;
         var item = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == tag);
         if (item is null)
@@ -38,6 +43,41 @@ public sealed partial class MainWindow
             if (DockedTerminals.Contains(session.Id)) DockTab(tab, show: select);
         }
         if (select) _tabs.SelectedItem = item;
+    }
+
+    /// <summary>A linked project's runs, side by side in one tab of the bottom panel.</summary>
+    private readonly Dictionary<TabViewItem, RunsView> _runTabs = [];
+
+    private void OpenRunsTab(string link, string repo, TerminalSession session, bool select)
+    {
+        var tag = "runs:" + link;
+        var item = _runTabs.Keys.FirstOrDefault(t => t.Tag as string == tag);
+        if (item is null)
+        {
+            var view = new RunsView(link, () => _gitPage);
+            view.Add(session, repo);
+            item = new TabViewItem
+            {
+                Header = TabTitle(view.Title),
+                Tag = tag,
+                IconSource = new FontIconSource { Glyph = TerminalView.Glyph },
+                Content = Opening(Page(view.Root)),
+            };
+            var tab = item;
+            view.TitleChanged += () => tab.Header = TabTitle(view.Title);
+            _runTabs[tab] = view;
+            _tabs.TabItems.Add(tab);
+            DockTab(tab, show: select);
+        }
+        else _runTabs[item].Add(session, repo);
+        if (!select) return;
+        // In the panel straight away: picking it in the tab area first (it goes back from there) sometimes left Home picked.
+        if (_docked.TryGetValue(item, out var proxy))
+        {
+            _dock.SelectedItem = proxy;
+            FoldDock(false);
+        }
+        else _tabs.SelectedItem = item;
     }
 
     /// <summary>Each terminal's Fix buttons: its tab's, and the bottom panel's copy of the tab.</summary>
@@ -74,6 +114,7 @@ public sealed partial class MainWindow
     /// <summary>Before a tab closes: a terminal's program ends with it, without asking. True when it may close.</summary>
     private Task<bool> CloseTerminalTabAsync(TabViewItem tab)
     {
+        if (_runTabs.Remove(tab, out var runs)) runs.Close();
         if (!_terminals.TryGetValue(tab, out var t)) return Task.FromResult(true);
         _terminals.Remove(tab);
         _fixes.Remove(t.Session);
@@ -92,6 +133,8 @@ public sealed partial class MainWindow
             t.Session.Changed -= t.Changed;
             t.View.Shut();
         }
+        foreach (var view in _runTabs.Values) view.Detach();
+        _runTabs.Clear();
         _terminals.Clear();
         _fixes.Clear();
     }

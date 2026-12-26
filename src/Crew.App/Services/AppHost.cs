@@ -1171,12 +1171,24 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>How many agents Ask Claude may have at once, saved at once on its own.</summary>
+    public void SaveGitAskAgents(int most) => SaveProjectEdits(s => s.GitAskAgents = most);
+
     /// <summary>The Git tab's repository shortcuts, saved at once on their own.</summary>
     public void SaveGitShortcuts(IReadOnlyList<string> slots)
     {
         Settings.GitShortcuts = [.. slots];
         var onDisk = SettingsStore.Load();
         onDisk.GitShortcuts = [.. slots];
+        SettingsStore.Save(onDisk);
+    }
+
+    /// <summary>The Git tab's linked projects, saved at once on their own.</summary>
+    public void SaveLinkedProjects(IReadOnlyList<Crew.Core.Git.LinkedProject> links)
+    {
+        Settings.LinkedProjects = [.. links];
+        var onDisk = SettingsStore.Load();
+        onDisk.LinkedProjects = [.. links];
         SettingsStore.Save(onDisk);
     }
 
@@ -1602,6 +1614,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _ = SyncKvKeyAsync(); // the key the team shares in Jira, read with this login
         var old = _relay;
         var key = Secrets.Get(SecretNames.Relay);
+#if CREW_TEST
+        // The test copy may ask a Relay of its own: address, key and home folder, a line each.
+        if (File.Exists(Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "test-relay.txt")))
+        {
+            var at = File.ReadAllLines(Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "test-relay.txt"));
+            Environment.SetEnvironmentVariable("RELAY_HOME", at[2]);
+            _relay = new RelayClient(new Uri(at[0]), at[1]) { NoToolsFolder = Paths.NoTools };
+        }
+        else
+#endif
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools };
         Health = new ModelHealth(State, (title, body, model) =>
         {
@@ -1640,17 +1662,32 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct, bool force = false)
     {
         var now = DateTimeOffset.UtcNow;
-        var board = State.LoadBoard();
-        var events = State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24));
-        // The comments, each person's other open work and the git facts don't wait on each other: read at the same time.
+        if (Settings.MyAccountId is not { } myId) return new BriefOutcome(null, null, null, "Actions need your Jira account: test it in Settings → Jira");
+        var me = Settings.Team.FirstOrDefault(m => m.AccountId == myId) ?? Crew.Core.Issues.Handles.Me ?? new TeamMember(myId, "the user");
+        // The person's own issues, whoever they are on the team: everyone runs Crew, not only a lead.
+        IReadOnlyList<MyDeadline> mine;
+        try { mine = await MyDeadlinesAsync(ct); }
+        catch (Exception ex) when (ex is JiraException or HttpRequestException) { return new BriefOutcome(null, null, null, "Actions unavailable: " + ex.Message); }
+        var issues = mine.Select(d => d.Issue).ToList();
+        var keys = issues.Select(i => i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var events = State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24)).Where(e => keys.Contains(e.IssueKey)).ToList();
+        // The comments and the git facts don't wait on each other: read at the same time.
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var commentsTask = LatestCommentsAsync(board, ct);
-        var openWorkTask = OpenWorkAsync(ct);
-        var gitTask = BoardGitAsync(board, now, ct);
-        await Task.WhenAll(commentsTask, openWorkTask, gitTask);
-        var (comments, openWork, git) = (commentsTask.Result, openWorkTask.Result, gitTask.Result);
-        Log.Write($"timing: AI suggested actions' data in {watch.ElapsedMilliseconds} ms");
-        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, git);
+        var commentsTask = LatestCommentsAsync(issues, ct);
+        var gitTask = BoardGitAsync(issues, now, ct);
+        await Task.WhenAll(commentsTask, gitTask);
+        var (comments, git) = (commentsTask.Result, gitTask.Result);
+        Log.Write($"timing: AI suggested actions' data of {issues.Count} issue(s) in {watch.ElapsedMilliseconds} ms");
+        // Where each issue can go from its status, so the AI suggests only moves that exist: one read per status Crew hasn't met.
+        await Task.WhenAll(BriefPrompt.Pick(mine, comments, myId, now).Select(d => d.Issue)
+            .Where(i => KnownMoves(i.Key, i.Status) is null).DistinctBy(i => ProjectOf(i.Key) + "|" + i.Status)
+            .Select(async i =>
+            {
+                try { await MovesAsync(i.Key, i.Status, ct); }
+                catch (Exception ex) when (ex is JiraException or HttpRequestException) { Log.Write($"moves {i.Key}: {ex.Message}"); }
+            }));
+        IReadOnlyList<string>? Moves(JiraIssue i) => KnownMoves(i.Key, i.Status)?.Select(t => t.ToStatus).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var fingerprint = Fingerprint.Actions(mine, events, comments, Settings, now, git);
 
         BriefOutcome outcome;
         if (!force && State.GetCached("actions", fingerprint) is not null && LastBrief() is { } saved)
@@ -1659,7 +1696,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         }
         else
         {
-            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork, git), ct) with { At = now };
+            outcome = await Task.Run(() => Briefs.GenerateAsync(mine, me, events, Settings, now, ct, comments, git, Moves), ct) with { At = now };
             if (outcome.Brief is { } b)
             {
                 var json = JsonSerializer.Serialize(b, BriefService.Json);
@@ -1684,17 +1721,6 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.ClearAiCache();
         _counts = null;
         AiCacheCleared?.Invoke();
-    }
-
-    /// <summary>Each person's other open work (in review, paused…), so nobody with waiting work is called idle. Null if Jira fails.</summary>
-    private async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>?> OpenWorkAsync(CancellationToken ct)
-    {
-        try
-        {
-            return (await TeamCountsAsync(ct)).Where(r => r.OpenByStatus is not null)
-                .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
-        }
-        catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { return null; }
     }
 
     /// <summary>
@@ -1763,8 +1789,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         try
         {
             var brief = JsonSerializer.Deserialize<ActionBrief>(b.Json, BriefService.Json);
-            // A brief saved by an older Crew (prose format) has no cards: treat as none.
-            return brief is { Cards: not null } ? (brief, b.Provider, b.Model, b.At) : null;
+            // A brief saved by an older Crew (prose, or follow-ups on the whole team): treat as none.
+            return brief is { Cards: not null, Mine: true } ? (brief, b.Provider, b.Model, b.At) : null;
         }
         catch (JsonException) { return null; }
     }

@@ -22,16 +22,18 @@ namespace Crew.App.Views;
 internal sealed class AgentBar
 {
     /// <summary>A chip over the prompt: what the agent works with. <paramref name="Remove"/> null: it can't be taken off.</summary>
-    public sealed record ContextItem(string Key, string Glyph, string Label, Action? Remove);
+    /// <param name="Open">It opens something instead (a menu, at the chip): no ×.</param>
+    public sealed record ContextItem(string Key, string Glyph, string Label, Action? Remove, Action<FrameworkElement>? Open = null);
 
     private readonly Button _attach = IconButton("\uE723", "Attach files");
     private readonly Button _send = RoundButton("\uE74A", "Send");
     private readonly Button _stopButton = RoundButton("\uE71A", "Stop");
-    private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ShrinkRow _tools = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private readonly PullRequestsPage.WrapRow _context = new() { Spacing = 6, LineSpacing = 6, Visibility = Visibility.Collapsed };
     private readonly Dictionary<string, Button> _contextChips = [];
     private readonly Dictionary<string, Action?> _removers = [];
+    private readonly Dictionary<string, Action<FrameworkElement>?> _openers = [];
     private readonly Border _drop;
     private Action? _stop;
     private bool _inputShown = true;
@@ -135,9 +137,9 @@ internal sealed class AgentBar
         foreach (var b in buttons) { b.VerticalAlignment = VerticalAlignment.Center; _buttons.Children.Add(b); }
         // The row under the prompt: the paperclip and the page's tools at the left; its buttons and Send at the right.
         var toolbar = new Grid { ColumnSpacing = 6 };
-        foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        foreach (var (e, column) in new (FrameworkElement, int)[] { (_attach, 0), (_tools, 1), (_buttons, 3), (_sendHolder, 4) })
+        foreach (var (e, column) in new (FrameworkElement, int)[] { (_attach, 0), (_tools, 1), (_buttons, 2), (_sendHolder, 3) })
         {
             e.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(e, column);
@@ -190,6 +192,7 @@ internal sealed class AgentBar
             _context.Children.Remove(_contextChips[gone]);
             _contextChips.Remove(gone);
             _removers.Remove(gone);
+            _openers.Remove(gone);
         }
         for (var i = 0; i < items.Count; i++)
         {
@@ -198,14 +201,15 @@ internal sealed class AgentBar
             if (!_contextChips.TryGetValue(item.Key, out var chip))
             {
                 var key = item.Key;
-                chip = _contextChips[key] = ComposerKit.Chip(text, accent: true, glyph: item.Glyph, small: true);
-                chip.Click += (_, _) => { if (_removers.GetValueOrDefault(key) is { } remove) remove(); };
+                var made = chip = _contextChips[key] = ComposerKit.Chip(text, accent: true, glyph: item.Glyph, small: true);
+                made.Click += (_, _) => { if (_openers.GetValueOrDefault(key) is { } open) open(made); else if (_removers.GetValueOrDefault(key) is { } remove) remove(); };
             }
             else ComposerKit.SetChip(chip, item.Glyph, text);
             _removers[item.Key] = item.Remove;
+            _openers[item.Key] = item.Open;
             // One that can't be taken off is only a label: no hover, no click, no tab stop.
-            chip.IsHitTestVisible = chip.IsTabStop = item.Remove is not null;
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, item.Remove is null ? item.Label : "Take off " + item.Label);
+            chip.IsHitTestVisible = chip.IsTabStop = item.Remove is not null || item.Open is not null;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, item.Open is not null ? "Ask about " + item.Label : item.Remove is null ? item.Label : "Take off " + item.Label);
             var at = _context.Children.IndexOf(chip);
             if (at == i) continue;
             if (at >= 0) _context.Children.RemoveAt(at);
@@ -239,8 +243,10 @@ internal sealed class AgentBar
     }
 
     /// <summary>A control of the page's own beside the paperclip (Ask Claude's mode and model).</summary>
-    public void AddTool(FrameworkElement tool)
+    /// <param name="shrinks">This one gives way when the row is short of room, cutting its words (the model's name): Send always shows whole.</param>
+    public void AddTool(FrameworkElement tool, bool shrinks = false)
     {
+        if (shrinks) _tools.Shrinks = tool;
         tool.VerticalAlignment = VerticalAlignment.Center;
         _tools.Children.Add(tool);
     }
@@ -276,5 +282,39 @@ internal sealed class AgentBar
     {
         Error.Text = message;
         Error.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+}
+
+/// <summary>Its children on one line; when they don't fit, <see cref="Shrinks"/> gets narrower until they do.</summary>
+internal sealed partial class ShrinkRow : Panel
+{
+    private const double Gap = 4, Least = 44;
+
+    public FrameworkElement? Shrinks { get; set; }
+
+    protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size available)
+    {
+        foreach (var c in Children) c.Measure(new Windows.Foundation.Size(double.PositiveInfinity, available.Height));
+        var over = Taken() - available.Width;
+        if (over > 0 && Shrinks is { } s) s.Measure(new Windows.Foundation.Size(Math.Max(Least, s.DesiredSize.Width - over), available.Height));
+        return new(Math.Min(Taken(), available.Width), Children.Count == 0 ? 0 : Children.Max(c => c.DesiredSize.Height));
+    }
+
+    private double Taken()
+    {
+        var shown = Children.Where(c => c.DesiredSize.Width > 0).ToList();
+        return shown.Sum(c => c.DesiredSize.Width) + Gap * Math.Max(0, shown.Count - 1);
+    }
+
+    protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size final)
+    {
+        var x = 0.0;
+        foreach (var c in Children)
+        {
+            var d = c.DesiredSize;
+            c.Arrange(new Windows.Foundation.Rect(x, (final.Height - d.Height) / 2, d.Width, d.Height));
+            if (d.Width > 0) x += d.Width + Gap;
+        }
+        return final;
     }
 }

@@ -11,6 +11,20 @@ namespace Crew.App.Views;
 
 internal static partial class WindowHelpers
 {
+#if CREW_TEST
+    /// <summary>What a click does, for the test copy: a card or row isn't a button Windows can press in code.</summary>
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, Action> Presses = [];
+#endif
+
+    /// <summary>Tells the test copy what a click on this does; nothing in Crew itself.</summary>
+    [System.Diagnostics.Conditional("CREW_TEST")]
+    internal static void Press(FrameworkElement at, Action click)
+    {
+#if CREW_TEST
+        Presses.AddOrUpdate(at, click);
+#endif
+    }
+
     /// <summary>A Crew window is the one in front (the user is looking at Crew): open issues keep up with Jira only then.</summary>
     public static bool CrewInFront { get; private set; } = true;
 
@@ -76,6 +90,103 @@ internal static partial class WindowHelpers
     [DllImport("comctl32.dll")]
     private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    /// <summary>
+    /// Paints the window itself in the theme's page colour, under WinUI's page. WinUI leaves it unpainted, which shows
+    /// black wherever the page isn't drawn yet: the new part after maximizing, for as long as the UI thread is busy.
+    /// A brush on the window's class does nothing here (WinUI answers WM_ERASEBKGND itself), nor does a SystemBackdrop.
+    /// </summary>
+    public static void PaintBehindPage(Window w)
+    {
+        var color = Crew.App.Services.Theme.Parse(Crew.App.Services.Theme.Current.Page);
+        var brush = CreateSolidBrush((uint)(color.R | color.G << 8 | color.B << 16)); // kept as long as the window, as its proc is
+        void Fill(IntPtr h, IntPtr dc)
+        {
+            if (GetClientRect(h, out var area)) FillRect(dc, ref area, brush);
+        }
+        SubclassProc proc = (h, msg, wParam, lParam, id, data) =>
+        {
+            if (msg == WmEraseBackground)
+            {
+                Fill(h, wParam);
+                return 1;
+            }
+            var result = DefSubclassProc(h, msg, wParam, lParam);
+            if (msg == WmWindowPosChanged && GetDC(h) is var dc && dc != IntPtr.Zero)
+            {
+                Fill(h, dc);
+                ReleaseDC(h, dc);
+            }
+            return result;
+        };
+        KeptProcs.Add(proc);
+        SetWindowSubclass(WindowNative.GetWindowHandle(w), proc, 2, 0);
+    }
+
+    /// <summary>
+    /// Keeps the window off the screen (cloaked: it's shown and draws, but isn't seen) until its first frame is drawn,
+    /// so Crew starts with its page and not an empty window. <paramref name="drawn"/> runs then. A window that takes
+    /// over <see cref="CloakAtMost"/> shows anyway; one that isn't shown (started to the tray) waits, cloaked, until it is.
+    /// </summary>
+    public static void HideUntilDrawn(Window w, Action drawn)
+    {
+        var hwnd = WindowNative.GetWindowHandle(w);
+        Cloak(hwnd, true);
+        var watching = false;
+        void Watch()
+        {
+            if (watching || !w.AppWindow.IsVisible) return;
+            watching = true;
+            var started = Environment.TickCount64;
+            // From its own thread: the UI thread may be what's busy.
+            var limit = new Timer(_ => Cloak(hwnd, false), null, CloakAtMost, Timeout.InfiniteTimeSpan);
+            var frames = 0;
+            void Rendered(object? sender, RenderedEventArgs e)
+            {
+                if (++frames < 2) return; // the first can come before the page's own
+                CompositionTarget.Rendered -= Rendered;
+                limit.Dispose();
+                Cloak(hwnd, false);
+                Log.Write($"timing: window drawn in {Environment.TickCount64 - started} ms");
+                drawn();
+            }
+            CompositionTarget.Rendered += Rendered;
+        }
+        w.AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) Watch(); };
+        Watch();
+    }
+
+    private static readonly TimeSpan CloakAtMost = TimeSpan.FromSeconds(4);
+
+    private static void Cloak(IntPtr hwnd, bool on)
+    {
+        var value = on ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, ref value, sizeof(int));
+    }
+
+    private const uint WmEraseBackground = 0x0014, WmWindowPosChanged = 0x0047;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ClientArea { public int Left, Top, Right, Bottom; }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hwnd, out ClientArea area);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr dc, ref ClientArea area, IntPtr brush);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+
     /// <summary>Caption buttons (min/max/close) in the theme's colours, as tall as a tab strip in the title bar.</summary>
     public static void ThemeCaptionButtons(Window w)
     {
@@ -93,6 +204,15 @@ internal static partial class WindowHelpers
     }
 
     public static void BringToFront(Window w)
+    {
+#if CREW_TEST
+        w.AppWindow.Show(activateWindow: false); // the test copy never takes the keyboard
+#else
+        ToFront(w);
+#endif
+    }
+
+    private static void ToFront(Window w)
     {
         w.AppWindow.Show();
         if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
@@ -967,7 +1087,7 @@ internal static partial class WindowHelpers
     /// that loses work, in the critical colour (<see cref="InlineConfirm"/>'s yes); otherwise outlined.
     /// </summary>
     public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false, bool danger = false) =>
-        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13 }, label, primary, text, danger);
+        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13, Visibility = glyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed }, label, primary, text, danger);
 
     /// <summary>A <see cref="CrewButton(string, string, bool, bool, bool)"/> with a drawn icon (<see cref="BranchIcon"/>), sized like a glyph.</summary>
     public static Button CrewButton(IconElement icon, string label, bool primary = false, bool text = false, bool danger = false)
@@ -985,7 +1105,7 @@ internal static partial class WindowHelpers
                     new TextBlock { Text = label.ToUpperInvariant(), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 50 },
                 },
             },
-            Padding = new Thickness(14, 6, 16, 6),
+            Padding = new Thickness(icon.Visibility == Visibility.Visible ? 14 : 16, 6, 16, 6),
             MinHeight = 0,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -1010,6 +1130,12 @@ internal static partial class WindowHelpers
     {
         if (b.Content is not StackPanel { Children: [FontIcon icon, TextBlock text] }) return;
         icon.Glyph = glyph;
+        var shown = glyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (icon.Visibility != shown)
+        {
+            icon.Visibility = shown; // without an icon the label is in the middle
+            b.Padding = new Thickness(glyph.Length > 0 ? 14 : 16, b.Padding.Top, 16, b.Padding.Bottom);
+        }
         text.Text = label.ToUpperInvariant();
     }
 
@@ -1128,6 +1254,7 @@ internal static partial class WindowHelpers
             {
                 own.MinWidth = 0;
                 own.Width = 0;
+                own.Opacity = 0; // its × is drawn past a button with no width
                 own.IsHitTestVisible = false;
                 return;
             }
@@ -1579,6 +1706,43 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// A row of buttons kept on one line: when it doesn't fit, ‹ and › at its ends move it along (so do the wheel and
+    /// touch, <see cref="SidewaysScroll"/>). An arrow with nothing more on its side is greyed, not removed, so the row
+    /// doesn't jump under the pointer.
+    /// </summary>
+    public static FrameworkElement ArrowScroll(FrameworkElement content)
+    {
+        var scroll = SidewaysScroll(content);
+        var back = ToolButton("\uE76B", "Previous buttons", 11);
+        var on = ToolButton("\uE76C", "More buttons", 11);
+        back.Visibility = on.Visibility = Visibility.Collapsed;
+        var row = new Grid { ColumnSpacing = 4 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(scroll, 1);
+        Grid.SetColumn(on, 2);
+        row.Children.Add(back);
+        row.Children.Add(scroll);
+        row.Children.Add(on);
+        void Place()
+        {
+            // Against the whole row's width, not what the arrows leave: they'd come and go in turns near the limit.
+            back.Visibility = on.Visibility = content.ActualWidth > row.ActualWidth + 1 ? Visibility.Visible : Visibility.Collapsed;
+            back.IsEnabled = scroll.HorizontalOffset > 1;
+            on.IsEnabled = scroll.HorizontalOffset < content.ActualWidth - scroll.ViewportWidth - 1;
+        }
+        void Move(int way) => scroll.ChangeView(scroll.HorizontalOffset + way * scroll.ViewportWidth * 0.7, null, null);
+        back.Click += (_, _) => Move(-1);
+        on.Click += (_, _) => Move(1);
+        scroll.ViewChanged += (_, _) => Place();
+        scroll.SizeChanged += (_, _) => Place();
+        content.SizeChanged += (_, _) => Place();
+        row.SizeChanged += (_, _) => Place();
+        return row;
+    }
+
+    /// <summary>
     /// Hover for a row or card with controls inside. Enter and exit bubble up from those controls, so a plain
     /// PointerExited fires while the pointer is still on the row (moving from one of its buttons to another), and
     /// whatever the row changes on hover flashes off and on. <paramref name="enter"/> runs once when the pointer comes
@@ -1634,6 +1798,7 @@ internal static partial class WindowHelpers
 
     public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
+        Press(card, onClick);
         var rest = card.Background;
         var hover = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Card2);
         var pressed = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Border);

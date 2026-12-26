@@ -611,6 +611,7 @@ public partial class ChatClient(HttpClient http, Func<CancellationToken, Task<st
         var content = Str(message?["body"]?["content"]);
         var text = deleted ? "" : ChatText.Plain(content, !IsText(message?["body"]));
         var markup = deleted ? "" : ChatText.Markup(content, !IsText(message?["body"]));
+        if (!deleted && Quoted(attachments) is { } quote) markup = ChatMessages.WithQuote(quote, markup);
         // A copiable message: its code blocks, exactly as written (a Copy button takes them).
         var copy = deleted || IsText(message?["body"]) ? null : ChatText.CodeBlocks(content);
         var link = deleted ? null : ChatText.MeetingLinks(content).Concat(attachments.SelectMany(a => ChatText.MeetingLinks(Str(a?["content"])))).FirstOrDefault();

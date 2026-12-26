@@ -32,8 +32,7 @@ internal sealed partial class GitPage
         // A file's database was picked or changed in its run configuration: its open viewer reads the tables again.
         Runs.Changed += repo =>
         {
-            if (repo != _repo) return;
-            foreach (var t in _tabsHere.Tabs.Where(x => x.IsFile && x.Viewer is { Database: true })) _fileCode.ViewerCommand(t.Key, "connection");
+            foreach (var t in AllTabs(x => x.IsFile && x.Repo == repo && x.Viewer is { Database: true })) _fileCode.ViewerCommand(t.Key, "connection");
         };
         _fileCode.ViewerSql += (req, key, op, args) => _ = ViewerSqlAsync(req, key, op, args);
         _fileCode.ViewerCommandPicked += (key, id) =>
@@ -50,7 +49,7 @@ internal sealed partial class GitPage
         try
         {
             await OpenTabAsync(rel, focus: true);
-            if (_tabsHere.Tabs.FirstOrDefault(x => x.IsFile && x.Path == rel) is not { Viewer: not null } t) return;
+            if (OpenTabs(x => x.IsFile && x.Path == rel).FirstOrDefault() is not { Viewer: not null } t) return;
             if (t.View != "preview") SetView(t, "preview");
             _fileCode.ViewerCommand(t.Key, id);
         }

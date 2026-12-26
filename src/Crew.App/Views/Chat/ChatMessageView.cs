@@ -61,7 +61,8 @@ internal sealed class ChatMessageView
     /// <param name="maxWidth">The bubble's widest.</param>
     /// <param name="behind">The conversation's colour, around the faces' presence dots.</param>
     /// <param name="special">A card drawn in place of the bubble (a meeting), or null for the bubble.</param>
-    public ChatMessageView(ChatPost post, bool group, double maxWidth, string behind, Func<ChatPost, FrameworkElement?>? special = null)
+    /// <param name="menu">The right-click menu's actions besides copying.</param>
+    public ChatMessageView(ChatPost post, bool group, double maxWidth, string behind, Func<ChatPost, FrameworkElement?>? special = null, ChatMessageMenu? menu = null)
     {
         var t = Theme.Current;
         Post = post;
@@ -90,7 +91,7 @@ internal sealed class ChatMessageView
             HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Child = _body,
         };
-        _menu = new ChatCopyMenu(_bubble, () => Post);
+        _menu = new ChatCopyMenu(_bubble, () => Post, menu);
         _text.ContextFlyout = _menu.Menu;
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

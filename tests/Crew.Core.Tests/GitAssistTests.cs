@@ -40,6 +40,79 @@ public class GitAssistTests
         Assert.DoesNotContain("\"run\"", readOnly);
     }
 
+    [Theory]
+    [InlineData(3, "at most 3 at once")]
+    [InlineData(0, "Work alone")]
+    public async Task Agents_are_capped_as_set_where_the_provider_has_them(int most, string told)
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var s = new Crew.Core.Settings.CrewSettings { GitAskAgents = most };
+        s.SetJobModel(AiJob.Git, new ModelRef("claude-work", "claude-sonnet-5-6"));
+        async Task<AskRequest> Asked(bool has)
+        {
+            AskRequest? got = null;
+            GitSession? began = null;
+            var relay = new Heard(r =>
+            {
+                got = r;
+                r.OnEvent!(new RelayEvent(Session: "s1"));
+                return new AskResult("""{"answer":"ok"}""", null, "claude-work", "claude-sonnet-5-6", null, 1);
+            });
+            await GitAssist.AskAsync(relay, state, [], "why?", s, CancellationToken.None, folder: "C:/repo", live: new GitAskLive(_ => has, Began: b => began = b));
+            Assert.Equal(("s1", "auto"), (began!.Id, began.Mode));
+            Assert.True(began.Carries(new ModelRef("claude-work", "claude-sonnet-5-6"), "auto", DateTimeOffset.Now));
+            return got!;
+        }
+        var with = await Asked(has: true);
+        Assert.Equal(most, with.Agents);
+        Assert.Contains(told, with.Prompt);
+        var without = await Asked(has: false);
+        Assert.Null(without.Agents);
+        Assert.DoesNotContain("You can have agents", without.Prompt);
+    }
+
+    private sealed class Heard(Func<AskRequest, AskResult> answer) : IRelay
+    {
+        public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct) => Task.FromResult(answer(r));
+        public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RelayProviderModels>>([]);
+    }
+
+    [Fact]
+    public void A_provider_has_agents_when_its_file_or_its_base_says_so()
+    {
+        string? Read(string p) => p switch
+        {
+            "claude" => "name = \"claude\"\n[agents]\noff = [\"--disallowedTools\", \"Agent\"]\n",
+            "work" => "name = \"work\"\nextends = \"claude\"\n",
+            "codex" => "name = \"codex\"\n",
+            _ => null,
+        };
+        Assert.True(RelayAgents.HasAgents("claude", Read));
+        Assert.True(RelayAgents.HasAgents("work", Read));
+        Assert.False(RelayAgents.HasAgents("codex", Read));
+        Assert.False(RelayAgents.HasAgents("gone", Read));
+    }
+
+    [Fact]
+    public void A_linked_project_names_every_repository_and_starts_no_agents()
+    {
+        var state = new GitState("Shop", "main", false, [], [], OpenFile: "shop_web/src/app.ts", On: "shop_web",
+            Linked: new LinkedChat("Shop", [new LinkedPart("shop_backend", "C:/a/shop_backend", "main", false, ["Use uv"]), new LinkedPart("shop_web", "C:/a/shop_web", "dev", true)]));
+        var prompt = GitAssist.Prompt(state, [], "add it", Now, reads: true, changes: true);
+        Assert.Contains("- shop_backend: C:/a/shop_backend, on main\n", prompt.ReplaceLineEndings("\n"));
+        Assert.Contains("- shop_web: C:/a/shop_web, on dev (uncommitted changes)", prompt);
+        Assert.Contains("You're in shop_backend's folder.", prompt);
+        Assert.Contains("Open on screen: shop_web/src/app.ts", prompt);
+        Assert.Contains("notes for shop_backend", prompt);
+        Assert.DoesNotContain("Repository: Shop", prompt);
+        Assert.DoesNotContain("linked in Crew", GitAssist.Prompt(state with { Linked = null }, [], "add it", Now, reads: true));
+
+        var json = System.Text.Json.JsonDocument.Parse("""{"answer":"ok","agents":[{"title":"t","task":"x"}],"run":[{"title":"Web","command":"npm run dev","repo":"shop_web"},{"title":"Api","command":"npm run dev","repo":"shop_backend"}]}""").RootElement;
+        var answer = GitAgent.Parse(new AskResult(null, json, null, null, null, 0), "", [])!;
+        Assert.Null(answer.Agents);
+        Assert.Equal(["shop_web", "shop_backend"], answer.Run!.Select(r => r.Repo));
+    }
+
     [Fact]
     public void Prompt_has_the_state_the_history_and_a_cut_diff()
     {

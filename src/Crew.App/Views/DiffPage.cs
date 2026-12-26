@@ -60,6 +60,9 @@ public sealed partial class DiffPage
     /// <summary>PR mode: the one pull request compared (from the Pull Requests page, read again on Refresh); null for an issue's branches.</summary>
     private PrDetails? _pr;
 
+    /// <summary>The pull request it shows; null for branches.</summary>
+    internal PrDetails? Pr => _pr;
+
     /// <summary>An issue's branches, each against its base.</summary>
     public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, (PrDetails?)null, null) { }
 

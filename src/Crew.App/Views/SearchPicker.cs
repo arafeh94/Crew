@@ -52,6 +52,16 @@ public sealed class SearchPicker : IPicker
     /// <summary>The popup always this wide (the Git tab's repository and branch lists), whatever it lists; 0: it fits.</summary>
     public double FixedWidth { get; init; }
 
+    /// <summary>The popup on this colour (the Git tab's repository list: its side panel's); null: Windows' own.</summary>
+    public string? Surface
+    {
+        init
+        {
+            _flyout.FlyoutPresenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, Theme.B(value ?? Theme.Current.Page)));
+            _flyout.FlyoutPresenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.B(Theme.Current.Border)));
+        }
+    }
+
     public SearchPicker(string glyph, string searchHint)
     {
         _icon.Glyph = glyph;
@@ -101,8 +111,8 @@ public sealed class SearchPicker : IPicker
             _search.Text = "";
             Fill("");
             _open = true;
-            _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
             var panel = (StackPanel)_flyout.Content;
+            panel.Children[0].Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible; // the field with its icon
             panel.MaxWidth = FixedWidth > 0 ? FixedWidth : Math.Min(Math.Max(MaxPopupWidth, _button.ActualWidth), Ceiling);
             panel.MinWidth = FixedWidth > 0 ? FixedWidth : Math.Min(_button.ActualWidth, panel.MaxWidth);
         };
@@ -146,6 +156,30 @@ public sealed class SearchPicker : IPicker
     }
 
     public UIElement Root => _button;
+
+    /// <summary>A drawn icon on the button, in place of a glyph (Ask Claude's agents).</summary>
+    public UIElement? Drawn { init { if (value is not null) ((StackPanel)_button.Content).Children.Insert(0, value); } }
+
+    /// <summary>The button without a fill until the pointer is on it, as the text buttons beside it (Ask Claude's agents).</summary>
+    public bool Quiet
+    {
+        init
+        {
+            if (!value) return;
+            var (p, clear) = (Theme.Current, Theme.B(Theme.Current.Card2, 0));
+            Paint(_button, clear, Theme.Soft(p.Text3), Theme.Soft(p.Text3), Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
+            _button.Padding = new Thickness(7, 0, 7, 0);
+            ((StackPanel)_button.Content).Spacing = 5;
+        }
+    }
+
+    /// <summary>The button's name for a screen reader, when its label alone says too little ("3").</summary>
+    public string? Named { init => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, value ?? ""); }
+
+    /// <summary>
+    /// A short list of amounts: each note right after its label, and a tick at the end of the chosen row.
+    /// </summary>
+    public bool Ticks { get; init; }
 
     /// <summary>Shown while nothing is chosen.</summary>
     public string? Placeholder { get; init; }
@@ -500,7 +534,7 @@ public sealed class SearchPicker : IPicker
                 right = action;
             }
             var rich = c.Sub is not null || c.Icon is not null || c.Initials is not null;
-            var row = rich ? RichRow(c, right, Multiple ? ticked : c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick || ticked);
+            var row = Ticks ? TickRow(c, c.Tag == Selected) : rich ? RichRow(c, right, Multiple ? ticked : c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick || ticked);
             var item = new ListViewItem
             {
                 Tag = c.Tag,
@@ -510,6 +544,11 @@ public sealed class SearchPicker : IPicker
                 Margin = rich ? new Thickness(0, 1, 0, 1) : new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
+            if (Ticks)
+            {
+                item.Padding = new Thickness(12, 9, 12, 9);
+                item.Resources["ListViewItemSelectionIndicatorVisualEnabled"] = false;
+            }
             // A row with an icon shows it's chosen by Crew's picked mark (in the row), not the list's own fill and bar.
             if (rich)
             {
@@ -581,6 +620,22 @@ public sealed class SearchPicker : IPicker
         _moreRow.Padding = new Thickness(0, 6, 0, 0);
         _moreRow.Child = b;
         return b;
+    }
+
+    private static Grid TickRow(Choice c, bool chosen)
+    {
+        var p = Theme.Current;
+        var label = new TextBlock { Text = c.Label, FontSize = 13.5, MinWidth = 24, Foreground = Theme.B(p.Text1), FontWeight = chosen ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal };
+        var note = new TextBlock { Text = c.Note ?? "", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var tick = new FontIcon { Glyph = "\uE73E", FontSize = 13, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center, Visibility = chosen ? Visibility.Visible : Visibility.Collapsed };
+        var row = new Grid { ColumnSpacing = 10 };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        Grid.SetColumn(note, 1);
+        Grid.SetColumn(tick, 2);
+        row.Children.Add(label);
+        row.Children.Add(note);
+        row.Children.Add(tick);
+        return row;
     }
 
     /// <summary>

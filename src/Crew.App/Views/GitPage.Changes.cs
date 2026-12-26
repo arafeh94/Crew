@@ -59,6 +59,7 @@ internal sealed partial class GitPage
         TodoRole => TodoCard(repo, threadId, turn),
         ResolveRole => ResolveCard(repo, threadId, turn),
         RunRole => RunCard(repo, turn),
+        TouchedRole => TouchedCard(turn),
         _ => null,
     };
 
@@ -219,7 +220,7 @@ internal sealed partial class GitPage
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12, 10, 12, 10),
             Child = row,
-        }, () => { if (repo == _repo) OpenThread(id); });
+        }, () => { if (repo == ChatRepo) OpenThread(id); });
         void Show(GitThread t)
         {
             title.Text = t.Title;
@@ -263,7 +264,7 @@ internal sealed partial class GitPage
             ],
         };
         _host.GitThreads.Put(repo, child);
-        if (repo == _repo) ThreadChanged(child);
+        if (repo == ChatRepo) ThreadChanged(child);
         Log.Write($"git: Claude started an agent \"{agent.Title}\" on {agent.Plan.From}");
         _ = RunChangeAsync(card);
     }
@@ -297,9 +298,9 @@ internal sealed partial class GitPage
         {
             var since = _activity.TryGetValue(threadId, out var was) ? was.Since : DateTimeOffset.Now;
             _activity[threadId] = (label, detail, since, card.By);
-            if (repo == _repo && threadId == _threadId) ShowWorking();
+            if (repo == ChatRepo && threadId == _threadId) ShowWorking();
             // The list says what it's on, without saving each step.
-            if (repo == _repo && Thread(threadId) is { } t) ThreadChanged(t with { Status = detail.Length > 0 ? $"{label} {detail}" : label });
+            if (repo == ChatRepo && Thread(threadId) is { } t) ThreadChanged(t with { Status = detail.Length > 0 ? $"{label} {detail}" : label });
         };
         card.Ended += () => ChangeEnded(repo, threadId, card);
         _cardThread[card.Id] = (repo, threadId);
@@ -469,6 +470,7 @@ internal sealed partial class GitPage
     {
         if (card.Commit is not { } c || card.Repo != _repo) return;
         if (_aiWide) WidenAssistant(false);
+        CloseAll();
         _selBranch = card.Plan.From;
         _selCommit = c;
         _picked.Clear();

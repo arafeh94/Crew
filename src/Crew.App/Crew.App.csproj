@@ -16,6 +16,9 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>MSIX</WindowsPackageType>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- The test copy (build\test-copy.ps1). -->
+    <DefineConstants Condition="'$(CrewTest)' == 'true'">$(DefineConstants);CREW_TEST</DefineConstants>
+    <NoWarn Condition="'$(CrewTest)' == 'true'">$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
     <AppxPackageSigningEnabled Condition="'$(AppxPackageSigningEnabled)' == ''">false</AppxPackageSigningEnabled>
     <AppxBundle>Never</AppxBundle>
     <GenerateTestArtifacts>false</GenerateTestArtifacts>

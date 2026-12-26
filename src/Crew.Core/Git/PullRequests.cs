@@ -335,9 +335,13 @@ public sealed class PullRequests(IGitRunner gh)
     /// <summary>The number at the end of the pull request's address gh prints (".../pull/143").</summary>
     public static int NumberIn(string output)
     {
-        var url = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).LastOrDefault(l => l.Contains("/pull/")) ?? "";
+        var url = UrlIn(output) ?? "";
         return int.TryParse(url[(url.LastIndexOf('/') + 1)..], out var n) ? n : 0;
     }
+
+    /// <summary>The pull request's address, as gh prints it on its last line.</summary>
+    public static string? UrlIn(string output) =>
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).LastOrDefault(l => l.Contains("/pull/"));
 
     /// <summary>gh's arguments to close a pull request; a blank comment adds none.</summary>
     public static IReadOnlyList<string> CloseArgs(int number, string? comment) =>

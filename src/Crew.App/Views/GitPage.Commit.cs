@@ -185,6 +185,7 @@ internal sealed partial class GitPage
     private void OpenCommit()
     {
         if (_repo.Length == 0) return;
+        if (_link is not null) { _ = OpenLinkedCommitAsync(); return; }
         _ = ReadChangesAsync();
         ShowCommitState();
         _commitFlyout.ShowAt(_commitCell);
@@ -242,6 +243,8 @@ internal sealed partial class GitPage
         if (!_switching) _branchValue.Foreground = Theme.B(n > 0 ? changed : P.Text1);
         Hint(_branchCell, n > 0 ? $"Switch branch · {n} uncommitted change{(n == 1 ? "" : "s")}" : "Switch branch");
         ShowCommitState();
+        PartChanged();
+        ShowLinkTop();
     }
 
     /// <summary>The panel's head, its tick-all box and its buttons, for what's ticked and typed now.</summary>
@@ -328,7 +331,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The pull block clicked: pulls, pushes or publishes, as it says.</summary>
-    private Task SyncAsync() => _sync switch
+    private Task SyncAsync() => _link is not null ? SyncLinkAsync() : _sync switch
     {
         SyncKind.Push or SyncKind.Publish => PushOriginAsync(),
         SyncKind.Pull when _canPull => PullAsync(),

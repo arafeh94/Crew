@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Crew.Core.Board;
 using Crew.Core.Jira;
 using Crew.Core.Settings;
 using Crew.Core.State;
@@ -12,7 +13,7 @@ namespace Crew.Core.Ai;
 /// </summary>
 public record CardAction(string Type, string Label, string? Comment, string? Transition, string? Assignee);
 
-/// <summary>One recommended follow-up for the team lead, about one issue (or one person).</summary>
+/// <summary>One thing the person using Crew should do, about one of their issues (or, in older briefs, a person).</summary>
 public record ActionCard(
     string? IssueKey,
     string Person,
@@ -20,10 +21,12 @@ public record ActionCard(
     string Action,
     string? Comment,
     string Priority,
-    IReadOnlyList<CardAction>? Actions = null);
+    IReadOnlyList<CardAction>? Actions = null,
+    string? Role = null);
 
 /// <summary>The AI's action list. Replaces the old prose team brief.</summary>
-public record ActionBrief(string Headline, IReadOnlyList<ActionCard> Cards);
+/// <param name="Mine">About the person's own issues. False in one saved by an older Crew, which followed up on the whole team: not shown any more.</param>
+public record ActionBrief(string Headline, IReadOnlyList<ActionCard> Cards, bool Mine = false);
 
 /// <summary>Cached = reused from an identical earlier request (no AI call); At = when the answer was made.</summary>
 public record BriefOutcome(ActionBrief? Brief, string? Provider, string? Model, string? Unavailable, bool Cached = false, DateTimeOffset? At = null);
@@ -35,18 +38,21 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string[] Priorities = ["high", "medium", "low"];
 
-    public async Task<BriefOutcome> GenerateAsync(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> last24h, CrewSettings s, DateTimeOffset now, CancellationToken ct,
-        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
-        IReadOnlyDictionary<string, Git.GitFacts>? git = null)
+    /// <param name="mine">Every open issue the person holds a role on (<see cref="MyDeadlines.Of"/>).</param>
+    /// <param name="me">The person using Crew.</param>
+    public async Task<BriefOutcome> GenerateAsync(IReadOnlyList<MyDeadline> mine, TeamMember me, IReadOnlyList<CrewEvent> last24h, CrewSettings s, DateTimeOffset now, CancellationToken ct,
+        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null, IReadOnlyDictionary<string, Git.GitFacts>? git = null,
+        Func<JiraIssue, IReadOnlyList<string>?>? moves = null)
     {
+        var picked = BriefPrompt.Pick(mine, comments, me.AccountId, now);
+        if (picked.Count == 0) return new BriefOutcome(new ActionBrief("", [], Mine: true), "Crew", "", null);
         using var aiLabel = Crew.Core.Ai.AiLog.As("AI suggested actions");
         // One prompt holding the data: a model handed it in files spent its time searching them (two or three tool
         // rounds, 22 s); read at once it answers in about 8 s. Relay sends a long prompt on stdin (antigravity, Claude).
-        var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork, s.MyAccountId, git);
+        var prompt = BriefPrompt.Build(picked, me, last24h, s.Team, now, comments, git, moves);
         var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health, job: AiJob.Report);
         return r is { } ok
-            ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
+            ? new BriefOutcome(Normalize(ok.Parsed, picked, s.Team, key => BriefPrompt.AlreadyAsked(key, comments, me.AccountId, now), moves), ok.Result.Provider, ok.Result.Model, null)
             : new BriefOutcome(null, null, null, $"Actions unavailable: {error}");
     }
 
@@ -62,24 +68,45 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
         return last ?? new AskResult(null, null, null, null, "no model to try", 0);
     }
 
-    /// <summary>Drops cards about issues that aren't on the board (the model must not invent keys) and sorts by priority.</summary>
-    private static ActionBrief Normalize(ActionBrief b, IReadOnlyList<JiraIssue> board, IReadOnlyList<Settings.TeamMember> team)
+    /// <summary>
+    /// Sorts by priority and drops what the prompt forbids but a model may still write: a card about an issue that isn't
+    /// the person's, a comment where theirs was the last word (<paramref name="alreadyAsked"/>), and a card left with
+    /// nothing to click.
+    /// </summary>
+    private static ActionBrief Normalize(ActionBrief b, IReadOnlyList<MyDeadline> mine, IReadOnlyList<TeamMember> team, Func<string, bool> alreadyAsked,
+        Func<JiraIssue, IReadOnlyList<string>?>? moves)
     {
-        var keys = board.Select(i => i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var issues = mine.Select(d => d.Issue).ToList();
+        var byKey = mine.ToDictionary(d => d.Issue.Key, StringComparer.OrdinalIgnoreCase);
+        // A status the issue can't go to from here would only fail when clicked.
+        bool Runs(CardAction a, string key) => a.Type switch
+        {
+            Issues.SupportedActions.Comment => !alreadyAsked(key),
+            Issues.SupportedActions.Transition => moves?.Invoke(byKey[key].Issue) is not { Count: > 0 } to || to.Contains(a.Transition, StringComparer.OrdinalIgnoreCase),
+            _ => true,
+        };
         var cards = b.Cards
             .OfType<ActionCard>() // the AI may send null items ("cards":[null])
-            .Where(c => !string.IsNullOrWhiteSpace(c.Action))
+            .Where(c => !string.IsNullOrWhiteSpace(c.Action) && !string.IsNullOrWhiteSpace(c.IssueKey))
             .Select(c => c with
             {
-                IssueKey = string.IsNullOrWhiteSpace(c.IssueKey) ? null : c.IssueKey.Trim().ToUpperInvariant(),
+                IssueKey = c.IssueKey!.Trim().ToUpperInvariant(),
                 Priority = Priorities.Contains(c.Priority?.ToLowerInvariant()) ? c.Priority!.ToLowerInvariant() : "medium",
                 Comment = string.IsNullOrWhiteSpace(c.Comment) ? null : c.Comment.Trim(),
             })
-            .Select(c => c with { Actions = ValidActions(c, board, team) })
-            .Where(c => c.IssueKey is null || keys.Contains(c.IssueKey))
+            .Where(c => byKey.ContainsKey(c.IssueKey!))
+            .Select(c => c with
+            {
+                Role = BriefPrompt.RoleOf(byKey[c.IssueKey!], c.Role),
+                Actions = ValidActions(c, issues, team).Where(a => Runs(a, c.IssueKey!)).ToList(),
+            })
+            .Where(c => c.Actions!.Count > 0)
+            .DistinctBy(c => c.IssueKey) // one card per issue
             .OrderBy(c => Array.IndexOf(Priorities, c.Priority))
             .ToList();
-        return new ActionBrief(b.Headline, cards);
+        // The headline is about the first card the AI wrote: with cards dropped it could name one that isn't there.
+        var headline = cards.Count == 0 ? "" : cards.Count == b.Cards.Count ? b.Headline : $"{cards[0].IssueKey}: {cards[0].Issue}";
+        return new ActionBrief(headline, cards, Mine: true);
     }
 
     /// <summary>

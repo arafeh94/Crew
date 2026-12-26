@@ -21,7 +21,7 @@ internal sealed partial class GitPage
         if (turn.Role != ChatTurn.Claude || turn.Error is not null || turn.Text.Length == 0 || turn.By == "Crew") return doIt;
         var remember = CrewButton("\uE70B", "Remember", text: true);
         Hint(remember, "Keep as note");
-        remember.Click += async (_, _) => await RememberAsync(repo, remember, turn.Text);
+        remember.Click += async (_, _) => await RememberAsync(repo, Thread(repo, id)?.Link, remember, turn.Text);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
         if (doIt is not null) row.Children.Add(doIt);
         row.Children.Add(remember);
@@ -29,11 +29,14 @@ internal sealed partial class GitPage
     }
 
     /// <summary>Remember: the answer's first sentence, to edit, kept as a note for the repo.</summary>
-    private async Task RememberAsync(string repo, FrameworkElement at, string answer)
+    private async Task RememberAsync(string repo, string? link, FrameworkElement at, string answer)
     {
+        // A linked project's: kept in each of its repositories, so it holds in their own chats too.
+        var linked = link is null ? null : Links().FirstOrDefault(l => l.Id == link);
+        var (repos, where) = linked is null ? ([repo], Name(repo)) : (linked.Repos.ToList(), linked.Name);
         var box = new TextBox { Text = RepoNotes.Suggest(answer), TextWrapping = TextWrapping.Wrap, MaxLength = RepoNotes.MaxLength, Width = 320, PlaceholderText = "Note" };
-        if (!await InlineConfirm.AtAsync(at, $"Remember in {Name(repo)}?", "Remember", extra: box, glyph: "\uE70B", focusYes: false, danger: false)) return;
-        if (_host.RepoNotes.Add(repo, box.Text)) Toast(_root, $"Remembered in {Name(repo)}");
+        if (!await InlineConfirm.AtAsync(at, $"Remember in {where}?", "Remember", extra: box, glyph: "\uE70B", focusYes: false, danger: false)) return;
+        if (repos.Count(r => _host.RepoNotes.Add(r, box.Text)) > 0) Toast(_root, $"Remembered in {where}");
         else Toast(_root, box.Text.Trim().Length == 0 ? "Nothing to remember." : "Already in the notes.");
     }
 
@@ -109,8 +112,8 @@ internal sealed partial class GitPage
         var button = IconButton("\uE72D", "Share");
         button.Click += (_, _) =>
         {
-            if (Thread(_repo, _threadId) is not { Turns.Count: > 0 } thread) { Toast(_root, "Nothing to share yet."); return; }
-            ShareThread(button, _repo, _threadId, thread.IssueKey);
+            if (Thread(ChatRepo, _threadId) is not { Turns.Count: > 0 } thread) { Toast(_root, "Nothing to share yet."); return; }
+            ShareThread(button, ChatRepo, _threadId, thread.IssueKey);
         };
         return button;
     }

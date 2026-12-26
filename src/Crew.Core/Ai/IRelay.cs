@@ -28,7 +28,19 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// <param name="FreshPrompt">With <paramref name="Session"/>: what to ask, in a new session, when that one is gone.</param>
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
     IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null, bool Tools = true,
-    Action<string>? OnStep = null, TimeSpan? TimeLimit = null, string? Session = null, string? FreshPrompt = null);
+    Action<string>? OnStep = null, TimeSpan? TimeLimit = null, string? Session = null, string? FreshPrompt = null,
+    int? Agents = null, Action<RelayEvent>? OnEvent = null);
+
+/// <summary>
+/// Something that happened while an ask runs, beside its text and steps (Relay's events; from a background thread). One of:
+/// the <paramref name="Session"/> it runs in; a sentence the model <paramref name="Said"/> before it goes on; or news of
+/// one of the agents it started, by <paramref name="Agent"/> id.
+/// </summary>
+/// <param name="State">The agent's: running, done, failed or stopped; null when it didn't change.</param>
+/// <param name="Step">What the agent started doing ("Reading src/app.rs").</param>
+/// <param name="Report">What it reported back (may follow its end).</param>
+public sealed record RelayEvent(string? Session = null, string? Said = null, string? Agent = null, string? State = null, string? Title = null,
+    string? Step = null, string? Report = null, long Ms = 0, long Tokens = 0);
 
 /// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache (billed far below the rest).</param>
 /// <param name="Calls">How many times the model was called: each sends the conversation so far again. 0: Relay didn't say.</param>

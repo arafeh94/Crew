@@ -49,7 +49,7 @@ internal sealed partial class GitPage
             _tabs.Select(FilesTab);
             ShowLeft();
         }
-        var t = _tabsHere.Tabs.FirstOrDefault(o => o.Project is not null);
+        var t = OpenTabs(o => o.Project is not null).FirstOrDefault();
         if (t is null)
         {
             var view = new ProjectSettingsView(repo, Runs, new ProjectSettingsView.Host
@@ -58,6 +58,8 @@ internal sealed partial class GitPage
                 SetHidden = folders => SetHiddenOf(repo, folders),
                 Saved = () => ProjectSaved(repo),
                 Ask = ViewerAsk,
+                Linked = () => _link is { } link && link.Has(repo) ? link.Repos : [],
+                Open = other => _ = SwitchProjectTabAsync(repo, other),
             });
             t = new FileTab { Repo = repo, Path = "", Project = view };
             var tab = t;
@@ -73,10 +75,18 @@ internal sealed partial class GitPage
         if (section is not null) t.Project!.Show(section);
     }
 
+    /// <summary>Another of the linked project's repositories picked in Project settings: its settings take this one's tab (saved first, as closing does).</summary>
+    private async Task SwitchProjectTabAsync(string from, string to)
+    {
+        var was = AllTabs(o => o.Project is not null && o.Repo == from).FirstOrDefault();
+        await OpenProjectTabAsync(to);
+        if (was is not null && AllTabs(o => o.Project is not null && o.Repo == to).Any()) await CloseTabAsync(was, ask: true);
+    }
+
     /// <summary>Saved: the open files of the repo learn the formatter picked first and Format on save.</summary>
     private void ProjectSaved(string repo)
     {
-        foreach (var o in OpenTabs(o => o.IsFile && o.Repo == repo)) _ = ReadToolsAsync(o);
+        foreach (var o in AllTabs(o => o.IsFile && o.Repo == repo)) _ = ReadToolsAsync(o);
     }
 
     /// <summary>
@@ -113,8 +123,12 @@ internal sealed partial class GitPage
     private void ProjectMenuOn(FrameworkElement repoCell)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(_repo), enabled: true));
-        menu.Opening += (_, _) => { foreach (var i in menu.Items) i.IsEnabled = _repo.Length > 0; };
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            menu.Items.Add(ForRepo(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, r => _ = OpenProjectTabAsync(r)));
+        };
+        menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => { })); // an empty menu wouldn't open
         repoCell.ContextFlyout = menu;
     }
 
@@ -148,6 +162,6 @@ internal sealed partial class GitPage
     /// </summary>
     private void HiddenChanged(string repo)
     {
-        foreach (var t in OpenTabs(o => o.Project is not null && o.Repo == repo)) t.Project!.HiddenChanged();
+        foreach (var t in AllTabs(o => o.Project is not null && o.Repo == repo)) t.Project!.HiddenChanged();
     }
 }

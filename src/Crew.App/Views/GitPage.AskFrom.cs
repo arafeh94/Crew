@@ -92,14 +92,27 @@ internal sealed partial class GitPage
         session.Fix = () => _root.DispatcherQueue.TryEnqueue(() => FixRun(repo, title, command, session));
     }
 
+    /// <summary>A linked project's other repository: it's shown first, then its thread takes the failure.</summary>
+    private async Task FixInLinkAsync(string repo, string title, string command, TerminalSession session)
+    {
+        await OpenRepoLoggedAsync(repo);
+        if (repo == _repo) FixRun(repo, title, command, session);
+    }
+
     private void FixRun(string repo, string title, string command, TerminalSession session)
     {
+        if (repo != _repo && _link?.Has(repo) == true)
+        {
+            _ = FixInLinkAsync(repo, title, command, session);
+            return;
+        }
         if (repo != _repo)
         {
             Toast(_root, $"Open {Name(repo)} in the Git tab to fix it there.", error: true);
             return;
         }
         App.ShowGit();
+        ScopeChat(repo); // its files and trace are named from its folder
         var output = session.Tail(RunFailure.MostTail * 2);
         var tail = RunFailure.Tail(output);
         var refs = RunFailure.Refs(output, repo, rel => File.Exists(Path.Combine(repo, rel.Replace('/', '\\'))));

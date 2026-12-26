@@ -54,7 +54,10 @@ internal sealed partial class GitPage
     private readonly Dictionary<string, string> _viewPick = new(StringComparer.OrdinalIgnoreCase);
     private bool _wrapOn = true;
 
-    /// <summary>Each repo's open tabs (by its folder), and the ones shown now.</summary>
+    /// <summary>
+    /// Each repo's open tabs (by its folder), and the ones shown now. A linked project's repositories share one list
+    /// (by <see cref="LinkedProjects.Prefix"/> + its id); a tab is in one list only: opened on its own, a repository takes its tabs along.
+    /// </summary>
     private readonly Dictionary<string, RepoTabs> _repoTabs = new(StringComparer.OrdinalIgnoreCase);
     private RepoTabs _tabsHere = new();
     /// <summary>Saves asked of the page, by the file's key: done when it answers (true: written).</summary>
@@ -64,6 +67,8 @@ internal sealed partial class GitPage
     {
         public List<FileTab> Tabs { get; } = [];
         public FileTab? Active { get; set; }
+        /// <summary>Whose files these can be: the repository, or the linked project's.</summary>
+        public IReadOnlyList<string> Repos { get; set; } = [];
     }
 
     /// <summary>
@@ -111,6 +116,8 @@ internal sealed partial class GitPage
         /// <summary>Where its cursor was when Crew last closed (GitPlace): it opens there the first time it shows.</summary>
         public (int Line, int Col)? Resume;
         public Border Root = null!;
+        /// <summary>The repository's letters, in a linked project (its tabs are of several).</summary>
+        public Border RepoMark = null!;
         public TextBlock Name = null!;
         /// <summary>Holds the file's icon (<see cref="FileIcons.Icon"/>; a diff's, a glyph tinted when picked).</summary>
         public Border Icon = null!;
@@ -124,7 +131,20 @@ internal sealed partial class GitPage
     private FileTab? _dirShown => _fileView.Visibility == Visibility.Visible ? _activeTab : null;
     private bool FilesShown => _tabs.Selected == FilesTab;
 
-    private IEnumerable<FileTab> OpenTabs(Func<FileTab, bool> which) => _tabsHere.Tabs.Where(which);
+    /// <summary>The open tabs of the page's repository; <see cref="AllTabs"/>: of every one in the strip.</summary>
+    private IEnumerable<FileTab> OpenTabs(Func<FileTab, bool> which) => _tabsHere.Tabs.Where(t => t.Repo == _repo && which(t));
+
+    private IEnumerable<FileTab> AllTabs(Func<FileTab, bool> which) => _tabsHere.Tabs.Where(which);
+
+    /// <summary>
+    /// Something about a tab's file: the page is on its repository first. In a linked project the tab in front can be
+    /// another one's than the page's (a branch or folder of that one was picked since).
+    /// </summary>
+    private void OnTab(FileTab t, Action then)
+    {
+        if (t.Repo == _repo || t.Repo.Length == 0) then();
+        else _ = InPartAsync(t.Repo, then);
+    }
 
     /// <summary>The middle column's cover for the open files: the tab strip, the file, and its foot.</summary>
     private void FileViewIn(Grid middle)
@@ -169,7 +189,7 @@ internal sealed partial class GitPage
             if (_activeTab is { Diff: false, Formatter: not null } t) _fileCode.FormatDoc(t.Key);
             else ToggleWrap();
         });
-        Act("\uE81D", "Locate", () => { if (_activeTab is { } t) Locate(t.Path, focus: false); });
+        Act("\uE81D", "Locate", () => { if (_activeTab is { } t) OnTab(t, () => Locate(t.Path, focus: false)); });
         var more = Act("\uE712", "More", () => { });
         var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         moreMenu.Opening += (_, _) => { if (_activeTab is { } t) FillTabMenu(moreMenu, t, full: true); };
@@ -228,6 +248,7 @@ internal sealed partial class GitPage
         {
             if (_activeTab is not { IsFile: true } t) return;
             t.Cursor = (line, col, lang, eol);
+            if (t.Repo != _repo && t.Repo.Length > 0 && _dirShown == t) _ = InPartAsync(t.Repo, () => { }); // worked in: the page goes with it
             ShowFoot();
             PlaceChanged();
         };
@@ -248,7 +269,7 @@ internal sealed partial class GitPage
             switch (key)
             {
                 case "closeTab": if (_activeTab is { } t) _ = CloseTabAsync(t, ask: true); break;
-                case "runFile": if (_activeTab is { IsFile: true } r) RunFile(r.Path); break;
+                case "runFile": if (_activeTab is { IsFile: true } r) OnTab(r, () => RunFile(r.Path)); break;
                 case "nextTab": NextTab(+1); break;
                 case "prevTab": NextTab(-1); break;
                 case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
@@ -332,6 +353,10 @@ internal sealed partial class GitPage
         t.Close.Width = t.Close.Height = 20;
         t.Close.CornerRadius = new CornerRadius(4);
         t.Close.Click += (_, _) => _ = CloseTabAsync(t, ask: true);
+        t.RepoMark = BranchDropdown.Chip(MarkOf(t.Repo));
+        (t.RepoMark.MinWidth, t.RepoMark.Height) = (24, 18);
+        ShowRepoMark(t);
+        var start = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center, Children = { t.RepoMark, t.Icon } };
         var grid = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -339,7 +364,7 @@ internal sealed partial class GitPage
         var end = new Grid { Children = { t.Dot, t.Close } };
         Grid.SetColumn(t.Name, 1);
         Grid.SetColumn(end, 2);
-        grid.Children.Add(t.Icon);
+        grid.Children.Add(start);
         grid.Children.Add(t.Name);
         grid.Children.Add(end);
         t.Root = new Border
@@ -351,10 +376,11 @@ internal sealed partial class GitPage
             Child = grid,
             Background = Theme.B(p.Card, 0),
         };
-        AutomationProperties.SetName(t.Root, t.Path);
+        AutomationProperties.SetName(t.Root, "Tab " + Name(t.Repo) + "/" + t.Path);
         ShowName(t);
         Hover(t.Root, () => { t.Hovered = true; PaintTab(t); }, () => { t.Hovered = false; PaintTab(t); });
         t.Root.Tapped += (_, _) => { if (_tabsHere.Tabs.Contains(t)) _ = ShowTabAsync(t, null); };
+        Press(t.Root, () => _ = ShowTabAsync(t, null));
         t.Root.RightTapped += (_, e) =>
         {
             e.Handled = true;
@@ -365,6 +391,8 @@ internal sealed partial class GitPage
         DragToReorder(t);
         PaintTab(t);
     }
+
+    private void ShowRepoMark(FileTab t) => t.RepoMark.Visibility = _link is not null && t.Repo.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? (t.Runs ? RepoFileOps.NameOf(t.Path) + " · Run" : t.Project is not null ? ProjectSettingsView.TabName : RepoFileOps.NameOf(t.Path));
 
@@ -379,7 +407,7 @@ internal sealed partial class GitPage
         var on = t == _tabsHere.Active;
         t.Root.Background = Theme.B(on ? p.Card : p.Card2, on || t.Hovered ? (byte)255 : (byte)0);
         // Its git status's colour; edits not saved yet count as changed already (as PyCharm's).
-        var status = !t.IsFile || t.Repo != _dirRepo ? "" : FileAt(t.Path)?.Status ?? "";
+        var status = !t.IsFile ? "" : (t.Repo == _dirRepo ? FileAt(t.Path) : SideFolders.GetValueOrDefault(t.Repo)?.Files.FirstOrDefault(f => f.Path == t.Path))?.Status ?? "";
         if (status.Length == 0 && t.Dirty && t.IsFile) status = "M";
         t.Name.Foreground = Theme.B(status.Length > 0 ? ChangedFileRow.StatusColor(status) : on ? p.Text1 : p.Text2);
         t.Name.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
@@ -444,7 +472,7 @@ internal sealed partial class GitPage
         var at = tabs.IndexOf(t);
         void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
         var repoTab = t.Project is not null; // Project settings: the repo itself, no file of it
-        if (!t.Diff && !repoTab && RunLabel(t.Path) is not null)
+        if (!t.Diff && !repoTab && t.Repo == _repo && RunLabel(t.Path) is not null)
         {
             AddRunItems(menu.Items, t.Path);
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -466,21 +494,22 @@ internal sealed partial class GitPage
         Add("Close saved", "\uE711", () => _ = CloseManyAsync(tabs.Where(o => !o.Dirty).ToList()));
         Add("Close all", "\uE711", () => _ = CloseManyAsync(tabs.ToList()));
         menu.Items.Add(new MenuFlyoutSeparator());
-        var full_ = FullOf(t.Path);
+        var full_ = RepoFileOps.Full(t.Repo, t.Path);
         Add("Copy path", "\uE71B", () => CopyText(full_));
         if (!repoTab)
         {
             Add("Copy relative path", "\uE71B", () => CopyText(t.Path));
-            Add("Locate", "\uE81D", () => Locate(t.Path, focus: true));
+            Add("Locate", "\uE81D", () => OnTab(t, () => Locate(t.Path, focus: true)));
         }
-        if (!t.Diff && !repoTab) Add("Rename", "\uE8AC", () => Rename(t.Path, t.Root)); // in its row in Files
+        if (!t.Diff && !repoTab) Add("Rename", "\uE8AC", () => OnTab(t, () => Rename(t.Path, t.Root))); // in its row in Files
         Add("Show in Explorer", "\uE838", () => Reveal(full_, select: true));
         if (full)
         {
             if (!repoTab) Add("Open with app", "\uE7AC", () => OpenWithApp(full_));
             if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(full_, t.Cursor.Line));
         }
-        if (t.IsFile && FileAt(t.Path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(t.Path));
+        if (t.IsFile && (t.Repo == _repo ? FileAt(t.Path) : SideFolders.GetValueOrDefault(t.Repo)?.Files.FirstOrDefault(f => f.Path == t.Path)) is { Status: "M" or "R" })
+            Add("Show changes", "\uE8A0", () => OnTab(t, () => _ = ShowChangesAsync(t.Path)));
     }
 
     /// <summary>
@@ -502,12 +531,12 @@ internal sealed partial class GitPage
     private async Task OpenTabAsync(string rel, bool focus = false, (int Line, int Col, int Len)? at = null, bool edit = false)
     {
         if (_repo.Length == 0) return;
-        if (!edit && at is null && Crew.Core.Browser.BrowserFile.Is(rel) && !_tabsHere.Tabs.Any(o => o.IsFile && o.Path == rel))
+        if (!edit && at is null && Crew.Core.Browser.BrowserFile.Is(rel) && !OpenTabs(o => o.IsFile && o.Path == rel).Any())
         {
             await LaunchBrowserFileAsync(rel);
             return;
         }
-        var t = _tabsHere.Tabs.FirstOrDefault(o => o.IsFile && o.Path == rel);
+        var t = OpenTabs(o => o.IsFile && o.Path == rel).FirstOrDefault();
         if (t is null)
         {
             t = new FileTab { Repo = _repo, Path = rel };
@@ -531,6 +560,14 @@ internal sealed partial class GitPage
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         using var doing = UiStalls.Doing("file open " + RepoFileOps.NameOf(t.Path));
+        if (t.Repo != _repo && t.Repo.Length > 0 && _link?.Has(t.Repo) == true)
+        {
+            // Another of the linked project's: the page goes to it (at once; its read goes on behind), so what the tab
+            // does (save, run, Ask Claude) is about its own repository.
+            _ = InPartAsync(t.Repo, () => { });
+            if (t.Repo != _repo || !_tabsHere.Tabs.Contains(t)) return;
+        }
+        _fileCode.ServeRepo(t.Repo.Length > 0 ? t.Repo : null);
         var was = _tabsHere.Active;
         _tabsHere.Active = t;
         PlaceChanged();
@@ -540,6 +577,8 @@ internal sealed partial class GitPage
         PaintTab(t);
         if (FilesShown) _fileView.Visibility = Visibility.Visible;
         t.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        if (t.Root.ActualWidth == 0) // just put in the strip: once it has its place
+            _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (_tabsHere.Active == t) t.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }); });
         if (was != t) ShowAskContext();
         if (_follow && !t.Diff) Locate(t.Path, focus: false);
         _runsHost.Visibility = t.Page is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -717,7 +756,7 @@ internal sealed partial class GitPage
         _fileNote.Children.Add(new TextBlock { Text = RepoFileOps.NameOf(t.Path), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         _fileNote.Children.Add(new TextBlock { Text = t.Note ?? "Nothing here shows this file.", FontSize = 13, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        var full = FullOf(t.Path);
+        var full = RepoFileOps.Full(t.Repo, t.Path);
         if (File.Exists(full))
         {
             if (FileHandlerHost.GalleryViewerFor(t.Path) is { } offer && !FileHandlerHost.IsInstalled(offer.Slug))
@@ -972,7 +1011,7 @@ internal sealed partial class GitPage
         if (t.IsFile) _fileCode.RenameDoc(from, t.Key, FileOf(t));
         t.Configs?.Moved(rel);
         t.Icon.Child = TabIcon(t);
-        AutomationProperties.SetName(t.Root, rel);
+        AutomationProperties.SetName(t.Root, "Tab " + Name(t.Repo) + "/" + rel);
         ShowName(t);
         t.Loaded = false; // its viewer and address may differ now
         if (_dirShown == t) _ = ShowTabAsync(t, null);
@@ -988,20 +1027,75 @@ internal sealed partial class GitPage
         ShowAskContext();
     }
 
-    /// <summary>Another repo: its own tabs show (the others are kept for when it's back).</summary>
+    /// <summary>
+    /// Another repo: its own tabs show (the others are kept for when it's back). In a linked project the strip is one
+    /// for all its repositories, and stays as it is.
+    /// </summary>
     private void SwitchTabsTo(string repo)
     {
-        if (!_repoTabs.TryGetValue(repo, out var tabs)) _repoTabs[repo] = tabs = RestoreTabs(repo); // first time this run: as left
-        if (tabs == _tabsHere) return;
+        WatchFolder(repo);
+        var tabs = TabsFor(repo);
+        var same = tabs == _tabsHere;
+        if (same && _tabStrip.Children.SequenceEqual(tabs.Tabs.Select(t => (UIElement)t.Root))) return;
         _tabsHere = tabs;
         _tabStrip.Children.Clear();
-        foreach (var t in tabs.Tabs) _tabStrip.Children.Add(t.Root);
+        foreach (var t in tabs.Tabs)
+        {
+            ShowRepoMark(t);
+            PaintTab(t); // it may have been in front in the list it came from
+            _tabStrip.Children.Add(t.Root);
+        }
+        if (same && _fileView.Visibility == Visibility.Visible && tabs.Active is not null) return; // tabs joined or left it: what's in front stays
         _fileCode.ServeRepo(repo.Length > 0 ? repo : null);
-        WatchFolder(repo);
         _fileView.Visibility = Visibility.Collapsed;
-        if (FilesShown && tabs.Active is { } on) _ = ShowTabAsync(on, null);
+        if (FilesShown && tabs.Active is { } on)
+        {
+            if (on.Repo == repo) _ = ShowTabAsync(on, null);
+            else _root.DispatcherQueue.TryEnqueue(() => { if (_tabsHere == tabs && tabs.Active == on && FilesShown) _ = ShowTabAsync(on, null); }); // once this repo is open
+        }
         ShowFoot();
     }
+
+    /// <summary>The repos whose tabs were brought back this run (as Crew last left them).</summary>
+    private readonly HashSet<string> _restored = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The list the repo's tabs are in now: the linked project's (which takes in what its repositories had open on their own), or its own.</summary>
+    private RepoTabs TabsFor(string repo)
+    {
+        RepoTabs? Own(string r)
+        {
+            if (_repoTabs.Remove(r, out var own)) return own;
+            return _restored.Add(r) ? RestoreTabs(r) : null; // first time this run: as left
+        }
+        if (_link is { } link && link.Has(repo))
+        {
+            if (!_repoTabs.TryGetValue(link.Tag, out var shared)) _repoTabs[link.Tag] = shared = new RepoTabs();
+            shared.Repos = link.Repos.ToList();
+            foreach (var r in link.Repos)
+            {
+                if (Own(r) is not { } own) continue;
+                shared.Tabs.AddRange(own.Tabs);
+                if (own.Active is { } front && (shared.Active is null || r == repo)) shared.Active = front;
+            }
+            return shared;
+        }
+        if (_repoTabs.TryGetValue(repo, out var tabs)) return tabs;
+        tabs = Own(repo) ?? new RepoTabs();
+        tabs.Repos = [repo];
+        foreach (var list in _repoTabs.Values.Where(l => l.Tabs.Any(t => t.Repo == repo)))
+        {
+            // On its own now: its tabs leave the linked project's.
+            var mine = list.Tabs.Where(t => t.Repo == repo).ToList();
+            list.Tabs.RemoveAll(mine.Contains);
+            tabs.Tabs.AddRange(mine);
+            if (list.Active is { } was && mine.Contains(was)) (tabs.Active, list.Active) = (was, list.Tabs.FirstOrDefault());
+        }
+        tabs.Active ??= tabs.Tabs.FirstOrDefault();
+        return _repoTabs[repo] = tabs;
+    }
+
+    /// <summary>The list that holds a repo's tabs, when it has been open this run.</summary>
+    private RepoTabs? ListOf(string repo) => _repoTabs.TryGetValue(repo, out var own) ? own : _repoTabs.Values.FirstOrDefault(l => l.Repos.Contains(repo));
 
     /// <summary>The folder was read again: the picked tab takes in a change there (never over unsaved edits).</summary>
     private async Task RefreshTabAsync(FileTab t)
@@ -1225,16 +1319,17 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>Two files of the repo side by side.</summary>
-    private async Task CompareAsync(string left, string right)
+    /// <summary>Two files side by side; the left one can be another repository's (<paramref name="leftRepo"/>).</summary>
+    private async Task CompareAsync(string left, string right, string? leftRepo = null)
     {
         var repo = _repo;
-        var a = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, left)));
+        var a = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(leftRepo ?? repo, left)));
         var b = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, right)));
         if (repo != _repo) return;
         if (a.Text is null || b.Text is null) { Toast(_root, "Only text files can be compared.", error: true); return; }
         _compareWith = null;
-        OpenDiff($"compare:{left}|{right}", right, $"{RepoFileOps.NameOf(left)} ↔ {RepoFileOps.NameOf(right)}", (left, right, a.Text, b.Text));
+        var from = leftRepo is null || leftRepo == repo ? "" : Name(leftRepo) + "/";
+        OpenDiff($"compare:{from}{left}|{right}", right, $"{from}{RepoFileOps.NameOf(left)} ↔ {RepoFileOps.NameOf(right)}", (from + left, right, a.Text, b.Text));
     }
 
     private void OpenDiff(string key, string rel, string title, (string Left, string Right, string Old, string New) sides, Func<object?>? conflict = null)
@@ -1245,7 +1340,7 @@ internal sealed partial class GitPage
             _tabs.Select(FilesTab);
             ShowLeft();
         }
-        var t = _tabsHere.Tabs.FirstOrDefault(o => o.DiffKey == key);
+        var t = OpenTabs(o => o.DiffKey == key).FirstOrDefault();
         if (t is null)
         {
             t = new FileTab { Repo = _repo, Path = rel, DiffKey = key, Title = title };
@@ -1271,8 +1366,6 @@ internal sealed partial class GitPage
     private FileSystemWatcher? _watch;
     private string? _watching;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchSoon;
-    /// <summary>A change is on its way to the UI thread (one at a time, however many the folder sends).</summary>
-    private int _watchQueued;
     /// <summary>When the first change of a burst came: a busy folder (a build) is read at least every 2 s.</summary>
     private DateTime _watchFirst;
 
@@ -1286,7 +1379,53 @@ internal sealed partial class GitPage
         if (_watching == repo) return;
         _watch?.Dispose();
         (_watch, _watching) = (null, repo);
-        if (repo.Length == 0 || !Directory.Exists(repo)) return;
+        _watch = Watcher(repo, () => FolderChanged(repo));
+    }
+
+    /// <summary>
+    /// A linked project's other repositories, watched the same way: their folders and changes are read again half a
+    /// second after the last change.
+    /// </summary>
+    private void WatchOthers()
+    {
+        var want = _link?.Repos.Where(r => r != _repo).ToList() ?? [];
+        foreach (var gone in _otherWatches.Keys.Except(want, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            _otherWatches[gone]?.Dispose();
+            _otherWatches.Remove(gone);
+        }
+        foreach (var repo in want.Where(r => !_otherWatches.ContainsKey(r))) _otherWatches[repo] = Watcher(repo, () => OtherChanged(repo));
+    }
+
+    private readonly Dictionary<string, FileSystemWatcher?> _otherWatches = new(StringComparer.OrdinalIgnoreCase);
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _othersSoon;
+    private DateTime _othersFirst;
+
+    private void OtherChanged(string repo)
+    {
+        if (!FilesShown || !_otherWatches.ContainsKey(repo)) return;
+        if (_othersSoon is null)
+        {
+            _othersSoon = _root.DispatcherQueue.CreateTimer();
+            _othersSoon.Interval = TimeSpan.FromMilliseconds(500);
+            _othersSoon.IsRepeating = false;
+            _othersSoon.Tick += (_, _) =>
+            {
+                _ = ReadPartsAsync();
+                _ = ReadOtherFilesAsync();
+            };
+        }
+        if (_othersSoon.IsRunning && DateTime.UtcNow - _othersFirst > TimeSpan.FromSeconds(2)) return; // let it run
+        if (!_othersSoon.IsRunning) _othersFirst = DateTime.UtcNow;
+        _othersSoon.Stop();
+        _othersSoon.Start();
+    }
+
+    /// <summary>A watch on a repo's folder but not Git's own; <paramref name="changed"/> runs on the UI thread, one at a time. Null when it can't be watched.</summary>
+    private FileSystemWatcher? Watcher(string repo, Action changed)
+    {
+        if (repo.Length == 0 || !Directory.Exists(repo)) return null;
+        var queued = 0; // a change is on its way to the UI thread (one at a time, however many the folder sends)
         try
         {
             var w = new FileSystemWatcher(repo)
@@ -1299,20 +1438,21 @@ internal sealed partial class GitPage
             {
                 var rel = full.Length > repo.Length ? full[repo.Length..].TrimStart('\\', '/') : "";
                 if (rel.Equals(".git", StringComparison.OrdinalIgnoreCase) || rel.StartsWith(".git\\", StringComparison.OrdinalIgnoreCase)) return;
-                if (Interlocked.Exchange(ref _watchQueued, 1) == 0)
-                    _root.DispatcherQueue.TryEnqueue(() => { _watchQueued = 0; FolderChanged(repo); });
+                if (Interlocked.Exchange(ref queued, 1) == 0)
+                    _root.DispatcherQueue.TryEnqueue(() => { queued = 0; changed(); });
             }
             w.Created += (_, e) => Seen(e.FullPath);
             w.Deleted += (_, e) => Seen(e.FullPath);
             w.Changed += (_, e) => Seen(e.FullPath);
             w.Renamed += (_, e) => { Seen(e.OldFullPath); Seen(e.FullPath); };
-            w.Error += (_, _) => _root.DispatcherQueue.TryEnqueue(() => FolderChanged(repo)); // too much at once: read it all
+            w.Error += (_, _) => _root.DispatcherQueue.TryEnqueue(() => changed()); // too much at once: read it all
             w.EnableRaisingEvents = FilesShown;
-            _watch = w;
+            return w;
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
             Log.Write($"git files: can't watch {Name(repo)}: {First(ex.Message)}");
+            return null;
         }
     }
 
@@ -1340,8 +1480,8 @@ internal sealed partial class GitPage
     /// <summary>The folder is watched only while Files shows (it's read again when it shows).</summary>
     private void WatchWhile(bool files)
     {
-        if (_watch is null) return;
-        try { _watch.EnableRaisingEvents = files; }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
+        foreach (var w in _otherWatches.Values.Append(_watch).OfType<FileSystemWatcher>())
+            try { w.EnableRaisingEvents = files; }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
     }
 }

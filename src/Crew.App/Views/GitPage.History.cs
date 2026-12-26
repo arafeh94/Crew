@@ -66,6 +66,7 @@ internal sealed partial class GitPage
     private readonly TextBlock _branchSub = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button _createPr = CrewButton("", "Create PR", primary: true);
     private readonly Button _switchTo = CrewButton("", "Switch");
+    private readonly Button _switchAll = CrewButton("", "Switch all"); // a linked project: every repository that has the branch
     private readonly Button _mergeInto = CrewButton("", "Merge");
     private readonly ScrollViewer _graphScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly TextBlock _commitSha = new() { FontFamily = Mono, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -104,10 +105,11 @@ internal sealed partial class GitPage
         var icon = BranchIcon();
         icon.VerticalAlignment = VerticalAlignment.Center;
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { icon, _branchTitle } };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { _createPr, _switchTo, _mergeInto } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { _createPr, _switchAll, _switchTo, _mergeInto } };
         var head = new StackPanel { Spacing = 4, Padding = new Thickness(20, 14, 20, 10), Children = { titleRow, _branchSub, actions } };
         _createPr.Click += (_, _) => { if (_selBranch is { } b) CreateOrViewPr(b); };
         _switchTo.Click += async (_, _) => { if (_selBranch is { } b) await SwitchAsync(b); };
+        _switchAll.Click += (_, _) => { if (_selBranch is { } b) _ = SwitchLinkAsync(b); };
         _mergeInto.Click += async (_, _) => { if (_selBranch is { } b) await MergeAsync(b, _mergeInto); };
 
         _graphScroll.Content = new StackPanel { Padding = new Thickness(12, 0, 12, 8), Children = { _middleSkeleton, _middleEmpty, _graphHost } };
@@ -187,6 +189,7 @@ internal sealed partial class GitPage
         col.Children.Add(_graphScroll);
         col.Children.Add(_detail);
         ResizeGrip.TopRow(col, graphRow, 1, detailRow, GraphHeight, 100, 160, "Resize commit graph");
+        AllViewIn(col); // every commit of a linked project, in the branch's place
         PrViewIn(col);
         FileViewIn(col); // in the PR view's place: one of them shows at a time
         WorkViewIn(col); // the uncommitted changes (the Commit panel's Diff), over both while open
@@ -210,6 +213,7 @@ internal sealed partial class GitPage
     private void SelectBranch(string? name)
     {
         if (name is null) return;
+        CloseAll();
         var changed = name != _selBranch;
         _selBranch = name;
         _picked.Clear(); // a plain pick: this branch alone
@@ -234,6 +238,7 @@ internal sealed partial class GitPage
             : b.Ahead == 0 && b.Behind == 0 ? $"Up to date with {b.Upstream}" : $"{b.Ahead} ahead of {b.Upstream}, {b.Behind} behind")
             + $" · last commit {Ago(b.At, now)} ago" + (b.Current ? " · checked out" : "");
         _switchTo.Visibility = b is { Current: false } && b.Worktree.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _switchAll.Visibility = _link is null ? Visibility.Collapsed : _switchTo.Visibility;
         _mergeInto.Visibility = b is { Current: false } && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_mergeInto, "", $"Merge into {_current}");
         _createPr.Visibility = MainBranch() is { } main && name != main ? Visibility.Visible : Visibility.Collapsed;
@@ -395,6 +400,18 @@ internal sealed partial class GitPage
         return all[color % all.Length];
     }
 
+    /// <summary>A graph's line: straight in its lane, curved into another.</summary>
+    private static Shape GraphStroke(Point from, Point to, Brush brush)
+    {
+        if (from.X == to.X) return new Line { X1 = from.X, Y1 = from.Y, X2 = to.X, Y2 = to.Y, Stroke = brush, StrokeThickness = 2 };
+        var mid = (from.Y + to.Y) / 2;
+        var figure = new PathFigure { StartPoint = from, IsClosed = false, IsFilled = false };
+        figure.Segments.Add(new BezierSegment { Point1 = new Point(from.X, mid), Point2 = new Point(to.X, mid), Point3 = to });
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return new Microsoft.UI.Xaml.Shapes.Path { Data = geometry, Stroke = brush, StrokeThickness = 2 };
+    }
+
     private GraphCell CommitRow(GraphRow r, double graphWidth, DateTimeOffset now)
     {
         var p = P;
@@ -403,19 +420,7 @@ internal sealed partial class GitPage
         static double Y(GraphY y) => y switch { GraphY.Top => 0, GraphY.Middle => RowHeight / 2, _ => RowHeight };
         foreach (var l in r.Lines)
         {
-            var brush = Theme.B(LaneColor(l.Color));
-            if (l.FromLane == l.ToLane)
-                canvas.Children.Add(new Line { X1 = X(l.FromLane), Y1 = Y(l.FromY), X2 = X(l.ToLane), Y2 = Y(l.ToY), Stroke = brush, StrokeThickness = 2 });
-            else
-            {
-                var (from, to) = (new Point(X(l.FromLane), Y(l.FromY)), new Point(X(l.ToLane), Y(l.ToY)));
-                var mid = (from.Y + to.Y) / 2;
-                var figure = new PathFigure { StartPoint = from, IsClosed = false, IsFilled = false };
-                figure.Segments.Add(new BezierSegment { Point1 = new Point(from.X, mid), Point2 = new Point(to.X, mid), Point3 = to });
-                var geometry = new PathGeometry();
-                geometry.Figures.Add(figure);
-                canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = geometry, Stroke = brush, StrokeThickness = 2 });
-            }
+            canvas.Children.Add(GraphStroke(new Point(X(l.FromLane), Y(l.FromY)), new Point(X(l.ToLane), Y(l.ToY)), Theme.B(LaneColor(l.Color))));
         }
         // Filled: on origin; hollow: only on this PC (PaintPushed sets it once that's read).
         var dot = new Ellipse { Width = 10, Height = 10, Fill = Theme.B(LaneColor(r.Color)), Stroke = Theme.B(LaneColor(r.Color)), StrokeThickness = 2 };
@@ -615,6 +620,7 @@ internal sealed partial class GitPage
     /// <summary>Create PR: into which branch, the title and description (AI can write them), draft or not.</summary>
     private void CreatePr(FrameworkElement anchor, string branch)
     {
+        if (PartsWith(branch).Count > 1) { CreateLinkedPrs(anchor, branch); return; } // one in each repository that has it
         var p = P;
         var repo = _repo;
         var key = (repo, branch);
@@ -691,16 +697,19 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// Claude writes the pull request's title and description into the draft. With the box open they show at once;
-    /// closed, a toast says they're ready and opens the box with them.
+    /// closed, a toast says they're ready and opens the box with them. For a linked project, one text for <paramref name="all"/>.
     /// </summary>
-    private async Task WritePrAsync(FrameworkElement anchor, string repo, string branch, string target, PrDraft d)
+    private async Task WritePrAsync(FrameworkElement anchor, string repo, string branch, string target, PrDraft d, IReadOnlyList<string>? all = null, string? link = null)
     {
         d.Writing = true;
         string? failed = null;
         try
         {
-            var log = await _git.LogAsync(repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None);
-            var question = $"Write a pull request from {branch} into {target}. Its commits: " + string.Join("; ", log.Select(c => c.Subject)) +
+            string commits;
+            if (all is null) commits = string.Join("; ", (await _git.LogAsync(repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None)).Select(c => c.Subject));
+            else commits = string.Join(". ", await Task.WhenAll(all.Select(r => Task.Run(async () => $"In {Name(r)}: "
+                + (await _linkedPrs.RangeAsync(r, branch, target, CancellationToken.None) is { } range ? string.Join("; ", (await _git.LogAsync(r, [range], 30, CancellationToken.None)).Select(c => c.Subject)) : "none")))));
+            var question = $"Write a pull request from {branch} into {target}{(all is { Count: > 1 } ? ", one text for the same work in several repositories" : "")}. Its commits: " + commits +
                 ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
             var state = State();
             var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], question, _host.Settings, CancellationToken.None, _host.Health, repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
@@ -710,7 +719,7 @@ internal sealed partial class GitPage
                 var lines = answer.Text.Trim().Split('\n');
                 d.Title = lines[0].Trim().TrimStart('#', ' ');
                 d.Body = string.Join("\n", lines.Skip(1)).Trim();
-                if (IssueOfBranch(repo, branch) is { } issue)
+                if ((all ?? [repo]).Select(r => IssueOfBranch(r, branch)).FirstOrDefault(i => i is not null) is { } issue)
                 {
                     d.Title = IssueFlow.PrTitle(issue.Key, d.Title);
                     d.Body = $"{d.Body}\n\nJira: {_host.Settings.IssueUrl(issue.Key)}".Trim();
@@ -721,11 +730,11 @@ internal sealed partial class GitPage
         finally { d.Writing = false; }
         if (failed is not null) Toast(_root, $"Claude couldn't write the pull request for {branch}: {failed}", error: true);
         if (d.Done is { } open) { open(); return; }
-        if (failed is not null || !_prDrafts.ContainsKey((repo, branch))) return;
+        if (failed is not null || !_prDrafts.ContainsKey((link ?? repo, branch))) return;
         // The box was closed meanwhile: what Claude wrote waits in the draft.
         Toast(_root, $"Claude wrote the pull request for {branch}", action: ("Open", () =>
         {
-            if (_repo != repo) { Toast(_root, $"It's in {Name(repo)}: open that repo, then Create PR on {branch}."); return; }
+            if (link is not null ? _link?.Tag != link : _repo != repo) { Toast(_root, $"It's in {(link is null ? Name(repo) : Links().FirstOrDefault(l => l.Tag == link)?.Name)}: open that, then Create PR on {branch}."); return; }
             CreatePr(anchor.XamlRoot is not null ? anchor : _root, branch);
         }));
     }

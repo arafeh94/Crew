@@ -581,6 +581,7 @@ internal sealed class MonacoDiffView
             core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.WebMessageReceived += (_, e) => Received(web, e.WebMessageAsJson);
+            await AskKey.WatchAsync(core);
             core.ProcessFailed += (_, e) =>
             {
                 Log.Write($"diff view: browser {e.ProcessFailedKind}");
@@ -746,6 +747,7 @@ internal sealed class MonacoDiffView
                 case "toast" when _web is { } on: WindowHelpers.Toast(on, S("text"), B("error")); break;
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
+                case AskKey.Message: AskKey.Press(); break;
                 case "key" when S("key") == "switcher": SwitcherKey?.Invoke(); break; // Ctrl+P: the window's palette
                 case "key": Key?.Invoke(S("key")); break;
                 case "runWith": RunWith?.Invoke(I("x"), I("y")); break;

@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// A message's right-click menu, over its words and the bubble around them: Copy (what is selected, else the whole
 /// message), Copy link (the link under the pointer, else the message's only one) and Select all. In place of WinUI's
-/// own, which has no Copy until something is selected.
+/// own, which has no Copy until something is selected. The rest of the menu is <see cref="ChatMessageMenu"/>'s.
 /// </summary>
 internal sealed class ChatCopyMenu
 {
@@ -22,7 +22,8 @@ internal sealed class ChatCopyMenu
     /// <summary>The message's web links, each with the text it is in.</summary>
     public List<(TextBlock Text, Hyperlink Link, string Url)> Links { get; } = [];
 
-    public ChatCopyMenu(Border bubble, Func<ChatPost> post)
+    /// <param name="more">What a sent message offers besides copying; null for none.</param>
+    public ChatCopyMenu(Border bubble, Func<ChatPost> post, ChatMessageMenu? more = null)
     {
         bubble.ContextFlyout = Menu;
         // Handled ones too: a text that can be selected takes the press for itself.
@@ -31,13 +32,15 @@ internal sealed class ChatCopyMenu
             var point = e.GetCurrentPoint(null);
             _at = point.Properties.IsRightButtonPressed ? point.Position : null;
         }), handledEventsToo: true);
-        Menu.Opening += (_, _) => Fill(post());
+        Menu.Opening += (_, _) => Fill(post(), more, bubble);
         Menu.Closed += (_, _) => _at = null;
     }
 
-    private void Fill(ChatPost post)
+    private void Fill(ChatPost post, ChatMessageMenu? more, Border bubble)
     {
         Menu.Items.Clear();
+        if (post.Deleted || post.Id.StartsWith(ChatThreadView.Passing, StringComparison.Ordinal)) more = null; // not in Teams (yet)
+        more?.Before(Menu, post, bubble);
         var text = Menu.Target as TextBlock;
         var selected = text?.SelectedText ?? "";
         var words = selected.Length > 0 ? selected : post.Deleted ? "" : post.Copy ?? post.Text;
@@ -49,6 +52,7 @@ internal sealed class ChatCopyMenu
                 text.Focus(FocusState.Programmatic); // the selection shows only in the text with the focus
                 text.SelectAll();
             }, "Ctrl+A"));
+        more?.After(Menu, post, bubble);
     }
 
     private string? LinkHere()

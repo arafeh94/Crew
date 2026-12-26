@@ -69,7 +69,8 @@ internal sealed class AgentStatus
     /// It works: since <paramref name="since"/>, by <paramref name="by"/> (the model), on this. <paramref name="steps"/>:
     /// the steps it took so far, oldest first (the last is the one it's on while it's still "Thinking"); "Writing" folds them.
     /// </summary>
-    public void Show(string label, string detail, DateTimeOffset since, string? by, IReadOnlyList<string> steps)
+    /// <param name="named">What it said stands over this under its name already.</param>
+    public void Show(string label, string detail, DateTimeOffset since, string? by, IReadOnlyList<string> steps, bool named = false)
     {
         (_started, _by) = (since, by);
         _writing = label == "Writing";
@@ -95,7 +96,7 @@ internal sealed class AgentStatus
         }
         var (now, on) = onStep ? Split(steps[^1]) : (label, detail);
         _current.Set(now, on);
-        _name.Visibility = _writing ? Visibility.Collapsed : Visibility.Visible; // the answer above it carries the name
+        _name.Visibility = _writing || named ? Visibility.Collapsed : Visibility.Visible; // the answer above it carries the name
         Arrange();
         Root.Visibility = Visibility.Visible;
         ShowClock();

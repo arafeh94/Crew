@@ -8,13 +8,21 @@ namespace Crew.Core.Git;
 /// <summary>
 /// What the Git tab shows, for the assistant: the repo's state and what's selected. <c>WholeCommit</c>: the question is
 /// about the commit itself (Explain), so its whole diff goes; otherwise only the open file's, and cut short.
+/// <c>Linked</c>: the question is about a linked project's repositories together; <c>On</c> is then the one on screen, whose
+/// commit and file are picked.
 /// </summary>
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
     IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null, IReadOnlyList<string>? Notes = null,
     IReadOnlyList<Handlers.FileSkill>? Skills = null, Handlers.FileSkill? OpenSkill = null, string? OpenSkillText = null,
-    IReadOnlyList<Browser.BrowserTabInfo>? Browser = null);
+    IReadOnlyList<Browser.BrowserTabInfo>? Browser = null, LinkedChat? Linked = null, string? On = null);
+
+/// <summary>A linked project a question is about: all its repositories, the first one's folder the one Claude starts in.</summary>
+public sealed record LinkedChat(string Name, IReadOnlyList<LinkedPart> Parts);
+
+/// <summary>One of them: its folder, what's checked out, and the developer's notes for it.</summary>
+public sealed record LinkedPart(string Name, string Folder, string Branch, bool Dirty, IReadOnlyList<string>? Notes = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -89,7 +97,7 @@ public static class GitAssist
 
     /// <param name="reads">The model runs git in the repo's folder: it's told where to look, not sent what's there.</param>
     /// <param name="changes">Auto: it may answer with a change to make (a plan), which starts at once.</param>
-    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false, bool changes = true)
+    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false, bool changes = true, int? agents = null)
     {
         var b = new StringBuilder();
         b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
@@ -101,6 +109,7 @@ public static class GitAssist
         b.AppendLine(GitAgent.OwnSetupGuide);
         if (changes) b.AppendLine(GitAgent.RunGuide);
         if (changes) b.AppendLine(GitAgent.BrowserGuide);
+        if (reads) b.AppendLine(GitAgent.PaceGuide);
         b.AppendLine(GitAgent.CodeGuide);
         b.AppendLine(GitAgent.NextGuide);
         b.AppendLine();
@@ -109,7 +118,7 @@ public static class GitAssist
             About(history, question));
         if (reads)
         {
-            b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
+            b.AppendLine($"You're in {(s.Linked is null ? "the repository's folder" : s.Linked.Parts[0].Name + "'s folder")}. Look up only what the question needs, yourself: git show, diff, log, blame,");
             b.AppendLine(changes ? "branch -vv, stash list, or the files. For a change or a fix, work here as said above."
                 : "branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches yourself.");
         }
@@ -119,7 +128,7 @@ public static class GitAssist
             b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
             foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes);
+        AppendQuestion(b, question, changes, agents, s.Linked is not null);
         return b.ToString();
     }
 
@@ -131,7 +140,7 @@ public static class GitAssist
     /// The next question in a session carried on: it still has how to work here, the conversation and what it read, so it
     /// gets only what's on screen now, the skills it lacks, and what it <paramref name="missed"/> (turns it didn't take part in).
     /// </summary>
-    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true)
+    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true, int? agents = null)
     {
         var b = new StringBuilder();
         b.AppendLine("The developer goes on in this conversation. All you were told at its start still holds. Use what you already read and found");
@@ -146,7 +155,7 @@ public static class GitAssist
             b.AppendLine("Since your last answer:");
             foreach (var (mine, text) in missed.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "Crew: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes);
+        AppendQuestion(b, question, changes, agents, s.Linked is not null);
         return b.ToString();
     }
 
@@ -160,28 +169,41 @@ public static class GitAssist
         return [.. (carried?.Skills ?? []).Concat(added).Concat(s.Browser is { Count: > 0 } ? [BrowserSkillName] : []).Distinct()];
     }
 
-    private static void AppendQuestion(StringBuilder b, string question, bool changes)
+    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool linked)
     {
         b.AppendLine();
+        // With each question, not only a session's first: the limit may have changed since.
+        if (agents is { } most) b.AppendLine(GitAgent.AgentsGuide(most, handOff: changes && !linked)).AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for work an agent does beside yours." : ".")
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for a part that is a commit of its own." : ".")
             + " \"answer\" comes first and holds only your words, never this JSON again.");
     }
 
     /// <summary>What's on screen: the repository, its branch, what's picked and open, and what goes with it.</summary>
     private static void AppendScreen(StringBuilder b, GitState s, string question, DateTimeOffset now, bool reads, bool changes, bool knowsBrowser = false)
     {
-        b.AppendLine($"Repository: {s.Repo}");
-        b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
+        if (s.Linked is { } linked)
+        {
+            b.AppendLine($"Linked project: {linked.Name}, {linked.Parts.Count} repositories:");
+            foreach (var part in linked.Parts)
+                b.AppendLine($"- {part.Name}: {part.Folder}, on {(part.Branch.Length > 0 ? part.Branch : "a detached HEAD")}{(part.Dirty ? " (uncommitted changes)" : "")}");
+            b.AppendLine(GitAgent.LinkedGuide);
+            if (s.On is { Length: > 0 } on) b.AppendLine($"On screen: repository {on}");
+        }
+        else
+        {
+            b.AppendLine($"Repository: {s.Repo}");
+            b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
+        }
         // Explaining a commit needs none of the rest of the repo.
-        if (!s.WholeCommit && !reads) AppendRepo(b, s, question, now);
+        if (!s.WholeCommit && !reads && s.Linked is null) AppendRepo(b, s, question, now);
         // What Crew did isn't in git: the branches it left out of the last Pull all.
         if (reads && s.LastPullAll?.Where(p => p.Outcome == PullOutcome.Skipped).ToList() is { Count: > 0 } skipped)
             b.AppendLine("Skipped by the last Pull all: " + string.Join(", ", skipped.Select(p => $"{p.Branch} ({p.Reason})")));
         if (s.SelectedBranch is { } sel) b.AppendLine($"On screen: branch {sel}");
         if (s.SelectedCommit is { } c)
         {
-            b.AppendLine($"Selected commit: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
+            b.AppendLine($"Selected commit{(s.On is { Length: > 0 } where ? " in " + where : "")}: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
             if (!reads && s.CommitFiles is { Count: > 0 } files)
                 b.AppendLine("Files: " + string.Join(", ", files.Take(15).Select(f => $"{f.Status} {f.Path} +{f.Added} −{f.Removed}")) + (files.Count > 15 ? $", and {files.Count - 15} more" : ""));
             if (s.OpenFile is { Length: > 0 } open)
@@ -200,6 +222,11 @@ public static class GitAssist
         {
             b.AppendLine("The developer's notes for this repo (follow them):");
             foreach (var note in notes) b.AppendLine("- " + note);
+        }
+        foreach (var part in s.Linked?.Parts.Where(p => p.Notes is { Count: > 0 }) ?? [])
+        {
+            b.AppendLine($"The developer's notes for {part.Name} (follow them):");
+            foreach (var note in part.Notes!) b.AppendLine("- " + note);
         }
         // What the developer attached from where they were (a selection, a commit from blame or the log): AskFrom.
         if (s.Context is { Length: > 0 } attached)
@@ -222,7 +249,7 @@ public static class GitAssist
             b.AppendLine("The open .sql file's database, from its run configuration in Crew (Crew runs the file there):");
             b.AppendLine(database);
             b.AppendLine(reads
-                ? $"Look up what you need of it before you write SQL, never guess a name: Crew's database_schema tool (project \"{s.Repo}\", file \"{s.OpenFile}\") lists its tables; with tables, their columns, types and keys. Write for that engine."
+                ? $"Look up what you need of it before you write SQL, never guess a name: Crew's database_schema tool (project \"{s.On ?? s.Repo}\", file \"{(s.On is { } its && s.OpenFile?.StartsWith(its + "/", StringComparison.Ordinal) == true ? s.OpenFile[(its.Length + 1)..] : s.OpenFile)}\") lists its tables; with tables, their columns, types and keys. Write for that engine."
                 : "You can't look its tables up: write for that engine, and say which tables and columns you assumed.");
         }
     }
@@ -279,15 +306,17 @@ public static class GitAssist
     /// </param>
     /// <param name="session">The session behind the thread's last answer: carried on when it can be (<see cref="GitSession.Carries"/>).</param>
     /// <param name="missed">The thread's turns since that answer.</param>
+    /// <param name="live">Follows what it does and lets it have agents (<see cref="CrewSettings.GitAskAgents"/>); null: it works alone, as the provider has it.</param>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null,
         Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null, bool readOnly = false,
-        GitSession? session = null, IReadOnlyList<(bool Mine, string Text)>? missed = null)
+        GitSession? session = null, IReadOnlyList<(bool Mine, string Text)>? missed = null,
+        GitAskLive? live = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
         var names = state.Branches.Select(b => b.Name).ToHashSet();
-        bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
+        bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, state.Linked is null ? from : "", names)) is not null; // a linked project: no plan or agents, they are one repository's
         var now = DateTimeOffset.Now;
         var reading = readOnly || s.GitAskReadOnly;
         // Auto works in the checkout itself: it edits, installs, builds and runs the tests (GitAgent.PromptGuide).
@@ -299,23 +328,35 @@ public static class GitAssist
             // A question asked read only (cheaper) only when it can't work: in Auto the model may have to.
             var ask = mode == "auto" && !changes && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
             var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
-            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt;
+            int? agents = live is not null && folder is not null && !m.IsAuto && live.HasAgents(m.Provider) ? Math.Clamp(s.GitAskAgents, 0, GitAgent.MaxAgents) : null;
+            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes, agents)
+                : agents is not null ? Prompt(state, history, question, now, changes: changes, agents: agents) : r.Prompt;
             // A session needs a model that looks things up itself: one that only reads is sent them each time.
             var carried = folder is not null && mode == "auto" && session?.Carries(m, ask, now) == true;
             asked = (m, ask, carried);
             return r with
             {
-                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes) : whole,
+                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents) : whole,
                 Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
                 TimeLimit = ask == "auto" && changes ? RelayClient.WorkTimeout : null,
+                Agents = agents, OnEvent = live is null ? null : Happened,
             };
+        }
+        // The session is known at once: a question stopped halfway is carried on, not started over.
+        void Happened(RelayEvent e)
+        {
+            if (e.Session is { Length: > 0 } id && folder is not null && asked is { Model.Provider: { } provider, Mode: { } ran })
+                live!.Began?.Invoke(new GitSession(id, provider, asked.Model.Model, ran, DateTimeOffset.Now, Math.Max(1, asked.Carried ? session!.Context : 0),
+                    SkillsGiven(state, history, question, asked.Carried ? session : null)));
+            else live!.Happened?.Invoke(e);
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);
         return ok is { } r
             ? ((changes ? r.Parsed with { Plan = null } : r.Parsed with { Plan = null, Run = null }) with
             {
+                Agents = s.GitAskAgents > 0 && changes ? r.Parsed.Agents?.Take(s.GitAskAgents).ToList() : null,
                 Usage = Usage(r.Result), Fallback = Fallback(Model(s), r.Result),
                 Session = folder is null || asked is not { Model.Provider: { } provider, Mode: { } ran } || r.Result.Session is not { Length: > 0 } id ? null
                     : new GitSession(id, provider, asked.Model.Model, ran, DateTimeOffset.Now, r.Result.Context,
@@ -424,6 +465,18 @@ public static class GitAssist
         }
         if (auto) list.Add(RunTests);
         return new($"On {branch}", list.Take(4).ToList());
+    }
+
+    /// <summary>A linked project's starters: the same kinds of work, over all its repositories.</summary>
+    public static GitStarters LinkedStarters(LinkedChat link, bool auto)
+    {
+        var list = new List<GitStarter>();
+        if (link.Parts.Any(p => p.Dirty))
+            list.Add(new(GitStarterKind.ReviewChanges, "Review my changes", "Not committed yet, in every repo", "Review my uncommitted changes in every repository: bugs, risks, anything missing, and whether they fit together."));
+        list.Add(new(GitStarterKind.Explain, "What changed lately", "The last few days, all repos", "What changed in these repositories in the last few days? The main changes, and how they relate."));
+        list.Add(new(GitStarterKind.Tour, "Show me around", "How the repos fit together", "Give me a short tour of this project: what each repository does, and how they call each other."));
+        if (auto) list.Add(new(GitStarterKind.RunTests, "Run the tests", "In every repo, and fix what fails", "Run the tests of every repository and fix what fails"));
+        return new($"{link.Name} · {link.Parts.Count} repos", list.Take(4).ToList());
     }
 
     private static readonly GitStarter RunTests = new(GitStarterKind.RunTests, "Run the tests", "And fix what fails", "Run the tests and fix what fails");

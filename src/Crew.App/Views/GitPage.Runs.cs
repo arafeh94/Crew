@@ -111,7 +111,7 @@ internal sealed partial class GitPage
             _tabs.Select(FilesTab);
             ShowLeft();
         }
-        var t = _tabsHere.Tabs.FirstOrDefault(o => o.Runs && o.Path == rel);
+        var t = OpenTabs(o => o.Runs && o.Path == rel).FirstOrDefault();
         if (t is null)
         {
             var view = new RunConfigView(_repo, rel, Runs);
@@ -123,8 +123,8 @@ internal sealed partial class GitPage
                 PaintTab(tab);
                 if (tab == _activeTab) ShowFoot();
             };
-            view.Run = c => RunFile(tab.Path, c);
-            view.Saved += () => { foreach (var o in OpenTabs(o => o.IsFile && o.Path == tab.Path)) ShowRunTools(o); };
+            view.Run = c => OnTab(tab, () => RunFile(tab.Path, c));
+            view.Saved += () => { foreach (var o in AllTabs(o => o.IsFile && o.Repo == tab.Repo && o.Path == tab.Path)) ShowRunTools(o); };
             AddTab(t);
         }
         if (add) t.Configs!.AddNew();
@@ -178,7 +178,7 @@ internal sealed partial class GitPage
             if (await RunSqlAsync(repo, rel, c, runs) && kept) Runs.Used(repo, c, DateTimeOffset.Now);
             return;
         }
-        if (OpenTabs(t => t.IsFile && t.Repo == repo && t.Path == rel && t.Dirty).FirstOrDefault() is { } edited && !await SaveTabAsync(edited))
+        if (AllTabs(t => t.IsFile && t.Repo == repo && t.Path == rel && t.Dirty).FirstOrDefault() is { } edited && !await SaveTabAsync(edited))
         {
             Toast(_root, $"{name} isn't saved: not run", error: true);
             return;
@@ -219,7 +219,7 @@ internal sealed partial class GitPage
         if (runs.ConnectionOf(c) is not { } connection) return false;
         var name = RepoFileOps.NameOf(rel);
         var engine = connection.Engine;
-        var open = OpenTabs(t => t.IsFile && t.Repo == repo && t.Path == rel).FirstOrDefault();
+        var open = AllTabs(t => t.IsFile && t.Repo == repo && t.Path == rel).FirstOrDefault();
         var editor = open is null ? null : await _fileCode.SelectionAsync(open.Key);
         string text;
         if (editor is not null) text = editor.Text;

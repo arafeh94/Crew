@@ -17,15 +17,18 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    /// <summary>A command's turn: Text is the command, Plan [title].</summary>
+    /// <summary>A command's turn: Text is the command, Plan [title], and in a linked project the repository's folder.</summary>
     private const string RunRole = "run";
 
-    private static ChatTurn RunTurn(GitCommand c) => new(RunRole, c.Command, DateTimeOffset.Now, Plan: [c.Title]);
+    private static ChatTurn RunTurn(GitCommand c, LinkedProject? link) =>
+        new(RunRole, c.Command, DateTimeOffset.Now, Plan: link is null ? [c.Title] : [c.Title, link.Repos.FirstOrDefault(r => string.Equals(Name(r), c.Repo, StringComparison.OrdinalIgnoreCase)) ?? link.Repos[0]]);
 
     private FrameworkElement RunCard(string repo, ChatTurn turn)
     {
         var p = P;
         var title = turn.Plan is [{ Length: > 0 } t, ..] ? t : turn.Text;
+        var linked = turn.Plan is [_, { Length: > 0 }, ..];
+        if (linked) repo = turn.Plan![1];
         var run = CrewButton("\uE768", "Run", primary: true);
         run.Click += (_, _) => RunCommand(repo, title, turn.Text);
         var words = new StackPanel
@@ -34,7 +37,7 @@ internal sealed partial class GitPage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 },
+                new TextBlock { Text = linked ? $"{title} · {Name(repo)}" : title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 },
                 new TextBlock
                 {
                     Text = turn.Text,

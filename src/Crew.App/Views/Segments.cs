@@ -33,7 +33,8 @@ public sealed class Segments
     /// <param name="margin">Lines the row up with the cards under it.</param>
     /// <param name="iconsOnly">Icons without their labels (the file view's Preview · Code · Editor): each label is the
     /// segment's name, shown on a long hover.</param>
-    public Segments(IReadOnlyList<(string Glyph, string Label)> items, Thickness margin, bool iconsOnly = false)
+    /// <param name="marks">Something before a segment's label in place of an icon (a repository's letters).</param>
+    public Segments(IReadOnlyList<(string Glyph, string Label)> items, Thickness margin, bool iconsOnly = false, IReadOnlyList<FrameworkElement?>? marks = null)
     {
         var p = Crew.App.Services.Theme.Current;
         _row = new Grid { ColumnSpacing = 2 };
@@ -64,6 +65,7 @@ public sealed class Segments
                 Select(index);
                 Picked?.Invoke(index);
             };
+            if (marks?[i] is { } mark) ((StackPanel)box.Content).Children.Insert(0, mark);
             if (items[i].Glyph.Length == 0) icon.Visibility = Visibility.Collapsed; // a label-only segment
             // No label = an icon-only segment (the "back to top" arrow): as narrow as its icon.
             var bare = iconsOnly || items[i].Label.Length == 0;

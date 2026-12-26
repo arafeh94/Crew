@@ -81,12 +81,15 @@ internal sealed class ChatThreadView
     }
 
     /// <summary>A message being sent: what is in it, and the files already in OneDrive (a retry doesn't send them again).</summary>
-    private sealed record Outgoing(ChatThread Chat, Sheet Sheet, ChatPost Post, string Text, IReadOnlyList<UploadFile> Files)
+    private sealed record Outgoing(ChatThread Chat, Sheet Sheet, ChatPost Post, string Text, IReadOnlyList<UploadFile> Files, ChatPost? ReplyTo = null)
     {
         public readonly Dictionary<UploadFile, SharedFile> Shared = new(ReferenceEqualityComparer.Instance);
     }
 
-    private const string Passing = "\u0003sending:";
+    private readonly ChatMessageMenu _messageMenu;
+
+    /// <summary>How the id of a message still going out starts.</summary>
+    internal const string Passing = "\u0003sending:";
 
     /// <param name="background">The colour it sits on (the dropdown's card, the tab's page).</param>
     public ChatThreadView(string background)
@@ -169,6 +172,7 @@ internal sealed class ChatThreadView
         // The box: # (an issue), the message, Send (the shared composer, as New chat's).
         _composer.Members = () => Chat?.Members ?? [];
         _composer.Send = SendAsync;
+        _messageMenu = new ChatMessageMenu(() => Chat, () => _sheet.Posts, Reply, DraftReplyAsync);
         var composer = _composer.Root;
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -252,8 +256,40 @@ internal sealed class ChatThreadView
         else _drafts[chatId] = draft;
     }
 
+    /// <summary>The message menu's Reply: its quote over the box, the caret in it.</summary>
+    private void Reply(ChatPost to)
+    {
+        _composer.ReplyTo = to;
+        _composer.Focus();
+    }
+
+    /// <summary>The message menu's Draft a reply: the AI's words in the box, to change before Send. Words typed meanwhile stay.</summary>
+    private async Task DraftReplyAsync(ChatPost to)
+    {
+        if (Chat is not { } chat) return;
+        if (_composer.Text.Trim().Length > 0) { Toast(_root, "Send or clear what's in the box first."); return; }
+        Reply(to);
+        _composer.Placeholder = "Writing a reply…";
+        var host = AppHost.Instance;
+        var posts = _sheet.Posts.ToList();
+        Crew.Core.Issues.WrittenComment done;
+        try
+        {
+            done = await Task.Run(() => ChatWriter.ReplyAsync(host.Relay, to, posts, TeamsClock.Instance.MyName ?? "the user", host.Settings, CancellationToken.None, host.Health));
+        }
+        catch (Exception ex) { done = new(null, ex.Message); }
+        if (Chat is { } now) _composer.Placeholder = ChatView.ComposeHint(now);
+        if (done.Text is null) Toast(_root, "Couldn't write a reply: " + done.Error, error: true);
+        else if (Chat?.Id == chat.Id && _composer.ReplyTo?.Id == to.Id && _composer.Text.Trim().Length == 0)
+        {
+            _composer.Text = done.Text;
+            _composer.Focus();
+        }
+    }
+
     private void PutDraft(ChatDraft? draft)
     {
+        _composer.ReplyTo = null; // another chat's box
         _composer.Text = draft?.Text ?? "";
         _composer.Files = draft?.Files ?? [];
     }
@@ -584,7 +620,7 @@ internal sealed class ChatThreadView
             shown = p.At;
             if (!sheet.Views.TryGetValue(p.Id, out var view))
             {
-                view = new ChatMessageView(p, sheet.Group, _bubbleMax, _background, Special);
+                view = new ChatMessageView(p, sheet.Group, _bubbleMax, _background, Special, _messageMenu);
                 sheet.Views[p.Id] = view;
                 built++;
             }
@@ -732,6 +768,8 @@ internal sealed class ChatThreadView
     {
         if (Chat is not { } chat) return false;
         var sheet = _sheet;
+        var replyTo = _composer.ReplyTo is { } quoted && quoted.ChatId == chat.Id ? quoted : null;
+        _composer.ReplyTo = null;
         var now = DateTimeOffset.Now;
         var me = sheet.Posts.FirstOrDefault(p => p.Mine);
         var pictures = new List<ChatPicture>();
@@ -744,8 +782,8 @@ internal sealed class ChatThreadView
         }
         var pending = new ChatPost(Passing + Guid.NewGuid().ToString("N"), chat.Id, me?.FromId ?? "", me?.FromName ?? TeamsClock.Instance.MyName ?? "",
             now, text, Mine: true, now, [.. files.Where(f => !ChatPictures.InMessage(f)).Select(f => new ChatFile(f.FileName, ""))], [],
-            Pictures: pictures.Count > 0 ? pictures : null);
-        var outgoing = sheet.Out[pending.Id] = new Outgoing(chat, sheet, pending, text, files);
+            Markup: replyTo is null ? null : ChatMessages.WithQuote(ChatMessages.Quote(replyTo.FromName, replyTo.Text), text), Pictures: pictures.Count > 0 ? pictures : null);
+        var outgoing = sheet.Out[pending.Id] = new Outgoing(chat, sheet, pending, text, files, replyTo);
         Take(sheet, [pending], toEnd: true);
         return await DeliverAsync(outgoing);
     }
@@ -765,7 +803,11 @@ internal sealed class ChatThreadView
                 return true;
             }
             Drop(o);
-            if (ReferenceEquals(sheet, _sheet)) return false;
+            if (ReferenceEquals(sheet, _sheet))
+            {
+                _composer.ReplyTo ??= o.ReplyTo;
+                return false;
+            }
             // Another chat came meanwhile: the words wait in this one's box.
             if (_drafts.GetValueOrDefault(chat.Id) is not { Text.Length: > 0 }) _drafts[chat.Id] = new ChatDraft(o.Text, _drafts.GetValueOrDefault(chat.Id)?.Files ?? []);
             return true;
@@ -802,7 +844,8 @@ internal sealed class ChatThreadView
     private async Task<ChatResult<ChatPost>> GoAsync(Outgoing o, ChatMessageView view)
     {
         var mentions = ChatView.Mentioned(o.Text, o.Chat.Members);
-        if (o.Files.Count == 0) return await TeamsChat.Instance.SendAsync(o.Chat.Id, o.Text, mentions);
+        if (o.Files.Count == 0) return o.ReplyTo is { } to
+            ? await TeamsChat.Instance.ReplyAsync(to, o.Text, mentions) : await TeamsChat.Instance.SendAsync(o.Chat.Id, o.Text, mentions);
         try
         {
             var pictures = await ChatPictures.PrepareAsync([.. o.Files.Where(ChatPictures.InMessage)]);
@@ -818,7 +861,10 @@ internal sealed class ChatThreadView
                 o.Shared[file] = shared.Value!;
                 view.FileProgress(index, file.Data.Length, file.Data.Length);
             }
-            var sent = await TeamsChat.Instance.SendAsync(o.Chat.Id, o.Text, mentions, pictures: pictures, files: [.. files.Select(f => o.Shared[f])]);
+            List<SharedFile> attached = [.. files.Select(f => o.Shared[f])];
+            var sent = o.ReplyTo is { } quoted
+                ? await TeamsChat.Instance.ReplyAsync(quoted, o.Text, mentions, pictures: pictures, files: attached)
+                : await TeamsChat.Instance.SendAsync(o.Chat.Id, o.Text, mentions, pictures: pictures, files: attached);
             // Its pictures are here already: Teams isn't asked for them.
             if (sent.Ok && sent.Value!.Pictures is { } kept && kept.Count == pictures.Count)
                 for (var i = 0; i < kept.Count; i++) ChatPictures.Put(kept[i], pictures[i].Data);

@@ -16,6 +16,9 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class PullRequestsPage
 {
+    /// <summary>The pull request open in the side panel.</summary>
+    internal PrDetails? OpenPr => _panelPr;
+
     private void SetUpPanel()
     {
         // Over the page's padding, out to the tab's edges; a row's click switches the panel instead of closing it.

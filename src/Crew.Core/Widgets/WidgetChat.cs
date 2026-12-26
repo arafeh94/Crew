@@ -23,6 +23,9 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IRead
     /// <summary>An answer from another model than the one asked: the line that says so (<see cref="Crew.Core.Git.GitAnswer.Fallback"/>).</summary>
     public string? Fallback { get; init; }
 
+    /// <summary>The agents that worked on an answer, as they ended; null when it had none.</summary>
+    public IReadOnlyList<AgentWork>? Agents { get; init; }
+
     public const string User = "user", Claude = "claude", Build = "build";
 
     public bool IsUser => Role == User;

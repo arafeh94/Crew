@@ -27,6 +27,9 @@ internal sealed class AgentConversation
     /// piece that came blocked the UI thread for 170-500 ms at a time once it was long (scrolling stuttered).
     /// </summary>
     private readonly StackPanel _streamed = new() { Spacing = 10 };
+    /// <summary>What it says before it goes on working, until the answer comes, and what helps it (the Git tab's agents).</summary>
+    private readonly Border _said = new() { Visibility = Visibility.Collapsed }, _work = new() { Visibility = Visibility.Collapsed };
+    private string? _saidText;
     private readonly List<(string Text, UIElement View)> _blocks = [];
     /// <summary>Pieces coming close together are drawn together, at most every <see cref="WriteEvery"/>.</summary>
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _writeTimer;
@@ -59,7 +62,7 @@ internal sealed class AgentConversation
         _empty = new TextBlock { Text = empty, FontSize = 13, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
         // The agent's answer on its way: its name over a skeleton.
         _thinking = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Who().Item1, SkeletonLines(2) } };
-        _writing = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Who().Item1, _streamed } };
+        _writing = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Who().Item1, _said, _work, _streamed } };
         _writeTimer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
         _writeTimer.Interval = WriteEvery;
         _writeTimer.IsRepeating = false;
@@ -141,6 +144,27 @@ internal sealed class AgentConversation
         if (!_writeTimer.IsRunning) _writeTimer.Start();
     }
 
+    /// <summary>
+    /// While the answer is on its way: the last thing it <paramref name="said"/> before it went on working, and the page's
+    /// own element for who helps it (<paramref name="work"/>, kept and changed by the page). Both stand over the answer.
+    /// </summary>
+    public void Working(string? said, FrameworkElement? work)
+    {
+        if (!_expecting || (said is null && work is null)) return;
+        if (said != _saidText)
+        {
+            _saidText = said;
+            _said.Child = said is null ? null : Answer(said);
+        }
+        _said.Visibility = said is not null && _blocks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (!ReferenceEquals(_work.Child, work)) _work.Child = work;
+        _work.Visibility = work is null ? Visibility.Collapsed : Visibility.Visible;
+        _thinking.Visibility = Visibility.Collapsed;
+        if (_writing.Visibility == Visibility.Visible && !_follow) return;
+        _writing.Visibility = Visibility.Visible;
+        EndSoon();
+    }
+
     /// <summary>Draws what has come since the last time: the blocks that changed (the last one, mostly) and new ones.</summary>
     private void WriteNow()
     {
@@ -171,7 +195,7 @@ internal sealed class AgentConversation
             _blocks.RemoveAt(_blocks.Count - 1);
             _streamed.Children.RemoveAt(_streamed.Children.Count - 1);
         }
-        _thinking.Visibility = Visibility.Collapsed;
+        _thinking.Visibility = _said.Visibility = Visibility.Collapsed;
         _writing.Visibility = Visibility.Visible;
         if (follow) EndSoon();
         var ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -185,6 +209,9 @@ internal sealed class AgentConversation
         _soFar = null;
         _blocks.Clear();
         _streamed.Children.Clear();
+        _saidText = null;
+        _said.Child = _work.Child = null;
+        _said.Visibility = _work.Visibility = Visibility.Collapsed;
     }
 
     private bool AtEnd() => Root.VerticalOffset >= Root.ScrollableHeight - 24;
@@ -310,9 +337,15 @@ internal sealed class AgentConversation
             usage.Visibility = turn.Usage is null ? Visibility.Collapsed : Visibility.Visible;
             fallback.Text = turn.Fallback ?? "";
             fallback.Visibility = turn.Fallback is null ? Visibility.Collapsed : Visibility.Visible;
-            said.Child = turn.Error is { } error ? Plain("Couldn't answer: " + error, Theme.TextOn(p.Critical)) : Answer(turn.Text);
+            said.Child = turn.Error == WidgetChat.StoppedText ? Plain(turn.Error, p.Text2) : turn.Error is { } error ? Plain("Couldn't answer: " + error, Theme.TextOn(p.Critical)) : Answer(turn.Text);
             if (asked) return;
             asked = true;
+            if (turn.Agents is { Count: > 0 } agents)
+            {
+                var block = new AgentsBlock();
+                block.Show(Crew.Core.Ai.AgentRuns.From(agents), working: false);
+                column.Children.Insert(2, block.Root);
+            }
             if (UnderAnswer?.Invoke(turn) is { } under) column.Children.Add(under);
         });
     }

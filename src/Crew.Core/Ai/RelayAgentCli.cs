@@ -61,7 +61,9 @@ public static partial class RelayAgents
     /// <summary>CLIs that can be started in a terminal with a first message.</summary>
     public static readonly IReadOnlyList<string> Interactive = ["claude", "opencode", "codex", "agy"];
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay", "providers");
+    /// <summary>Relay's providers, in its own folder (RELAY_HOME moves it, as it does for Relay).</summary>
+    public static string Folder => Path.Combine(Environment.GetEnvironmentVariable("RELAY_HOME") is { Length: > 0 } home ? home
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay"), "providers");
 
     /// <summary>The first model of <paramref name="chain"/> (the review's order) whose provider runs an interactive CLI; null when none does.</summary>
     public static RelayAgentCli? First(IEnumerable<ModelRef> chain, Func<string, string?>? read = null)
@@ -102,6 +104,22 @@ public static partial class RelayAgents
                 return at >= 0 && at + 1 < args.Count && args[at + 1].Split(',').Contains("Bash");
             }
             provider = file[""].TryGetValue("extends", out var parent) ? Unquote(parent) : null;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The provider can have agents, and a cap on them: its file, or the one it extends, has an [agents] section. An
+    /// installed Relay that knows none has no such section in its files either.
+    /// </summary>
+    public static bool HasAgents(string? provider, Func<string, string?>? read = null)
+    {
+        read ??= ReadFile;
+        for (var depth = 0; depth <= 4 && provider is { Length: > 0 } && read(provider) is { } text; depth++)
+        {
+            var file = Parse(text);
+            if (file.ContainsKey("agents")) return true;
+            provider = file.GetValueOrDefault("")?.GetValueOrDefault("extends") is { } parent ? Unquote(parent) : null;
         }
         return false;
     }

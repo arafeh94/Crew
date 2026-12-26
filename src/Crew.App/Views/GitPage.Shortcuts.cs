@@ -21,7 +21,7 @@ internal sealed partial class GitPage
     private int _slotEditing = -1;
 
     // Each square owns its brushes (painted once): a change of repository changes their colours in place.
-    private sealed record Slot(Button Button, Rectangle Dashes, FontIcon Plus, Grid Filled, TextBlock Letters,
+    private sealed record Slot(Button Button, Rectangle Dashes, FontIcon Plus, Grid Filled, TextBlock Letters, Border Link,
         SolidColorBrush Bg, SolidColorBrush BgHover, SolidColorBrush Edge, SolidColorBrush EdgeHover);
 
     private FrameworkElement ShortcutsRow()
@@ -36,6 +36,11 @@ internal sealed partial class GitPage
         _slotPicker.Changed += path =>
         {
             if (_slotEditing < 0) return;
+            if (path == LinkNew)
+            {
+                _ = LinkIntoSlotAsync(_slotEditing);
+                return;
+            }
             var slots = Shortcuts().ToArray();
             slots[_slotEditing] = path;
             _host.SaveGitShortcuts(slots);
@@ -68,6 +73,16 @@ internal sealed partial class GitPage
         var plus = new FontIcon { Glyph = "\uE710", FontSize = 12, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var letters = new TextBlock { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center };
         var filled = new Grid { VerticalAlignment = VerticalAlignment.Center, Children = { letters } };
+        // A linked project's square: a small link in its corner.
+        var link2 = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 2, 2),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+            Child = new FontIcon { Glyph = "\uE71B", FontSize = 8, Foreground = Theme.B(p.Text1) },
+        };
         var button = new Button
         {
             Width = 36,
@@ -77,7 +92,7 @@ internal sealed partial class GitPage
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            Content = new Grid { Children = { dashes, plus, filled } },
+            Content = new Grid { Children = { dashes, plus, filled, link2 } },
         };
         SolidColorBrush bg = new(), bgHover = new(), edge = new(), edgeHover = new();
         Paint(button, bg, bgHover, bgHover, Theme.B(p.Text1), Theme.B(p.Text1), edge, edgeHover);
@@ -85,13 +100,24 @@ internal sealed partial class GitPage
         {
             var path = Shortcuts()[i];
             if (path.Length == 0) PickSlot(i, button);
-            else if (!string.Equals(path, _repo, StringComparison.OrdinalIgnoreCase)) _ = OpenRepoLoggedAsync(path);
+            else if (!Shown(path)) _ = OpenTagAsync(path);
         };
         button.RightTapped += (_, e) =>
         {
             if (Shortcuts()[i].Length == 0) return;
             e.Handled = true;
             var menu = new MenuFlyout();
+            if (LinkOf(Shortcuts()[i]) is { } link)
+            {
+                menu.Items.Add(MenuItem("Run all", "\uE768", () => _ = OpenAndRunAsync(link)));
+                menu.Items.Add(MenuItem("Stop all", "\uE71A", () => _ = StopRunsAsync(link.Repos), enabled: link.Repos.Any(r => RunningOf(r) is not null)));
+                menu.Items.Add(new MenuFlyoutSeparator());
+                var one = new MenuFlyoutSubItem { Text = "Open one repo", Icon = new FontIcon { Glyph = "\uE8A7" } };
+                foreach (var r in link.Repos) one.Items.Add(MenuItem(Name(r), () => _ = OpenAloneAsync(r)));
+                menu.Items.Add(one);
+                menu.Items.Add(MenuItem("Edit link", "\uE71B", () => _ = LinkDialogAsync(link)));
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
             menu.Items.Add(MenuItem("Change", "\uE70F", () => PickSlot(i, button)));
             menu.Items.Add(MenuItem("Remove", "\uE711", () =>
             {
@@ -102,17 +128,36 @@ internal sealed partial class GitPage
             }));
             menu.ShowAt(button, e.GetPosition(button));
         };
-        return new Slot(button, dashes, plus, filled, letters, bg, bgHover, edge, edgeHover);
+        return new Slot(button, dashes, plus, filled, letters, link2, bg, bgHover, edge, edgeHover);
     }
 
-    private IReadOnlyList<string> Shortcuts() => QuickSwitch.Slots(_host.Settings.GitShortcuts, _host.Settings.GitRepos());
+    private IReadOnlyList<string> Shortcuts() => QuickSwitch.Slots(_host.Settings.GitShortcuts, [.. _host.Settings.GitRepos(), .. Links().Select(l => l.Tag)]);
+
+    /// <summary>The square of what's open: the linked project, or the repository on its own.</summary>
+    private bool Shown(string slot) => _link is { } l ? slot == l.Tag : string.Equals(slot, _repo, StringComparison.OrdinalIgnoreCase);
+
+    private const string LinkNew = "link-new";
+
+    /// <summary>Link repos from a square: the new linked project fills it and opens; squares of its repositories stay.</summary>
+    private async Task LinkIntoSlotAsync(int slot)
+    {
+        if (await LinkDialogAsync(null) is not { } link) return;
+        var slots = Shortcuts().ToArray();
+        slots[slot] = link.Tag;
+        _host.SaveGitShortcuts(slots);
+        ShowShortcuts();
+        await OpenLinkAsync(link);
+    }
 
     /// <summary>Lists the repositories not in a square yet at slot <paramref name="i"/>; the one picked fills it.</summary>
     private void PickSlot(int i, FrameworkElement at)
     {
         _slotEditing = i;
         var taken = Shortcuts().Where((s, j) => j != i && s.Length > 0);
-        _slotPicker.Set(RepoChoices(leaveOut: taken), Shortcuts()[i]);
+        var choices = RepoChoices(leaveOut: taken, links: true);
+        if (_host.Settings.GitRepos().Except(Links().SelectMany(l => l.Repos), StringComparer.OrdinalIgnoreCase).Count() >= LinkedProjects.Fewest)
+            choices.Add(new SearchPicker.Choice(LinkNew, "Link repos", "New", Sub: "Open several as one project", Icon: () => new FontIcon { Glyph = "\uE71B" }));
+        _slotPicker.Set(choices, Shortcuts()[i]);
         _slotPicker.OpenAt(at);
     }
 
@@ -132,6 +177,7 @@ internal sealed partial class GitPage
             s.Filled.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             if (empty)
             {
+                s.Link.Visibility = Visibility.Collapsed;
                 s.Bg.Color = Theme.B(p.Card, 0).Color;
                 s.BgHover.Color = Theme.B(p.Card2).Color;
                 s.Edge.Color = s.EdgeHover.Color = Theme.B(p.Card, 0).Color;
@@ -139,15 +185,17 @@ internal sealed partial class GitPage
                 Hint(s.Button, "Add shortcut");
                 continue;
             }
-            var name = Name(path);
+            var link = LinkOf(path);
+            var name = link?.Name ?? Name(path);
             var tint = Theme.Project(name);
-            var on = string.Equals(path, _repo, StringComparison.OrdinalIgnoreCase);
+            var on = Shown(path);
             s.Letters.Text = QuickSwitch.Initials(name);
             s.Letters.Foreground = Theme.B(Theme.TextOn(tint));
             s.Bg.Color = Theme.Soft(tint).Color;
             s.BgHover.Color = Theme.B(tint, p.Dark ? (byte)0x48 : (byte)0x36).Color; // a step stronger than Soft on hover
             s.Edge.Color = on ? Theme.B(Theme.TextOn(tint)).Color : Theme.B(p.Card, 0).Color;
             s.EdgeHover.Color = Theme.B(Theme.TextOn(tint)).Color;
+            s.Link.Visibility = link is null ? Visibility.Collapsed : Visibility.Visible;
             Hint(s.Button, name);
         }
     }
