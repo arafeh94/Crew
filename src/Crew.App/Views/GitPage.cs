@@ -204,9 +204,10 @@ internal sealed partial class GitPage
         _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
         _branchDrop.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
         var cells = new FrameworkElement[] { ShortcutsRow(), repoCell, branchCell, _pullCell, CommitCell() }; // the shortcuts open the bar
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { RunAllButton(), _stash, _stashMenu } };
-        // A narrow window: Stash and Stashes keep their icons, then the blocks give up their spare width, so Run all and
-        // the rest stay in view.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _stash, _stashMenu } };
+        FollowRuns(actions);
+        // A narrow window: Stash and Stashes keep their icons, then the blocks give up their spare width, so the
+        // rest stays in view.
         void Fit()
         {
             var icons = bar.ActualWidth < 1720;
@@ -226,7 +227,7 @@ internal sealed partial class GitPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_stash, "Stash"); // also while only their icons show
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_stashMenu, "Stashes");
         bar.SizeChanged += (_, _) => Fit();
-        actions.SizeChanged += (_, _) => Fit(); // Run all came or went
+        actions.SizeChanged += (_, _) => Fit();
         for (var i = 0; i < cells.Length; i++)
         {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -979,7 +980,7 @@ internal sealed partial class GitPage
         var known = Recall(path);
         Repos();
         ShowParts();
-        ShowRunAll();
+        ShowRun();
         ShowRepoCaption();
         // Ask Claude's threads: a fault there mustn't keep the repo from showing.
         try { ResetAssistant(); }

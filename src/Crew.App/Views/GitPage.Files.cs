@@ -303,6 +303,7 @@ internal sealed partial class GitPage
         icon.Glyph = running ? "\uE72C" : "\uE768";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(run, running ? "Reload" : _link is null ? "Run" : "Run all");
         Hint(run, running ? "Reload" : _link is null ? "Run" : "Run all");
+        run.ContextFlyout = _link is null ? null : _runMenu ??= RunAllMenu();
         run.IsEnabled = _link is null ? !Starting.Contains(_repo) : !_runningAll;
     }
 

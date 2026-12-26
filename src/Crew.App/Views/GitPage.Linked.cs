@@ -144,7 +144,7 @@ internal sealed partial class GitPage
         ShowTop();
         ShowCommit();
         ShowParts();
-        ShowRunAll();
+        ShowRun();
         ShowStashes();
         ShowLinkPrs();
     }
@@ -200,7 +200,7 @@ internal sealed partial class GitPage
     {
         menu.Items.Clear();
         var running = RunningOf(repo) is not null;
-        menu.Items.Add(MenuItem(running ? "Reload" : "Run", running ? "\uE72C" : "\uE768", () => _ = RunRepoAsync(_runAll, repo)));
+        menu.Items.Add(MenuItem(running ? "Reload" : "Run", running ? "\uE72C" : "\uE768", () => _ = RunRepoAsync(RunAnchor, repo)));
         menu.Items.Add(MenuItem("Stop", "\uE71A", () => _ = StopRunsAsync([repo]), enabled: running));
         if (UpAt.TryGetValue(repo, out var url) && running && url.Length > 0) menu.Items.Add(MenuItem("Open " + new Uri(url).Authority, "\uE774", () => _ = OpenRunPageAsync(repo, url)));
         menu.Items.Add(new MenuFlyoutSeparator());

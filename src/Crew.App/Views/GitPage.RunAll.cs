@@ -27,9 +27,6 @@ internal sealed partial class GitPage
 
     private static readonly TimeSpan UpPatience = TimeSpan.FromSeconds(90);
 
-    private readonly Button _runAll = CrewButton("\uE768", "Run all", primary: true);
-    private readonly Button _runAllMore = ToolButton("\uE70D", "Run options", glyphSize: 11, size: 32);
-    private readonly StackPanel _runAllBox = new() { Orientation = Orientation.Horizontal, Spacing = 2, Visibility = Visibility.Collapsed };
     private bool _runningAll;
     private CancellationTokenSource? _runAllStop;
 
@@ -59,10 +56,10 @@ internal sealed partial class GitPage
         catch (OperationCanceledException) { return false; }
     }
 
-    private StackPanel RunAllButton()
+    /// <summary>The right-click of ▶ in Files, in a linked project.</summary>
+    private MenuFlyout RunAllMenu()
     {
-        _runAll.Click += (_, _) => _ = RunAllAsync(everything: false);
-        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
             menu.Items.Clear();
@@ -73,24 +70,21 @@ internal sealed partial class GitPage
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(MenuItem("Edit link", "\uE71B", () => _ = LinkDialogAsync(link)));
         };
-        _runAllMore.Flyout = menu;
-        void Changed() => App.RunOnUi(() => { ShowRunAll(); ShowParts(); });
-        _runAllBox.Loaded += (_, _) => { ProjectRunsChanged -= Changed; ProjectRunsChanged += Changed; ShowRunAll(); };
-        _runAllBox.Unloaded += (_, _) => ProjectRunsChanged -= Changed;
-        _runAllBox.Children.Add(_runAll);
-        _runAllBox.Children.Add(_runAllMore);
-        return _runAllBox;
+        return menu;
     }
 
-    private void ShowRunAll()
+    private MenuFlyout? _runMenu;
+
+    /// <summary>▶ and the repositories' links keep up with the runs while <paramref name="bar"/> is on screen.</summary>
+    private void FollowRuns(FrameworkElement bar)
     {
-        ShowRun(); // the ▶ in Files does the same
-        _runAllBox.Visibility = _link is null ? Visibility.Collapsed : Visibility.Visible;
-        if (_link is not { } link) return;
-        var any = link.Repos.Any(r => RunningOf(r) is not null);
-        Relabel(_runAll, any ? "\uE72C" : "\uE768", any ? "Reload" : "Run all");
-        _runAll.IsEnabled = !_runningAll;
+        void Changed() => App.RunOnUi(() => { ShowRun(); ShowParts(); });
+        bar.Loaded += (_, _) => { ProjectRunsChanged -= Changed; ProjectRunsChanged += Changed; ShowRun(); };
+        bar.Unloaded += (_, _) => ProjectRunsChanged -= Changed;
     }
+
+    /// <summary>Where a run asks for its inputs: at ▶, or the top bar while Files isn't shown.</summary>
+    private FrameworkElement RunAnchor => _run is { } run && FilesShown && _leftPanel.Visibility == Visibility.Visible ? run : _branchCell;
 
     /// <summary>The colour of a repository's link in the lists: how its run is; plain when it isn't running.</summary>
     private static string RunColor(string repo) => StateOf(repo).State switch
@@ -163,7 +157,7 @@ internal sealed partial class GitPage
     {
         if (_link is not { } link || _runningAll) return;
         _runningAll = true;
-        ShowRunAll();
+        ShowRun();
         var stop = (_runAllStop = new CancellationTokenSource()).Token;
         var was = link.Repos.Where(r => RunningOf(r) is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var started = new List<string>();
@@ -199,7 +193,7 @@ internal sealed partial class GitPage
                 {
                     if (stop.IsCancellationRequested) return false;
                     started.Add(repo);
-                    await RunRepoAsync(_runAll, repo);
+                    await RunRepoAsync(RunAnchor, repo);
                 }
                 launched[repo].TrySetResult();
                 return await UpAsync(repo, stop);
@@ -222,7 +216,7 @@ internal sealed partial class GitPage
         finally
         {
             _runningAll = false;
-            ShowRunAll();
+            ShowRun();
             ShowParts();
         }
     }
