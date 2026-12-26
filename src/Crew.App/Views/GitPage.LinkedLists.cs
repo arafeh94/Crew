@@ -73,6 +73,7 @@ internal sealed partial class GitPage
             _dirParts.Children.Clear();
             _branchParts.Children.Clear();
             _syncBranches = SyncBranches();
+            _branchParts.Children.Add(AllCommitsRow());
             _branchParts.Children.Add(_syncBranches);
             foreach (var repo in link.Repos)
             {

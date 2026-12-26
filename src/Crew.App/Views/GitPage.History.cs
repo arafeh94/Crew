@@ -189,6 +189,7 @@ internal sealed partial class GitPage
         col.Children.Add(_graphScroll);
         col.Children.Add(_detail);
         ResizeGrip.TopRow(col, graphRow, 1, detailRow, GraphHeight, 100, 160, "Resize commit graph");
+        AllViewIn(col); // every commit of a linked project, in the branch's place
         PrViewIn(col);
         FileViewIn(col); // in the PR view's place: one of them shows at a time
         WorkViewIn(col); // the uncommitted changes (the Commit panel's Diff), over both while open
@@ -212,6 +213,7 @@ internal sealed partial class GitPage
     private void SelectBranch(string? name)
     {
         if (name is null) return;
+        CloseAll();
         var changed = name != _selBranch;
         _selBranch = name;
         _picked.Clear(); // a plain pick: this branch alone
@@ -398,6 +400,18 @@ internal sealed partial class GitPage
         return all[color % all.Length];
     }
 
+    /// <summary>A graph's line: straight in its lane, curved into another.</summary>
+    private static Shape GraphStroke(Point from, Point to, Brush brush)
+    {
+        if (from.X == to.X) return new Line { X1 = from.X, Y1 = from.Y, X2 = to.X, Y2 = to.Y, Stroke = brush, StrokeThickness = 2 };
+        var mid = (from.Y + to.Y) / 2;
+        var figure = new PathFigure { StartPoint = from, IsClosed = false, IsFilled = false };
+        figure.Segments.Add(new BezierSegment { Point1 = new Point(from.X, mid), Point2 = new Point(to.X, mid), Point3 = to });
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return new Microsoft.UI.Xaml.Shapes.Path { Data = geometry, Stroke = brush, StrokeThickness = 2 };
+    }
+
     private GraphCell CommitRow(GraphRow r, double graphWidth, DateTimeOffset now)
     {
         var p = P;
@@ -406,19 +420,7 @@ internal sealed partial class GitPage
         static double Y(GraphY y) => y switch { GraphY.Top => 0, GraphY.Middle => RowHeight / 2, _ => RowHeight };
         foreach (var l in r.Lines)
         {
-            var brush = Theme.B(LaneColor(l.Color));
-            if (l.FromLane == l.ToLane)
-                canvas.Children.Add(new Line { X1 = X(l.FromLane), Y1 = Y(l.FromY), X2 = X(l.ToLane), Y2 = Y(l.ToY), Stroke = brush, StrokeThickness = 2 });
-            else
-            {
-                var (from, to) = (new Point(X(l.FromLane), Y(l.FromY)), new Point(X(l.ToLane), Y(l.ToY)));
-                var mid = (from.Y + to.Y) / 2;
-                var figure = new PathFigure { StartPoint = from, IsClosed = false, IsFilled = false };
-                figure.Segments.Add(new BezierSegment { Point1 = new Point(from.X, mid), Point2 = new Point(to.X, mid), Point3 = to });
-                var geometry = new PathGeometry();
-                geometry.Figures.Add(figure);
-                canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = geometry, Stroke = brush, StrokeThickness = 2 });
-            }
+            canvas.Children.Add(GraphStroke(new Point(X(l.FromLane), Y(l.FromY)), new Point(X(l.ToLane), Y(l.ToY)), Theme.B(LaneColor(l.Color))));
         }
         // Filled: on origin; hollow: only on this PC (PaintPushed sets it once that's read).
         var dot = new Ellipse { Width = 10, Height = 10, Fill = Theme.B(LaneColor(r.Color)), Stroke = Theme.B(LaneColor(r.Color)), StrokeThickness = 2 };

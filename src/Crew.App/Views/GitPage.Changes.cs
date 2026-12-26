@@ -470,6 +470,7 @@ internal sealed partial class GitPage
     {
         if (card.Commit is not { } c || card.Repo != _repo) return;
         if (_aiWide) WidenAssistant(false);
+        CloseAll();
         _selBranch = card.Plan.From;
         _selCommit = c;
         _picked.Clear();

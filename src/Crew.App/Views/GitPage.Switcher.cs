@@ -168,6 +168,7 @@ internal sealed partial class GitPage
             if (!_switchRepoRows.TryGetValue(r, out var row))
                 row = _switchRepoRows[r] = LinkOf(r) is { } link ? SwitchRow(r, link.Name, string.Join(", ", link.Repos.Select(Name)), folder: true, "\uE71B")
                     : SwitchRow(r, Name(r), Home(Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? ""), folder: true);
+            Press(row, () => Go(r, null));
             _switchRepos.Items.Add(row);
         }
         if (_switchRepoRows.TryGetValue(_switchRepo, out var on) && _switchRepos.Items.Contains(on)) _switchRepos.SelectedItem = on;

@@ -132,6 +132,7 @@ internal sealed partial class GitPage
         if (read != _partsRead || _link?.Id != link.Id) return;
         foreach (var s in states.OfType<PartState>()) _parts[s.Repo] = s;
         ShowLink();
+        FollowAll();
         if (_branchDrop.IsOpen) FillBranches();
         // The open repository was switched outside Crew: the page reads it again, so what it shows is what's checked out.
         if (!_busy && _parts.GetValueOrDefault(_repo)?.Current is { Length: > 0 } now && now != _current) _ = RefreshAsync();
@@ -152,6 +153,7 @@ internal sealed partial class GitPage
         ShowRun();
         ShowStashes();
         ShowLinkPrs();
+        if (_link is null) CloseAll();
     }
 
     /// <summary>After the shown repository's own top bar: in a linked project the blocks speak for all of them.</summary>

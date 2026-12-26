@@ -691,6 +691,7 @@ internal sealed partial class GitPage
         using var _ui = Crew.App.Services.UiWatch.Doing("git branch click");
         ClosePrView();
         CloseWorkDiff(); // the middle shows the branch again
+        CloseAll();
         static bool Down(Windows.System.VirtualKey k) =>
             Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var ctrl = Down(Windows.System.VirtualKey.Control);
@@ -856,7 +857,7 @@ internal sealed partial class GitPage
         }
         foreach (var (name, row) in _branchRows)
         {
-            var on = _picked.Contains(name);
+            var on = _picked.Contains(name) && !AllOpen;
             row.Mark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
     }
