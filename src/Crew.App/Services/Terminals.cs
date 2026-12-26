@@ -209,7 +209,8 @@ public static class Terminals
     /// <param name="ended">Called with the exit code each time its program ends (on a background thread).</param>
     /// <param name="id">Its id, when picked beforehand (<see cref="NewId"/>) for the files it starts with. An open tab's:
     /// it restarts there (<see cref="TerminalSession.Restart"/>; it waits for the old run to end, so not on the UI thread).</param>
-    public static string? Open(string title, Func<ProcessStartInfo> make, Action<int?>? ended = null, string? id = null)
+    /// <param name="show">Goes to its tab (false: the tab is added, what's in front stays).</param>
+    public static string? Open(string title, Func<ProcessStartInfo> make, Action<int?>? ended = null, string? id = null, bool show = true)
     {
         if (Find(id) is { } again) return again.Restart(make);
         var session = new TerminalSession(title, make, id);
@@ -217,7 +218,7 @@ public static class Terminals
         if (session.Start() is { } error) return error;
         lock (Sessions) Sessions.Add(session);
         session.Changed += () => { if (!session.Running && RunningCount == 0) AllDone?.Invoke(); };
-        App.RunOnUi(() => App.OpenTerminal(session));
+        App.RunOnUi(() => App.OpenTerminal(session, show));
         return null;
     }
 
@@ -249,8 +250,11 @@ public static class Terminals
     /// as a function from the PowerShell profile, runs through Windows PowerShell. Returns why it couldn't, or null.
     /// </summary>
     /// <param name="id">The new terminal's id, when the caller needs it first (to open it in the bottom panel).</param>
+    /// <param name="ended">As in <see cref="Open"/>.</param>
+    /// <param name="show">As in <see cref="Open"/>.</param>
     /// <param name="env">Variables for its environment (a project's: its .env files, its venv on PATH).</param>
-    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null, string? id = null, IReadOnlyDictionary<string, string>? env = null)
+    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null, string? id = null, IReadOnlyDictionary<string, string>? env = null,
+        Action<int?>? ended = null, bool show = true)
     {
         var text = (command ?? p.Command).Trim();
         var words = ClaudeLauncher.SplitCommand(text);
@@ -288,7 +292,7 @@ public static class Terminals
             start.WorkingDirectory = folder;
             foreach (var (k, v) in env ?? new Dictionary<string, string>()) start.Environment[k] = v;
             return start;
-        }, id: id);
+        }, ended, id, show);
     }
 
     /// <summary>A new terminal's id (8 hex characters).</summary>

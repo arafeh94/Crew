@@ -466,10 +466,11 @@ public partial class App : Application
     }
 
     /// <summary>Shows a terminal session in its tab (or switches to it).</summary>
-    public static void OpenTerminal(TerminalSession session)
+    /// <param name="show">False: its tab is added and what's in front stays (a widget's terminal).</param>
+    public static void OpenTerminal(TerminalSession session, bool show = true)
     {
-        ShowMain();
-        _main!.OpenTerminalTab(session);
+        if (show || _main is null) ShowMain();
+        _main!.OpenTerminalTab(session, show);
     }
 
     /// <summary>Runs SQL (a .sql file's run configuration) in its results tab in the bottom panel.</summary>

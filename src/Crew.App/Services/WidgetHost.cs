@@ -502,6 +502,55 @@ public sealed class WidgetHost
         return created is null ? null : new { key = created.Key, url = created.Url };
     }
 
+    /// <summary>crew.terminal: which widget started each terminal (its id). UI thread only.</summary>
+    private readonly Dictionary<string, string> _widgetTerminals = [];
+    private bool _askingCommand;
+
+    /// <summary>
+    /// crew.terminal.run: the command in a Terminal tab. Crew asks the user first, showing the exact command, unless
+    /// they already let this widget run it in this folder. Null when they say no.
+    /// </summary>
+    private async Task<object?> RunTerminalAsync(WidgetView view, JsonElement args)
+    {
+        var command = WidgetCommand.Read(args, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        if (command.Id is { } again && OwnTerminal(view, again) is null) throw new ArgumentException($"no terminal {again}");
+        var name = Store.Get(view.Id).Name;
+        if (!Store.CommandAllowed(view.Id, command))
+        {
+            if (_askingCommand) throw new InvalidOperationException("Crew is already asking about a command");
+            _askingCommand = true;
+            try
+            {
+                App.ShowWidget(view.Id); // the question shows over the widget that asks it
+                if (view.XamlRoot is not { } root) throw new InvalidOperationException("the widget isn't on screen");
+                if (!await WindowHelpers.AllowCommandAsync(root, name, command)) return null;
+            }
+            finally { _askingCommand = false; }
+            Store.AllowCommand(view.Id, command);
+        }
+        var id = command.Id ?? Terminals.NewId();
+        var (widget, title) = (view.Id, command.Title ?? name);
+        _widgetTerminals[id] = widget;
+        Log.Write($"widget {widget}: runs a command in terminal {id}");
+        // Not on the UI thread: running it again waits for the old run to end.
+        var error = await Task.Run(() => Terminals.OpenProfile(
+            new Crew.Core.Settings.TerminalProfile { Name = title, Command = command.Command, Folder = command.Folder }, id: id,
+            ended: code => App.RunOnUi(() => RaiseTo(widget, "terminalEnded", new { id, exitCode = code })), show: command.Show));
+        if (error is not null)
+        {
+            if (command.Id is null) _widgetTerminals.Remove(id);
+            throw new InvalidOperationException(error);
+        }
+        if (command.Show && command.Id is not null) App.OpenTerminal(Terminals.Find(id)!);
+        return Terminals.Find(id) is { } session ? TerminalReply(session) : null;
+    }
+
+    /// <summary>The widget's own terminal with this id, or null (another's, or its tab was closed).</summary>
+    private TerminalSession? OwnTerminal(WidgetView view, string id) =>
+        _widgetTerminals.GetValueOrDefault(id) == view.Id ? Terminals.Find(id) : null;
+
+    private static object TerminalReply(TerminalSession s) => new { id = s.Id, title = s.Title, running = s.Running, exitCode = s.ExitCode };
+
     /// <summary>Answers one call from a widget page.</summary>
     public async Task<string> DispatchAsync(WidgetView view, string message)
     {
@@ -704,6 +753,14 @@ public sealed class WidgetHost
                     var limit = o.ValueKind == JsonValueKind.Object && o.TryGetProperty("limit", out var l) && l.TryGetInt32(out var most) ? most : 300;
                     return Bridge.Reply(call.Id, await _git.LogAsync(WidgetGit.Repo(AppHost.Instance.Settings.ProjectPaths, Arg(0)), Text("on") ?? "", Text("missingFrom"), limit, CancellationToken.None));
                 }
+                case "terminalRun":
+                    return Bridge.Reply(call.Id, await RunTerminalAsync(view, a));
+                case "terminalList":
+                    return Bridge.Reply(call.Id, Terminals.All.Where(s => _widgetTerminals.GetValueOrDefault(s.Id) == view.Id).Select(TerminalReply));
+                case "terminalShow":
+                    var terminal = OwnTerminal(view, Arg(0));
+                    if (terminal is not null) App.OpenTerminal(terminal);
+                    return Bridge.Reply(call.Id, terminal is not null);
                 case "jiraProjects":
                     return Bridge.Reply(call.Id, await _projects.ForAsync(AppHost.Instance.Settings.ProjectKeys, CancellationToken.None));
                 case "reportBug":
