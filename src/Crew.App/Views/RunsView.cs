@@ -11,6 +11,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// A linked project's runs in one tab of the bottom panel, side by side: a column per repository with its state, its
 /// address, reload and stop (Fix when it failed) over its terminal. A repository waiting for another has its column too.
+/// The line between two is dragged to size them; a double-click on it makes all the same width.
 /// </summary>
 internal sealed class RunsView
 {
@@ -30,6 +31,7 @@ internal sealed class RunsView
         public required TextBlock State, Detail;
         public required HyperlinkButton Address;
         public required Button Reload, Stop, Fix;
+        public required ResizeGrip Grip;
         public TerminalSession? Session;
         public TerminalView? View;
     }
@@ -110,16 +112,20 @@ internal sealed class RunsView
             foreach (var gone in _columns.Keys.Except(order).ToList())
             {
                 _root.Children.Remove(_columns[gone].Root);
+                _root.Children.Remove(_columns[gone].Grip);
                 _columns.Remove(gone);
             }
             _root.ColumnDefinitions.Clear();
             for (var i = 0; i < order.Count; i++)
             {
-                _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Widths.GetValueOrDefault(order[i], 1), GridUnitType.Star) });
                 var c = _columns[order[i]];
                 Grid.SetColumn(c.Root, i);
+                Grid.SetColumn(c.Grip, i);
+                c.Grip.Visibility = i == 0 ? Visibility.Collapsed : Visibility.Visible;
                 c.Root.BorderThickness = new Thickness(i == 0 ? 0 : 1, 0, 0, 0);
                 if (!_root.Children.Contains(c.Root)) _root.Children.Add(c.Root); // a column never moves: its terminal would start over
+                if (!_root.Children.Contains(c.Grip)) _root.Children.Add(c.Grip);
             }
         }
         foreach (var repo in order) Fill(_columns[repo], states[repo]);
@@ -164,6 +170,62 @@ internal sealed class RunsView
     {
         if (!show && at.Visibility == Visibility.Visible && at.FocusState != FocusState.Unfocused) c.Reload.Focus(FocusState.Programmatic);
         at.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ---- Widths ---------------------------------------------------------------------------------------------------
+
+    private const double Least = 220;
+    private static readonly string WidthsFile = Path.Combine(Paths.LocalState, "run-widths.json");
+    /// <summary>Each repository's share of the width, 1 when never dragged.</summary>
+    private static readonly Dictionary<string, double> Widths = ReadWidths();
+
+    private static Dictionary<string, double> ReadWidths()
+    {
+        try
+        {
+            if (File.Exists(WidthsFile) && System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(WidthsFile)) is { } kept)
+                return new(kept.Where(w => w.Value is > 0 and < 100), StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { Log.Write("git runs: widths: " + ex.Message); }
+        return new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void SaveWidths()
+    {
+        try { File.WriteAllText(WidthsFile, System.Text.Json.JsonSerializer.Serialize(Widths)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("git runs: widths: " + ex.Message); }
+    }
+
+    /// <summary>The line before the repository's column: a drag sizes it and the one on its left, the others stay.</summary>
+    private ResizeGrip GripOf(string repo)
+    {
+        var grip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0) };
+        Canvas.SetZIndex(grip, 2); // over both terminals' edges
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, "Resize " + Name(repo));
+        string[] Order() => _shape.Split('\n');
+        grip.Drag(_root, () => _root.ColumnDefinitions[Math.Max(0, Array.IndexOf(Order(), repo) - 1)].ActualWidth, (start, moved) =>
+        {
+            var order = Order();
+            var at = Array.IndexOf(order, repo);
+            if (at < 1) return;
+            var (left, right) = (_root.ColumnDefinitions[at - 1], _root.ColumnDefinitions[at]);
+            var both = left.ActualWidth + right.ActualWidth;
+            if (both <= 0) return;
+            var least = Math.Min(Least, both / 2);
+            var shares = left.Width.Value + right.Width.Value;
+            var share = shares * Math.Clamp(start + moved, least, both - least) / both;
+            left.Width = new GridLength(share, GridUnitType.Star);
+            right.Width = new GridLength(shares - share, GridUnitType.Star);
+            (Widths[order[at - 1]], Widths[repo]) = (share, shares - share);
+        }, SaveWidths);
+        grip.DoubleTapped += (_, e) =>
+        {
+            e.Handled = true;
+            foreach (var r in Order()) Widths.Remove(r);
+            foreach (var c in _root.ColumnDefinitions) c.Width = new GridLength(1, GridUnitType.Star);
+            SaveWidths();
+        };
+        return grip;
     }
 
     private static string Name(string repo) => Path.GetFileName(repo.TrimEnd('\\', '/'));
@@ -216,7 +278,7 @@ internal sealed class RunsView
         Grid.SetRow(body, 1);
         root.Children.Add(head);
         root.Children.Add(body);
-        return new Column { Repo = repo, Root = root, Body = body, Dot = dot, State = state, Detail = detail, Address = address, Reload = reload, Stop = stop, Fix = fix };
+        return new Column { Repo = repo, Root = root, Body = body, Dot = dot, State = state, Detail = detail, Address = address, Reload = reload, Stop = stop, Fix = fix, Grip = GripOf(repo) };
     }
 }
 

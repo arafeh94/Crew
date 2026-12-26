@@ -13,7 +13,7 @@ namespace Crew.App.Services;
 /// <summary>
 /// Only in the test copy (build\test-copy.ps1, "Crew Test"): its window is off the screen and never takes the focus,
 /// and it's driven in code over http://127.0.0.1:4893, so a test needs neither the mouse nor the user's own Crew.
-/// POST {"do": "press" | "menu" | "type" | "list" | "window", "name": regex, "nth": 0, "text": ""}.
+/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window", "name": regex, "nth": 0, "text": ""}.
 /// </summary>
 internal static class UiTest
 {
@@ -77,7 +77,8 @@ internal static class UiTest
         var name = new System.Text.RegularExpressions.Regex(Text(body, "name"));
         var found = All().Where(e => name.IsMatch(NameOf(e))).ToList();
         if (what == "list") return string.Join("\n", found.Select(e => $"{e.GetType().Name} | {NameOf(e)}{(e is Control { IsEnabled: false } ? " | off" : "")}"));
-        if (what != "type") found = found.Where(e => what == "menu" ? e.ContextFlyout is not null : CanPress(e)).ToList();
+        if (what == "drag") found = found.Where(e => Views.ResizeGrip.Drags.TryGetValue(e, out _)).ToList();
+        else if (what != "type") found = found.Where(e => what == "menu" ? e.ContextFlyout is not null : CanPress(e)).ToList();
         else found = found.Where(e => e is TextBox).ToList();
         var nth = body.TryGetProperty("nth", out var n) ? n.GetInt32() : 0;
         if (found.Count <= nth) return "failed: not found: " + name;
@@ -85,6 +86,7 @@ internal static class UiTest
         switch (what)
         {
             case "menu": at.ContextFlyout.ShowAt(at); return "ok " + NameOf(at);
+            case "drag": Views.ResizeGrip.Drags.TryGetValue(at, out var drag); drag!(double.Parse(Text(body, "text"))); return "ok " + NameOf(at);
             case "type": ((TextBox)at).Text = Text(body, "text"); return "ok " + NameOf(at);
             default: return Press(at) ? "ok " + NameOf(at) : "failed: can't press " + NameOf(at);
         }

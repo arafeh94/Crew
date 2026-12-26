@@ -16,6 +16,11 @@ internal sealed class ResizeGrip : Grid
 {
     private readonly bool _vertical;
 
+#if CREW_TEST
+    /// <summary>A drag by some pixels, for the test copy.</summary>
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, Action<double>> Drags = [];
+#endif
+
     public ResizeGrip(bool vertical = false)
     {
         _vertical = vertical;
@@ -136,6 +141,9 @@ internal sealed class ResizeGrip : Grid
     /// </summary>
     public void Drag(UIElement relativeTo, Func<double> start, Action<double, double> move, Action done)
     {
+#if CREW_TEST
+        Drags.AddOrUpdate(this, by => { move(start(), by); done(); });
+#endif
         double startX = 0, startSize = 0;
         var dragging = false;
         PointerPressed += (_, e) =>
