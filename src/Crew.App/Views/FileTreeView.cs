@@ -224,6 +224,29 @@ internal sealed class ChangedFileRow
         };
     }
 
+    /// <summary>
+    /// Marks the folder as a repository of a linked project: the small link its shortcut has too, on the icon's corner,
+    /// on the page's colour so it reads over the folder.
+    /// </summary>
+    public void MarkLinked()
+    {
+        var link = new Border
+        {
+            Width = 12,
+            Height = 11,
+            CornerRadius = new CornerRadius(4),
+            Background = WindowHelpers.Brush("CrewPageBackground"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -5, -4),
+            IsHitTestVisible = false,
+            Child = new FontIcon { Glyph = "\uE71B", FontSize = 9, Foreground = Theme.B(Theme.Current.Text1) },
+        };
+        Canvas.SetZIndex(link, 1); // over the open and the closed folder alike
+        _icon.Children.Add(link);
+        Label.Margin = new Thickness(4, 0, 0, 0); // clear of the link
+    }
+
     /// <summary>A folder's row: a click folds it, or opens it again.</summary>
     public static Border Folder(string name, int depth, bool closed, Action toggle) => ForFolder(name, depth, closed, toggle).Root;
 

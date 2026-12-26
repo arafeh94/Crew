@@ -172,6 +172,7 @@ internal sealed partial class GitPage
             if (!folded.Remove(repo)) folded.Add(repo);
             ShowParts();
         });
+        row.MarkLinked();
         var branch = new TextBlock { FontSize = 12, MaxWidth = 120, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
         var changes = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(ChangedFileRow.StatusColor("M")), VerticalAlignment = VerticalAlignment.Center };
         var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
