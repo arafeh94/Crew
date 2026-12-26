@@ -17,7 +17,7 @@ namespace Crew.App.Views;
 internal sealed partial class GitPage
 {
     private readonly Slot[] _slots = new Slot[QuickSwitch.GridSize];
-    private readonly RepoDropdown _slotPicker = new();
+    private readonly RepoDropdown _slotPicker = new() { Empty = "Every project has a shortcut." };
     private int _slotEditing = -1;
 
     // Each square owns its brushes (painted once): a change of repository changes their colours in place.

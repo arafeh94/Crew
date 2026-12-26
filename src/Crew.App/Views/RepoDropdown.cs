@@ -36,6 +36,9 @@ internal sealed class RepoDropdown
 
     public event Action? Opening, Closed, Link, Add;
 
+    /// <summary>What All says when there is nothing to pick.</summary>
+    public string Empty { get; init; } = "No projects here.";
+
     public RepoDropdown()
     {
         var p = Theme.Current;
@@ -160,7 +163,7 @@ internal sealed class RepoDropdown
             if (!_lines.TryGetValue(k, out var line)) _lines[k] = line = Line(r, words);
             _list.Items.Add(line);
         }
-        if (all.Count == 0) _list.Items.Add(BranchDropdown.Note(words.Length > 0 ? "No project matches." : group == "Linked" ? "No linked projects." : "No projects here."));
+        if (all.Count == 0) _list.Items.Add(BranchDropdown.Note(words.Length > 0 ? "No project matches." : group == "Linked" ? "No linked projects." : group == "All" ? Empty : "No projects here."));
     }
 
     /// <summary>One project: its letters on its colour, its name over its branch, and Current.</summary>
