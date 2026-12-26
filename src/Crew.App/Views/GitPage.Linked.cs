@@ -129,6 +129,8 @@ internal sealed partial class GitPage
         if (read != _partsRead || _link?.Id != link.Id) return;
         foreach (var s in states.OfType<PartState>()) _parts[s.Repo] = s;
         ShowLink();
+        // The open repository was switched outside Crew: the page reads it again, so what it shows is what's checked out.
+        if (!_busy && _parts.GetValueOrDefault(_repo)?.Current is { Length: > 0 } now && now != _current) _ = RefreshAsync();
     }
 
     // ---- What shows -----------------------------------------------------------------------------------------------
@@ -337,7 +339,8 @@ internal sealed partial class GitPage
             {
                 var moved = await Task.Run(() => _linked.SwitchAsync(plan, name, changes, ct));
                 Log.Write($"git linked: {link.Name} to {name}: {string.Join(", ", plan.Select(m => $"{Name(m.Repo)} {m.State}{(m.Create ? " (made)" : "")}"))}{(blocked.Count > 0 ? ", changes: " + changes : "")}");
-                if (moved.Any(m => m.Repo == _repo)) _selBranch = name;
+                if (moved.Any(m => m.Repo == _repo)) ShowCheckedOut(name);
+                foreach (var m in moved) if (_memory.TryGetValue(m.Repo, out var kept)) kept.SelBranch = null; // opened next, it shows the new branch
                 var missing = plan.Where(m => m.State == MoveState.Missing).ToList();
                 var stashed = changes == MoveChanges.Stash ? " · changes are in Stashes" : "";
                 if (moved.Count == 0) Toast(_root, missing.Count == plan.Count ? $"No repository has {name}" : $"Already on {name}");

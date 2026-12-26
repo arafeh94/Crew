@@ -1053,6 +1053,7 @@ internal sealed partial class GitPage
             var (branches, stashes, current, dirty, defaultBranch, recent) =
                 (branchesRead.Result, stashesRead.Result, currentRead.Result, dirtyRead.Result, defaultRead.Result, recentRead.Result);
             if (repo != _repo) return;
+            var followed = _current.Length > 0 && _selBranch == _current && current.Length > 0 && current != _current; // checked out elsewhere: shown too
             (_branchesRead, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
             _branchUses = usesRead.Result;
             _branches = BranchPins.Order(branches, BranchPins.Of(_host.Settings, repo));
@@ -1063,7 +1064,7 @@ internal sealed partial class GitPage
             _ = ReadChangesAsync(); // the Commit block's count
             ShowBranches();
             ShowStashes();
-            if (_selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
+            if (followed || _selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
             else await ShowBranchAsync(keepCommit: true);
             ShowAskContext(); // the chips, and an empty thread's starters, from what was just read
             if (_tabs.Selected == FilesTab) _ = LoadDirAsync(); // a commit or checkout changes the folder

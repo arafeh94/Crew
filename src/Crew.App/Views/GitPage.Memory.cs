@@ -25,7 +25,7 @@ internal sealed partial class GitPage
         public required bool Dirty { get; init; }
         public required string? DefaultBranch { get; init; }
         public required IReadOnlyList<string> Recent { get; init; }
-        public required string? SelBranch { get; init; }
+        public required string? SelBranch { get; set; }
         public required LogCommit? SelCommit { get; init; }
     }
 
@@ -60,7 +60,25 @@ internal sealed partial class GitPage
         (_branches, _branchesRead, _remotes, _stashes, _current, _dirty, _defaultBranch, _recent) =
             (m.Branches, m.BranchesRead, m.Remotes, m.Stashes, m.Current, m.Dirty, m.DefaultBranch, m.Recent);
         (_selBranch, _selCommit) = (m.SelBranch, m.SelCommit);
+        // Another branch was checked out meanwhile (a linked project's switch, a terminal): what's shown, and what Ask
+        // Claude works on, goes with it, unless another branch was picked here.
+        if (QuickSwitch.HeadBranch(repo) is { } head && head != _current && _branchesRead.Any(b => b.Name == head))
+        {
+            if (_selBranch is null || _selBranch == _current) (_selBranch, _selCommit) = (head, null);
+            SetCurrent(head);
+        }
         return true;
+    }
+
+    /// <summary>The checked-out branch, and its mark in the lists read before.</summary>
+    private void SetCurrent(string name)
+    {
+        _current = name;
+        _branchesRead = _branchesRead
+            .Select(b => b.Current == (b.Name == name) ? b : b with { Current = b.Name == name })
+            .OrderByDescending(b => b.Current) // as git lists them: the checked-out one first
+            .ToList();
+        _branches = BranchPins.Order(_branchesRead, BranchPins.Of(_host.Settings, _repo));
     }
 
     /// <summary>
@@ -72,12 +90,7 @@ internal sealed partial class GitPage
         _selBranch = name;
         if (_branchesRead.Any(b => b.Name == name))
         {
-            _current = name;
-            _branchesRead = _branchesRead
-                .Select(b => b.Current == (b.Name == name) ? b : b with { Current = b.Name == name })
-                .OrderByDescending(b => b.Current) // as git lists them: the checked-out one first
-                .ToList();
-            _branches = BranchPins.Order(_branchesRead, BranchPins.Of(_host.Settings, _repo));
+            SetCurrent(name);
             ShowBranches();
         }
         if (_switching) ShowSwitching(null); // also shows the top bar
