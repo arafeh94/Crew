@@ -71,7 +71,11 @@ internal sealed class AgentConversation
         var column = new StackPanel { Spacing = 14, Padding = new Thickness(2, 4, 14, 12), Children = { _empty, _list, _thinking, _writing, Footer } };
         Root = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = column };
         // Content added while the panel wasn't laid out (hidden, or just moved) scrolls down once it is.
-        Root.SizeChanged += (_, _) => { if (_bottomPending) ScrollToEnd(); };
+        Root.SizeChanged += (_, e) =>
+        {
+            if (_bottomPending) ScrollToEnd();
+            else if (_follow && e.NewSize.Height < e.PreviousSize.Height) EndSoon(); // something came over the box
+        };
         Root.ViewChanged += (_, e) => { if (!e.IsIntermediate) _follow = AtEnd(); };
         // Not from inside layout: ScrollToEnd lays the page out again, which ran layout over and over (the Git tab froze 30 s).
         Footer.SizeChanged += (_, _) => { if (_follow) EndSoon(); };
@@ -345,6 +349,12 @@ internal sealed class AgentConversation
                 var block = new AgentsBlock();
                 block.Show(Crew.Core.Ai.AgentRuns.From(agents), working: false);
                 column.Children.Insert(2, block.Root);
+            }
+            if (turn.Steps is { Count: > 0 } did)
+            {
+                var steps = new StepsList();
+                steps.Show(Crew.Core.Ai.WorkStep.From(did), did.Count, keep: 0);
+                column.Children.Insert(2, steps.Root);
             }
             if (UnderAnswer?.Invoke(turn) is { } under) column.Children.Add(under);
         });

@@ -56,8 +56,8 @@ internal sealed class AgentBar
     public bool Working => _stop is not null;
 
     /// <summary>
-    /// A page that queues (Ask Claude, design Q3): while the agent works and something is typed, Queue and Send now take
-    /// Stop's place; Enter queues, Ctrl+Enter sends now. A page that doesn't handle it keeps Stop alone.
+    /// A page that queues (Ask Claude, design Q3): while the agent works and something is typed, Send's arrow is
+    /// back beside Stop; it and Enter queue, Ctrl+Enter sends now. A page that doesn't handle it keeps Stop alone.
     /// </summary>
     public event Action? Queue;
 
@@ -77,8 +77,7 @@ internal sealed class AgentBar
     private Action<FrameworkElement>? _onCompare;
 
     private readonly Button _compare = IconButton("\uE8A9", "Compare models");
-    private readonly Button _queue = CrewButton("", "Queue", primary: true);
-    private readonly Button _now = CrewButton("", "Send now");
+    private readonly Button _queue = RoundButton("\uE74A", "Queue");
     private readonly StackPanel _sendHolder = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
 
     public AgentBar(string placeholder, params FrameworkElement[] buttons)
@@ -119,18 +118,18 @@ internal sealed class AgentBar
             Theme.B(p.Accent, 0), Theme.B(p.Accent, 0), bgDisabled: Theme.B(p.Card), fgDisabled: Theme.B(p.Text3));
         Paint(_stopButton, Theme.Soft(p.Accent), Theme.B(p.Accent, 0x55), Theme.B(p.Accent, 0x77), Theme.B(p.AccentText), Theme.B(p.AccentText),
             Theme.B(p.Accent, 0), Theme.B(p.Accent, 0));
+        Paint(_queue, Theme.B(p.Accent), Theme.B(p.AccentHover), Theme.B(p.AccentPressed), Theme.B(p.OnAccent), Theme.B(p.OnAccent), Theme.B(p.Accent, 0), Theme.B(p.Accent, 0));
         _send.Click += (_, _) => { if (HasRequest && !Working) Send?.Invoke(); };
         _stopButton.Click += (_, _) => _stop?.Invoke();
         _send.IsEnabled = false;
         _stopButton.Visibility = Visibility.Collapsed;
         _queue.Click += (_, _) => Queue?.Invoke();
-        _now.Click += (_, _) => SendNow?.Invoke();
-        _queue.Visibility = _now.Visibility = Visibility.Collapsed;
+        _queue.Visibility = Visibility.Collapsed;
         _compare.Width = _compare.Height = 32;
         _compare.CornerRadius = new CornerRadius(16);
         _compare.Visibility = Visibility.Collapsed;
         _compare.Click += (_, _) => { if (HasRequest && !Working) _onCompare?.Invoke(_compare); };
-        foreach (var b in new[] { _now, _queue, _compare, _send, _stopButton }) _sendHolder.Children.Add(b);
+        foreach (var b in new[] { _compare, _send, _stopButton, _queue }) _sendHolder.Children.Add(b);
         Input.TextChanged += (_, _) => ShowSend();
         Files.Changed += ShowSend;
 
@@ -231,14 +230,14 @@ internal sealed class AgentBar
         ShowSend();
     }
 
-    /// <summary>Send, or Stop while it works; Queue and Send now instead while it works and something is typed (a page that queues).</summary>
+    /// <summary>Send, or Stop while it works; with Queue beside it once something is typed (a page that queues).</summary>
     private void ShowSend()
     {
         var queueing = Working && HasRequest && Queue is not null;
-        _queue.Visibility = _now.Visibility = queueing ? Visibility.Visible : Visibility.Collapsed;
+        _queue.Visibility = queueing ? Visibility.Visible : Visibility.Collapsed;
         _send.Visibility = !Working ? Visibility.Visible : Visibility.Collapsed;
         _compare.Visibility = !Working && _onCompare is not null ? Visibility.Visible : Visibility.Collapsed;
-        _stopButton.Visibility = Working && !queueing ? Visibility.Visible : Visibility.Collapsed;
+        _stopButton.Visibility = Working ? Visibility.Visible : Visibility.Collapsed;
         _send.IsEnabled = _compare.IsEnabled = HasRequest;
     }
 

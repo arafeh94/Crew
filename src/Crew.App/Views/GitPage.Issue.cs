@@ -91,10 +91,10 @@ internal sealed partial class GitPage
         return _issueBar;
     }
 
-    /// <summary>The bar for the thread on screen, changed in place: hidden for a thread with no issue, an agent's or the list.</summary>
+    /// <summary>The bar for the thread on screen, changed in place: hidden for a thread with no issue or an agent's.</summary>
     private void ShowIssueBar()
     {
-        var thread = _listView.Visibility == Visibility.Visible ? null : Thread(_threadId);
+        var thread = Thread(_threadId);
         if (thread is not { IsAgent: false, IssueKey: { } key })
         {
             _issueShown = null;

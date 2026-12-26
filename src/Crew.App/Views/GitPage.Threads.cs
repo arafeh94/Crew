@@ -8,18 +8,26 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude's threads list: the repo's conversations, newest first under Today / Yesterday / Earlier, each agent under
-/// the thread that started it. A row is built once a thread and changed in place; the search and the All / This branch /
-/// Working filter only re-arrange the kept rows.
+/// Ask Claude's conversations at the side: the repo's threads, newest first under Today / Yesterday / Earlier, each agent
+/// under the thread that started it. Beside the conversation when the panel has the room, sliding over it when it's
+/// narrow; the header's list button shows and hides it. A row is built once a thread and changed in place; the search
+/// only re-arranges the kept rows.
 /// </summary>
 internal sealed partial class GitPage
 {
-    /// <summary>Made with the page: the box and header ask whether it's on screen before the column is built.</summary>
+    /// <summary>The panel is wide enough for both from here; the list's own width.</summary>
+    private const double SideFrom = 660, SideWidth = 250;
+    /// <summary>Whether the list stands beside the conversation when there's room (kept between runs; at first it does).</summary>
+    private static readonly SavedWidth SideFolded = new("git-chats-folded.txt");
     private readonly Grid _listView = new() { Visibility = Visibility.Collapsed };
-    private readonly StackPanel _rowsPanel = new() { Spacing = 4, Padding = new Thickness(10, 0, 10, 12) };
-    private readonly TextBox _threadSearch = new() { PlaceholderText = "Search threads" };
-    private Segments _threadFilter = null!;
-    private int _threadsShown;
+    /// <summary>Behind the list when it's over the conversation: a click there closes it.</summary>
+    private readonly Border _sideShade = new() { Visibility = Visibility.Collapsed };
+    private readonly ColumnDefinition _sideColumn = new() { Width = new GridLength(0) };
+    /// <summary>The header's list button again, on the list where it covers it.</summary>
+    private readonly Button _sideClose = IconButton("\uE700", "Hide the list");
+    private bool _sideRoom, _sideOver;
+    private readonly StackPanel _rowsPanel = new() { Spacing = 2, Padding = new Thickness(8, 0, 8, 12) };
+    private readonly TextBox _threadSearch = new() { PlaceholderText = "Search" };
     private readonly TextBlock _noThreads = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(12, 32, 12, 0) };
     private readonly Dictionary<string, (Border Root, Action<GitThread> Show)> _threadRows = [];
     private readonly Dictionary<string, TextBlock> _groupHeads = [];
@@ -29,11 +37,36 @@ internal sealed partial class GitPage
         var p = P;
         _noThreads.Foreground = Theme.B(p.Text3);
         _threadSearch.TextChanged += (_, _) => Arrange();
-        _threadFilter = new Segments([("", "All"), ("", "This branch"), ("", "Working")], new Thickness(0));
-        _threadFilter.Picked += i => { _threadsShown = i; Arrange(); };
-        var top = new StackPanel { Spacing = 8, Padding = new Thickness(10, 10, 10, 8), Children = { SearchField(_threadSearch), _threadFilter.Root } };
+        var add = IconButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "New thread");
+        add.Width = add.Height = 32;
+        add.Click += (_, _) => NewThread();
+        _sideClose.Click += (_, _) => ShowSide(false);
+        _sideClose.Height = 32;
+        var top = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 13, 10, 8) };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var search = SearchField(_threadSearch);
+        Grid.SetColumn(search, 1);
+        Grid.SetColumn(add, 2);
+        top.Children.Add(_sideClose);
+        top.Children.Add(search);
+        top.Children.Add(add);
         var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { _noThreads, _rowsPanel } } };
         _listView.Background = Theme.B(p.Card);
+        _listView.BorderBrush = Theme.B(p.Border);
+        _listView.BorderThickness = new Thickness(0, 0, 1, 0);
+        _listView.Width = SideWidth;
+        _listView.HorizontalAlignment = HorizontalAlignment.Left;
+        _sideShade.Background = Theme.B(p.Page, 0x99);
+        _sideShade.Tapped += (_, _) => ShowSide(false);
+        _listView.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Escape || _sideRoom) return;
+            e.Handled = true;
+            ShowSide(false);
+            _ask.Focus();
+        };
         _listView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _listView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(scroll, 1);
@@ -42,20 +75,43 @@ internal sealed partial class GitPage
         return _listView;
     }
 
-    /// <summary>The threads list, or the thread on screen.</summary>
-    private void ShowList(bool list)
+    private bool SideShown => _sideRoom ? SideFolded.Value != 1 : _sideOver;
+
+    /// <summary>Shows or hides the conversations: beside this one (remembered), or over it in a narrow panel.</summary>
+    private void ShowSide(bool show)
     {
-        _listView.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
-        _convHolder.Visibility = list ? Visibility.Collapsed : Visibility.Visible;
-        if (list)
-        {
-            _next.Visibility = Visibility.Collapsed;
-            _starters.Visibility = Visibility.Collapsed;
-            Arrange(refresh: true);
-        }
-        ShowHeader();
-        ShowWorking();
-        ShowQueue(); // the list has no queue over its box
+        if (_sideRoom) SideFolded.Save(show ? 0 : 1);
+        else _sideOver = show;
+        PlaceSide();
+        if (show && !_sideRoom) _threadSearch.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>The panel's width changed: past the point where both fit, the list goes beside the conversation or off it.</summary>
+    private void SideFits(double width)
+    {
+        var room = width >= SideFrom;
+        if (room == _sideRoom) return;
+        (_sideRoom, _sideOver) = (room, false);
+        PlaceSide();
+    }
+
+    private void PlaceSide()
+    {
+        var (was, shown) = (_listView.Visibility == Visibility.Visible, SideShown);
+        _sideColumn.Width = new GridLength(shown && _sideRoom ? SideWidth : 0);
+        Grid.SetColumnSpan(_listView, _sideRoom ? 1 : 2);
+        _listView.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        _sideClose.Visibility = _sideRoom ? Visibility.Collapsed : Visibility.Visible;
+        _sideShade.Visibility = shown && !_sideRoom ? Visibility.Visible : Visibility.Collapsed;
+        if (shown && !was) Arrange(refresh: true);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_listButton, shown ? "Hide conversations" : "Show conversations");
+    }
+
+    /// <summary>The thread on screen changed: the row left and the one now on show it.</summary>
+    private void MarkShown(string before)
+    {
+        foreach (var id in new[] { before, _threadId })
+            if (_threadRows.TryGetValue(id, out var row) && Thread(id) is { } t) row.Show(t);
     }
 
     /// <summary>Another repo: its rows are its own.</summary>
@@ -85,7 +141,6 @@ internal sealed partial class GitPage
         var all = ChatThreads();
         var children = all.Where(t => t.IsAgent).GroupBy(t => t.ParentId!).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Created).ToList());
         var words = _threadSearch.Text.Trim();
-        var branch = ChatBranch;
         bool Matches(GitThread t) => words.Length == 0
             || t.Title.Contains(words, StringComparison.OrdinalIgnoreCase)
             || t.Turns.Any(x => x.Text.Contains(words, StringComparison.OrdinalIgnoreCase));
@@ -95,13 +150,7 @@ internal sealed partial class GitPage
         foreach (var t in all.Where(t => !t.IsAgent))
         {
             var agents = children.GetValueOrDefault(t.Id) ?? [];
-            var keep = _threadsShown switch
-            {
-                1 => t.Branch == branch,
-                2 => t.IsWorking || agents.Any(a => a.IsWorking),
-                _ => true,
-            } && (Matches(t) || agents.Any(Matches));
-            if (!keep) continue;
+            if (!Matches(t) && !agents.Any(Matches)) continue;
             var day = t.Updated.LocalDateTime.Date;
             var name = day == now.LocalDateTime.Date ? "Today" : day == now.LocalDateTime.Date.AddDays(-1) ? "Yesterday" : "Earlier";
             if (name != group)
@@ -134,11 +183,11 @@ internal sealed partial class GitPage
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.B(P.Text3),
-            Margin = new Thickness(4, 10, 0, 2),
+            Margin = new Thickness(10, 10, 0, 2),
         };
     }
 
-    /// <summary>A thread's row, built the first time it shows: its state, title, what it's on (or how it ended) and when.</summary>
+    /// <summary>A thread's row, built the first time it shows: its title and branch, then a ring while it works, a dot when it waits for you, or Delete on hover.</summary>
     private Border Row(GitThread thread, bool refresh)
     {
         if (_threadRows.TryGetValue(thread.Id, out var kept))
@@ -148,31 +197,37 @@ internal sealed partial class GitPage
         }
         var p = P;
         var id = thread.Id;
-        var ring = new ProgressRing { Width = 14, Height = 14, IsActive = true, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
-        var mark = new FontIcon { FontSize = 13, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
-        var title = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-        var status = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
-        var when = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
-        var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icons = new Grid { Width = 16, Children = { ring, mark } };
-        var words = new StackPanel { Spacing = 2, Children = { title, status } };
-        Grid.SetColumn(words, 1);
-        Grid.SetColumn(when, 2);
-        grid.Children.Add(icons);
-        grid.Children.Add(words);
-        grid.Children.Add(when);
-        var box = new Border
+        var ring = new ProgressRing { Width = 13, Height = 13, MinWidth = 0, MinHeight = 0, IsActive = true };
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.AccentText) };
+        var state = new Grid { Width = 28, Children = { ring, dot }, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), IsHitTestVisible = false };
+        var title = new TextBlock { FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        var status = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        var fill = new Border { CornerRadius = new CornerRadius(8) };
+        var bar = new Border { Width = 3, Height = 22, CornerRadius = new CornerRadius(1.5), Background = Theme.B(p.AccentText), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        var open = Pressable(new Border
         {
+            Background = Theme.B(p.Card2, 0),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 8, 10, 9),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(thread.IsAgent ? 22 : 0, 0, 0, 0),
-            Child = grid,
-        };
-        var row = Pressable(box, () => OpenThread(id));
+            Padding = new Thickness(12, 6, 38, 7),
+            Child = new StackPanel { Spacing = 1, Children = { title, status } },
+        }, () => OpenThread(id));
+        var drop = IconButton(new FontIcon { Glyph = "\uE74D", FontSize = 13 }, "Delete");
+        drop.Width = drop.Height = 28;
+        drop.HorizontalAlignment = HorizontalAlignment.Right;
+        drop.VerticalAlignment = VerticalAlignment.Center;
+        drop.Margin = new Thickness(0, 0, 6, 0);
+        drop.Opacity = 0;
+        var row = new Border { Margin = new Thickness(thread.IsAgent ? 14 : 0, 0, 0, 0), Child = new Grid { Children = { fill, open, bar, state, drop } } };
+        drop.Click += async (_, _) => await DeleteThreadAsync(id, row);
+        void Reach(bool over)
+        {
+            var can = over && !Busy(ChatRepo, id);
+            drop.Opacity = can ? 1 : 0;
+            state.Opacity = can ? 0 : 1;
+        }
+        Hover(row, () => Reach(true), () => Reach(false));
+        drop.GotFocus += (_, _) => Reach(true);
+        drop.LostFocus += (_, _) => Reach(false);
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
@@ -188,23 +243,19 @@ internal sealed partial class GitPage
         row.ContextFlyout = menu;
         void Show(GitThread t)
         {
-            var on = t.Id == _threadId; // the one last open
-            box.Background = Theme.B(on ? p.Card2 : p.Card);
-            box.BorderBrush = Theme.B(on ? p.Border : p.Card);
+            var on = t.Id == _threadId; // the one on screen
+            fill.Background = Theme.B(p.Card2, on ? (byte)255 : (byte)0);
+            bar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             title.Text = t.Title;
-            title.FontWeight = t.IsAgent ? FontWeights.Normal : FontWeights.SemiBold;
-            status.Text = string.Join(" · ", new[] { t.IsAgent ? "Agent" : t.Branch, t.Status }.Where(s => !string.IsNullOrEmpty(s)));
-            when.Text = t.IsWorking ? "" : Crew.Core.Board.BoardView.Ago(t.Updated, DateTimeOffset.Now);
-            var working = t.IsWorking;
-            ring.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
-            mark.Visibility = working ? Visibility.Collapsed : Visibility.Visible;
-            (mark.Glyph, mark.Foreground) = t.State switch
-            {
-                GitThreadState.Failed => ("\uE783", Theme.B(p.CriticalText)),
-                GitThreadState.Stopped => ("\uE71A", Theme.B(p.Text3)),
-                GitThreadState.Waiting => ("\uE8BD", Theme.B(p.AccentText)),
-                _ => (t.IsAgent ? "\uE99A" : "\uE8F2", Theme.B(p.Text3)),
-            };
+            title.FontWeight = on || t.IsWorking || t.State == GitThreadState.Waiting ? FontWeights.SemiBold : FontWeights.Normal;
+            var failed = t.State == GitThreadState.Failed;
+            status.Text = failed ? t.Status ?? "Failed" : t.IsAgent ? "Agent" : t.Branch;
+            status.Foreground = Theme.B(failed ? p.CriticalText : p.Text3);
+            status.Visibility = string.IsNullOrEmpty(status.Text) ? Visibility.Collapsed : Visibility.Visible;
+            ring.Visibility = t.IsWorking ? Visibility.Visible : Visibility.Collapsed;
+            dot.Visibility = t.State == GitThreadState.Waiting ? Visibility.Visible : Visibility.Collapsed;
+            drop.IsEnabled = !t.IsWorking;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(open, t.Title);
         }
         Show(thread);
         _threadRows[id] = (row, Show);
@@ -232,7 +283,7 @@ internal sealed partial class GitPage
         if (_threadId == id || Thread(_threadId) is null)
         {
             _draft = (GitThread.New(ChatBranch, DateTimeOffset.Now) with { Link = ChatLink?.Id });
-            _threadId = _draft.Id;
+            OpenThread(_draft.Id);
         }
         Arrange();
     }

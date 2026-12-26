@@ -75,7 +75,7 @@ internal sealed partial class GitPage
     private readonly StackPanel _footer = new() { Spacing = 10 };
     private Border? _footerHolder;
     /// <summary>The steps of the ask running in each thread, as Relay reports them ("Reading src/app.rs").</summary>
-    private readonly Dictionary<string, List<string>> _steps = [];
+    private readonly Dictionary<string, List<WorkStep>> _steps = [];
     private readonly Dictionary<string, Button> _nextButtons = [];
 
     /// <summary>The picked commit's diff for the assistant, and the open file it starts with (null: not read yet).</summary>
@@ -103,16 +103,12 @@ internal sealed partial class GitPage
         var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10) };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        _listButton = IconButton("\uE700", "Threads");
-        _listButton.Click += (_, _) => ShowList(true);
+        _listButton = IconButton("\uE700", "Show conversations");
+        _listButton.Click += (_, _) => ShowSide(!SideShown);
         _backButton = IconButton("\uE72B", "Back");
-        // From the threads list: back to the conversation it was opened from. From an agent: to the thread that started it.
-        _backButton.Click += (_, _) =>
-        {
-            if (_listView.Visibility == Visibility.Visible) ShowList(false);
-            else if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent);
-        };
-        var lead = new Grid { Children = { _listButton, _backButton } };
+        // From an agent: to the thread that started it.
+        _backButton.Click += (_, _) => { if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent); };
+        var lead = new StackPanel { Orientation = Orientation.Horizontal, Children = { _listButton, _backButton } };
         // Claude's mark before the title, in the accent: the panel is Claude's (design L1).
         var titleRow = new Grid { ColumnSpacing = 6 };
         titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -163,7 +159,7 @@ internal sealed partial class GitPage
         _ask.AddTool((FrameworkElement)_agentLimit.Root);
         _agentLimit.Changed += tag => _host.SaveGitAskAgents(int.Parse(tag, System.Globalization.CultureInfo.InvariantCulture));
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
-        var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
+        var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => s.Handle != "btw" && RunCrewCommand("/" + s.Handle)); // btw goes in the box, for its question
         _ask.Holding = () => mentioning() || commanding();
         _ask.Input.GotFocus += (_, _) => LoadChatFiles();
         _mode.Changed += tag => PickMode(readOnly: tag == ReadOnlyTag);
@@ -174,29 +170,40 @@ internal sealed partial class GitPage
         _footer.Children.Add(_next);
 
         var list = ThreadsList();
-        var body = new Grid { Children = { _convHolder, StartersView(), list } };
-        var panel = new Grid { Background = Theme.B(p.Card), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Margin = new Thickness(8, 12, 12, 12) };
+        var body = new Grid { Children = { _convHolder, StartersView() } };
+        var panel = new Grid();
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(body, 1);
-        Grid.SetRow(QueueView(), 3);
+        var overBox = new StackPanel { Spacing = 6, Children = { QueueView(), SideAnswer() } };
+        Grid.SetRow(overBox, 3);
         Grid.SetRow(_ask.Root, 4);
         // A thread from an issue: its issue, pull request and steps under the title (spec 1).
         panel.Children.Add(new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1), Child = new StackPanel { Children = { head, IssueBar() } } });
         panel.Children.Add(body);
-        panel.Children.Add(_queueView);
+        panel.Children.Add(overBox);
         panel.Children.Add(_ask.Root);
         // Files dragged anywhere over the panel attach to the box.
         _ask.AcceptDropsOn(panel);
-        _aiPanel = panel;
+        // The conversations beside it, or over it (GitPage.Threads.cs).
+        var whole = new Grid { Background = Theme.B(p.Card), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Margin = new Thickness(8, 12, 12, 12) };
+        whole.ColumnDefinitions.Add(_sideColumn);
+        whole.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(panel, 1);
+        Grid.SetColumnSpan(_sideShade, 2);
+        whole.Children.Add(panel);
+        whole.Children.Add(_sideShade);
+        whole.Children.Add(list);
+        whole.SizeChanged += (_, e) => SideFits(e.NewSize.Width);
+        _aiPanel = whole;
 
         // Folded: a strip with the panel's mark; a click opens it again.
         _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
-        ShowList(false);
-        return new Grid { Children = { panel, _aiStrip } };
+        PlaceSide();
+        return new Grid { Children = { whole, _aiStrip } };
     }
 
     /// <summary>A side panel folded (Ask Claude, the branches): an arrow and the panel's icon, and either opens it again.</summary>
@@ -380,7 +387,7 @@ internal sealed partial class GitPage
     /// <summary>A new, empty thread on screen (about the branch picked, else the one checked out).</summary>
     private void NewThread()
     {
-        if (_draft is { } d && _threadId == d.Id && _listView.Visibility != Visibility.Visible) { _ask.Focus(); return; }
+        if (_draft is { } d && _threadId == d.Id) { if (!_sideRoom) ShowSide(false); _ask.Focus(); return; }
         _draft = GitThread.New(ChatBranch, DateTimeOffset.Now) with { Link = ChatLink?.Id };
         OpenThread(_draft.Id);
         _ask.Focus();
@@ -391,6 +398,7 @@ internal sealed partial class GitPage
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: open thread");
         if (Thread(id) is not { } thread) return;
+        var before = _threadId;
         _threadId = id;
         var conv = Conversation(ChatRepo, id);
         if (!ReferenceEquals(_convHolder.Children.FirstOrDefault(), conv.Root))
@@ -408,8 +416,10 @@ internal sealed partial class GitPage
         }
         conv.Show(thread.Turns, thinking: _asks.ContainsKey(id));
         ShowStarters(thread.Turns.Count == 0);
-        ShowList(false);
+        MarkShown(before);
+        if (!_sideRoom && _sideOver) ShowSide(false); // picked from over it
         ShowHeader();
+        ShowSideAnswer();
         ShowWorking();
         ShowNext(thread);
         ShowQueue();
@@ -468,21 +478,11 @@ internal sealed partial class GitPage
         if (_listButton is null) return; // the column isn't built yet
         ShowIssueBar();
         var thread = Thread(_threadId);
-        var list = _listView.Visibility == Visibility.Visible;
-        var agent = !list && thread?.IsAgent == true;
-        _listButton.Visibility = !agent && !list ? Visibility.Visible : Visibility.Collapsed;
-        _backButton.Visibility = agent || list ? Visibility.Visible : Visibility.Collapsed;
+        var agent = thread?.IsAgent == true;
+        _backButton.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
         _agentChip.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
-        // One plain + for a new thread, in a conversation and on the threads list alike.
         _newThread.Visibility = !agent ? Visibility.Visible : Visibility.Collapsed;
         var p = P;
-        if (list)
-        {
-            _crumb.Text = _repo.Length > 0 ? ChatName : "";
-            _title.Text = "Threads";
-            _crumb.Foreground = Theme.B(p.Text3);
-            return;
-        }
         if (agent && Thread(thread!.ParentId!) is { } parent)
         {
             _crumb.Text = parent.Title;
@@ -502,10 +502,8 @@ internal sealed partial class GitPage
     {
         var thread = Thread(_threadId);
         var agent = thread?.IsAgent == true;
-        var list = _listView.Visibility == Visibility.Visible;
-        _ask.Input.IsReadOnly = agent && !list;
-        _ask.Input.PlaceholderText = list ? "Start a thread…"
-            : agent ? "Agent thread"
+        _ask.Input.IsReadOnly = agent;
+        _ask.Input.PlaceholderText = agent ? "Agent thread"
             : _ask.Working ? "Claude is working…"
             : "Ask Claude…";
     }
@@ -621,8 +619,8 @@ internal sealed partial class GitPage
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
-        // From the list, a thread that's working, or an agent's: a new thread asks.
-        if (into is null && (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
+        // From a thread that's working, or an agent's: a new thread asks.
+        if (into is null && (Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
             || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
         var (repo, id) = (ChatRepo, into ?? _threadId);
         var (page, link) = (_repo, ChatLink); // a commit or file picked on the page is that repository's
@@ -707,6 +705,7 @@ internal sealed partial class GitPage
                 if (!run.Writing)
                 {
                     run.Writing = true;
+                    if (_steps.GetValueOrDefault(id) is [.., var lastStep]) lastStep.End(DateTimeOffset.Now);
                     if (run.Agents.Running == 0) _activity[id] = _activity[id] with { Label = "Writing", Detail = "the answer" };
                     if (id == _threadId && repo == ChatRepo) ShowWorking();
                 }
@@ -732,7 +731,9 @@ internal sealed partial class GitPage
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
                 if (step.StartsWith("Starting an agent", StringComparison.Ordinal)) return; // it has its own row
-                steps.Add(step);
+                var at = DateTimeOffset.Now;
+                if (steps.Count > 0) steps[^1].End(at);
+                steps.Add(new WorkStep(step, at));
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
@@ -782,10 +783,11 @@ internal sealed partial class GitPage
             }
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
+            var did = WorkStep.Keep(_steps.GetValueOrDefault(id), DateTimeOffset.Now);
             _steps.Remove(id);
             var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly) { Usage = answer.Usage, Fallback = answer.Fallback }
                 : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
-            turn = turn with { Agents = run.Agents.Kept(DateTimeOffset.Now) };
+            turn = turn with { Agents = run.Agents.Kept(DateTimeOffset.Now), Steps = did };
             var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan && compare is { Count: > 0 }) cards.AddRange(CompareCards(repo, id, plan, request, compare)); // a card a model
             else if (answer?.Plan is { } single)
@@ -821,7 +823,7 @@ internal sealed partial class GitPage
             // The next question goes on in the session it was stopped in: what it had read isn't read again.
             Change(repo, id, t => t with
             {
-                Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: "Stopped.") { Agents = run.Agents.Kept(DateTimeOffset.Now) }],
+                Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: "Stopped.") { Agents = run.Agents.Kept(DateTimeOffset.Now), Steps = WorkStep.Keep(_steps.GetValueOrDefault(id), DateTimeOffset.Now) }],
                 State = GitThreadState.Stopped,
                 Status = "Stopped",
                 Session = run.Session is { } ran ? ran with { Turns = t.Turns.Count + 1 } : t.Session,
@@ -988,33 +990,25 @@ internal sealed partial class GitPage
     private readonly Dictionary<string, List<Queued>> _queued = [];
     private readonly Border _queueView = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(10, 4, 10, 0) };
     private readonly StackPanel _queueRows = new() { Spacing = 2 };
-    private readonly TextBlock _queueCount = new() { FontSize = 10, FontWeight = FontWeights.SemiBold, CharacterSpacing = 100 };
-    private readonly TextBlock _queueWhen = new() { Text = "sent in order when Claude finishes", FontSize = 11 };
+    private readonly TextBlock _queueWhat = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold }, _queueCount = new() { FontSize = 12.5 };
     /// <summary>Comments on lines wait for this (they aren't sent when Claude finishes): all of them as one follow-up.</summary>
     private readonly Button _sendComments = CrewButton("\uE724", "Send", primary: true);
-    /// <summary>One row per queued message, by its id, built once and kept; and the number on it.</summary>
-    private readonly Dictionary<string, (FrameworkElement Row, TextBlock Number)> _queueRowViews = [];
+    /// <summary>One row per queued message, by its id, built once and kept.</summary>
+    private readonly Dictionary<string, FrameworkElement> _queueRowViews = [];
 
     private Border QueueView()
     {
         var p = P;
+        _queueWhat.Foreground = Theme.B(p.Text2);
         _queueCount.Foreground = Theme.B(p.Text3);
-        var head = new Grid { Padding = new Thickness(6, 2, 6, 4) };
+        var head = new Grid { Padding = new Thickness(10, 2, 6, 3) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _queueWhen.Foreground = Theme.B(p.Text3);
-        Grid.SetColumn(_queueWhen, 1);
         Grid.SetColumn(_sendComments, 1);
         _sendComments.VerticalAlignment = VerticalAlignment.Center;
         _sendComments.Click += (_, _) => SendComments(ChatRepo, _threadId, QueueOf(ChatRepo, _threadId).Where(q => q.Note is not null).ToList());
-        head.Children.Add(_queueCount);
-        head.Children.Add(_queueWhen);
+        head.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { _queueWhat, _queueCount } });
         head.Children.Add(_sendComments);
-        _queueView.Background = Theme.B(p.Card2);
-        _queueView.BorderBrush = Theme.B(p.Border);
-        _queueView.BorderThickness = new Thickness(1);
-        _queueView.CornerRadius = new CornerRadius(10);
-        _queueView.Padding = new Thickness(6, 8, 6, 6);
         _queueView.Child = new StackPanel { Children = { head, _queueRows } };
         return _queueView;
     }
@@ -1063,45 +1057,44 @@ internal sealed partial class GitPage
     /// <summary>The thread on screen's queue over the box: kept rows re-arranged, new ones built, gone ones dropped.</summary>
     private void ShowQueue()
     {
-        var list = _repo.Length > 0 && _listView.Visibility != Visibility.Visible && _queued.TryGetValue(ChatRepo + "|" + _threadId, out var l) ? l : [];
+        var list = _repo.Length > 0 && _queued.TryGetValue(ChatRepo + "|" + _threadId, out var l) ? l : [];
         var ids = list.Select(q => q.Id).ToHashSet();
         foreach (var gone in _queueRowViews.Keys.Where(k => !ids.Contains(k)).ToList())
         {
-            _queueRows.Children.Remove(_queueRowViews[gone].Row);
+            _queueRows.Children.Remove(_queueRowViews[gone]);
             _queueRowViews.Remove(gone);
         }
         for (var i = 0; i < list.Count; i++)
         {
             if (!_queueRowViews.TryGetValue(list[i].Id, out var view)) view = _queueRowViews[list[i].Id] = QueueRow(ChatRepo, _threadId, list[i]);
-            view.Number.Text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var at = _queueRows.Children.IndexOf(view.Row);
+            var at = _queueRows.Children.IndexOf(view);
             if (at == i) continue;
             if (at >= 0) _queueRows.Children.RemoveAt(at);
-            _queueRows.Children.Insert(i, view.Row);
+            _queueRows.Children.Insert(i, view);
         }
         var held = list.Count(q => q.Note is not null);
-        _queueCount.Text = held == list.Count ? $"COMMENTS TO SEND \u00B7 {held}" : $"QUEUED \u00B7 {list.Count}";
-        _queueWhen.Visibility = held > 0 ? Visibility.Collapsed : Visibility.Visible;
+        _queueWhat.Text = held > 0 && held == list.Count ? "Comments to send" : "Next";
+        _queueCount.Text = list.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _sendComments.Visibility = held > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (held > 0) Relabel(_sendComments, "\uE724", held == 1 ? "Send comment" : $"Send {held} comments");
         _queueView.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowDrafts();
     }
 
-    /// <summary>A queued message: its number and words (a click puts them back in the box), then Send now and × on hover.</summary>
-    private (FrameworkElement, TextBlock) QueueRow(string repo, string id, Queued item)
+    /// <summary>A queued message: its words (a click puts them back in the box), then Send now and × on hover.</summary>
+    private FrameworkElement QueueRow(string repo, string id, Queued item)
     {
         var p = P;
-        var number = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var shown = item.Note is { } note ? $"{note.Where} \u00B7 {note.Text}" : item.Text;
         var words = new TextBlock { Text = shown.ReplaceLineEndings(" "), FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var now = CrewButton("\uE724", "Send now", text: true);
+        var now = SmallLink("Send now");
         now.Click += (_, _) => SendNow(repo, id, item);
-        var drop = IconButton("\uE711", "Remove from the queue");
+        var drop = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 11 }, "Remove from the queue");
+        drop.Width = drop.Height = 28;
         drop.Click += (_, _) => { QueueOf(repo, id).Remove(item); ShowQueue(); };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Opacity = 0, Children = { now, drop } };
-        var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 2, 4, 2), CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card2, 0) };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
+        var row = new Grid { ColumnSpacing = 8, MinHeight = 32, Padding = new Thickness(10, 2, 4, 2), CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card2, 0) };
+        foreach (var w in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto })
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         var edit = Pressable(new Border { Background = Theme.B(p.Card2, 0), Child = words }, () =>
         {
@@ -1112,22 +1105,28 @@ internal sealed partial class GitPage
             _ask.Focus();
             ShowQueue();
         });
-        Grid.SetColumn(edit, 1);
-        Grid.SetColumn(actions, 2);
-        row.Children.Add(number);
+        Grid.SetColumn(actions, 1);
         row.Children.Add(edit);
         row.Children.Add(actions);
-        Hover(row, () => { actions.Opacity = 1; row.Background = Theme.Soft(p.Text3); }, () => { actions.Opacity = 0; row.Background = Theme.B(p.Card2, 0); });
+        Hover(row, () => { actions.Opacity = 1; row.Background = Theme.B(p.Card2); }, () => { actions.Opacity = 0; row.Background = Theme.B(p.Card2, 0); });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, (item.Note is null ? "Queued: " : "Comment to send: ") + shown);
-        return (row, number);
+        return row;
+    }
+
+    /// <summary>A small text button in the accent, for a row's own action.</summary>
+    private static Button SmallLink(string words)
+    {
+        var p = P;
+        var b = new Button { Content = new TextBlock { Text = words, FontSize = 12.5, FontWeight = FontWeights.SemiBold }, Padding = new Thickness(8, 4, 8, 5), MinHeight = 0, MinWidth = 0, CornerRadius = new CornerRadius(6) };
+        Paint(b, Theme.B(p.Accent, 0), Theme.Soft(p.Accent), Theme.B(p.Accent, 0x44), Theme.B(p.AccentText), Theme.B(p.AccentText), Theme.B(p.Accent, 0), Theme.B(p.Accent, 0));
+        return b;
     }
 
     /// <summary>The status line and Stop for the thread on screen: what it's on while anything runs for it.</summary>
     private void ShowWorking()
     {
         var id = _threadId;
-        var list = _listView.Visibility == Visibility.Visible;
-        if (!list && _repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(ChatRepo, id))
+        if (_repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(ChatRepo, id))
         {
             _status.Show(a.Label, a.Detail, a.Since, a.By, _steps.GetValueOrDefault(id) ?? NoSteps, named: _asks.GetValueOrDefault(id) is { } asked && (asked.Said is not null || asked.Block is not null));
             var repo = ChatRepo;
@@ -1141,7 +1140,7 @@ internal sealed partial class GitPage
         ShowBox();
     }
 
-    private static readonly List<string> NoSteps = [];
+    private static readonly List<WorkStep> NoSteps = [];
 
     /// <summary>Stop: the question being answered, the changes being made, and the agents it started.</summary>
     private void StopThread(string repo, string id)
@@ -1322,12 +1321,11 @@ internal sealed partial class GitPage
         _ => "\uE7B8",
     };
 
-    /// <summary>The starters, for an empty thread on screen (not over the threads list).</summary>
+    /// <summary>The starters, for an empty thread on screen.</summary>
     private void ShowStarters(bool empty)
     {
-        var show = empty && _listView.Visibility != Visibility.Visible;
-        _starters.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show) ShowSuggestions();
+        _starters.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        if (empty) ShowSuggestions();
     }
 
     /// <summary>
@@ -1468,14 +1466,15 @@ internal sealed partial class GitPage
 
     private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> SlashCommands(string partial) =>
         ClaudeSkills.Matching(SlashAll(), partial).Select(c => new Crew.Core.Issues.MentionSuggestion(c.Name, c.Description, c.Crew,
-            Glyph: c.Crew ? (c.Name == "threads" ? "\uE700" : "\uE710") : "\uE945")).ToList();
+            Glyph: c.Crew ? (c.Name switch { "threads" => "\uE700", "btw" => "\uE8BD", _ => "\uE710" }) : "\uE945")).ToList();
 
     /// <summary>Runs one of Crew's own commands typed or picked ("/new", "/clear", "/threads"); false for anything else.</summary>
     private bool RunCrewCommand(string text)
     {
         if (ClaudeSkills.Typed(text, ClaudeSkills.CrewCommands) is not { } typed) return false;
+        if (typed.Command.Name == "btw") { AskAside(typed.Args); return true; }
         _ask.Clear();
-        if (typed.Command.Name == "threads") ShowList(true);
+        if (typed.Command.Name == "threads") ShowSide(!SideShown);
         else NewThread();
         return true;
     }

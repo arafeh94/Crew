@@ -250,5 +250,12 @@
     return join(doc);
   }
 
-  return { parse, values, encode, setKey, setValue, setLine, add, remove, toggleComment, replaceLines, varOf, isName: (k) => NAME.test(k) };
+  /** The file's own lines of the entries that start on these lines, in file order (a value over several lines whole). */
+  function linesOf(text, starts) {
+    const doc = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
+    const picked = new Set(starts);
+    return parse(text).filter((e) => picked.has(e.line)).flatMap((e) => doc.slice(e.line - 1, e.endLine || e.line));
+  }
+
+  return { parse, values, linesOf, encode, setKey, setValue, setLine, add, remove, toggleComment, replaceLines, varOf, isName: (k) => NAME.test(k) };
 });

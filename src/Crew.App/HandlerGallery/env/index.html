@@ -26,7 +26,7 @@
 .flag.dup{background:color-mix(in srgb,var(--crew-warning,#e8b931) 18%,transparent);color:var(--crew-warning-text,#e8b931)}
 .flag.empty{background:color-mix(in srgb,var(--crew-info,#5ea2ff) 18%,transparent);color:var(--crew-info-text,#7bb3ff)}
 .flag.bad{background:color-mix(in srgb,var(--crew-critical,#f05252) 18%,transparent);color:var(--crew-critical-text,#f58989)}
-.acts{text-align:right;white-space:nowrap}
+#vars .acts{text-align:right;white-space:nowrap}
 tr.comment td{color:var(--crew-text2,#a3a3a3);font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;padding-top:12px}
 tr.comment td:first-child::before{content:"# "}
 tr.invalid td{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px}
@@ -35,7 +35,7 @@ tr.invalid td{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px}
 /* the Editor view: rows to pick (Ctrl+/ comments them), cells edited in place, an insert line between rows */
 #vars.edit tbody tr{user-select:none}
 #vars.edit tr.comment td{padding-top:5px}
-#vars.edit tr.comment td.acts{font-family:inherit}
+tr.comment td.acts,tr.invalid td.acts{font-family:inherit}
 #vars.edit tbody tr.sel td{background:color-mix(in srgb,var(--crew-accent,#c2410c) 13%,transparent)}
 #vars.edit tbody tr.sel:hover td{background:color-mix(in srgb,var(--crew-accent,#c2410c) 17%,transparent)}
 tr.off .key,tr.off .val,tr.off .note{opacity:.55}
@@ -121,10 +121,18 @@ function flags(v) {
 const ibtn = (data, line, glyph, name, pressed) => `<button type="button" class="crew-ibtn" data-${data}="${line}" aria-label="${name}" data-hint="${name}"`
   + `${pressed == null ? "" : ` aria-pressed="${pressed}"`}><span class="crew-ico" aria-hidden="true">${glyph}</span></button>`;
 
-/** The eye and copy (a value to show), then in Editor Comment or Uncomment and Delete. */
+/** What a row's copy takes: a variable's value ("KEY=" when it's empty), a comment without its #, any other line as it is. */
+function copyOf(e) {
+  const v = Dotenv.varOf(e);
+  if (v && (e.kind === "pair" || editor())) return v.empty ? `${v.key}=` : v.value;
+  return e.text; // a comment's comes without the #
+}
+
+/** The eye (a value to show) and copy, then in Editor Comment or Uncomment and Delete. */
 function actions(e, v, edit) {
   const open = v && isOpen(v);
-  let html = v && !v.empty ? ibtn("eye", e.line, open ? "&#xED1A;" : "&#xE890;", open ? "Hide value" : "Show value") + ibtn("copy", e.line, "&#xE8C8;", "Copy value") : "";
+  let html = v && !v.empty ? ibtn("eye", e.line, open ? "&#xED1A;" : "&#xE890;", open ? "Hide value" : "Show value") : "";
+  html += ibtn("copy", e.line, "&#xE8C8;", v && !v.empty ? "Copy value" : "Copy");
   if (edit) {
     const off = e.kind === "comment";
     html += ibtn("cmt", e.line, "&#xE90A;", off ? "Uncomment" : "Comment", off) + ibtn("del", e.line, "&#xE74D;", "Delete");
@@ -152,12 +160,12 @@ function row(e) {
   const picked = edit && sel.has(e.line) ? " sel" : "";
   if (e.kind === "comment" && !(edit && v)) {
     return edit ? `<tr class="comment${picked}" data-line="${e.line}"><td colspan="2" class="raw">${esc(e.text)}</td><td class="acts">${actions(e, null, true)}</td></tr>`
-      : `<tr class="comment"><td colspan="3">${esc(e.text)}</td></tr>`;
+      : `<tr class="comment" data-line="${e.line}"><td colspan="2">${esc(e.text)}</td><td class="acts">${actions(e, null, false)}</td></tr>`;
   }
   if (e.kind === "invalid") {
     const raw = `${esc(e.text)}<span class="flag bad">Not KEY=value</span>`;
     return edit ? `<tr class="invalid${picked}" data-line="${e.line}"><td colspan="2" class="raw">${raw}</td><td class="acts">${actions(e, null, true)}</td></tr>`
-      : `<tr class="invalid"><td colspan="3">${raw}</td></tr>`;
+      : `<tr class="invalid" data-line="${e.line}"><td colspan="2">${raw}</td><td class="acts">${actions(e, null, false)}</td></tr>`;
   }
   if (!v) return "";
   const dupNote = v.duplicate ? `<span class="note">Also on line ${v.duplicate.filter((l) => l !== v.line).join(", ")}</span>` : "";
@@ -454,9 +462,9 @@ body.addEventListener("click", async (ev) => {
   }
   const c = ev.target.closest("[data-copy]");
   if (c) {
-    const v = Dotenv.varOf(entryAt(+c.dataset.copy));
-    if (!v) return;
-    const ok = await copy(v.value);
+    const e = entryAt(+c.dataset.copy);
+    if (!e) return;
+    const ok = await copy(copyOf(e));
     const ico = c.querySelector(".crew-ico");
     ico.innerHTML = ok ? "&#xE73E;" : "&#xE783;";
     c.classList.toggle("ok", ok);
@@ -503,6 +511,13 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (editing || ev.target.closest?.("input, textarea, button")) return;
+  // Ctrl+C: the picked rows as they are in the file (words marked with the mouse copy as ever).
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "c" && sel.size && !String(getSelection())) {
+    ev.preventDefault();
+    const lines = Dotenv.linesOf(text, [...sel]);
+    copy(lines.join("\n")).then((ok) => CrewHandler.toast(ok ? `Copied ${lines.length} ${lines.length === 1 ? "line" : "lines"}` : "Couldn't copy."));
+    return;
+  }
   const all = rows();
   const at = all.findIndex((e) => sel.has(e.line));
   if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {

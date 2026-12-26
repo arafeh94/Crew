@@ -181,7 +181,7 @@ internal sealed class AgentsBlock
                 _title.Foreground = Theme.B(_state is "done" or "stopped" ? p.Text2 : p.Text1);
             }
             var failed = _state == "failed";
-            var under = _open ? "" : failed ? FirstLine(_agent.Report) : _agent.IsRunning && _agent.Steps.Count > 0 ? FirstLine(Short(_agent.Steps[^1])) : "";
+            var under = _open ? "" : failed ? FirstLine(_agent.Report) : _agent.IsRunning && _agent.Steps.Count > 0 ? new WorkStep(_agent.Steps[^1], default).Title : "";
             _step.Text = under;
             _step.Foreground = Theme.B(failed ? p.CriticalText : p.Text3);
             _step.Visibility = under.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -201,22 +201,9 @@ internal sealed class AgentsBlock
             _time.Text = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
         }
 
-        /// <summary>"Reading src/app.rs": the verb, then dimmer what it acts on.</summary>
-        private static TextBlock Step(string step)
-        {
-            step = Short(step);
-            var p = Theme.Current;
-            var space = step.IndexOf(' ');
-            var (verb, what) = space < 0 ? (step, "") : (step[..space], FirstLine(step[space..]));
-            var line = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text3) };
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = verb, Foreground = Theme.B(p.Text2) });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = what });
-            return line;
-        }
-
-        /// <summary>A command without going to its folder first: "Running cd "C:/…/shop_web" && git log" is git log.</summary>
-        private static string Short(string step) =>
-            System.Text.RegularExpressions.Regex.Replace(step, @"^Running (cd|Set-Location) (""[^""]*""|'[^']*'|\S+)\s*(&&|;|\n)\s*(?=\S)", "Running ");
+        /// <summary>A step in plain words.</summary>
+        private static TextBlock Step(string step) =>
+            new() { Text = new WorkStep(step, default).Title, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(Theme.Current.Text2) };
 
         private static string FirstLine(string? s)
         {
