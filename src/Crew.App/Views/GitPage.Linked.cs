@@ -199,6 +199,7 @@ internal sealed partial class GitPage
         menu.Items.Add(MenuItem("Stop", "\uE71A", () => _ = StopRunsAsync([repo]), enabled: running));
         if (UpAt.TryGetValue(repo, out var url) && running && url.Length > 0) menu.Items.Add(MenuItem("Open " + new Uri(url).Authority, "\uE774", () => _ = OpenRunPageAsync(repo, url)));
         menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem("Switch branch", BranchIcon(), () => _branchDrop.OpenAt(_branchCell, repo)));
         menu.Items.Add(MenuItem("Open on its own", "\uE8A7", () => _ = OpenAloneAsync(repo)));
         menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(repo)));
     }
@@ -213,22 +214,30 @@ internal sealed partial class GitPage
     /// <summary>The branch list as it opens: the repository's, or in a linked project every repository's.</summary>
     private void FillBranches()
     {
-        if (_link is not null && Parts() is { Count: > 0 } parts) FillLinkedBranches(parts);
-        else FillOwnBranches();
+        if (_link is not null && Parts() is { Count: > 0 } parts)
+        {
+            _branchDrop.SetScopes([("", "All repos", LinkedGit.Branches(parts).Count), .. parts.Select(s => (s.Repo, Name(s.Repo), s.Branches.Count))]);
+            if (parts.FirstOrDefault(s => s.Repo == _branchDrop.Scope) is { } one) FillBranchesOf(one.Repo, one.Branches, one.Remotes, one.Current);
+            else FillLinkedBranches(parts);
+            return;
+        }
+        _branchDrop.SetScopes([]);
+        FillBranchesOf(_repo, _branches, _remotes, _current);
     }
 
-    private void FillOwnBranches()
+    /// <summary>One repository's branches: the page's, or in a linked project the one picked in the list.</summary>
+    private void FillBranchesOf(string repo, IReadOnlyList<LocalBranch> branches, IReadOnlyList<RemoteBranch> remotes, string current)
     {
         var now = DateTimeOffset.Now;
         static string Counts(LocalBranch b) => string.Join(" ", new[] { b.Ahead > 0 && !b.UpstreamGone ? $"↑{b.Ahead}" : "", b.Behind > 0 ? $"↓{b.Behind}" : "" }.Where(x => x.Length > 0));
         BranchDropdown.Row Local(LocalBranch b, string group) => new(b.Name, b.Name, group, When(b.At, now), Counts(b), b.Current);
-        var byName = _branches.ToDictionary(b => b.Name);
+        var byName = branches.ToDictionary(b => b.Name);
         var shared = SharedNames().Where(byName.ContainsKey).Take(4).ToList();
-        var recent = MostUsedBranches().Concat(_recent).Prepend(_current).Where(n => byName.ContainsKey(n) && !shared.Contains(n)).Distinct().Take(6).ToList();
+        var recent = (repo == _repo ? MostUsedBranches().Concat(_recent) : []).Prepend(current).Where(n => byName.ContainsKey(n) && !shared.Contains(n)).Distinct().Take(6).ToList();
         var rows = recent.Select(n => Local(byName[n], "Recent"))
-            .Concat(_branches.Where(b => !shared.Contains(b.Name) && !recent.Contains(b.Name)).OrderByDescending(b => b.At).Select(b => Local(b, "Others"))).ToList();
-        var tracked = _branches.Select(b => b.Upstream).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        rows.AddRange(_remotes.Where(r => !tracked.Contains(r.Name) && !byName.ContainsKey(r.Branch))
+            .Concat(branches.Where(b => !shared.Contains(b.Name) && !recent.Contains(b.Name)).OrderByDescending(b => b.At).Select(b => Local(b, "Others"))).ToList();
+        var tracked = branches.Select(b => b.Upstream).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        rows.AddRange(remotes.Where(r => !tracked.Contains(r.Name) && !byName.ContainsKey(r.Branch))
             .Select(r => new BranchDropdown.Row(OriginTag + r.Name, r.Branch, "On origin", When(r.At, now), "", Origin: true)));
         _branchDrop.Set(shared.Select(n => Local(byName[n], "")).ToList(), rows);
     }
@@ -253,7 +262,7 @@ internal sealed partial class GitPage
 
     private void PickBranch(string tag)
     {
-        if (_link is not null) _ = SwitchLinkAsync(tag.StartsWith(OriginTag, StringComparison.Ordinal) ? tag[(tag.IndexOf('/') + 1)..] : tag); // the shown repository's own list, before the others were read
+        if (_link is not null) _ = SwitchLinkAsync(tag.StartsWith(OriginTag, StringComparison.Ordinal) ? tag[(tag.IndexOf('/') + 1)..] : tag, only: _branchDrop.Scope is { Length: > 0 } one ? one : null); // the shown repository's own list, before the others were read
         else if (tag.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(tag[OriginTag.Length..]);
         else if (tag != _current) _ = SwitchAsync(tag);
     }
@@ -434,7 +443,7 @@ internal sealed partial class GitPage
         void State() => go.IsEnabled = GitAgent.TypedBranch(name.Text, whole: true).Length > 0 && rows.Any(r => r.On.IsChecked == true);
         foreach (var s in parts)
         {
-            var on = new CheckBox { IsChecked = true, MinWidth = 0, Padding = new Thickness(0) };
+            var on = new CheckBox { IsChecked = _branchDrop.Scope.Length == 0 || _branchDrop.Scope == s.Repo, MinWidth = 0, Padding = new Thickness(0) };
             on.Click += (_, _) => State();
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(on, Name(s.Repo));
             var from = new SearchPicker("", "Find a branch") { GroupInLabel = false };

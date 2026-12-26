@@ -280,11 +280,12 @@ internal sealed partial class GitPage
     private void ShowRun()
     {
         if (_run is not { Content: FontIcon icon } run) return;
-        var running = RunningOf(_repo) is not null;
+        // In a linked project it runs all of them, as Run all does; one alone is in its folder's right-click.
+        var running = _link is { } link ? link.Repos.Any(r => RunningOf(r) is not null) : RunningOf(_repo) is not null;
         icon.Glyph = running ? "\uE72C" : "\uE768";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(run, running ? "Reload" : "Run");
-        Hint(run, running ? "Reload" : "Run");
-        run.IsEnabled = !Starting.Contains(_repo);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(run, running ? "Reload" : _link is null ? "Run" : "Run all");
+        Hint(run, running ? "Reload" : _link is null ? "Run" : "Run all");
+        run.IsEnabled = _link is null ? !Starting.Contains(_repo) : !_runningAll;
     }
 
     /// <summary>
@@ -295,7 +296,11 @@ internal sealed partial class GitPage
     /// Reload: the app stops and starts again in its own tab, with the settings and .env as they are now, and its page
     /// in Crew's browser reloads where it is.
     /// </summary>
-    private async void RunProject(Button anchor) => await RunRepoAsync(anchor, _repo);
+    private async void RunProject(Button anchor)
+    {
+        if (_link is null) await RunRepoAsync(anchor, _repo);
+        else await RunAllAsync(everything: false);
+    }
 
     /// <summary>▶ for any repository (a linked project's, one by one).</summary>
     private async Task RunRepoAsync(FrameworkElement anchor, string repo)

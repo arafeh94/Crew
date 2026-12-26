@@ -49,7 +49,7 @@ internal sealed partial class GitPage
     private bool _busy, _fetched;
 
     // Top bar
-    private readonly SearchPicker _repoPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 420 };
+    private readonly SearchPicker _repoPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 510 };
     private readonly BranchDropdown _branchDrop = new();
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
 
@@ -122,6 +122,7 @@ internal sealed partial class GitPage
         _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(links: true), _link?.Tag ?? _repo); // each repository's branch as it is now
         _repoPicker.More = ("Add project", App.AddProject); // under the repos: Settings → Projects, picking a folder
         _branchDrop.Opening += FillBranches;
+        _branchDrop.ScopeChanged += FillBranches;
         _branchDrop.Picked += PickBranch;
         _branchDrop.New += NewBranch;
         _branchDrop.Menu = BranchListMenu;
@@ -171,7 +172,7 @@ internal sealed partial class GitPage
     private List<SearchPicker.Choice> RepoChoices(IEnumerable<string>? leaveOut = null, bool links = false)
     {
         var linked = !links ? [] : Links().Where(l => leaveOut?.Contains(l.Tag) != true)
-            .Select(l => new SearchPicker.Choice(l.Tag, l.Name, "Linked projects", Sub: string.Join("  \u00B7  ", l.Repos.Select(Name)), Tint: Theme.Project(l.Name), Initials: QuickSwitch.Initials(l.Name))).ToList();
+            .Select(l => new SearchPicker.Choice(l.Tag, l.Name, "Linked projects", Note: string.Join(", ", l.Repos.Select(Letters)), Tint: Theme.Project(l.Name), Initials: QuickSwitch.Initials(l.Name))).ToList();
         var repos = _host.Settings.GitRepos().Except(leaveOut ?? [], StringComparer.OrdinalIgnoreCase).ToList();
         var most = QuickSwitch.Grid(QuickSwitch.Rank(RepoUses.Read()), _repo, repos.Contains, repos);
         var grouped = repos.Count > most.Count || linked.Count > 0;
@@ -179,7 +180,9 @@ internal sealed partial class GitPage
         {
             var where = Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? "");
             var branch = r == _repo && _current.Length > 0 ? _current : QuickSwitch.HeadBranch(r);
-            return new(r, Name(r), grouped ? group : null, Sub: branch is null ? where : $"{branch}  \u00B7  {where}",
+            // One line each, as the branch list; the folder only when two have the same name.
+            var twice = repos.Count(x => Name(x) == Name(r)) > 1;
+            return new(r, Name(r), grouped ? group : null, Note: branch, Sub: twice ? where : null,
                 Tint: Theme.Project(Name(r)), Initials: QuickSwitch.Initials(Name(r)));
         }
         return [.. linked, .. most.Select(r => Row(r, repos.Count > most.Count ? "Most used" : "Repositories")), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, "Others"))];
@@ -202,6 +205,20 @@ internal sealed partial class GitPage
         _branchDrop.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
         var cells = new FrameworkElement[] { ShortcutsRow(), repoCell, branchCell, _pullCell, CommitCell() }; // the shortcuts open the bar
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { RunAllButton(), _stash, _stashMenu } };
+        // A narrow window: Stash and Stashes keep their icons, then the blocks give up their spare width, so Run all and
+        // the rest stay in view.
+        void Fit()
+        {
+            var icons = bar.ActualWidth < 1720;
+            foreach (var b in new[] { _stash, _stashMenu })
+                if (b.Content is StackPanel look)
+                    foreach (var t in look.Children.OfType<TextBlock>()) t.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var c in new[] { repoCell!, branchCell!, _pullCell, _commitCell })
+                (c.MinWidth, c.MaxWidth) = bar.ActualWidth < 1500 ? (150, 235) : (c == _commitCell ? 210 : 250, 340);
+        }
+        Hint(_stash, "Stash");
+        Hint(_stashMenu, "Stashes");
+        bar.SizeChanged += (_, _) => Fit();
         for (var i = 0; i < cells.Length; i++)
         {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

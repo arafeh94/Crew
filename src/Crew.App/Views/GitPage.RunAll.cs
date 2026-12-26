@@ -84,6 +84,7 @@ internal sealed partial class GitPage
 
     private void ShowRunAll()
     {
+        ShowRun(); // the ▶ in Files does the same
         _runAllBox.Visibility = _link is null ? Visibility.Collapsed : Visibility.Visible;
         if (_link is not { } link) return;
         var any = link.Repos.Any(r => RunningOf(r) is not null);

@@ -16,10 +16,10 @@ internal sealed partial class GitPage
 {
     // Files: the page's own tree, in the active repository's folder or alone.
     private readonly StackPanel _dirOwn = new();
-    private readonly StackPanel _dirParts = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _dirParts = new() { Spacing = 0, Visibility = Visibility.Collapsed };
     // Branches: the same.
     private readonly StackPanel _branchOwn = new();
-    private readonly StackPanel _branchParts = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _branchParts = new() { Spacing = 2, Visibility = Visibility.Collapsed };
     private Panel _dirHome = null!, _branchHome = null!;
 
     private readonly Dictionary<string, Part> _partOf = new(StringComparer.OrdinalIgnoreCase);
@@ -38,14 +38,14 @@ internal sealed partial class GitPage
         public required string Repo { get; init; }
         public required PartHead Files { get; init; }
         public required PartHead Branches { get; init; }
-        public Border FilesBody { get; } = new();
-        public Border BranchesBody { get; } = new();
+        public Border FilesBody { get; } = new() { Margin = new Thickness(18, 0, 0, 0) }; // one level in, as a folder's files
+        public Border BranchesBody { get; } = new() { Margin = new Thickness(18, 0, 0, 0) };
         public required FileTreeView<RepoFile> Tree { get; init; }
         public StackPanel Rows { get; } = new() { Spacing = 2 };
         public Dictionary<string, (Border Root, TextBlock Counts, Border Pill)> RowOf { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed record PartHead(Border Root, FontIcon Chevron, TextBlock Branch, FrameworkElement BranchLine, TextBlock Changes, Microsoft.UI.Xaml.Shapes.Ellipse Dot, TextBlock Run);
+    private sealed record PartHead(ChangedFileRow Row, TextBlock Branch, TextBlock Changes, Microsoft.UI.Xaml.Shapes.Ellipse Dot, TextBlock Run);
 
     private void ShowParts()
     {
@@ -77,9 +77,9 @@ internal sealed partial class GitPage
             foreach (var repo in link.Repos)
             {
                 var part = _partOf[repo] = BuildPart(repo);
-                _dirParts.Children.Add(part.Files.Root);
+                _dirParts.Children.Add(part.Files.Row.Root);
                 _dirParts.Children.Add(part.FilesBody);
-                _branchParts.Children.Add(part.Branches.Root);
+                _branchParts.Children.Add(part.Branches.Row.Root);
                 _branchParts.Children.Add(part.BranchesBody);
             }
             _dirParts.Visibility = _branchParts.Visibility = Visibility.Visible;
@@ -159,64 +159,41 @@ internal sealed partial class GitPage
         await opening;
     }
 
+    /// <summary>
+    /// A repository's folder: the same row as any folder in the tree (chevron, folder, name), and at its end, in Files,
+    /// its branch, run and changes; in Branches, a + for a new branch.
+    /// </summary>
     private PartHead BuildPartHead(string repo, bool files)
     {
         var p = P;
         var folded = files ? FoldedFiles : FoldedBranches;
-        var chevron = new FontIcon { FontSize = 10, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center, Glyph = "\uE70D" };
-        var name = new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
-        var icon = BranchIcon();
-        icon.Width = icon.Height = 14; // drawn at its own size, made smaller by the box around it: a smaller icon is cut
-        icon.Foreground = Theme.B(p.Text3);
-        var small = new Viewbox { Width = 11, Height = 11, Child = icon, VerticalAlignment = VerticalAlignment.Center };
-        var branch = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
-        var line = new Grid { ColumnSpacing = 5, Visibility = files ? Visibility.Visible : Visibility.Collapsed };
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(branch, 1);
-        line.Children.Add(small);
-        line.Children.Add(branch);
-        // The run's state is on the branch's line, so the repository's name keeps the width.
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var state = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        Grid.SetColumn(state, 2);
-        line.Children.Add(state);
-        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, line } };
-        var changes = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(ChangedFileRow.StatusColor("M")), VerticalAlignment = VerticalAlignment.Center };
-        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        var run = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (files)
-        {
-            state.Children.Add(dot);
-            state.Children.Add(run);
-            end.Children.Add(changes);
-        }
-        var grid = new Grid { ColumnSpacing = 9, Padding = files ? new Thickness(10, 6, 12, 6) : new Thickness(10, 4, 4, 4), MinHeight = 36 };
-        foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        void Put(FrameworkElement e, int at)
-        {
-            Grid.SetColumn(e, at);
-            grid.Children.Add(e);
-        }
-        Put(chevron, 0);
-        Put(BranchDropdown.Chip(MarkOf(repo)), 1);
-        Put(words, 2);
-        Put(end, 3);
-        // Pressable paints the card's own background as it's hovered, so the folder's tone is a layer under it.
-        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = grid };
-        var press = Pressable(card, () =>
+        var row = ChangedFileRow.ForFolder(Name(repo), 0, folded.Contains(repo), () =>
         {
             if (!folded.Remove(repo)) folded.Add(repo);
             ShowParts();
         });
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(press, Name(repo));
-        var menu = new MenuFlyout();
-        menu.Opening += (_, _) => PartMenu(menu, repo);
-        press.ContextFlyout = menu;
-        if (!files)
+        var branch = new TextBlock { FontSize = 12, MaxWidth = 120, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
+        var changes = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(ChangedFileRow.StatusColor("M")), VerticalAlignment = VerticalAlignment.Center };
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        var run = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (files)
         {
-            var add = ToolButton("\uE710", "New branch in " + Name(repo));
+            // The branch's name opens the branch list for this repository alone.
+            var line = new Border { Background = Theme.B(p.Card, 0), Child = branch, VerticalAlignment = VerticalAlignment.Center };
+            line.PointerEntered += (_, _) => branch.Foreground = Theme.B(p.AccentText);
+            line.PointerExited += (_, _) => branch.Foreground = Theme.B(p.Text3);
+            line.PointerPressed += (_, e) => e.Handled = true; // not the folder's press
+            line.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                _branchDrop.OpenAt(line, repo);
+            };
+            foreach (var e in new UIElement[] { dot, run, line, changes }) end.Children.Add(e);
+        }
+        else
+        {
+            var add = ToolButton("\uE710", "New branch in " + Name(repo), glyphSize: 11, size: 22);
             add.Click += async (_, _) =>
             {
                 if (repo != _repo) await OpenRepoLoggedAsync(repo);
@@ -224,8 +201,12 @@ internal sealed partial class GitPage
             };
             end.Children.Add(add);
         }
-        var root = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card2), Child = press };
-        return new PartHead(root, chevron, branch, line, changes, dot, run);
+        row.Badge.Child = end;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row.Root, Name(repo));
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) => PartMenu(menu, repo);
+        row.Root.ContextFlyout = menu;
+        return new PartHead(row, branch, changes, dot, run);
     }
 
     // ---- Files ----------------------------------------------------------------------------------------------------
@@ -235,7 +216,7 @@ internal sealed partial class GitPage
         var filter = _dirFilter.Text.Trim();
         var filtering = filter.Length > 0 || _changedOnly;
         var open = filtering || !FoldedFiles.Contains(part.Repo);
-        part.Files.Chevron.Glyph = open ? "\uE70D" : "\uE76C";
+        part.Files.Row.ShowFolder(Name(part.Repo), 0, closed: !open);
         part.FilesBody.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (part.Repo == _repo)
         {
@@ -288,7 +269,7 @@ internal sealed partial class GitPage
     {
         var words = _filter.Text.Trim();
         var open = words.Length > 0 || !FoldedBranches.Contains(part.Repo);
-        part.Branches.Chevron.Glyph = open ? "\uE70D" : "\uE76C";
+        part.Branches.Row.ShowFolder(Name(part.Repo), 0, closed: !open);
         part.BranchesBody.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (part.Repo == _repo)
         {

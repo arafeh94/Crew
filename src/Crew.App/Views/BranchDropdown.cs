@@ -35,6 +35,7 @@ internal sealed class BranchDropdown
     private readonly Border _createRow = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _createText = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _panel;
+    private readonly FilterChips _scopes = new(); // a linked project: all its repositories, or one alone
     private IReadOnlyList<Row> _shared = [], _rows = [];
     private IReadOnlyList<RepoMark> _marks = [];
     private string _shown = "";
@@ -47,6 +48,19 @@ internal sealed class BranchDropdown
     public event Action<string>? New;
 
     public event Action? Opening, Closed;
+
+    /// <summary>The repository it's about in a linked project; "" all of them (each time it opens, unless opened for one).</summary>
+    public string Scope { get; private set; } = "";
+
+    /// <summary>Another <see cref="Scope"/> was picked: the owner sets its rows.</summary>
+    public event Action? ScopeChanged;
+
+    /// <summary>The choices of <see cref="Scope"/>: a tag, its label and how many branches it has; none hides them.</summary>
+    public void SetScopes(IReadOnlyList<(string Tag, string Label, int Count)> scopes)
+    {
+        _scopes.Root.Visibility = scopes.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (scopes.Count > 0) _scopes.Set(scopes, Scope);
+    }
 
     /// <summary>A row's right-click menu (null: none).</summary>
     public Func<Row, MenuFlyout?>? Menu { get; set; }
@@ -84,7 +98,14 @@ internal sealed class BranchDropdown
         _createRow.Padding = new Thickness(0, 6, 0, 0);
         _createRow.Child = create;
 
-        _panel = new StackPanel { Spacing = 10, Children = { head, _tiles, _list, _createRow } };
+        _panel = new StackPanel { Spacing = 10, Children = { head, _scopes.Root, _tiles, _list, _createRow } };
+        _scopes.Root.Visibility = Visibility.Collapsed;
+        _scopes.Picked += tag =>
+        {
+            Scope = tag;
+            ScopeChanged?.Invoke();
+            _search.Focus(FocusState.Programmatic);
+        };
         _flyout.Content = _panel;
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
@@ -134,7 +155,12 @@ internal sealed class BranchDropdown
         };
     }
 
-    public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
+    /// <param name="scope">In a linked project, the repository to open it for ("" all).</param>
+    public void OpenAt(FrameworkElement anchor, string scope = "")
+    {
+        Scope = scope;
+        _flyout.ShowAt(anchor);
+    }
 
     public void Hide() => _flyout.Hide();
 
@@ -189,7 +215,7 @@ internal sealed class BranchDropdown
         if (key == _shown) return;
         _shown = key;
 
-        _panel.Width = _marks.Count > 0 ? LinkedWidth : PopupWidth;
+        _panel.Width = _scopes.Root.Visibility == Visibility.Visible ? LinkedWidth : PopupWidth;
         FillTiles(searching);
         _list.Items.Clear();
         var counts = all.GroupBy(r => r.Group).ToDictionary(g => g.Key, g => g.Count());
