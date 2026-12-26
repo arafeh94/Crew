@@ -1271,8 +1271,6 @@ internal sealed partial class GitPage
     private FileSystemWatcher? _watch;
     private string? _watching;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchSoon;
-    /// <summary>A change is on its way to the UI thread (one at a time, however many the folder sends).</summary>
-    private int _watchQueued;
     /// <summary>When the first change of a burst came: a busy folder (a build) is read at least every 2 s.</summary>
     private DateTime _watchFirst;
 
@@ -1286,7 +1284,53 @@ internal sealed partial class GitPage
         if (_watching == repo) return;
         _watch?.Dispose();
         (_watch, _watching) = (null, repo);
-        if (repo.Length == 0 || !Directory.Exists(repo)) return;
+        _watch = Watcher(repo, () => FolderChanged(repo));
+    }
+
+    /// <summary>
+    /// A linked project's other repositories, watched the same way: their folders and changes are read again half a
+    /// second after the last change.
+    /// </summary>
+    private void WatchOthers()
+    {
+        var want = _link?.Repos.Where(r => r != _repo).ToList() ?? [];
+        foreach (var gone in _otherWatches.Keys.Except(want, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            _otherWatches[gone]?.Dispose();
+            _otherWatches.Remove(gone);
+        }
+        foreach (var repo in want.Where(r => !_otherWatches.ContainsKey(r))) _otherWatches[repo] = Watcher(repo, () => OtherChanged(repo));
+    }
+
+    private readonly Dictionary<string, FileSystemWatcher?> _otherWatches = new(StringComparer.OrdinalIgnoreCase);
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _othersSoon;
+    private DateTime _othersFirst;
+
+    private void OtherChanged(string repo)
+    {
+        if (!FilesShown || !_otherWatches.ContainsKey(repo)) return;
+        if (_othersSoon is null)
+        {
+            _othersSoon = _root.DispatcherQueue.CreateTimer();
+            _othersSoon.Interval = TimeSpan.FromMilliseconds(500);
+            _othersSoon.IsRepeating = false;
+            _othersSoon.Tick += (_, _) =>
+            {
+                _ = ReadPartsAsync();
+                _ = ReadOtherFilesAsync();
+            };
+        }
+        if (_othersSoon.IsRunning && DateTime.UtcNow - _othersFirst > TimeSpan.FromSeconds(2)) return; // let it run
+        if (!_othersSoon.IsRunning) _othersFirst = DateTime.UtcNow;
+        _othersSoon.Stop();
+        _othersSoon.Start();
+    }
+
+    /// <summary>A watch on a repo's folder but not Git's own; <paramref name="changed"/> runs on the UI thread, one at a time. Null when it can't be watched.</summary>
+    private FileSystemWatcher? Watcher(string repo, Action changed)
+    {
+        if (repo.Length == 0 || !Directory.Exists(repo)) return null;
+        var queued = 0; // a change is on its way to the UI thread (one at a time, however many the folder sends)
         try
         {
             var w = new FileSystemWatcher(repo)
@@ -1299,20 +1343,21 @@ internal sealed partial class GitPage
             {
                 var rel = full.Length > repo.Length ? full[repo.Length..].TrimStart('\\', '/') : "";
                 if (rel.Equals(".git", StringComparison.OrdinalIgnoreCase) || rel.StartsWith(".git\\", StringComparison.OrdinalIgnoreCase)) return;
-                if (Interlocked.Exchange(ref _watchQueued, 1) == 0)
-                    _root.DispatcherQueue.TryEnqueue(() => { _watchQueued = 0; FolderChanged(repo); });
+                if (Interlocked.Exchange(ref queued, 1) == 0)
+                    _root.DispatcherQueue.TryEnqueue(() => { queued = 0; changed(); });
             }
             w.Created += (_, e) => Seen(e.FullPath);
             w.Deleted += (_, e) => Seen(e.FullPath);
             w.Changed += (_, e) => Seen(e.FullPath);
             w.Renamed += (_, e) => { Seen(e.OldFullPath); Seen(e.FullPath); };
-            w.Error += (_, _) => _root.DispatcherQueue.TryEnqueue(() => FolderChanged(repo)); // too much at once: read it all
+            w.Error += (_, _) => _root.DispatcherQueue.TryEnqueue(() => changed()); // too much at once: read it all
             w.EnableRaisingEvents = FilesShown;
-            _watch = w;
+            return w;
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
             Log.Write($"git files: can't watch {Name(repo)}: {First(ex.Message)}");
+            return null;
         }
     }
 
@@ -1340,8 +1385,8 @@ internal sealed partial class GitPage
     /// <summary>The folder is watched only while Files shows (it's read again when it shows).</summary>
     private void WatchWhile(bool files)
     {
-        if (_watch is null) return;
-        try { _watch.EnableRaisingEvents = files; }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
+        foreach (var w in _otherWatches.Values.Append(_watch).OfType<FileSystemWatcher>())
+            try { w.EnableRaisingEvents = files; }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
     }
 }

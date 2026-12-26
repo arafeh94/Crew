@@ -29,7 +29,9 @@ public static class Program
         key.Activated += (_, a) => App.HandleActivation(a);
 
         // Every start registers the widget provider, so the Widgets board talks to this process.
+#if !CREW_TEST
         WidgetComServer.Register();
+#endif
         try
         {
             Application.Start(p =>
@@ -40,7 +42,9 @@ public static class Program
         }
         finally
         {
+#if !CREW_TEST
             WidgetComServer.Unregister();
+#endif
         }
         return 0;
     }

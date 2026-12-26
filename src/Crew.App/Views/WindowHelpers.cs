@@ -11,6 +11,20 @@ namespace Crew.App.Views;
 
 internal static partial class WindowHelpers
 {
+#if CREW_TEST
+    /// <summary>What a click does, for the test copy: a card or row isn't a button Windows can press in code.</summary>
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, Action> Presses = [];
+#endif
+
+    /// <summary>Tells the test copy what a click on this does; nothing in Crew itself.</summary>
+    [System.Diagnostics.Conditional("CREW_TEST")]
+    internal static void Press(FrameworkElement at, Action click)
+    {
+#if CREW_TEST
+        Presses.AddOrUpdate(at, click);
+#endif
+    }
+
     /// <summary>A Crew window is the one in front (the user is looking at Crew): open issues keep up with Jira only then.</summary>
     public static bool CrewInFront { get; private set; } = true;
 
@@ -1594,6 +1608,7 @@ internal static partial class WindowHelpers
 
     public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
+        Press(card, onClick);
         var rest = card.Background;
         var hover = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Card2);
         var pressed = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Border);

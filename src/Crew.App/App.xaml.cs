@@ -77,6 +77,18 @@ public partial class App : Application
         UiWatch.Start(ui); // logs UI freezes ("lag:" in crew.log)
         _ = Task.Run(Crew.Core.Git.GitService.CleanScratch); // the git checks' throwaway objects from earlier runs
         Theme.Apply(AppHost.Instance.Settings.Theme);
+#if CREW_TEST
+        // The test copy: its window and nothing else (no accounts, polling, chats, notifications or updates).
+        _main = new MainWindow();
+        UiTest.Start(_main);
+#else
+        LaunchAll(ui);
+#endif
+    }
+
+#if !CREW_TEST
+    private void LaunchAll(DispatcherQueue ui)
+    {
         Toasts.Register();
         ChatNotifications.Start(); // a chat read in Crew loses its Windows notification
         UiWatch.ReportRestart(); // Crew started again by itself because its window had stopped: says so
@@ -137,6 +149,7 @@ public partial class App : Application
         if (_main is null && Directory.Exists(WidgetHost.Instance.Store.Root) && Directory.EnumerateDirectories(WidgetHost.Instance.Store.Root).Any())
             _main = new MainWindow();
     }
+#endif
 
     /// <summary>The installed package's version (each build\package.ps1 install is a new one); null when run unpackaged.</summary>
     public static string? Version()

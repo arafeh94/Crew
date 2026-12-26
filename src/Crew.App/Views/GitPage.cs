@@ -213,12 +213,18 @@ internal sealed partial class GitPage
             foreach (var b in new[] { _stash, _stashMenu })
                 if (b.Content is StackPanel look)
                     foreach (var t in look.Children.OfType<TextBlock>()) t.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
-            foreach (var c in new[] { repoCell!, branchCell!, _pullCell, _commitCell })
-                (c.MinWidth, c.MaxWidth) = bar.ActualWidth < 1500 ? (150, 235) : (c == _commitCell ? 210 : 250, 340);
+            // What the shortcuts and the buttons leave, shared out: the branch gets the most, its text is the longest.
+            var left = bar.ActualWidth - bar.Padding.Right - cells[0].ActualWidth - actions.DesiredSize.Width - 12;
+            foreach (var (c, share, min) in new[] { (repoCell!, 0.22, 250.0), (branchCell!, 0.34, 250), (_pullCell, 0.2, 250), (_commitCell, 0.24, 210) })
+            {
+                var most = Math.Clamp(Math.Floor(left * share), 90, 340);
+                (c.MinWidth, c.MaxWidth) = (Math.Min(min, most), most);
+            }
         }
         Hint(_stash, "Stash");
         Hint(_stashMenu, "Stashes");
         bar.SizeChanged += (_, _) => Fit();
+        actions.SizeChanged += (_, _) => Fit(); // Run all came or went
         for (var i = 0; i < cells.Length; i++)
         {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

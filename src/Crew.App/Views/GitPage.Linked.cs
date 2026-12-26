@@ -26,7 +26,7 @@ internal sealed partial class GitPage
 
     private void ShowRepoCaption()
     {
-        _repoCaption.Text = _link is null ? "CURRENT REPOSITORY" : "LINKED PROJECT";
+        _repoCaption.Text = _link is null ? "CURRENT REPOSITORY" : "LINKED";
         _repoIcon.Glyph = _link is null ? "\uE8B7" : "\uE71B";
     }
 
@@ -136,6 +136,7 @@ internal sealed partial class GitPage
     /// <summary>The top bar and the repositories' rows, for the linked project or for none.</summary>
     private void ShowLink()
     {
+        WatchOthers();
         ShowRepoCaption();
         Repos();
         ShowTop();
@@ -157,7 +158,7 @@ internal sealed partial class GitPage
         var (text, same) = LinkedGit.Describe(parts, Letters);
         if (!_switching)
         {
-            _branchCaption.Text = same ? $"CURRENT BRANCH · ALL {parts.Count}" : "CURRENT BRANCHES";
+            _branchCaption.Text = same ? $"BRANCH · ALL {parts.Count}" : "BRANCHES";
             _branchValue.Text = text;
             _branchValue.Foreground = Theme.B(same ? P.Text1 : P.WarningText);
             Hint(_branchCell, text);

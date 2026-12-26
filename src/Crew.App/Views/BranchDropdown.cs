@@ -323,6 +323,7 @@ internal sealed class BranchDropdown
         var has = r.Repos is { Count: > 0 } on ? ", in " + string.Join(", ", on.Select(Crew.Core.Git.LinkedGit.NameOf)) : "";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, r.Name + (r.Current ? ", current" : "") + (r.Origin ? ", on origin" : "") + has);
         item.ContextFlyout = Menu?.Invoke(r);
+        Press(item, () => Pick(r));
         return item;
     }
 
