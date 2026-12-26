@@ -1180,6 +1180,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>The Git tab's linked projects, saved at once on their own.</summary>
+    public void SaveLinkedProjects(IReadOnlyList<Crew.Core.Git.LinkedProject> links)
+    {
+        Settings.LinkedProjects = [.. links];
+        var onDisk = SettingsStore.Load();
+        onDisk.LinkedProjects = [.. links];
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>The Git tab's branch menu Pin / Unpin, saved at once on its own (<see cref="Crew.Core.Git.BranchPins"/>).</summary>
     public void SaveBranchPins(string repo, IReadOnlyList<string> names, bool pin)
     {

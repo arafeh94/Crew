@@ -455,7 +455,7 @@ public sealed class GitWorkbench(IGitRunner git)
         if (changes.Length == 0) return true; // no tracked file changed
         try
         {
-            await git.RunAsync(repo, ["merge-tree", "--write-tree", "--merge-base=HEAD", "refs/heads/" + branch, changes], ct);
+            await git.RunAsync(repo, ["merge-tree", "--write-tree", "--merge-base=HEAD", branch.StartsWith("refs/", StringComparison.Ordinal) ? branch : "refs/heads/" + branch, changes], ct);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return false; }

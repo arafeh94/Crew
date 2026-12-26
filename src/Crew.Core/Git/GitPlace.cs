@@ -13,6 +13,8 @@ public sealed class GitPlace
     public const int MaxTabs = 40;
 
     public string? Repo { get; set; }
+    /// <summary>The linked project shown (its id), when <see cref="Repo"/> was open as part of one.</summary>
+    public string? Link { get; set; }
     /// <summary>The left tab: 0 Branches, 1 PRs, 2 Files.</summary>
     public int Left { get; set; }
     public bool HideIgnored { get; set; }
