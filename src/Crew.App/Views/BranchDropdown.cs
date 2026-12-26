@@ -101,10 +101,14 @@ internal sealed class BranchDropdown
         {
             Opening?.Invoke();
             _open = true;
-            _search.Text = "";
             Fill();
         };
-        _flyout.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
+        _flyout.Opened += (_, _) =>
+        {
+            _search.Focus(FocusState.Programmatic);
+            HideOwnClear(_search);
+        };
+        _flyout.Closing += (_, _) => _search.Text = ""; // while it's still on screen: emptied after, the box doesn't say so and Clear stays
         _flyout.Closed += (_, _) => { _open = false; Closed?.Invoke(); };
         _new.Click += (_, _) => MakeNew();
         _search.TextChanged += (_, _) => Fill();

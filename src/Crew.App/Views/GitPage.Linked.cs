@@ -400,7 +400,7 @@ internal sealed partial class GitPage
             Children =
             {
                 new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(hex), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(hex), TextTrimming = TextTrimming.CharacterEllipsis, Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed },
             },
         }, 2);
         Put(after, 3);
@@ -442,7 +442,10 @@ internal sealed partial class GitPage
                 .Select(n => new SearchPicker.Choice(n, n)).ToList(), s.Current);
             ((FrameworkElement)from.Root).MaxWidth = 200;
             rows.Add((s.Repo, on, from));
-            body.Children.Add(RepoLine(s.Repo, "From", P.Text3, on, (FrameworkElement)from.Root));
+            var fromBox = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            fromBox.Children.Add(new TextBlock { Text = "From", FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center });
+            fromBox.Children.Add(from.Root);
+            body.Children.Add(RepoLine(s.Repo, "", P.Text3, on, fromBox));
         }
         body.Children.Add(new TextBlock { Text = "Uncommitted changes stay in each repo.", FontSize = 12, Foreground = Theme.B(P.Text3) });
         go.HorizontalAlignment = HorizontalAlignment.Right;

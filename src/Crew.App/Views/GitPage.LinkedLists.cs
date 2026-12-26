@@ -86,6 +86,7 @@ internal sealed partial class GitPage
             _dirFilter.PlaceholderText = $"Filter all {link.Repos.Count} repos";
             ShowOwnRows();
         }
+        if (!_partOf.ContainsKey(_repo)) return; // moving to the project: shown once its repository is the page's
         foreach (var part in _partOf.Values)
         {
             var s = _parts.GetValueOrDefault(part.Repo);
@@ -103,14 +104,27 @@ internal sealed partial class GitPage
         _syncBranches!.Visibility = LinkedGit.Describe(Parts(), Letters).Same ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    /// <summary>Where the page's own lists are now. Kept here: an element's Parent is null until the page is on screen.</summary>
+    private readonly Dictionary<FrameworkElement, object> _homeOf = [];
+
     /// <summary>Moves the page's own list to where it shows now.</summary>
-    private static void Home(FrameworkElement own, object to)
+    private void Home(FrameworkElement own, object to)
     {
-        if (ReferenceEquals(own.Parent, to)) return;
-        if (own.Parent is Panel p) p.Children.Remove(own);
-        else if (own.Parent is Border b) b.Child = null;
+        var from = _homeOf.GetValueOrDefault(own) ?? (own == _dirOwn ? _dirHome : _branchHome);
+        if (ReferenceEquals(from, to)) return;
+        if (from is Panel p) p.Children.Remove(own);
+        else if (from is Border b) b.Child = null;
+        _homeOf[own] = to;
         if (to is Panel panel) panel.Children.Add(own);
         else if (to is Border border) border.Child = own;
+    }
+
+    /// <summary>A repository the page isn't on: its light list in its folder. The page's own leaves only by moving on (<see cref="Home"/>).</summary>
+    private void Light(Border body, FrameworkElement list, FrameworkElement own)
+    {
+        if (ReferenceEquals(_homeOf.GetValueOrDefault(own), body))
+            Home(own, own == _dirOwn ? _partOf[_repo].FilesBody : _partOf[_repo].BranchesBody);
+        if (!ReferenceEquals(body.Child, list)) body.Child = list;
     }
 
     private Part BuildPart(string repo)
@@ -152,22 +166,32 @@ internal sealed partial class GitPage
         var chevron = new FontIcon { FontSize = 10, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center, Glyph = "\uE70D" };
         var name = new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
         var icon = BranchIcon();
-        icon.Width = icon.Height = 11;
+        icon.Width = icon.Height = 14; // drawn at its own size, made smaller by the box around it: a smaller icon is cut
         icon.Foreground = Theme.B(p.Text3);
-        icon.VerticalAlignment = VerticalAlignment.Center;
+        var small = new Viewbox { Width = 11, Height = 11, Child = icon, VerticalAlignment = VerticalAlignment.Center };
         var branch = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
         var line = new Grid { ColumnSpacing = 5, Visibility = files ? Visibility.Visible : Visibility.Collapsed };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(branch, 1);
-        line.Children.Add(icon);
+        line.Children.Add(small);
         line.Children.Add(branch);
+        // The run's state is on the branch's line, so the repository's name keeps the width.
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var state = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        Grid.SetColumn(state, 2);
+        line.Children.Add(state);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, line } };
         var changes = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(ChangedFileRow.StatusColor("M")), VerticalAlignment = VerticalAlignment.Center };
         var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         var run = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (files) foreach (var e in new UIElement[] { dot, run, changes }) end.Children.Add(e);
+        if (files)
+        {
+            state.Children.Add(dot);
+            state.Children.Add(run);
+            end.Children.Add(changes);
+        }
         var grid = new Grid { ColumnSpacing = 9, Padding = files ? new Thickness(10, 6, 12, 6) : new Thickness(10, 4, 4, 4), MinHeight = 36 };
         foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         void Put(FrameworkElement e, int at)
@@ -218,7 +242,7 @@ internal sealed partial class GitPage
             Home(_dirOwn, part.FilesBody);
             return;
         }
-        if (!ReferenceEquals(part.FilesBody.Child, part.Tree.Root)) part.FilesBody.Child = part.Tree.Root; // the page's own tree left: ShowPartFiles of the active one takes it
+        Light(part.FilesBody, part.Tree.Root, _dirOwn);
         if (!open || !SideFolders.TryGetValue(part.Repo, out var folder)) return;
         var place = LeftAt.Find(part.Repo);
         var opened = place?.Open.ToHashSet(StringComparer.Ordinal) ?? [];
@@ -236,6 +260,7 @@ internal sealed partial class GitPage
     /// <summary>The filter or a toggle changed: the other repositories' trees follow the page's own.</summary>
     private void ShowOtherFiles()
     {
+        if (!_partOf.ContainsKey(_repo)) return;
         foreach (var part in _partOf.Values) if (part.Repo != _repo) ShowPartFiles(part);
     }
 
@@ -251,7 +276,7 @@ internal sealed partial class GitPage
                 if (SideFolders.TryGetValue(repo, out var was) && was.Files.SequenceEqual(folder.Files) && was.Folders.SequenceEqual(folder.Folders)
                     && was.IgnoredFiles.SequenceEqual(folder.IgnoredFiles) && was.IgnoredFolders.SequenceEqual(folder.IgnoredFolders)) return;
                 SideFolders[repo] = folder;
-                if (repo != _repo && _partOf.TryGetValue(repo, out var part)) ShowPartFiles(part);
+                if (repo != _repo && _partOf.ContainsKey(_repo) && _partOf.TryGetValue(repo, out var part)) ShowPartFiles(part);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git linked: files of {Name(repo)}: {First(ex.Message)}"); }
         }));
@@ -270,7 +295,7 @@ internal sealed partial class GitPage
             Home(_branchOwn, part.BranchesBody);
             return;
         }
-        if (!ReferenceEquals(part.BranchesBody.Child, part.Rows)) part.BranchesBody.Child = part.Rows;
+        Light(part.BranchesBody, part.Rows, _branchOwn);
         if (_parts.GetValueOrDefault(part.Repo) is not { } s) return;
         var pins = BranchPins.Of(_host.Settings, part.Repo).ToHashSet();
         var order = s.Branches.OrderByDescending(b => pins.Contains(b.Name)).ToList();
