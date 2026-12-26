@@ -111,4 +111,10 @@ public class RunFailureTests
         Assert.Equal("Q\n\n" + why.Text, AskFrom.With("Q", why));
         Assert.Equal("Q", AskFrom.With("Q", null));
     }
+
+    [Theory]
+    [InlineData("> vite --port 5174\n\nError: Port 5174 is in use\nExited\n\n[exited with code 1]\n", "Error: Port 5174 is in use")]
+    [InlineData("one\ntwo\n", "two")]
+    [InlineData("", "")]
+    public void The_reason_is_the_last_line_naming_an_error(string output, string reason) => Assert.Equal(reason, RunFailure.Reason(output));
 }

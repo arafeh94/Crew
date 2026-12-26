@@ -19,11 +19,21 @@ internal static class UiTest
 {
     private const string Address = "http://127.0.0.1:4893/";
     private static Window? _window;
+    private const int ExStyle = -20;
+    private const nint NoActivate = 0x08000000;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetWindowLongPtr(nint hwnd, int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
 
     public static void Start(Window window)
     {
         _window = window;
         var at = window.AppWindow;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        SetWindowLongPtr(hwnd, ExStyle, GetWindowLongPtr(hwnd, ExStyle) | NoActivate); // Windows never gives it the keyboard
         at.IsShownInSwitchers = false;
         at.MoveAndResize(new Windows.Graphics.RectInt32(-12000, 0, 2400, 1500));
         at.Show(activateWindow: false);

@@ -32,11 +32,11 @@ internal sealed partial class GitPage
 
     private IReadOnlyList<LinkedProject> Links() => LinkedProjects.Open(_host.Settings.LinkedProjects, _host.Settings.GitRepos());
 
-    private LinkedProject? LinkOf(string tag) => tag.StartsWith(LinkedProjects.Prefix, StringComparison.Ordinal) ? Links().FirstOrDefault(l => l.Tag == tag) : null;
+    internal LinkedProject? LinkOf(string tag) => tag.StartsWith(LinkedProjects.Prefix, StringComparison.Ordinal) ? Links().FirstOrDefault(l => l.Tag == tag) : null;
 
     private static string Letters(string repo) => QuickSwitch.Initials(Name(repo));
 
-    private static BranchDropdown.RepoMark MarkOf(string repo) => new(repo, Letters(repo), Theme.Project(Name(repo)));
+    internal static BranchDropdown.RepoMark MarkOf(string repo) => new(repo, Letters(repo), Theme.Project(Name(repo)));
 
     private IReadOnlyList<PartState> Parts() => _link is { } l ? l.Repos.Select(r => _parts.GetValueOrDefault(r)).OfType<PartState>().ToList() : [];
 

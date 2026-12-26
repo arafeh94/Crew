@@ -28,6 +28,8 @@ public sealed class TerminalSession
     public string? Folder { get; private set; }
     /// <summary>The last run's exit code, null while running (or when it couldn't start).</summary>
     public int? ExitCode { get; private set; }
+    /// <summary>It ended because <see cref="Stop"/> ended it.</summary>
+    public bool Stopped { get; private set; }
 
     /// <summary>Running changed (started, ended). On a background thread.</summary>
     public event Action? Changed;
@@ -86,6 +88,7 @@ public sealed class TerminalSession
             _pty = pty;
             Running = true;
             ExitCode = null;
+            Stopped = false;
         }
         pty.Output += Emit;
         pty.Exited += code =>
@@ -182,6 +185,7 @@ public sealed class TerminalSession
         {
             Running = false;
             ExitCode = 0; // stopped by the user: not a failure to fix
+            Stopped = true;
         }
         Emit("\r\n\x1b[0m\x1b[90m[stopped]\x1b[0m\r\n");
         Changed?.Invoke();

@@ -23,14 +23,16 @@ internal sealed class TerminalView
     private readonly Button _again = CrewButton("", "Run again");
     private WebView2? _web;
     private bool _ready;
+    private readonly bool _bare;
     private readonly Action<string> _viewer;
     private readonly Action _changed;
 
     public UIElement Root => _root;
 
-    public TerminalView(TerminalSession session)
+    /// <param name="bare">Beside others (<see cref="RunsView"/>): no Run again of its own, and it doesn't take the keyboard as it opens.</param>
+    public TerminalView(TerminalSession session, bool bare = false)
     {
-        _session = session;
+        (_session, _bare) = (session, bare);
         _root.Background = Theme.B(Theme.Current.Card);
         _again.HorizontalAlignment = HorizontalAlignment.Right;
         _again.VerticalAlignment = VerticalAlignment.Top;
@@ -49,7 +51,7 @@ internal sealed class TerminalView
             ShowAgain();
             if (_web is null) Start();
             else if (_ready && _web.CoreWebView2 is null) { Shut(); Start(); } // moved (bottom panel) and its browser went: drawn again from the kept output
-            else Post(new { type = "focus" });
+            else if (!_bare) Post(new { type = "focus" });
         };
         _root.Unloaded += (_, _) => _session.Changed -= _changed;
     }
@@ -93,7 +95,7 @@ internal sealed class TerminalView
         }
     }
 
-    private void ShowAgain() => _again.Visibility = _session.Running ? Visibility.Collapsed : Visibility.Visible;
+    private void ShowAgain() => _again.Visibility = _session.Running || _bare ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>The tab closed: stop drawing (the session itself is closed by its owner).</summary>
     public void Shut()
@@ -168,6 +170,7 @@ internal sealed class TerminalView
                 if (Int("cols") > 1) _session.Resize(Int("cols"), Int("rows"));
                 var kept = _session.Attach(_viewer);
                 if (kept.Length > 0) Post(new { type = "output", data = kept });
+                if (_bare) break;
                 Post(new { type = "focus" });
                 web.Focus(FocusState.Programmatic);
                 break;

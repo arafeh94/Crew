@@ -268,7 +268,7 @@ internal sealed partial class GitPage
     private static readonly HashSet<string> Starting = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A project's run started or ended. On any thread.</summary>
-    private static event Action? ProjectRunsChanged;
+    internal static event Action? ProjectRunsChanged;
 
     private Button? _run;
 
@@ -303,7 +303,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>▶ for any repository (a linked project's, one by one).</summary>
-    private async Task RunRepoAsync(FrameworkElement anchor, string repo)
+    internal async Task RunRepoAsync(FrameworkElement anchor, string repo)
     {
         if (repo.Length == 0 || !Starting.Add(repo)) return;
         ShowRun();
@@ -370,7 +370,9 @@ internal sealed partial class GitPage
         {
             var (run, env) = Ready(values);
             var terminal = Terminals.NewId();
-            MainWindow.OpenDocked(terminal);
+            // A linked project's runs go side by side in one tab; any other in a tab of its own.
+            if (_link is { } link && link.Has(repo)) RunsView.Take(terminal, link.Tag, repo);
+            else MainWindow.OpenDocked(terminal);
             if (CommandRunner.Run(run, _host.Settings, terminal, env) is { } error) return error;
             ProjectTerminals[repo] = (terminal, values);
             _ = FollowRunAsync(repo, terminal, stamp);

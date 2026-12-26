@@ -481,7 +481,8 @@ public partial class App : Application
     /// <summary>Shows a terminal session in its tab (or switches to it).</summary>
     public static void OpenTerminal(TerminalSession session)
     {
-        ShowMain();
+        // A linked project's run may start much later (it waited for another): Crew stays where it is, also behind another app.
+        if (_main is null || Crew.App.Views.RunsView.SlotOf(session.Id) is null) ShowMain();
         _main!.OpenTerminalTab(session);
     }
 

@@ -101,6 +101,16 @@ internal sealed partial class GitPage
         return UpAt.TryGetValue(repo, out var url) ? (P.SuccessText, url.Length > 0 ? ":" + new Uri(url).Port : "") : (P.WarningText, "starting");
     }
 
+    /// <summary>Where a repository's last run is, and a word more: its address, what it waits for, or why it failed.</summary>
+    internal static (RunState State, string Detail) StateOf(string repo)
+    {
+        if (WaitingFor.TryGetValue(repo, out var first)) return (RunState.Waiting, "for " + Name(first));
+        if (!ProjectTerminals.TryGetValue(repo, out var at) || Terminals.Find(at.Terminal) is not { } session) return (RunState.None, "");
+        if (session.Running) return UpAt.TryGetValue(repo, out var url) ? (RunState.Ready, url) : (RunState.Starting, "");
+        if (session.Stopped) return (RunState.Stopped, "");
+        return session.ExitCode is null or 0 ? (RunState.Finished, "") : (RunState.Failed, Crew.Core.Runs.RunFailure.Reason(session.Tail(4000)));
+    }
+
     /// <summary>What a run of the repository starts with now; "" when it can't be read (it then always reloads).</summary>
     private async Task<string> StampAsync(string repo, string command)
     {
@@ -174,10 +184,10 @@ internal sealed partial class GitPage
                 if (link.WaitsFor(repo) is { } first && up.TryGetValue(first, out var firstUp) && !was.Contains(repo))
                 {
                     WaitingFor[repo] = first;
-                    ShowParts();
+                    ProjectRunsChanged?.Invoke();
                     bool ok;
                     try { ok = await firstUp.Task; }
-                    finally { WaitingFor.Remove(repo); ShowParts(); }
+                    finally { WaitingFor.Remove(repo); ProjectRunsChanged?.Invoke(); }
                     if (stop.IsCancellationRequested) return false;
                     if (!ok)
                     {
@@ -228,7 +238,7 @@ internal sealed partial class GitPage
         while (DateTime.UtcNow < until)
         {
             await Task.Delay(500);
-            if (!session.Running) return session.ExitCode == 0;
+            if (!session.Running) return session.ExitCode == 0 && !session.Stopped;
             var url = set.Length > 0 ? set : ProjectRuns.LocalAddress(session.Tail(8000));
             if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || !await AnswersAsync(uri)) continue;
             UpAt[repo] = url;
@@ -256,7 +266,17 @@ internal sealed partial class GitPage
     /// <summary>Stops the runs, each with everything it started; their tabs stay with what they printed.</summary>
     private async Task StopRunsAsync(IReadOnlyList<string> repos)
     {
-        _runAllStop?.Cancel(); // the ones waiting for another don't start either
+        StopWaiting(); // the ones waiting for another don't start either
+        await EndRunsAsync(repos);
+    }
+
+    internal void StopWaiting() => _runAllStop?.Cancel();
+
+    /// <summary>Stops one repository's run; what waits for it doesn't start.</summary>
+    internal Task StopRunAsync(string repo) => EndRunsAsync([repo]);
+
+    private async Task EndRunsAsync(IReadOnlyList<string> repos)
+    {
         var sessions = repos.Select(r => RunningOf(r) is { } at ? Terminals.Find(at.Terminal) : null).OfType<TerminalSession>().ToList();
         foreach (var r in repos) UpAt.Remove(r);
         await Task.WhenAll(sessions.Select(s => Task.Run(s.Stop)));

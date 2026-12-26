@@ -89,6 +89,15 @@ public static partial class RunFailure
         return names;
     }
 
+    /// <summary>Why a run failed, in one line: the last line of its output that names an error, else its last line.</summary>
+    public static string Reason(string output)
+    {
+        var lines = output.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith("[exited with code", StringComparison.Ordinal)).ToList();
+        string[] words = ["error", "exception", "in use", "failed", "not found", "not recognized"];
+        return lines.LastOrDefault(l => words.Any(w => l.Contains(w, StringComparison.OrdinalIgnoreCase))) ?? lines.LastOrDefault() ?? "";
+    }
+
     /// <summary>The end of the output, cut at a line, at most <paramref name="max"/> characters.</summary>
     public static string Tail(string output, int max = MostTail)
     {

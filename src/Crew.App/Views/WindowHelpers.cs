@@ -108,6 +108,15 @@ internal static partial class WindowHelpers
 
     public static void BringToFront(Window w)
     {
+#if CREW_TEST
+        w.AppWindow.Show(activateWindow: false); // the test copy never takes the keyboard
+#else
+        ToFront(w);
+#endif
+    }
+
+    private static void ToFront(Window w)
+    {
         w.AppWindow.Show();
         if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
         w.Activate();
