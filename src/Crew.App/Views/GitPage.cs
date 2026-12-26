@@ -191,7 +191,7 @@ internal sealed partial class GitPage
     {
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         Border? repoCell = null, branchCell = null;
-        (repoCell, _repoCaption, _repoValue, _, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
+        (repoCell, _repoCaption, _repoValue, _, _repoIcon) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
         (branchCell, _branchCaption, _branchValue, _branchFill, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchDrop.OpenAt(branchCell!));
         (_pullCell, _pullCaption, _pullValue, _pullFill, _pullIcon) = TopCell("\uE896", "Pull origin", chevron: false, () => _ = SyncAsync());
         Hint(repoCell, "Switch repository");
@@ -368,13 +368,14 @@ internal sealed partial class GitPage
         tabsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var fold = FoldButton(toLeft: true, "Fold branches", () => { FoldBranches(true); LeftFolded.Save(1); });
         Grid.SetColumn(fold, 1);
-        var headRows = new StackPanel { Children = { _partsBox, tabsRow } }; // a linked project's repositories, over the tabs
         tabsRow.Children.Add(_tabs.Root);
         tabsRow.Children.Add(fold);
         var filter = _filterBox = SearchField(_filter);
         filter.Margin = new Thickness(12, 0, 12, 8);
         _leftEmpty.Foreground = Theme.B(P.Text3);
-        _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _leftEmpty } };
+        _branchOwn.Children.Add(_branchList);
+        _branchOwn.Children.Add(_leftEmpty);
+        _leftScroll.Content = _branchHome = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchParts, _branchOwn } };
         _stashEmpty.Foreground = Theme.B(P.Text3);
         _stashFlyout.Content = new StackPanel
         {
@@ -403,14 +404,18 @@ internal sealed partial class GitPage
         Grid.SetRow(filter, 1);
         Grid.SetRow(_leftScroll, 2);
         Grid.SetRow(_branchFoot, 3);
-        col.Children.Add(headRows);
+        col.Children.Add(tabsRow);
         col.Children.Add(filter);
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
         PrColumn(col);
         DirColumn(col);
         _tabs.Picked += _ => { ShowLeft(); PlaceChanged(); };
-        _filter.TextChanged += (_, _) => ArrangeBranches();
+        _filter.TextChanged += (_, _) =>
+        {
+            ArrangeBranches();
+            ShowParts(); // a linked project's other repositories are filtered too
+        };
         if (LeftAt.Left is > 0 and <= FilesTab) _tabs.Select(LeftAt.Left); // the left tab as it was left
         ShowLeft();
         _leftPanel = col;
@@ -725,6 +730,7 @@ internal sealed partial class GitPage
             row.Counts.Text = b.Upstream is null ? "local" : b.UpstreamGone ? "gone" : $"↑{b.Ahead}  ↓{b.Behind}";
             row.Counts.Foreground = Theme.B(b.Behind > 0 ? P.AccentText : P.Text3);
         }
+        ShowOwnRows();
         foreach (var gone in _branchRows.Keys.Except(_branches.Select(b => b.Name)).ToList())
         {
             Unplace(_branchRows[gone].Root);
@@ -942,7 +948,7 @@ internal sealed partial class GitPage
         Repos();
         ShowParts();
         ShowRunAll();
-        _repoCaption.Text = _link is null ? "CURRENT REPOSITORY" : "LINKED PROJECT";
+        ShowRepoCaption();
         // Ask Claude's threads: a fault there mustn't keep the repo from showing.
         try { ResetAssistant(); }
         catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }

@@ -10,7 +10,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// A linked project in the Git tab (<see cref="LinkedProject"/>): several repositories open as one. The page keeps
-/// showing one repository's files and commits; a row per repository above the left tabs picks which. The top bar,
+/// showing one repository's commits; Files and Branches list all of them, a folder per repository. The top bar,
 /// branches, pull and commit act on all of them. A branch is the same in every repository by default, never by force:
 /// one that differs is shown, and Sync is offered.
 /// </summary>
@@ -22,14 +22,13 @@ internal sealed partial class GitPage
     private int _partsRead;
     private readonly LinkedGit _linked = new(new ProcessGitRunner());
     private TextBlock _repoCaption = null!;
+    private FontIcon _repoIcon = null!;
 
-    // The repositories' rows, above the left tabs: built once per linked project, changed in place.
-    private readonly StackPanel _partsBox = new() { Spacing = 2, Margin = new Thickness(8, 8, 8, 0), Visibility = Visibility.Collapsed };
-    private readonly Dictionary<string, PartRow> _partRows = new(StringComparer.OrdinalIgnoreCase);
-    private string _partRowsOf = "";
-    private Border? _syncRow;
-
-    private sealed record PartRow(Border Root, Grid Mark, TextBlock Branch, TextBlock Changes, Microsoft.UI.Xaml.Shapes.Ellipse Dot, TextBlock Address);
+    private void ShowRepoCaption()
+    {
+        _repoCaption.Text = _link is null ? "CURRENT REPOSITORY" : "LINKED PROJECT";
+        _repoIcon.Glyph = _link is null ? "\uE8B7" : "\uE71B";
+    }
 
     private IReadOnlyList<LinkedProject> Links() => LinkedProjects.Open(_host.Settings.LinkedProjects, _host.Settings.GitRepos());
 
@@ -137,7 +136,7 @@ internal sealed partial class GitPage
     /// <summary>The top bar and the repositories' rows, for the linked project or for none.</summary>
     private void ShowLink()
     {
-        _repoCaption.Text = (_link is null ? "Current repository" : "Linked project").ToUpperInvariant();
+        ShowRepoCaption();
         Repos();
         ShowTop();
         ShowCommit();
@@ -192,77 +191,6 @@ internal sealed partial class GitPage
         ShowParts();
     }
 
-    private void ShowParts()
-    {
-        if (_link is not { } link)
-        {
-            _partsBox.Visibility = Visibility.Collapsed;
-            return;
-        }
-        _partsBox.Visibility = Visibility.Visible;
-        var key = link.Id + "|" + string.Join("|", link.Repos);
-        if (key != _partRowsOf)
-        {
-            _partRowsOf = key;
-            _partRows.Clear();
-            _partsBox.Children.Clear();
-            foreach (var r in link.Repos) _partsBox.Children.Add((_partRows[r] = BuildPartRow(r)).Root);
-            _partsBox.Children.Add(_syncRow = BuildSyncRow());
-        }
-        var same = LinkedGit.Describe(Parts(), Letters).Same;
-        foreach (var (repo, row) in _partRows)
-        {
-            row.Mark.Visibility = repo == _repo ? Visibility.Visible : Visibility.Collapsed;
-            var s = _parts.GetValueOrDefault(repo);
-            row.Branch.Text = s is null ? "" : s.Current.Length > 0 ? s.Current : "no branch";
-            row.Changes.Text = s is { Changes: > 0 } ? s.Changes.ToString() : "";
-            var (dot, address) = RunLook(repo);
-            row.Dot.Visibility = dot is null ? Visibility.Collapsed : Visibility.Visible;
-            if (dot is not null) row.Dot.Fill = Theme.B(dot);
-            row.Address.Text = address;
-        }
-        _syncRow!.Visibility = same ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private PartRow BuildPartRow(string repo)
-    {
-        var p = P;
-        var tint = Theme.Project(Name(repo));
-        var tile = new Border
-        {
-            Width = 28,
-            Height = 28,
-            CornerRadius = new CornerRadius(7),
-            Background = Theme.Soft(tint),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = Letters(repo), FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = Theme.B(Theme.TextOn(tint)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        };
-        var name = new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
-        var branch = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis };
-        var changes = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(ChangedFileRow.StatusColor("M")), VerticalAlignment = VerticalAlignment.Center };
-        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        var address = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, branch } };
-        var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { address, dot, changes } };
-        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 6, 10, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(words, 1);
-        Grid.SetColumn(end, 2);
-        grid.Children.Add(tile);
-        grid.Children.Add(words);
-        grid.Children.Add(end);
-        var mark = PickedMark();
-        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
-        var root = Pressable(card, () => { if (repo != _repo) _ = OpenRepoLoggedAsync(repo); });
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, Name(repo));
-        var menu = new MenuFlyout();
-        menu.Opening += (_, _) => PartMenu(menu, repo);
-        root.ContextFlyout = menu;
-        return new PartRow(root, mark, branch, changes, dot, address);
-    }
-
     private void PartMenu(MenuFlyout menu, string repo)
     {
         menu.Items.Clear();
@@ -273,21 +201,6 @@ internal sealed partial class GitPage
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem("Open on its own", "\uE8A7", () => _ = OpenAloneAsync(repo)));
         menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(repo)));
-    }
-
-    /// <summary>Under the rows while the branches differ: Sync, with each branch the others could move to.</summary>
-    private Border BuildSyncRow()
-    {
-        var sync = CrewButton("\uE895", "Sync branches");
-        sync.HorizontalAlignment = HorizontalAlignment.Stretch;
-        sync.Click += (_, _) =>
-        {
-            var menu = new MenuFlyout();
-            foreach (var g in Parts().Where(s => s.Current.Length > 0).GroupBy(s => s.Current).OrderByDescending(g => g.Count()))
-                menu.Items.Add(MenuItem($"All to {g.Key}", BranchIcon(), () => _ = SwitchLinkAsync(g.Key, create: true)));
-            menu.ShowAt(sync);
-        };
-        return new Border { Padding = new Thickness(2, 6, 2, 2), Child = sync, Visibility = Visibility.Collapsed };
     }
 
     // ---- Branches -------------------------------------------------------------------------------------------------

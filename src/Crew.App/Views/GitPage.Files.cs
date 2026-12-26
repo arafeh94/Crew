@@ -219,7 +219,7 @@ internal sealed partial class GitPage
         more.Flyout = moreMenu;
 
         _dirFilterBox = SearchField(_dirFilter);
-        _dirFilter.TextChanged += (_, _) => ShowDir();
+        _dirFilter.TextChanged += (_, _) => ShowDir(); // and a linked project's other repositories
         _dirFilter.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Down) { e.Handled = true; FocusTree(); MoveSel(+1, extend: false); }
@@ -237,7 +237,8 @@ internal sealed partial class GitPage
         _dirHead.Children.Add(toolRow);
         _dirHead.Children.Add(_dirFilterBox);
 
-        _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };
+        foreach (var e in new UIElement[] { _dirSkeleton, _dirTree.Root, _dirEmpty }) _dirOwn.Children.Add(e);
+        _dirScroll.Content = _dirHome = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirParts, _dirOwn }, Background = Theme.B(p.Card, 0) };
         _dirScroll.PreviewKeyDown += TreeKey;
         _ = new ScrollProbe(_dirScroll, "files", _dirTree.FilledSince);
         _dirScroll.RightTapped += (_, e) =>
@@ -448,6 +449,8 @@ internal sealed partial class GitPage
     {
         if (repo == _dirRepo) return;
         if (_dirRepo.Length > 0) (LeftAt.For(_dirRepo).Open, LeftAt.For(_dirRepo).Hidden) = ([.. _openDirs], [.. _hidden]); // kept for when it's back
+        if (_link is not null && _dirRepo.Length > 0 && _dirFiles.Count + _dirFolders.Count > 0)
+            SideFolders[_dirRepo] = new RepoFolder(_dirFiles, _dirFolders, _ignoredFiles, _ignoredFolders); // its folder in the linked project goes on showing it
         _dirRepo = repo;
         _dirLoad++;
         _dirFiles = [];
@@ -466,11 +469,20 @@ internal sealed partial class GitPage
         }
         _sel.Clear();
         _undo.Clear();
-        _dirFilter.Text = "";
+        if (_link is null) _dirFilter.Text = ""; // a linked project's filter is over all its repositories
         _dirTree?.Show([]);
         _dirEmpty.Visibility = Visibility.Collapsed;
         ResetFind();
         SwitchTabsTo(repo);
+        if (_link is null) return;
+        // Its files are on hand from the linked project's list: shown at once, read again after.
+        if (SideFolders.TryGetValue(repo, out var on))
+        {
+            (_dirFiles, _dirFolders, _ignoredFiles, _ignoredFolders) = (on.Files, on.Folders, on.IgnoredFiles, on.IgnoredFolders);
+            _ignoredRoots = new(on.IgnoredFolders, StringComparer.Ordinal);
+            ShowDir();
+        }
+        ShowParts();
     }
 
     /// <summary>
@@ -487,6 +499,7 @@ internal sealed partial class GitPage
             return;
         }
         var load = ++_dirLoad;
+        _ = ReadOtherFilesAsync();
         if (_dirFiles.Count == 0 && _dirFolders.Count == 0) { _dirSkeleton.Visibility = Visibility.Visible; _dirEmpty.Visibility = Visibility.Collapsed; }
         try
         {
@@ -564,6 +577,7 @@ internal sealed partial class GitPage
         else _dirEmpty.Visibility = Visibility.Collapsed;
         if (!Filtering && !_hideIgnored) ReadIgnoredAhead(folders.Distinct(StringComparer.Ordinal));
         PlaceChanged(); // folders opened or closed (Expand all, Locate, the keys …)
+        ShowOtherFiles();
     }
 
     /// <summary>

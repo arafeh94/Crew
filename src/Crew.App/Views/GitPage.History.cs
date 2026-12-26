@@ -66,6 +66,7 @@ internal sealed partial class GitPage
     private readonly TextBlock _branchSub = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button _createPr = CrewButton("", "Create PR", primary: true);
     private readonly Button _switchTo = CrewButton("", "Switch");
+    private readonly Button _switchAll = CrewButton("", "Switch all"); // a linked project: every repository that has the branch
     private readonly Button _mergeInto = CrewButton("", "Merge");
     private readonly ScrollViewer _graphScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly TextBlock _commitSha = new() { FontFamily = Mono, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -104,10 +105,11 @@ internal sealed partial class GitPage
         var icon = BranchIcon();
         icon.VerticalAlignment = VerticalAlignment.Center;
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { icon, _branchTitle } };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { _createPr, _switchTo, _mergeInto } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { _createPr, _switchAll, _switchTo, _mergeInto } };
         var head = new StackPanel { Spacing = 4, Padding = new Thickness(20, 14, 20, 10), Children = { titleRow, _branchSub, actions } };
         _createPr.Click += (_, _) => { if (_selBranch is { } b) CreateOrViewPr(b); };
         _switchTo.Click += async (_, _) => { if (_selBranch is { } b) await SwitchAsync(b); };
+        _switchAll.Click += (_, _) => { if (_selBranch is { } b) _ = SwitchLinkAsync(b); };
         _mergeInto.Click += async (_, _) => { if (_selBranch is { } b) await MergeAsync(b, _mergeInto); };
 
         _graphScroll.Content = new StackPanel { Padding = new Thickness(12, 0, 12, 8), Children = { _middleSkeleton, _middleEmpty, _graphHost } };
@@ -234,6 +236,7 @@ internal sealed partial class GitPage
             : b.Ahead == 0 && b.Behind == 0 ? $"Up to date with {b.Upstream}" : $"{b.Ahead} ahead of {b.Upstream}, {b.Behind} behind")
             + $" · last commit {Ago(b.At, now)} ago" + (b.Current ? " · checked out" : "");
         _switchTo.Visibility = b is { Current: false } && b.Worktree.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _switchAll.Visibility = _link is null ? Visibility.Collapsed : _switchTo.Visibility;
         _mergeInto.Visibility = b is { Current: false } && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_mergeInto, "", $"Merge into {_current}");
         _createPr.Visibility = MainBranch() is { } main && name != main ? Visibility.Visible : Visibility.Collapsed;
