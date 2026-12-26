@@ -1,7 +1,7 @@
 // Preview helper: only runs when the page is opened outside Crew (no window.crew). Crew ignores it. It fakes Crew
 // (storage, theme, Jira) and AWS (STS and CloudWatch Logs, answered from made-up API logs and kinds.js's samples),
 // with a clock starting at 2026-12-04 15:05 UTC. ?light: light theme · ?reset: forget saved profiles · ?one: one Jira project ·
-// ?slow=ms: every AWS call takes this long. ?quiet: nothing is logged.
+// ?slow=ms: every AWS call takes this long. ?oci=down|blocked|fallback|opening: how connect's helper (OCI) behaves. ?quiet: nothing is logged.
 (() => {
   if (window.crew) return;
   const q = new URLSearchParams(location.search);
@@ -33,6 +33,8 @@
       remove: async k => { delete kv[k]; localStorage.setItem(KEY, JSON.stringify(kv)); },
       keys: async () => Object.keys(kv),
     },
+    pickFolder: async () => ({ id: 'f1', name: 'connect', path: '\\\\wsl.localhost\\Ubuntu\\home\\me\\.cache\\connect' }),
+    listFiles: async () => (q.get('oci') === 'down' ? [] : [{ path: 'connect-ui.json', name: 'connect-ui.json', url: 'mock:connect-ui.json' }]),
     jiraProjects: async () => (q.has('one') ? [{ key: 'INSTRUCT', name: 'InstrucTwin' }] : [{ key: 'INSTRUCT', name: 'InstrucTwin' }, { key: 'OPS', name: 'Operations' }]),
     ask: async prompt => { window.__lastAsk = prompt; await new Promise(r => setTimeout(r, 900)); return { json: { query: 'status:4xx path:/auth/*', range: '1h', summary: '4xx responses on /auth in the last hour' } }; },
     reportBug: async draft => { window.__lastReport = draft; return { key: draft.project + '-1234', url: 'https://example.atlassian.net/browse/' + draft.project + '-1234' }; },
@@ -111,8 +113,41 @@
 
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'x-amzn-ErrorType': status >= 400 ? body.__type || '' : '' } });
   const realFetch = window.fetch.bind(window);
+
+  // ---- connect's helper: its runs, with the API's made-up lines
+  const runs = [];
+  function helperAnswer(u, init) {
+    const how = q.get('oci');
+    if (how === 'blocked' && init.mode !== 'no-cors') throw new TypeError('Failed to fetch');
+    const b = JSON.parse(init.body || '{}');
+    const stamp = t => new Date(t).toISOString().slice(0, 19) + 'Z';
+    const linesOf = (r, from, to) => eventsFor(r.code === 's31' ? '/ecs/instructwin-celery-prod' : '/ecs/instructwin-api-prod', from, to).sort((x, y) => x.timestamp - y.timestamp).map(e => `${stamp(e.timestamp)}  ${r.code === 's31' ? 'celery-worker-7c9' : 'backend-5d8f'}  ${e.message.replace(/\n/g, ' ')}`);
+    if (u.endsWith('/api/catalog')) return json(200, { services: [{ code: 's3' }, { code: 's31' }] });
+    if (u.endsWith('/api/start')) {
+      const n = parseInt(b.since, 10) * (b.since.endsWith('m') ? 60e3 : 1000);
+      const r = { id: `${b.code}-${runs.length + 1}`, code: b.code, started: Date.now(), status: 'running', at: Date.now(), n, last: 0, all: ['→ ai-tutor · backend pods, straight from Kubernetes  (then live)'] };
+      if (n > 10800e3) r.all = ['  (more than 3 h back: OCI Logging, which keeps 30 days)'];
+      runs.push(r);
+      return json(200, { id: r.id });
+    }
+    if (u.endsWith('/api/stop')) { const r = runs.find(x => x.id === b.id); if (r) r.status = 'stopped'; return json(200, {}); }
+    if (u.endsWith('/api/poll')) {
+      for (const r of runs) if (r.status === 'running' && how !== 'opening') {
+        const t = Date.now();
+        if (!r.last && t - r.at > 1500) {
+          if (how === 'fallback') r.all.push('  → Using OCI Logging instead: complete, but lines show 3-5 min after they happen.');
+          r.all.push(...linesOf(r, t - r.n, t), how === 'fallback' || r.n > 10800e3 ? '  ── following: new batches checked every 5 s ──' : '  ── live: 4 pod(s) ──');
+          r.last = t;
+        } else if (r.last) { r.all.push(...linesOf(r, r.last + 1, t)); r.last = t; }
+      }
+      return json(200, { runs: runs.map(r => { const c = b.cursors[r.id] || 0; return { id: r.id, code: r.code, started: r.started, status: r.status, rc: null, from: c, lines: r.all.slice(c), next: r.all.length }; }) });
+    }
+    return json(404, {});
+  }
   window.fetch = async (url, init = {}) => {
     const u = String(url);
+    if (u === 'mock:connect-ui.json') return json(200, { port: 8765, token: 'mock' });
+    if (/^http:\/\/127\.0\.0\.1:/.test(u)) return helperAnswer(u, init);
     if (!/amazonaws\.com/.test(u)) return realFetch(url, init);
     // ?slow=ms: each AWS call takes this long, like a busy log group's FilterLogEvents
     await new Promise((r, no) => {

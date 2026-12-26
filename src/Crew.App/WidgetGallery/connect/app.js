@@ -3,7 +3,7 @@
 // kinds.js, source.js and profiles.js; this file draws it and wires the clicks.
 (() => {
   'use strict';
-  const Aws = window.ConnectAws, L = window.ConnectLogs, S = window.ConnectSource, P = window.ConnectProfiles;
+  const Aws = window.ConnectAws, L = window.ConnectLogs, S = window.ConnectSource, P = window.ConnectProfiles, O = window.ConnectOci;
   const K = window.ConnectKinds || {};
   const Ai = window.ConnectAi;
   const KINDS = [L.backend, K.celery, K.database, K.redis, K.elastic].filter(Boolean);
@@ -66,6 +66,45 @@
   // A call cancelled while it waited its turn (another range was picked) is skipped, not sent.
   const callFor = profile => (action, payload, o = {}) => queue.run(async () => Aws.logs(await loginFor(profile.key), action, payload, { region: profile.region, signal: o.signal }));
 
+  // ---------------------------------------------------------------- OCI (through connect's helper on this PC)
+
+  const isOci = p => !!p && p.source === 'oci';
+  const ociGroup = svc => `OCI · ${svc.code}`;
+
+  /** The port and token connect's helper writes while it runs, from the folder the user picked once. */
+  async function helperState() {
+    const id = settings().ociFolder;
+    if (!id || !crew.listFiles) return null;
+    let files;
+    try { files = await crew.listFiles(id, { extensions: ['json'] }); } catch { return null; }
+    const f = files.find(x => x.path === O.STATE_FILE);
+    if (!f) return null;
+    try { return await (await fetch(f.url, { cache: 'no-store' })).json(); } catch { return null; }
+  }
+  const helper = O.Helper({ readState: helperState });
+
+  function ociClient(v) {
+    const c = O.Client({
+      code: v.profile.service, helper,
+      follow: () => v.live && !!v.range.preset,
+      from: () => v.from,
+      memory: { get: () => crew.storage.get('ociTail.' + v.profile.service), set: t => crew.storage.set('ociTail.' + v.profile.service, t) },
+      onMode: () => { if (v === cur) { updateTopbar(); renderOciNote(v); } },
+    });
+    window.addEventListener('pagehide', () => { c.stop(); });
+    return c;
+  }
+
+  function renderOciNote(v) {
+    const box = $('#ociNote'), mode = v.oci && v.oci.mode;
+    const text = mode === 'opening' ? 'Opening the tunnel to OCI. This takes about a minute.'
+      : mode === 'fallback' ? 'Can’t reach the pods. Showing OCI Logging, which runs 3–5 minutes behind.' : '';
+    box.hidden = !text || v.source.state === 'error';
+    box.classList.toggle('warn', mode === 'fallback');
+    box.firstElementChild.textContent = text;
+    $('#ociRetry').hidden = mode !== 'fallback';
+  }
+
   const settings = () => profiles.data.settings;
   const tz = () => settings().tz || 'UTC';
 
@@ -125,6 +164,7 @@
     $('#colsBtn').addEventListener('click', e => cur && openColumnsMenu(e.currentTarget));
     $('#csvBtn').addEventListener('click', () => cur && exportCsv(cur));
     $('#retryBtn').addEventListener('click', () => cur && startView(cur));
+    $('#ociRetry').addEventListener('click', async () => { const v = cur; if (!v || !v.oci) return; v.source.stop(); await v.oci.reset(); startView(v); });
     $('#newPill').addEventListener('click', () => { $('#table').scrollTop = 0; });
     $('#table').addEventListener('scroll', () => { if (!cur) return; if ($('#table').scrollTop < 4) { cur.newCount = 0; updatePill(cur); } scheduleRender(cur); }, { passive: true });
   }
@@ -202,6 +242,10 @@
     const recon = cur.live && cur.source.state === 'reconnecting';
     live.className = 'btn live-btn' + (cur.live ? (recon ? ' reconnecting' : ' on') : '');
     live.textContent = recon ? 'Reconnecting…' : '● Live tail';
+    const oci = cur.live && cur.oci && cur.source.state !== 'error' && cur.oci.mode;
+    if (oci === 'opening') { live.className = 'btn live-btn'; live.textContent = '● Connecting'; }
+    else if (oci === 'behind' || oci === 'fallback') { live.className = 'btn live-btn reconnecting'; live.textContent = '● 3–5 min behind'; }
+    else if (oci === 'reconnecting') { live.className = 'btn live-btn reconnecting'; live.textContent = 'Reconnecting…'; }
     live.setAttribute('aria-pressed', String(cur.live));
     const av = $('#avatar');
     av.textContent = L.initials(p.env, kindOf(p.kind).label);
@@ -387,11 +431,13 @@
       tbody: el('div', { class: 'tbody', role: 'rowgroup' }),
       histoBars: [],
     };
+    if (isOci(profile)) v.oci = ociClient(v);
     v.source = S.Source({
-      group: profile.group, kind, call: callFor(profile),
+      group: profile.group, kind, call: v.oci ? v.oci.call : callFor(profile),
       onChange: c => onSourceChange(v, c),
       onState: s => onSourceState(v, s),
     });
+    if (v.oci) { const stop = v.source.stop; v.source.stop = () => { stop(); v.oci.stop(); }; } // its tunnel closes too
     v.source.setHidden(hidden);
     v.tbody.addEventListener('click', e => onRowClick(v, e));
     return v;
@@ -470,6 +516,7 @@
     if (fresh) startView(v);
     else { refreshAll(v); $('#table').scrollTop = v.scrollTop; }
     renderDrawer(v);
+    renderOciNote(v);
   }
 
   // ---------------------------------------------------------------- source → screen
@@ -490,6 +537,7 @@
     // Every state, not only loading: a load that ends with no events changes no row, so nothing else swaps the
     // skeleton for "No activity" (it stayed up as if still loading).
     renderEmpty(v);
+    renderOciNote(v);
     const note = $('#note');
     note.hidden = !v.source.truncated;
     if (v.source.truncated) note.textContent = `Showing the newest ${v.source.events.length.toLocaleString()} events of this range. Narrow the range or the search to see older ones.`;
@@ -1168,10 +1216,10 @@
 
   // ---------------------------------------------------------------- onboarding
 
-  const ob = { step: 1, manage: false, edit: null, form: null, testing: false };
+  const ob = { step: 1, manage: false, edit: null, form: null, testing: false, oci: { ok: false, type: '', msg: '' } };
 
   function blankForm(keep = {}) {
-    return { env: '', keyRef: profiles.data.keys.length ? profiles.data.keys[profiles.data.keys.length - 1].id : 'new', keyId: '', secret: '', region: 'eu-central-1', groups: null, readable: null, listDenied: false, group: '', kind: null, kindPicked: false, msg: '', ok: false, who: null, ...keep };
+    return { source: 'aws', service: 's3', env: '', keyRef: profiles.data.keys.length ? profiles.data.keys[profiles.data.keys.length - 1].id : 'new', keyId: '', secret: '', region: 'eu-central-1', groups: null, readable: null, listDenied: false, group: '', kind: null, kindPicked: false, msg: '', ok: false, who: null, ...keep };
   }
 
   function openOnboarding(step, { manage = false, edit = null } = {}) {
@@ -1181,6 +1229,7 @@
     ob.manage = manage || profiles.data.onboarded;
     ob.edit = edit;
     ob.form = edit ? formFor(edit) : blankForm();
+    if (ob.form.source === 'oci') checkOci();
     showChrome(false);
     renderOnboarding();
   }
@@ -1188,6 +1237,7 @@
   function formFor(id) {
     const p = profiles.profile(id);
     if (!p) return blankForm();
+    if (isOci(p)) return blankForm({ source: 'oci', service: p.service, env: p.env, group: p.group, kind: p.kind });
     return blankForm({ env: p.env, keyRef: p.key, region: p.region, group: p.group, kind: p.kind, kindPicked: true, readable: [p.group], ok: true, msg: '' });
   }
 
@@ -1205,7 +1255,7 @@
       const k = kindOf(p.kind);
       const v = views.get(p.id);
       const bad = v && v.source.state === 'error';
-      added.append(el('button', { class: 'pcard' + (ob.edit === p.id && ob.step === 2 ? ' on' : ''), style: `--c: var(--avatar-${colorOf(p)})`, onclick: () => { ob.step = 2; ob.edit = p.id; ob.form = formFor(p.id); renderOnboarding(); } },
+      added.append(el('button', { class: 'pcard' + (ob.edit === p.id && ob.step === 2 ? ' on' : ''), style: `--c: var(--avatar-${colorOf(p)})`, onclick: () => { ob.step = 2; ob.edit = p.id; ob.form = formFor(p.id); if (isOci(p)) checkOci(); renderOnboarding(); } },
         el('span', { class: 'd' }), el('span', {}, el('b', { text: p.env }), el('small', { text: `${k.label} · ${p.group}` })),
         el('span', { class: 'st' + (bad ? ' bad' : ''), text: ob.edit === p.id && ob.step === 2 ? 'Editing' : bad ? 'Error' : 'Connected' })));
     }
@@ -1241,6 +1291,13 @@
     const env = el('input', { class: 'input', id: 'f-env', value: f.env, placeholder: 'e.g. Production, Staging, Dev', autocomplete: 'off' });
     env.addEventListener('input', () => { f.env = env.value; refreshDraftCard(); });
     wrap.append(el('label', { class: 'field' }, el('span', { text: 'Environment' }), env, el('small', { text: 'Shown as the badge in the top bar, e.g. Production, Staging, Dev.' })));
+
+    if (!editing) {
+      const seg = el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Logs from' });
+      for (const [id, label] of [['aws', 'AWS'], ['oci', 'OCI']]) seg.append(el('button', { type: 'button', role: 'radio', class: f.source === id ? 'on' : '', 'aria-checked': String(f.source === id), text: label, onclick: () => pickSource(id) }));
+      wrap.append(el('div', { class: 'field' }, el('span', { text: 'Logs from' }), seg));
+    }
+    if (f.source === 'oci') { ociFields(wrap, f); wrap.append(formFoot(editing, !ob.oci.ok)); return wrap; }
 
     if (profiles.data.keys.length) {
       const sel = el('select', { class: 'input', id: 'f-keyref' });
@@ -1303,17 +1360,82 @@
     }
     wrap.append(el('div', { class: 'field' }, el('span', { text: 'Log viewer' }), kinds));
 
+    wrap.append(formFoot(editing));
+    return wrap;
+  }
+
+  function formFoot(editing, off = false) {
     const foot = el('div', { class: 'form-foot' });
     foot.append(el('button', { class: 'btn ghost', text: 'Back', onclick: () => { if (ob.manage && profiles.data.profiles.length) leaveOnboarding(); else { ob.step = 1; renderOnboarding(); } } }));
     if (editing) foot.append(el('button', { class: 'btn ghost danger', text: 'Remove profile', onclick: () => removeProfile(editing) }));
     foot.append(el('span', { class: 'sp' }));
-    if (editing) foot.append(el('button', { class: 'btn primary', text: 'Save', onclick: () => saveProfile('done') }));
+    if (editing) foot.append(el('button', { class: 'btn primary', text: 'Save', disabled: off, onclick: () => saveProfile('done') }));
     else {
-      foot.append(el('button', { class: 'btn', text: 'Save and add another', onclick: () => saveProfile('another') }));
-      foot.append(el('button', { class: 'btn primary', text: ob.manage ? 'Save and open' : 'Save and continue', onclick: () => saveProfile('continue') }));
+      foot.append(el('button', { class: 'btn', text: 'Save and add another', disabled: off, onclick: () => saveProfile('another') }));
+      foot.append(el('button', { class: 'btn primary', text: ob.manage ? 'Save and open' : 'Save and continue', disabled: off, onclick: () => saveProfile('continue') }));
     }
-    wrap.append(foot);
-    return wrap;
+    return foot;
+  }
+
+  // The OCI half of the form: no key, only whether connect's helper is there, and which service.
+  const COMMAND = 'connect-ui.bat --no-browser';
+  const CACHE = '\\\\wsl.localhost\\Ubuntu\\home\\<you>\\.cache\\connect';
+
+  function pickSource(id) {
+    const f = ob.form;
+    if (f.source === id) return;
+    f.source = id;
+    f.group = ''; f.kind = null; f.kindPicked = false; f.ok = false; f.msg = '';
+    if (id === 'oci') { pickService(f.service); checkOci(); } else { f.groups = f.readable = null; }
+    renderOnboarding();
+  }
+
+  function pickService(code) {
+    const f = ob.form, svc = O.SERVICES.find(s => s.code === code) || O.SERVICES[0];
+    f.service = svc.code; f.kind = svc.kind; f.group = ociGroup(svc);
+  }
+
+  /** Looks whether connect's helper answers; the form's login box shows what it found. */
+  async function checkOci() {
+    ob.oci = { ...ob.oci, busy: true };
+    const got = { ok: false, type: '', msg: '' };
+    if (!settings().ociFolder) got.type = 'folder';
+    else try { await helper.check(); got.ok = true; } catch (e) { got.type = e.type || 'error'; got.msg = e.message; }
+    ob.oci = got;
+    if (ob.step === 2 && ob.form && ob.form.source === 'oci' && !$('#onboard').hidden) renderOnboarding();
+  }
+
+  async function pickOciFolder() {
+    let folder;
+    try { folder = await crew.pickFolder(); } catch (e) { toast(errText(e), true); return; }
+    if (!folder) return;
+    await profiles.setSettings({ ociFolder: folder.id });
+    await checkOci();
+  }
+
+  function ociFields(wrap, f) {
+    const s = ob.oci;
+    const copyLine = text => el('div', { class: 'cmd' }, el('code', { text }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Copy', onclick: () => copy(text, 'Copied') }, icon(0xE8C8)));
+    const check = el('button', { class: 'btn', type: 'button', text: s.busy ? 'Checking…' : 'Check', disabled: !!s.busy, onclick: () => { checkOci(); renderOnboarding(); } });
+    const [tone, code, title, text, act, extra] = s.ok ? ['ok', 0xE73E, 'Ready', 'Uses the OCI login already on this PC, through Connect. No key is saved here.', check]
+      : !s.type ? ['', 0xE895, 'Checking', 'Looking for Connect on this PC.', check]
+        : s.type === 'folder' ? ['', 0xE8B7, 'Choose Connect’s folder', 'Asked once. Paste this in the picker, with your WSL user name:', el('button', { class: 'btn', type: 'button', text: 'Choose', onclick: pickOciFolder }), copyLine(CACHE)]
+          : s.type === 'HelperBlocked' ? ['bad', 0xE783, 'Connect doesn’t allow this widget yet', 'Add this address to API_ORIGINS in connect-ui.py, then restart it.', check, copyLine(location.origin)]
+            : s.type === 'HelperDown' ? ['bad', 0xE783, 'Connect isn’t running', 'Run this in your connect folder and keep it open.', check, copyLine(COMMAND)]
+              : ['bad', 0xE783, 'Connect can’t be used', s.msg, check];
+    const i = icon(code);
+    if (tone) i.classList.add(tone);
+    const box = el('div', { class: 'oci-login', role: 'status' }, el('div', { class: 'row1' }, i, el('div', {}, el('b', { text: title }), el('small', { text })), act), extra);
+    if (s.type === 'HelperDown') box.append(el('div', {}, el('button', { class: 'link', type: 'button', text: 'Change folder', onclick: pickOciFolder })));
+    wrap.append(el('div', { class: 'field' }, el('span', { text: 'OCI login' }), box));
+
+    const list = el('div', { class: 'kinds two-up', role: 'radiogroup', 'aria-label': 'Service' });
+    for (const svc of O.SERVICES) {
+      const on = svc.code === f.service;
+      list.append(el('button', { class: 'kind' + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(on), onclick: () => { pickService(svc.code); renderOnboarding(); } },
+        el('b', { text: svc.label }), el('small', { text: svc.description }), el('span', { class: 'radio', 'aria-hidden': 'true' })));
+    }
+    wrap.append(el('div', { class: 'field' }, el('span', { text: 'Service' }), list));
   }
 
   function refreshDraftCard() {
@@ -1378,6 +1500,7 @@
   async function saveProfile(next) {
     const f = ob.form;
     if (!f.env.trim()) { toast('Give the profile an environment name', true); document.getElementById('f-env')?.focus(); return; }
+    if (f.source === 'oci') { await saveOci(f, next); return; }
     if (!f.group) { toast(f.listDenied ? 'Paste the log group name' : 'Test the connection and pick a log group first', true); return; }
     try {
       const login = await formLogin(f);
@@ -1390,26 +1513,39 @@
       else if (f.secret) keyRef = await profiles.saveKey({ keyId: login.accessKeyId, secret: f.secret });
       logins.delete(keyRef);
       const data = { env: f.env.trim(), key: keyRef, group: f.group, kind: f.kind || 'backend', region: f.region };
-      let p;
-      if (ob.edit) {
-        p = await profiles.updateProfile(ob.edit, data);
-        const v = views.get(p.id);
-        if (v) { v.load = null; v.source.stop(); for (const r of v.rows.values()) r.remove(); views.delete(p.id); if (cur === v) cur = null; }
-      } else p = await profiles.addProfile(data);
-      toast(`Saved ${data.env} · ${kindOf(data.kind).label}`);
-      if (next === 'another') { ob.edit = null; ob.form = blankForm({ env: f.env, keyRef, region: f.region }); renderOnboarding(); return; }
-      if (next === 'done' || ob.manage) { await profiles.setOnboarded(true); cur = null; openProfile(p.id); return; }
-      ob.step = 3;
-      renderOnboarding();
+      await storeProfile(data, next, { env: f.env, keyRef, region: f.region });
     } catch (e) {
       toast(e.type === 'Input' || e.type === 'SecretLost' ? e.message : L.explain(e, f.group), true);
     }
   }
 
+  /** Saves the form's profile and goes on: another one, its logs, or the last setup step. */
+  async function storeProfile(data, next, keep) {
+    let p;
+    if (ob.edit) {
+      p = await profiles.updateProfile(ob.edit, data);
+      const v = views.get(p.id);
+      if (v) { v.load = null; v.source.stop(); for (const r of v.rows.values()) r.remove(); views.delete(p.id); if (cur === v) cur = null; }
+    } else p = await profiles.addProfile(data);
+    toast(`Saved ${data.env} · ${kindOf(data.kind).label}`);
+    if (next === 'another') { ob.edit = null; ob.form = blankForm(keep); if (ob.form.source === 'oci') pickService(ob.form.service); renderOnboarding(); return; }
+    if (next === 'done' || ob.manage) { await profiles.setOnboarded(true); cur = null; openProfile(p.id); return; }
+    ob.step = 3;
+    renderOnboarding();
+  }
+
+  async function saveOci(f, next) {
+    // Two profiles on one service would fight over its one tail.
+    const twin = profiles.data.profiles.find(p => isOci(p) && p.service === f.service && p.id !== ob.edit);
+    if (twin) { toast(`${twin.env} already shows these logs`, true); return; }
+    const other = O.SERVICES.find(s => s.code !== f.service);
+    await storeProfile({ env: f.env.trim(), source: 'oci', service: f.service, group: f.group, kind: f.kind }, next, { source: 'oci', service: other.code, env: f.env });
+  }
+
   async function removeProfile(p) {
     const ok = await modal((box, done) => {
       box.append(el('h2', { text: `Remove ${p.env} · ${kindOf(p.kind).label}?` }),
-        el('p', { class: 'muted', style: 'margin:0', text: 'Its key is removed too when no other profile uses it.' }),
+        el('p', { class: 'muted', style: 'margin:0', text: isOci(p) ? 'Your OCI login on this PC stays as it is.' : 'Its key is removed too when no other profile uses it.' }),
         el('div', { class: 'row-end' }, el('button', { class: 'btn ghost', text: 'Cancel', onclick: () => done(false) }), el('button', { class: 'btn primary', text: 'Remove', onclick: () => done(true) })));
     });
     if (!ok) return;

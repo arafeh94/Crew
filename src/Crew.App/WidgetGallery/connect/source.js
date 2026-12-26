@@ -205,6 +205,7 @@
      */
     async function fetchRange(from, to, cap, my, onWindow) {
       const got = [];
+      let cut = false; // the source itself had more than it could give (OCI)
       // A short range (15 minutes or less) is one call; a longer one starts with its newest 10 seconds, so rows show
       // at once, and the windows grow from there.
       let end = to, size = to - from <= 15 * 60e3 ? to - from : 10000;
@@ -216,6 +217,7 @@
           const r = await retrying({ logGroupName: group, startTime: Math.floor(start), endTime: Math.floor(end) - 1, limit: 10000, ...(token ? { nextToken: token } : {}) }, my);
           if (my !== gen) return null;
           for (const e of r.events || []) window.push(e);
+          if (r.truncated) cut = true;
           token = r.nextToken;
           if (got.length + window.length > cap && end - start > 5000) { over = true; break; }
           if (token && onWindow && (r.events || []).length) onWindow(got.concat(window));
@@ -230,7 +232,7 @@
         end = start;
       }
       if (got.length > cap) got.splice(0, got.length - cap);
-      self.truncated = end > from && got.length >= cap;
+      self.truncated = cut || (end > from && got.length >= cap);
       return got;
     }
 
@@ -261,6 +263,7 @@
         } catch (e) {
           if (my !== gen) return;
           if (Logs.fatal(e)) { setState('error', { message: Logs.explain(e, group), fatal: true }); return; }
+          if (e.giveUp) { setState('error', { message: Logs.explain(e, group), fatal: false }); return; }
           const busy = /Throttling|TooManyRequests|LimitExceeded/.test(e.type || '');
           backoff = Math.min(60000, backoff ? backoff * 2 : 3000);
           delay = backoff;
