@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 <div id="app">
@@ -42,6 +42,7 @@
         </span>
       </div>
       <div id="banner" class="banner" hidden><span></span><button class="btn sm" id="retryBtn">Retry</button></div>
+      <div id="ociNote" class="oci-note" role="status" hidden><span></span><button class="btn sm" id="ociRetry">Retry</button></div>
       <div id="note" class="note" hidden></div>
       <div id="table" class="table" tabindex="0" aria-label="Log events">
         <div id="thead" class="thead" role="row"></div>
@@ -54,14 +55,15 @@
   </div>
 </div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
-<script src="dev-mock.js?v=9"></script>
-<script src="aws.js?v=9"></script>
-<script src="logs.js?v=9"></script>
-<script src="ai.js?v=9"></script>
-<script src="kinds.js?v=9"></script>
-<script src="source.js?v=9"></script>
-<script src="profiles.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="dev-mock.js?v=10"></script>
+<script src="aws.js?v=10"></script>
+<script src="logs.js?v=10"></script>
+<script src="ai.js?v=10"></script>
+<script src="kinds.js?v=10"></script>
+<script src="source.js?v=10"></script>
+<script src="profiles.js?v=10"></script>
+<script src="oci.js?v=10"></script>
+<script src="app.js?v=10"></script>
 <script>
 // The widget's version, from its meta.json, beside its name.
 fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
