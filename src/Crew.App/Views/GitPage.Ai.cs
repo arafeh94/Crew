@@ -481,7 +481,7 @@ internal sealed partial class GitPage
     private LogCommit? AskCommit => _dirShown is null && _selCommit is { } c && c.Hash != _dropCommit ? c : null;
 
     /// <summary>The file on screen: one opened from Files, else the one open in the picked commit.</summary>
-    private string? ViewedFile => _dirShown?.Path ?? (_selCommit is null ? null : _openFile);
+    private string? ViewedFile => _dirShown is { } on ? on.Repo == _repo ? on.Path : null : _selCommit is null ? null : _openFile;
 
     /// <summary>The file Claude is asked about: the one on screen (a commit's only with its commit), unless its chip was taken off.</summary>
     private string? AskFile => (_dirShown is not null || AskCommit is not null) && ViewedFile is { Length: > 0 } f && f != _dropFile ? f : null;
@@ -623,11 +623,11 @@ internal sealed partial class GitPage
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
             state = state with { OpenFile = open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
-            var tabs = OpenTabs(t => !t.Diff && t.Project is null && t.Web is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
+            var tabs = AllTabs(t => !t.Diff && t.Project is null && t.Web is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
             state = state with
             {
                 OpenTabs = tabs.Count > 0 ? tabs : null,
-                OpenLine = commit is null && _activeTab is { Diff: false } on && on.Path == open ? on.Cursor.Line : 0,
+                OpenLine = commit is null && _activeTab is { Diff: false } on && on.Repo == repo && on.Path == open ? on.Cursor.Line : 0,
                 Browser = BrowserOfRepo(repo),
             };
             // A .sql file: where its run configuration's database is (Crew keeps it, not the repository).

@@ -194,7 +194,7 @@ internal sealed partial class GitPage
         var runFile = ToolButton(fileMark, "Run file");
         runFile.Click += (_, _) =>
         {
-            if (_activeTab is { IsFile: true } t) RunFile(t.Path);
+            if (_activeTab is { IsFile: true } t) OnTab(t, () => RunFile(t.Path));
             else Toast(_root, "Open a file to run it.", error: true);
         };
         var runs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Children = { run, runFile } };
@@ -202,14 +202,14 @@ internal sealed partial class GitPage
         // New file (Ctrl+N), Refresh and Search (Ctrl+Shift+F) are in the tree's right-click menu.
         var console = _console = Tool("\uE756", "Console", OpenConsole);
         var newFolder = Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
-        var locate = Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
+        var locate = Tool("\uE81D", "Locate", () => LocateOpen(focus: true));
         var collapse = Tool("\uE73F", "Collapse all", CollapseAll);
         var expand = Tool("\uE740", "Expand all", ExpandAll);
         _toolsByNeed =
         [
             (expand, "Expand all", "\uE740", ExpandAll),
             (collapse, "Collapse all", "\uE73F", CollapseAll),
-            (locate, "Locate", "\uE81D", () => Locate(_activeTab?.Path, focus: true)),
+            (locate, "Locate", "\uE81D", () => LocateOpen(focus: true)),
             (newFolder, "New folder", "\uE8F4", () => NewItem(NewTarget(), folder: true, _dirHead)),
             (console, "Console", "\uE756", OpenConsole),
         ];
@@ -869,6 +869,11 @@ internal sealed partial class GitPage
     }
 
     /// <summary>Locate: the open file's row in the list, its folders opened, picked and in the middle.</summary>
+    private void LocateOpen(bool focus)
+    {
+        if (_activeTab is { } t) OnTab(t, () => Locate(t.Path, focus));
+    }
+
     private void Locate(string? rel, bool focus)
     {
         if (string.IsNullOrEmpty(rel) || _repo.Length == 0) return; // "": the repo itself (its Project settings tab)
@@ -914,7 +919,7 @@ internal sealed partial class GitPage
         var hiddenHere = _link is { } link ? link.Repos.Sum(r => HiddenOf(r).Count) : _hidden.Count;
         if (hiddenHere > 0)
             menu.Items.Add(ToggleMenuItem($"Show hidden ({hiddenHere})", "\uE890", _showHidden, on => { _showHidden = on; ShowDir(); }));
-        menu.Items.Add(ToggleMenuItem("Follow open file", "\uE81D", _follow, on => { _follow = on; if (on) Locate(_activeTab?.Path, focus: false); }));
+        menu.Items.Add(ToggleMenuItem("Follow open file", "\uE81D", _follow, on => { _follow = on; if (on) LocateOpen(focus: false); }));
         if (_undo.Count > 0)
         {
             menu.Items.Add(new MenuFlyoutSeparator());

@@ -172,7 +172,7 @@ internal sealed partial class GitPage
     // ---- New, rename, duplicate, delete ------------------------------------------------------------------------------
 
     /// <summary>Where New file and New folder go: the folder picked (or the picked file's), else the open file's, else the top.</summary>
-    private string NewTarget() => _sel.Count > 0 ? TargetFolder() : _activeTab is { Diff: false } t ? RepoFileOps.Parent(t.Path) : "";
+    private string NewTarget() => _sel.Count > 0 ? TargetFolder() : _activeTab is { Diff: false } t && t.Repo == _repo ? RepoFileOps.Parent(t.Path) : "";
 
     /// <summary>Ctrl+N anywhere on the tab while Files shows (the tree, its toolbar, the tabs): a new file.</summary>
     private void NewFileKey(object sender, KeyRoutedEventArgs e)

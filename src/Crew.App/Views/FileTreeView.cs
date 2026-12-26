@@ -637,6 +637,7 @@ internal sealed class FileTreeView<T> where T : class
         var fresh = _pool.Count == 0;
         var row = fresh ? ChangedFileRow.ForList() : _pool.Pop();
         var tag = row.Root.Tag as RowTag ?? (RowTag)(row.Root.Tag = new RowTag(row));
+        WindowHelpers.Press(row.Label, () => row.Click());
         if (item is not FileTree<T>.Row r) { tag.Live = false; return row.Root; }
         var path = Key(r);
         var folder = r is FileTree<T>.FolderRow;

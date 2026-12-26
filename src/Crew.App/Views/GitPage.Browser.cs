@@ -29,7 +29,7 @@ internal sealed partial class GitPage : IBrowserHost
     private const string WebGlyph = "\uE774";
 
     /// <summary>The tab showing the project's app, when it's open.</summary>
-    private FileTab? RunTabOf(string repo) => OpenTabs(o => o.Web is { Page.Closed: false } w && w.Page.Project == repo && w.Page.Opener is null).FirstOrDefault();
+    private FileTab? RunTabOf(string repo) => AllTabs(o => o.Web is { Page.Closed: false } w && w.Page.Project == repo && w.Page.Opener is null).FirstOrDefault();
 
     /// <summary>
     /// The project's app in Crew's browser, in a tab of its files: the run's tab again when it has one (it goes to the
@@ -137,7 +137,7 @@ internal sealed partial class GitPage : IBrowserHost
         var at = TabOf(opener);
         var repo = at?.Repo ?? _repo;
         var t = WebTabOf(page, repo);
-        if (repo == _repo)
+        if (repo == _repo || ListOf(repo) == _tabsHere)
         {
             var was = _tabsHere.Active;
             if (at is not null) _tabsHere.Active = at; // after the opener, as a link's tab
@@ -145,7 +145,7 @@ internal sealed partial class GitPage : IBrowserHost
             _ = ShowTabAsync(t, null);
             if (was is not null && was != at) PaintTab(was);
         }
-        else if (_repoTabs.TryGetValue(repo, out var list))
+        else if (ListOf(repo) is { } list)
         {
             // The opener's repo isn't on screen: the tab waits there; the page starts once it shows.
             BuildTab(t);

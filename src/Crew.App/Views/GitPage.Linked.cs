@@ -58,6 +58,7 @@ internal sealed partial class GitPage
         if (repo != _repo) await OpenRepoLoggedAsync(repo);
         else if (was is not null)
         {
+            SwitchTabsTo(repo);
             ShowLink();
             PlaceChanged();
         }
@@ -73,6 +74,7 @@ internal sealed partial class GitPage
         if (to != _repo) await OpenRepoLoggedAsync(to);
         else
         {
+            SwitchTabsTo(to);
             ShowLink();
             PlaceChanged();
             await ReadPartsAsync();
@@ -93,6 +95,7 @@ internal sealed partial class GitPage
         _link = Links().FirstOrDefault(x => x.Id == l.Id);
         if (_link is null) _lastLink = null;
         else if (!_link.Has(_repo)) _ = OpenRepoLoggedAsync(_link.Repos[0]);
+        else SwitchTabsTo(_repo); // a repository joined or left: its tabs too
         ShowLink();
     }
 

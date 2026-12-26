@@ -49,14 +49,14 @@ internal sealed partial class GitPage
             p.For(_dirRepo).Open = [.. _openDirs.Order(StringComparer.Ordinal)];
             p.For(_dirRepo).Hidden = [.. _hidden.Order(StringComparer.Ordinal)];
         }
-        foreach (var (repo, tabs) in _repoTabs)
+        foreach (var (repo, tabs) in _repoTabs.SelectMany(l => l.Value.Repos.Where(r => l.Key == r || !_repoTabs.ContainsKey(r)).Select(r => (r, l.Value))))
         {
             if (repo.Length == 0) continue;
             var r = p.For(repo);
-            r.Tabs = tabs.Tabs.Where(t => t.IsFile).Take(GitPlace.MaxTabs)
+            r.Tabs = tabs.Tabs.Where(t => t.IsFile && t.Repo == repo).Take(GitPlace.MaxTabs)
                 .Select(t => t.Cursor.Line > 0 ? new TabPlace(t.Path, t.Cursor.Line, t.Cursor.Col) : new TabPlace(t.Path, t.Resume?.Line ?? 0, t.Resume?.Col ?? 0))
                 .ToList();
-            r.Active = tabs.Active is { IsFile: true } a ? a.Path : null;
+            if (tabs.Active is null || tabs.Active.Repo == repo) r.Active = tabs.Active is { IsFile: true } a ? a.Path : null; // another repo's in front: this one's last stays
         }
         var json = p.ToJson();
         if (json == _placeWritten) return;
