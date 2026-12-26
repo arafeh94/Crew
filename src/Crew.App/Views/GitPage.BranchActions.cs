@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// <summary>The Git tab's branch actions beyond switching: delete a branch (and its copy on origin), check out one from origin.</summary>
 internal sealed partial class GitPage
 {
-    /// <summary>A remote branch's tag in the branch list's Origin tab, when picking it checks it out.</summary>
+    /// <summary>A branch that's only on origin, in the branch list: picking it checks it out.</summary>
     private const string OriginTag = "origin:";
 
     /// <summary>
@@ -178,7 +178,7 @@ internal sealed partial class GitPage
         return (remoteBox.IsChecked == true, dontAsk.IsChecked == true);
     }
 
-    /// <summary>The branch list's Origin tab: a branch only on origin becomes a local one tracking it, then the switch runs as any other.</summary>
+    /// <summary>A branch only on origin, picked in the branch list: becomes a local one tracking it, then the switch runs as any other.</summary>
     private async Task CheckOutAsync(string remoteName)
     {
         if (_busy || _repo.Length == 0) return;
@@ -195,30 +195,5 @@ internal sealed partial class GitPage
         }
         await SwitchAsync(r.Branch);
         if (_current != r.Branch) await RefreshAsync(); // the switch was cancelled: the new branch still shows in the list
-    }
-
-    /// <summary>
-    /// The Origin tab's rows: the branches only on origin first (Check out makes them local), then the ones this PC
-    /// also has (a click switches to the local one).
-    /// </summary>
-    private IEnumerable<SearchPicker.Choice> OriginChoices(DateTimeOffset now)
-    {
-        // Several local branches can track one remote branch (uat and uat-2 both on origin/uat): the one named like it
-        // wins, else the first.
-        var tracked = _branches.Where(b => b.Upstream is not null).GroupBy(b => b.Upstream!)
-            .ToDictionary(g => g.Key, g => (g.FirstOrDefault(b => g.Key.EndsWith("/" + b.Name, StringComparison.Ordinal)) ?? g.First()).Name);
-        var local = _branches.Select(b => b.Name).ToHashSet();
-        string Sub(RemoteBranch r)
-        {
-            var ago = Ago(r.At, now);
-            var when = ago.Length == 0 ? "" : ago == "now" ? "last commit just now" : char.IsDigit(ago[0]) ? $"last commit {ago} ago" : $"last commit {ago}";
-            return string.Join(" · ", new[] { when, r.Author }.Where(x => x.Length > 0));
-        }
-        static IconElement Cloud() => new FontIcon { Glyph = "\uE753", FontSize = 14 };
-        var rows = _remotes.Select(r => (r, Mine: tracked.TryGetValue(r.Name, out var mine) ? mine : local.Contains(r.Branch) ? r.Branch : null)).ToList();
-        foreach (var (r, _) in rows.Where(x => x.Mine is null))
-            yield return new SearchPicker.Choice(OriginTag + r.Name, r.Name, "Only on origin", Sub: Sub(r), Icon: Cloud, Tab: 1, Action: "Check out");
-        foreach (var (r, mine) in rows.Where(x => x.Mine is not null))
-            yield return new SearchPicker.Choice(mine!, r.Name, "Also on this PC", "on this PC", Sub(r), Cloud, Tab: 1);
     }
 }

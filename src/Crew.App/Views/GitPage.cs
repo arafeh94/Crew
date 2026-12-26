@@ -50,7 +50,7 @@ internal sealed partial class GitPage
 
     // Top bar
     private readonly SearchPicker _repoPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 420 };
-    private readonly SearchPicker _branchPicker = new("\uE8AB", "Branches") { GroupInLabel = false, Tabs = ["Local", "Origin"], FixedWidth = 460, MoreGlyph = "\uE710", MoreCloses = true };
+    private readonly BranchDropdown _branchDrop = new();
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
 
     // The four repositories and branches used most: the first group of their dropdowns (and Ctrl+P's order).
@@ -118,20 +118,23 @@ internal sealed partial class GitPage
         _root.Children.Add(top);
         _root.Children.Add(body);
 
-        _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoLoggedAsync(path); };
-        _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(), _repo); // each repository's branch as it is now
+        _repoPicker.Changed += tag => _ = OpenTagAsync(tag);
+        _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(links: true), _link?.Tag ?? _repo); // each repository's branch as it is now
         _repoPicker.More = ("Add project", App.AddProject); // under the repos: Settings → Projects, picking a folder
-        _branchPicker.Changed += name =>
-        {
-            if (name.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(name[OriginTag.Length..]);
-            else if (name != _current) _ = SwitchAsync(name);
-        };
+        _branchDrop.Opening += FillBranches;
+        _branchDrop.Picked += PickBranch;
+        _branchDrop.New += NewBranch;
+        _branchDrop.Menu = BranchListMenu;
+        _branchDrop.NameOf = t => GitAgent.TypedBranch(t, whole: true);
         _stash.Click += async (_, _) => await StashAsync();
         _stashMenu.Flyout = _stashFlyout;
         _pullAll.Click += async (_, _) => await PullAllAsync();
 
         Repos();
         // The repo shown last (this run, or the last one: GitPlace), else the first.
+        _link = Links().FirstOrDefault(l => l.Id == (_lastRepo is null ? LeftAt.Link : _lastLink)); // dropped by the open below when the repo isn't in it
+        _lastLink = _link?.Id;
+        if (_link is { } open) _ = FetchPartsAsync(open);
         _ = OpenRepoLoggedAsync((_lastRepo ?? LeftAt.Repo) is { } last && _host.Settings.GitRepos().Contains(last) ? last : _host.Settings.GitRepos().FirstOrDefault() ?? "");
     }
 
@@ -139,6 +142,7 @@ internal sealed partial class GitPage
     public void Reopened()
     {
         Repos();
+        RefreshLink();
         if (!_host.Settings.GitRepos().Contains(_repo)) _ = OpenRepoLoggedAsync(_host.Settings.GitRepos().FirstOrDefault() ?? "");
         else _ = RefreshAsync();
     }
@@ -154,8 +158,8 @@ internal sealed partial class GitPage
 
     private void Repos()
     {
-        _repoPicker.Set(RepoChoices(), _repo);
-        _repoValue.Text = _repo.Length > 0 ? Name(_repo) : "No repository";
+        _repoPicker.Set(RepoChoices(links: true), _link?.Tag ?? _repo);
+        _repoValue.Text = _link?.Name ?? (_repo.Length > 0 ? Name(_repo) : "No repository");
         ShowShortcuts();
     }
 
@@ -164,11 +168,13 @@ internal sealed partial class GitPage
     /// branch it has checked out (read from its files, so at once) and where it is; the four opened most first, under
     /// their own heading only when others follow.
     /// </summary>
-    private List<SearchPicker.Choice> RepoChoices(IEnumerable<string>? leaveOut = null)
+    private List<SearchPicker.Choice> RepoChoices(IEnumerable<string>? leaveOut = null, bool links = false)
     {
+        var linked = !links ? [] : Links().Where(l => leaveOut?.Contains(l.Tag) != true)
+            .Select(l => new SearchPicker.Choice(l.Tag, l.Name, "Linked projects", Sub: string.Join("  \u00B7  ", l.Repos.Select(Name)), Tint: Theme.Project(l.Name), Initials: QuickSwitch.Initials(l.Name))).ToList();
         var repos = _host.Settings.GitRepos().Except(leaveOut ?? [], StringComparer.OrdinalIgnoreCase).ToList();
         var most = QuickSwitch.Grid(QuickSwitch.Rank(RepoUses.Read()), _repo, repos.Contains, repos);
-        var grouped = repos.Count > most.Count;
+        var grouped = repos.Count > most.Count || linked.Count > 0;
         SearchPicker.Choice Row(string r, string group)
         {
             var where = Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? "");
@@ -176,7 +182,7 @@ internal sealed partial class GitPage
             return new(r, Name(r), grouped ? group : null, Sub: branch is null ? where : $"{branch}  \u00B7  {where}",
                 Tint: Theme.Project(Name(r)), Initials: QuickSwitch.Initials(Name(r)));
         }
-        return [.. most.Select(r => Row(r, "Most used")), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, "Others"))];
+        return [.. linked, .. most.Select(r => Row(r, repos.Count > most.Count ? "Most used" : "Repositories")), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, "Others"))];
     }
 
     // ---- Top bar ------------------------------------------------------------------------------------------------
@@ -185,19 +191,17 @@ internal sealed partial class GitPage
     {
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         Border? repoCell = null, branchCell = null;
-        (repoCell, _, _repoValue, _, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
-        (branchCell, _branchCaption, _branchValue, _branchFill, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
-        // Under the branches: New branch, from the one checked out (its box at the branch block).
-        _branchPicker.More = ("New branch", () => { if (_current.Length > 0) NewBranchFlyout(_current).ShowAt(branchCell!); });
+        (repoCell, _repoCaption, _repoValue, _, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
+        (branchCell, _branchCaption, _branchValue, _branchFill, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchDrop.OpenAt(branchCell!));
         (_pullCell, _pullCaption, _pullValue, _pullFill, _pullIcon) = TopCell("\uE896", "Pull origin", chevron: false, () => _ = SyncAsync());
         Hint(repoCell, "Switch repository");
         ProjectMenuOn(repoCell); // right-click: its Project settings
         _branchCell = branchCell;
         // A picker's popup takes the pointer, so its block never hears it leave: unlit when the popup closes.
         _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
-        _branchPicker.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
+        _branchDrop.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
         var cells = new FrameworkElement[] { ShortcutsRow(), repoCell, branchCell, _pullCell, CommitCell() }; // the shortcuts open the bar
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _stash, _stashMenu } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { RunAllButton(), _stash, _stashMenu } };
         for (var i = 0; i < cells.Length; i++)
         {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -364,6 +368,7 @@ internal sealed partial class GitPage
         tabsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var fold = FoldButton(toLeft: true, "Fold branches", () => { FoldBranches(true); LeftFolded.Save(1); });
         Grid.SetColumn(fold, 1);
+        var headRows = new StackPanel { Children = { _partsBox, tabsRow } }; // a linked project's repositories, over the tabs
         tabsRow.Children.Add(_tabs.Root);
         tabsRow.Children.Add(fold);
         var filter = _filterBox = SearchField(_filter);
@@ -398,7 +403,7 @@ internal sealed partial class GitPage
         Grid.SetRow(filter, 1);
         Grid.SetRow(_leftScroll, 2);
         Grid.SetRow(_branchFoot, 3);
-        col.Children.Add(tabsRow);
+        col.Children.Add(headRows);
         col.Children.Add(filter);
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
@@ -926,6 +931,7 @@ internal sealed partial class GitPage
         var started = Stopwatch.StartNew();
         Remember();
         _repo = path;
+        LinkFor(path);
         ShowRun();
         _lastRepo = path;
         if (path.Length > 0) _ = Task.Run(() => RepoUses.Add(path)); // the repository list learns what's opened most
@@ -934,6 +940,9 @@ internal sealed partial class GitPage
         _lastPullAll = null;
         var known = Recall(path);
         Repos();
+        ShowParts();
+        ShowRunAll();
+        _repoCaption.Text = _link is null ? "CURRENT REPOSITORY" : "LINKED PROJECT";
         // Ask Claude's threads: a fault there mustn't keep the repo from showing.
         try { ResetAssistant(); }
         catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }
@@ -987,6 +996,7 @@ internal sealed partial class GitPage
         {
             _refreshAgain = false;
             await ReadRepoAsync();
+            await ReadPartsAsync(); // a linked project's other repositories
         }
         while (_refreshAgain);
     }
@@ -1054,36 +1064,6 @@ internal sealed partial class GitPage
         if (news && repo == _repo) await RefreshAsync();
     }
 
-    /// <summary>
-    /// The branch list, grouped as GitHub Desktop does: the default branch, the ones switched to lately (the current
-    /// one among them), then the others; each with its last commit and how far it is from its upstream.
-    /// </summary>
-    private List<SearchPicker.Choice> BranchChoices()
-    {
-        var now = DateTimeOffset.Now;
-        var byName = _branches.ToDictionary(b => b.Name);
-        var def = _defaultBranch is { } d && byName.ContainsKey(d) ? d : MainBranch();
-        var recent = _recent.Where(n => n != def && byName.ContainsKey(n)).Take(5).ToList();
-        if (_current.Length > 0 && _current != def && byName.ContainsKey(_current) && !recent.Contains(_current)) recent.Insert(0, _current);
-        SearchPicker.Choice Row(LocalBranch b, string group)
-        {
-            var counts = string.Join("  ", new[] { b.Ahead > 0 ? $"↑{b.Ahead}" : "", b.Behind > 0 ? $"↓{b.Behind}" : "" }.Where(x => x.Length > 0));
-            var ago = Ago(b.At, now);
-            var when = ago.Length == 0 ? "" : ago == "now" ? "last commit just now" : char.IsDigit(ago[0]) ? $"last commit {ago} ago" : $"last commit {ago}";
-            var sub = string.Join(" · ", new[] { b.Current ? "current" : "", when }.Where(x => x.Length > 0));
-            return new SearchPicker.Choice(b.Name, b.Name, group, counts.Length > 0 ? counts : b.Upstream is null ? "local" : null, sub, BranchIcon);
-        }
-        var list = new List<SearchPicker.Choice>();
-        // Most used first (pinned, then switched to most), then the default branch, recent and the others, each once.
-        var most = MostUsedBranches().Where(byName.ContainsKey).ToList();
-        list.AddRange(most.Select(n => Row(byName[n], "Most used")));
-        if (def is not null && !most.Contains(def) && byName.TryGetValue(def, out var main)) list.Add(Row(main, "Default branch"));
-        list.AddRange(recent.Where(n => !most.Contains(n)).Select(n => Row(byName[n], "Recent")));
-        list.AddRange(_branches.Where(b => b.Name != def && !recent.Contains(b.Name) && !most.Contains(b.Name)).Select(b => Row(b, "Other branches")));
-        list.AddRange(OriginChoices(now)); // the Origin tab
-        return list;
-    }
-
     /// <summary>The four branches used most: pinned first, then the ones switched to most (the reflog); the current one among them.</summary>
     private IReadOnlyList<string> MostUsedBranches()
     {
@@ -1095,12 +1075,13 @@ internal sealed partial class GitPage
     private void ShowTop()
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git top bar");
-        _branchPicker.Set(BranchChoices(), _current);
+        FillBranches();
         var cur = _branches.FirstOrDefault(b => b.Current);
         if (!_switching) _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD"; // while switching it names the target
         ShowSync(cur); // Pull origin, Push origin or Publish branch; while pulling it says the pull's step
         ShowCommit(); // the branch's name in the changed colour while changes wait
         var behind = _branches.Count(b => b.Behind > 0 && !b.UpstreamGone);
+        ShowLinkTop(); // a linked project's blocks speak for all its repositories
         _tabs.SetLabel(0, "Branches");
         Relabel(_pullAll, "\uE896", behind > 0 ? $"Pull all branches ({behind})" : "Pull all branches");
     }

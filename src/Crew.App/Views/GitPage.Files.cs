@@ -294,10 +294,12 @@ internal sealed partial class GitPage
     /// Reload: the app stops and starts again in its own tab, with the settings and .env as they are now, and its page
     /// in Crew's browser reloads where it is.
     /// </summary>
-    private async void RunProject(Button anchor)
+    private async void RunProject(Button anchor) => await RunRepoAsync(anchor, _repo);
+
+    /// <summary>▶ for any repository (a linked project's, one by one).</summary>
+    private async Task RunRepoAsync(FrameworkElement anchor, string repo)
     {
-        if (_repo.Length == 0 || !Starting.Add(_repo)) return;
-        var repo = _repo;
+        if (repo.Length == 0 || !Starting.Add(repo)) return;
         ShowRun();
         try { await RunProjectAsync(anchor, repo); }
         catch (Exception ex)
@@ -312,7 +314,7 @@ internal sealed partial class GitPage
         }
     }
 
-    private async Task RunProjectAsync(Button anchor, string repo)
+    private async Task RunProjectAsync(FrameworkElement anchor, string repo)
     {
         var s = ProjectOf(repo);
         RunGuess? guess = null;
@@ -345,12 +347,14 @@ internal sealed partial class GitPage
             return (run, browser && !system ? ProjectRuns.NoOwnBrowser(ProjectEnv(repo)) : ProjectEnv(repo)); // Crew's browser opens it, not the server
         }
         var inputs = CommandInputs.Parse(command);
+        var stamp = await StampAsync(repo, command); // what it starts with: Reload in a linked project compares it
         if (last is { } at && !CommandRunner.IsAgent(program) && inputs.All(i => at.Values.ContainsKey(i.Token)))
         {
             var (run, env) = Ready(at.Values);
             var settings = _host.Settings;
             var error = await Task.Run(() => CommandRunner.Run(run, settings, at.Terminal, env)); // waits for the old one to end
             if (error is not null) { Toast(_root, error, error: true); return; }
+            RunStamps[repo] = stamp;
             Log.Write($"git files: reloaded {title}");
             OfferFix(at.Terminal, repo, title, command);
             if (browser) OpenWhenUp(repo, at.Terminal, s.RunAddress.Trim(), system, again: true);
@@ -363,6 +367,7 @@ internal sealed partial class GitPage
             MainWindow.OpenDocked(terminal);
             if (CommandRunner.Run(run, _host.Settings, terminal, env) is { } error) return error;
             ProjectTerminals[repo] = (terminal, values);
+            RunStamps[repo] = stamp;
             if (Terminals.Find(terminal) is { } session) session.Changed += () => ProjectRunsChanged?.Invoke();
             ProjectRunsChanged?.Invoke();
             Log.Write($"git files: ran {title} ({guess?.Framework ?? "own"}){(browser ? ", for the browser" : "")}");
@@ -412,6 +417,7 @@ internal sealed partial class GitPage
             var url = address.Length > 0 ? (printed is not null || waited > TimeSpan.FromSeconds(20) ? address : null) : printed;
             if (url is null) return;
             timer.Stop();
+            if (_link is not null && repo != _repo) return; // a linked project: the page stays where it is, the row has the address
             if (again && system) return;
             if (system) _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url));
             else if (again && RunTabOf(repo)?.Web!.Page.Core is { } page && Uri.TryCreate(page.Source, UriKind.Absolute, out var here) && here.Authority == new Uri(url).Authority) page.Reload();

@@ -82,7 +82,7 @@ public static class LinkedProjects
 }
 
 /// <summary>One repository of a linked project, as last read.</summary>
-public sealed record PartState(string Repo, string Current, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<RemoteBranch> Remotes, int Changes)
+public sealed record PartState(string Repo, string Current, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<RemoteBranch> Remotes, int Changes, int ToPush = 0)
 {
     public LocalBranch? Branch => Branches.FirstOrDefault(b => b.Name == Current);
 }
@@ -132,8 +132,9 @@ public sealed class LinkedGit(IGitRunner git)
         var branches = _bench.BranchesAsync(repo, ct);
         var remotes = _bench.RemoteBranchesAsync(repo, ct);
         var changes = _bench.ChangesAsync(repo, ct);
-        await Task.WhenAll(current, branches, remotes, changes);
-        return new PartState(repo, current.Result, branches.Result, remotes.Result, changes.Result.Count);
+        var push = ToPushAsync(repo, ct);
+        await Task.WhenAll(current, branches, remotes, changes, push);
+        return new PartState(repo, current.Result, branches.Result, remotes.Result, changes.Result.Count, push.Result);
     }
 
     /// <summary>Every branch name of the repositories, each once, the latest commit first.</summary>

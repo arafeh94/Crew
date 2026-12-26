@@ -171,6 +171,22 @@ public sealed class TerminalSession
         _pty?.Resize(cols, rows);
     }
 
+    /// <summary>Stops the program and all it started; its tab stays, with what it printed. Not for the UI thread.</summary>
+    public void Stop()
+    {
+        PseudoConsole? pty;
+        lock (_gate) (pty, _pty) = (_pty, null);
+        if (pty is null) return;
+        ProcessTree.End(pty.ProcessId, pty.Dispose, TimeSpan.FromSeconds(3));
+        lock (_gate)
+        {
+            Running = false;
+            ExitCode = 0; // stopped by the user: not a failure to fix
+        }
+        Emit("\r\n\x1b[0m\x1b[90m[stopped]\x1b[0m\r\n");
+        Changed?.Invoke();
+    }
+
     /// <summary>Ends the program and lets go of it (its tab closed).</summary>
     public void Close()
     {

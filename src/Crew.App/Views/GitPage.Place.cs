@@ -41,6 +41,7 @@ internal sealed partial class GitPage
     {
         var p = LeftAt;
         if (_repo.Length > 0) p.Repo = _repo;
+        p.Link = _link?.Id;
         p.Left = _tabs.Selected;
         p.HideIgnored = _hideIgnored;
         if (_dirRepo.Length > 0)
