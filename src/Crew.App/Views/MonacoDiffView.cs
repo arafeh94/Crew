@@ -748,6 +748,7 @@ internal sealed class MonacoDiffView
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case AskKey.Message: AskKey.Press(); break;
+                case AskKey.FindMessage: AskKey.PressFind(); break;
                 case "key" when S("key") == "switcher": SwitcherKey?.Invoke(); break; // Ctrl+P: the window's palette
                 case "key": Key?.Invoke(S("key")); break;
                 case "runWith": RunWith?.Invoke(I("x"), I("y")); break;
