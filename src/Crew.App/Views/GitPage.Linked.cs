@@ -234,7 +234,7 @@ internal sealed partial class GitPage
     {
         if (_link is not null && Parts() is { Count: > 0 } parts)
         {
-            _branchDrop.SetScopes([("", "All repos", LinkedGit.Branches(parts).Count), .. parts.Select(s => (s.Repo, Name(s.Repo), s.Branches.Count))]);
+            _branchDrop.SetScopes([("", $"All {parts.Count}", null), .. parts.Select(s => (s.Repo, Name(s.Repo), (BranchDropdown.RepoMark?)MarkOf(s.Repo)))]);
             if (parts.FirstOrDefault(s => s.Repo == _branchDrop.Scope) is { } one) FillBranchesOf(one.Repo, one.Branches, one.Remotes, one.Current);
             else FillLinkedBranches(parts);
             return;
@@ -248,15 +248,15 @@ internal sealed partial class GitPage
     {
         var now = DateTimeOffset.Now;
         static string Counts(LocalBranch b) => string.Join(" ", new[] { b.Ahead > 0 && !b.UpstreamGone ? $"↑{b.Ahead}" : "", b.Behind > 0 ? $"↓{b.Behind}" : "" }.Where(x => x.Length > 0));
-        BranchDropdown.Row Local(LocalBranch b, string group) => new(b.Name, b.Name, group, When(b.At, now), Counts(b), b.Current);
+        BranchDropdown.Row Local(LocalBranch b, string group) => new(b.Name, b.Name, group, When(b.At, now), Counts(b), b.Current, Last: b.Subject, At: b.At);
         var byName = branches.ToDictionary(b => b.Name);
-        var shared = SharedNames().Where(byName.ContainsKey).Take(4).ToList();
-        var recent = (repo == _repo ? MostUsedBranches().Concat(_recent) : []).Prepend(current).Where(n => byName.ContainsKey(n) && !shared.Contains(n)).Distinct().Take(6).ToList();
+        var shared = SharedNames().Where(byName.ContainsKey).ToList();
+        var recent = (repo == _repo ? MostUsedBranches().Concat(_recent) : []).Prepend(current).Concat(branches.OrderByDescending(b => b.At).Select(b => b.Name)).Where(n => byName.ContainsKey(n) && !shared.Contains(n)).Distinct().Take(6).ToList();
         var rows = recent.Select(n => Local(byName[n], "Recent"))
             .Concat(branches.Where(b => !shared.Contains(b.Name) && !recent.Contains(b.Name)).OrderByDescending(b => b.At).Select(b => Local(b, "Others"))).ToList();
         var tracked = branches.Select(b => b.Upstream).OfType<string>().ToHashSet(StringComparer.Ordinal);
         rows.AddRange(remotes.Where(r => !tracked.Contains(r.Name) && !byName.ContainsKey(r.Branch))
-            .Select(r => new BranchDropdown.Row(OriginTag + r.Name, r.Branch, "On origin", When(r.At, now), "", Origin: true)));
+            .Select(r => new BranchDropdown.Row(OriginTag + r.Name, r.Branch, "On origin", When(r.At, now), "", Origin: true, Last: r.Subject, At: r.At)));
         _branchDrop.Set(shared.Select(n => Local(byName[n], "")).ToList(), rows);
     }
 
@@ -266,14 +266,14 @@ internal sealed partial class GitPage
         var all = LinkedGit.Branches(parts);
         var byName = all.ToDictionary(b => b.Name);
         BranchDropdown.Row Row(LinkedBranch b, string group) => new(b.Name, b.Name, group, When(b.At, now),
-            string.Join(" ", b.Counts.Where(c => c.Behind > 0).Select(c => $"{Letters(c.Repo)} ↓{c.Behind}")),
-            parts.All(s => s.Current == b.Name), b.Local.Count == 0, b.Repos.ToList());
-        var shared = SharedNames().Where(n => byName.TryGetValue(n, out var b) && b.Local.Count > 0).Take(4).ToList();
-        var recent = parts.Select(s => s.Current).Concat(MostUsedBranches()).Concat(_recent)
+            Counts(b), parts.All(s => s.Current == b.Name), b.Local.Count == 0, b.Repos.ToList(), b.Subject, b.At);
+        // One repository's counts; several: all of them together, as the top bar counts (each one's own are in its list).
+        static string Counts(LinkedBranch b) => string.Join(" ", new[] { ("↑", b.Counts.Sum(c => c.Ahead)), ("↓", b.Counts.Sum(c => c.Behind)) }.Where(c => c.Item2 > 0).Select(c => c.Item1 + c.Item2));
+        var shared = SharedNames().Where(n => byName.TryGetValue(n, out var b) && b.Local.Count > 0).ToList();
+        var recent = parts.Select(s => s.Current).Concat(MostUsedBranches()).Concat(_recent).Concat(all.Where(b => b.Local.Count > 0).Select(b => b.Name))
             .Where(n => byName.ContainsKey(n) && !shared.Contains(n)).Distinct().Take(6).ToList();
-        // The rows carry who has it; the counts would crowd them (the tiles say them for the shared branches).
-        var rows = recent.Select(n => Row(byName[n], "Recent") with { Counts = "" })
-            .Concat(all.Where(b => b.Local.Count > 0 && !shared.Contains(b.Name) && !recent.Contains(b.Name)).Select(b => Row(b, "Others") with { Counts = "" }))
+        var rows = recent.Select(n => Row(byName[n], "Recent"))
+            .Concat(all.Where(b => b.Local.Count > 0 && !shared.Contains(b.Name) && !recent.Contains(b.Name)).Select(b => Row(b, "Others")))
             .Concat(all.Where(b => b.Local.Count == 0).Select(b => Row(b, "On origin"))).ToList();
         _branchDrop.Set(shared.Select(n => Row(byName[n], "")).ToList(), rows, parts.Select(s => MarkOf(s.Repo)).ToList());
     }

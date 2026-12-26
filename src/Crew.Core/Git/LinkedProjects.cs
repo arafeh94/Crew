@@ -88,7 +88,8 @@ public sealed record PartState(string Repo, string Current, IReadOnlyList<LocalB
 }
 
 /// <summary>A branch name across a linked project: which repositories have it here, and which only on origin.</summary>
-public sealed record LinkedBranch(string Name, IReadOnlyList<string> Local, IReadOnlyList<string> OnOrigin, DateTimeOffset At, IReadOnlyList<(string Repo, int Ahead, int Behind)> Counts)
+/// <param name="Subject">Its newest commit's title, whichever repository that is in.</param>
+public sealed record LinkedBranch(string Name, IReadOnlyList<string> Local, IReadOnlyList<string> OnOrigin, DateTimeOffset At, IReadOnlyList<(string Repo, int Ahead, int Behind)> Counts, string Subject = "")
 {
     public IEnumerable<string> Repos => Local.Concat(OnOrigin);
 }
@@ -141,25 +142,25 @@ public sealed class LinkedGit(IGitRunner git)
     /// <summary>Every branch name of the repositories, each once, the latest commit first.</summary>
     public static IReadOnlyList<LinkedBranch> Branches(IReadOnlyList<PartState> parts)
     {
-        var names = new Dictionary<string, (List<string> Local, List<string> Origin, List<(string, int, int)> Counts, DateTimeOffset At)>(StringComparer.Ordinal);
+        var names = new Dictionary<string, (List<string> Local, List<string> Origin, List<(string, int, int)> Counts, DateTimeOffset At, string Subject)>(StringComparer.Ordinal);
         foreach (var p in parts)
         {
             foreach (var b in p.Branches)
             {
-                var e = names.TryGetValue(b.Name, out var had) ? had : ([], [], [], DateTimeOffset.MinValue);
+                var e = names.TryGetValue(b.Name, out var had) ? had : ([], [], [], DateTimeOffset.MinValue, "");
                 e.Local.Add(p.Repo);
                 if (b.Ahead > 0 || b.Behind > 0) e.Counts.Add((p.Repo, b.Ahead, b.Behind));
-                names[b.Name] = e with { At = b.At > e.At ? b.At : e.At };
+                names[b.Name] = b.At > e.At ? e with { At = b.At, Subject = b.Subject } : e;
             }
             var here = p.Branches.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
             foreach (var r in p.Remotes.Where(r => !here.Contains(r.Branch)).DistinctBy(r => r.Branch))
             {
-                var e = names.TryGetValue(r.Branch, out var had) ? had : ([], [], [], DateTimeOffset.MinValue);
+                var e = names.TryGetValue(r.Branch, out var had) ? had : ([], [], [], DateTimeOffset.MinValue, "");
                 e.Origin.Add(p.Repo);
-                names[r.Branch] = e with { At = r.At > e.At ? r.At : e.At };
+                names[r.Branch] = r.At > e.At ? e with { At = r.At, Subject = r.Subject } : e;
             }
         }
-        return names.Select(n => new LinkedBranch(n.Key, n.Value.Local, n.Value.Origin, n.Value.At, n.Value.Counts)).OrderByDescending(b => b.At).ToList();
+        return names.Select(n => new LinkedBranch(n.Key, n.Value.Local, n.Value.Origin, n.Value.At, n.Value.Counts, n.Value.Subject)).OrderByDescending(b => b.At).ToList();
     }
 
     /// <summary>

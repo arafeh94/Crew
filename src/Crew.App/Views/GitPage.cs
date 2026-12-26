@@ -49,7 +49,7 @@ internal sealed partial class GitPage
     private bool _busy, _fetched;
 
     // Top bar
-    private readonly SearchPicker _repoPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 510 };
+    private readonly SearchPicker _repoPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 510, Surface = Theme.Current.Page };
     private readonly BranchDropdown _branchDrop = new();
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
 

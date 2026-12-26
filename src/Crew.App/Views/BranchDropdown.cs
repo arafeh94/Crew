@@ -10,9 +10,10 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Git tab's branch list: a search with New branch beside it, the shared branches (dev, uat, app, main) side by side,
-/// then one line per branch. Typing searches this PC and origin at once; a name that isn't there can be created. In a
-/// linked project each name shows once, with the letters of the repositories that have it.
+/// The Git tab's branch list: at the left its groups (Recent, Shared, Yours, On origin, All), a linked project's
+/// repositories under them and New branch; at the right a search over the picked group, each branch with its last commit.
+/// Typing searches every group at once; a name that isn't there can be created. In a linked project each name shows
+/// once, with the letters of the repositories that have it. Its surfaces are the tab's side panel's.
 /// </summary>
 internal sealed class BranchDropdown
 {
@@ -22,20 +23,28 @@ internal sealed class BranchDropdown
     /// <param name="Counts">"↑2 ↓3", or in a linked project "SW ↓11"; "" when even with origin.</param>
     /// <param name="Origin">Only on origin: picking it checks it out.</param>
     /// <param name="Repos">The repositories that have it (a linked project's).</param>
-    public sealed record Row(string Tag, string Name, string Group, string When, string Counts, bool Current = false, bool Origin = false, IReadOnlyList<string>? Repos = null);
+    /// <param name="Last">Its last commit's title.</param>
+    /// <param name="At">When that was: Yours and On origin go by it.</param>
+    public sealed record Row(string Tag, string Name, string Group, string When, string Counts, bool Current = false, bool Origin = false, IReadOnlyList<string>? Repos = null,
+        string Last = "", DateTimeOffset At = default);
 
-    private const double PopupWidth = 510, LinkedWidth = 590, RowHeight = 34;
+    private const double PopupWidth = 680, PopupHeight = 500, RailWidth = 176, RowHeight = 56;
     private const int MaxShown = 150;
 
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly TextBox _search = new() { PlaceholderText = "Find a branch" };
-    private readonly Button _new = CrewButton("\uE710", "New branch");
-    private readonly Grid _tiles = new() { ColumnSpacing = 8 };
-    private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 440 };
+    private readonly Button _new = CrewButton("\uE710", "New branch", primary: true);
+    private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, Padding = new Thickness(8, 8, 8, 4) };
     private readonly Border _createRow = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _createText = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _panel;
-    private readonly FilterChips _scopes = new(); // a linked project: all its repositories, or one alone
+    private readonly Grid _panel;
+    private static readonly string[] Groups = ["Recent", "Shared", "Yours", "On origin", "All"];
+    private readonly Rail _groups = new(accent: true);
+    private readonly Rail _scopes = new(accent: false); // a linked project: all its repositories, or one alone
+    private readonly StackPanel _repos;
+    private string _group = Groups[0];
+    private bool _groupInSearch; // a group picked while searching narrows the search to it
+    private readonly Dictionary<string, ListViewItem> _lines = []; // the rows made so far: another group shows them again
     private IReadOnlyList<Row> _shared = [], _rows = [];
     private IReadOnlyList<RepoMark> _marks = [];
     private string _shown = "";
@@ -55,10 +64,10 @@ internal sealed class BranchDropdown
     /// <summary>Another <see cref="Scope"/> was picked: the owner sets its rows.</summary>
     public event Action? ScopeChanged;
 
-    /// <summary>The choices of <see cref="Scope"/>: a tag, its label and how many branches it has; none hides them.</summary>
-    public void SetScopes(IReadOnlyList<(string Tag, string Label, int Count)> scopes)
+    /// <summary>The choices of <see cref="Scope"/>: a repository ("" all) and its label; none hides them.</summary>
+    public void SetScopes(IReadOnlyList<(string Tag, string Label, RepoMark? Mark)> scopes)
     {
-        _scopes.Root.Visibility = scopes.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _repos.Visibility = scopes.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (scopes.Count > 0) _scopes.Set(scopes, Scope);
     }
 
@@ -71,14 +80,6 @@ internal sealed class BranchDropdown
     public BranchDropdown()
     {
         var p = Theme.Current;
-        for (var i = 0; i < 4; i++) _tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var head = new Grid { ColumnSpacing = 8 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _new.Height = SearchHeight;
-        Grid.SetColumn(_new, 1);
-        head.Children.Add(SearchField(_search));
-        head.Children.Add(_new);
         _list.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection(); // rows are there when it opens
 
         var create = new Button
@@ -95,31 +96,77 @@ internal sealed class BranchDropdown
         create.Click += (_, _) => MakeNew();
         _createRow.BorderBrush = Theme.B(p.Border);
         _createRow.BorderThickness = new Thickness(0, 1, 0, 0);
-        _createRow.Padding = new Thickness(0, 6, 0, 0);
+        _createRow.Padding = new Thickness(8, 6, 8, 6);
         _createRow.Child = create;
 
-        _panel = new StackPanel { Spacing = 10, Children = { head, _scopes.Root, _tiles, _list, _createRow } };
-        _scopes.Root.Visibility = Visibility.Collapsed;
+        _repos = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Spacing = 4, Visibility = Visibility.Collapsed };
+        _repos.Children.Add(new TextBlock { Text = "Repos", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text3), Margin = new Thickness(12, 0, 0, 2) });
+        _repos.Children.Add(_scopes.Root);
+        _groups.Set(Groups.Select(g => (g, g, (RepoMark?)null)).ToList(), _group);
+        _groups.Picked += tag =>
+        {
+            (_group, _groupInSearch) = (tag, _search.Text.Trim().Length > 0);
+            Fill();
+            _search.Focus(FocusState.Programmatic);
+        };
         _scopes.Picked += tag =>
         {
             Scope = tag;
             ScopeChanged?.Invoke();
             _search.Focus(FocusState.Programmatic);
         };
+
+        var rail = new Grid { Background = Theme.B(p.Strip), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(8, 12, 8, 10), RowSpacing = 10 };
+        rail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rail.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { _groups.Root, _repos } } });
+        _new.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _new.Height = 36;
+        Grid.SetRow(_new, 1);
+        rail.Children.Add(_new);
+
+        var field = SearchPill(_search);
+        // On the list's own surface, with a line under it instead of a box round it.
+        var bare = Theme.B(p.Page);
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush", "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" })
+            _search.Resources[key] = bare;
+        (_search.Background, _search.BorderBrush, _search.FontSize) = (bare, bare, 14);
+        var top = new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 6, 6, 6), Child = field };
+
+        var right = new Grid();
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_list, 1);
+        Grid.SetRow(_createRow, 2);
+        right.Children.Add(top);
+        right.Children.Add(_list);
+        right.Children.Add(_createRow);
+
+        _panel = new Grid { Width = PopupWidth, Height = PopupHeight, Background = Theme.B(p.Page) };
+        _panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RailWidth) });
+        _panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(right, 1);
+        _panel.Children.Add(rail);
+        _panel.Children.Add(right);
         _flyout.Content = _panel;
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = FlyoutBase(),
             Setters =
             {
-                new Setter(FrameworkElement.MaxWidthProperty, LinkedWidth + 26),
-                new Setter(Control.PaddingProperty, new Thickness(12)),
+                new Setter(FrameworkElement.MaxWidthProperty, PopupWidth + 2),
+                new Setter(Control.PaddingProperty, new Thickness(0)),
+                new Setter(Control.BackgroundProperty, Theme.B(p.Page)),
+                new Setter(Control.BorderBrushProperty, Theme.B(p.Border)),
                 new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
                 new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
             },
         };
         _flyout.Opening += (_, _) =>
         {
+            (_group, _groupInSearch) = (Groups[0], false);
+            _panel.Height = _flyout.XamlRoot is { } root ? Math.Clamp(root.Size.Height - 130, 260, PopupHeight) : PopupHeight; // a low window
             Opening?.Invoke();
             _open = true;
             Fill();
@@ -132,7 +179,11 @@ internal sealed class BranchDropdown
         _flyout.Closing += (_, _) => _search.Text = ""; // while it's still on screen: emptied after, the box doesn't say so and Clear stays
         _flyout.Closed += (_, _) => { _open = false; Closed?.Invoke(); };
         _new.Click += (_, _) => MakeNew();
-        _search.TextChanged += (_, _) => Fill();
+        _search.TextChanged += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(_search.Text)) _groupInSearch = false;
+            Fill();
+        };
         _search.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
@@ -164,10 +215,10 @@ internal sealed class BranchDropdown
 
     public void Hide() => _flyout.Hide();
 
-    /// <summary>The list's rows (in their order, grouped), the shared branches for the tiles (at most four), and a linked project's repositories.</summary>
+    /// <summary>The list's rows (in their order, grouped), the shared branches, and a linked project's repositories.</summary>
     public void Set(IReadOnlyList<Row> shared, IReadOnlyList<Row> rows, IReadOnlyList<RepoMark>? marks = null)
     {
-        (_shared, _rows, _marks) = (shared.Take(4).ToList(), rows, marks ?? []);
+        (_shared, _rows, _marks) = (shared, rows, marks ?? []);
         if (_open) Fill(); // read again while it's open: changed in place, the search as typed
     }
 
@@ -196,135 +247,209 @@ internal sealed class BranchDropdown
         if (!r.Current) Picked?.Invoke(r.Tag);
     }
 
-    private static string Key(Row r) => $"{r.Tag}|{r.Name}|{r.Group}|{r.When}|{r.Counts}|{r.Current}|{string.Join(",", r.Repos ?? [])}";
+    private static string Key(Row r) => $"{r.Tag}|{r.Name}|{r.When}|{r.Counts}|{r.Current}|{r.Last}|{string.Join(",", r.Repos ?? [])}";
+
+    /// <summary>A group's branches: the one checked out leads Recent.</summary>
+    private List<Row> Of(string group)
+    {
+        var all = _shared.Concat(_rows).DistinctBy(r => r.Tag).ToList();
+        return group switch
+        {
+            "Recent" => all.Where(r => r.Current).Concat(_rows.Where(r => r.Group == "Recent" && !r.Current)).ToList(),
+            "Shared" => _shared.ToList(),
+            "Yours" => _rows.Where(r => !r.Origin).OrderByDescending(r => r.At).ToList(),
+            "On origin" => _rows.Where(r => r.Origin).OrderByDescending(r => r.At).ToList(),
+            _ => [.. _shared, .. _rows.Where(r => !r.Origin).OrderByDescending(r => r.At), .. _rows.Where(r => r.Origin).OrderByDescending(r => r.At)],
+        };
+    }
 
     private void Fill()
     {
         var words = _search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var searching = words.Length > 0;
-        var all = searching
-            ? _shared.Concat(_rows).DistinctBy(r => r.Tag).Where(r => words.All(w => r.Name.Contains(w, StringComparison.OrdinalIgnoreCase)))
-                .Select(r => r with { Group = r.Origin ? "On origin" : "On this PC" }).OrderBy(r => r.Origin).ToList()
-            : _rows.ToList();
-        // The same list again (a read after a fetch that changed nothing here): left as it is, scroll and focus too.
-        var key = string.Join("\n", words) + "\n#" + string.Join("\n", _shared.Concat(all).Select(Key)) + "\n#" + string.Join(",", _marks.Select(m => m.Repo));
+        List<Row> Hits(string g) => Of(g).Where(r => words.All(w => r.Name.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+        var group = searching && !_groupInSearch ? "All" : _group; // typing looks everywhere
+        var all = Hits(group);
+        _groups.Select(group);
+        foreach (var g in Groups) _groups.Count(g, g == group ? all.Count : Hits(g).Count);
         var name = Typed();
         var create = searching && name.Length > 0 && _shared.Concat(_rows).All(r => r.Name != name);
         _createRow.Visibility = create ? Visibility.Visible : Visibility.Collapsed;
         _createText.Text = "Create " + name;
+        // The same list again (a read after a fetch that changed nothing here): left as it is, scroll and focus too.
+        var typed = string.Join("\n", words);
+        var key = group + "\n" + typed + "\n#" + string.Join("\n", all.Select(Key)) + "\n#" + string.Join(",", _marks.Select(m => m.Repo));
         if (key == _shown) return;
         _shown = key;
 
-        _panel.Width = _scopes.Root.Visibility == Visibility.Visible ? LinkedWidth : PopupWidth;
-        FillTiles(searching);
         _list.Items.Clear();
-        var counts = all.GroupBy(r => r.Group).ToDictionary(g => g.Key, g => g.Count());
-        string? group = null;
+        if (_lines.Count > 600) _lines.Clear();
         foreach (var r in all.Take(MaxShown))
         {
-            if (r.Group != group) _list.Items.Add(Heading(group = r.Group, counts[r.Group]));
-            _list.Items.Add(Line(r, words));
+            var k = $"{Key(r)}|{_marks.Count}|{typed}";
+            if (!_lines.TryGetValue(k, out var line)) _lines[k] = line = Line(r, words);
+            _list.Items.Add(line);
         }
         if (all.Count > MaxShown) _list.Items.Add(Note($"{all.Count - MaxShown} more: type to narrow down"));
-        if (all.Count == 0) _list.Items.Add(Note(searching ? "No branch matches." : "No other branches."));
-    }
-
-    private void FillTiles(bool searching)
-    {
-        _tiles.Visibility = searching || _shared.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (searching) return;
-        var p = Theme.Current;
-        _tiles.Children.Clear();
-        for (var i = 0; i < _shared.Count; i++)
-        {
-            var r = _shared[i];
-            var name = new TextBlock { Text = r.Name, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-            var sub = new TextBlock
-            {
-                Text = r.Current ? "Current" + (r.Counts.Length > 0 ? " · " + r.Counts : "") : r.Counts.Length > 0 ? r.Counts : r.Origin ? "On origin" : "Up to date",
-                FontSize = 11.5,
-                Foreground = Theme.B(r.Counts.Length > 0 || r.Current ? p.AccentText : p.Text3),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            var tile = new Button
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 7, 12, 8),
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Content = new StackPanel { Spacing = 1, Children = { name, sub } },
-            };
-            var edge = Theme.B(r.Current ? p.AccentText : p.Border);
-            Paint(tile, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Border), Theme.B(p.Text1), Theme.B(p.Text1), edge, edge);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, r.Name + ", " + sub.Text);
-            tile.Click += (_, _) => Pick(r);
-            tile.ContextFlyout = Menu?.Invoke(r);
-            Grid.SetColumn(tile, i);
-            _tiles.Children.Add(tile);
-        }
+        if (all.Count == 0) _list.Items.Add(Note(searching ? "No branch matches." : "No branches here."));
     }
 
     private static ListViewItem Note(string text) =>
         new() { IsEnabled = false, MinHeight = 0, Padding = new Thickness(10, 8, 10, 8), Content = new TextBlock { Text = text, FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text3) } };
 
-    private static ListViewItem Heading(string text, int count)
-    {
-        var line = new Grid();
-        line.Children.Add(new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text3) });
-        line.Children.Add(new TextBlock { Text = count.ToString(), FontSize = 12, Foreground = Theme.B(Theme.Current.Text3), HorizontalAlignment = HorizontalAlignment.Right });
-        return new ListViewItem { IsEnabled = false, MinHeight = 0, Padding = new Thickness(10, 10, 12, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = line };
-    }
-
-    /// <summary>One branch: a tick when it's checked out, its name, its counts or repositories, and when it was last worked on.</summary>
+    /// <summary>One branch: its name over its last commit; at the right who has it, when it was last worked on and its counts, or Current.</summary>
     private ListViewItem Line(Row r, string[] words)
     {
         var p = Theme.Current;
-        var grid = new Grid { ColumnSpacing = 10, Height = RowHeight };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(14, 0, 12, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         void Put(FrameworkElement e, int column)
         {
             e.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(e, column);
             grid.Children.Add(e);
         }
-        if (r.Current) Put(new FontIcon { Glyph = "\uE73E", FontSize = 12, Foreground = Theme.B(p.SuccessText) }, 0);
-        var name = new TextBlock { FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = r.Current ? FontWeights.SemiBold : FontWeights.Normal };
+        var name = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
         Mark(name, r.Name, words);
-        Put(name, 1);
-        if (r.Counts.Length > 0) Put(new TextBlock { Text = r.Counts, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) }, 2);
-        else if (r.Origin) Put(new TextBlock { Text = "origin", FontSize = 12, Foreground = Theme.B(p.Text3) }, 2);
-        if (_marks.Count > 0)
+        var text = new StackPanel { Spacing = 1, Children = { name } };
+        if (r.Last.Length > 0) text.Children.Add(new TextBlock { Text = r.Last, FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
+        Put(text, 0);
+        if (r.Current)
         {
-            // A column per repository, so the letters line up down the list.
-            var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            foreach (var m in _marks)
+            var on = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            if (r.Counts.Length > 0) on.Children.Add(CountsText(r.Counts));
+            on.Children.Add(new Border
             {
-                var chip = Chip(m);
-                chip.Opacity = r.Repos?.Contains(m.Repo) == true ? 1 : 0;
-                marks.Children.Add(chip);
-            }
-            Put(marks, 3);
+                Background = Theme.Soft(p.Accent),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(10, 3, 10, 4),
+                Child = new TextBlock { Text = "Current", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) },
+            });
+            Put(on, 2);
         }
-        Put(new TextBlock { Text = r.When, FontSize = 12, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Right }, 4);
+        else
+        {
+            if (r.Repos is { } has && _marks.Count > 0)
+            {
+                var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+                foreach (var m in _marks.Where(m => has.Contains(m.Repo))) marks.Children.Add(Chip(m));
+                Put(marks, 1);
+            }
+            var side = new StackPanel { MinWidth = 36, Spacing = 1, Children = { new TextBlock { Text = r.When, FontSize = 12, Foreground = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Right } } };
+            if (r.Counts.Length > 0) side.Children.Add(CountsText(r.Counts));
+            Put(side, 2);
+        }
         var item = new ListViewItem
         {
             Tag = r,
-            Content = grid,
+            Content = new Border
+            {
+                Height = RowHeight,
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Theme.B(r.Current ? p.Accent : p.Card, r.Current ? (byte)255 : (byte)0),
+                Background = Theme.B(p.Card, r.Current ? (byte)255 : (byte)0),
+                Child = grid,
+            },
             MinHeight = 0,
-            Padding = new Thickness(10, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 0, 4),
+            CornerRadius = new CornerRadius(8),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
-        var has = r.Repos is { Count: > 0 } on ? ", in " + string.Join(", ", on.Select(Crew.Core.Git.LinkedGit.NameOf)) : "";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, r.Name + (r.Current ? ", current" : "") + (r.Origin ? ", on origin" : "") + has);
+        var where = r.Repos is { Count: > 0 } repos ? ", in " + string.Join(", ", repos.Select(Crew.Core.Git.LinkedGit.NameOf)) : "";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, r.Name + (r.Current ? ", current" : "") + (r.Origin ? ", on origin" : "") + where);
         item.ContextFlyout = Menu?.Invoke(r);
         Press(item, () => Pick(r));
         return item;
+    }
+
+    private static TextBlock CountsText(string counts) => new()
+    {
+        Text = counts, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.AccentText),
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>A column of choices at the left, one picked: the groups (tinted in the accent, with how many each holds) or the repositories.</summary>
+    private sealed class Rail(bool accent)
+    {
+        private readonly List<(string Tag, Button Box, TextBlock Label, TextBlock Count)> _items = [];
+        private string _shape = "";
+
+        public StackPanel Root { get; } = new() { Spacing = 2 };
+
+        public event Action<string>? Picked;
+
+        public void Set(IReadOnlyList<(string Tag, string Label, RepoMark? Mark)> items, string selected)
+        {
+            var shape = string.Join("\n", items);
+            if (shape != _shape)
+            {
+                _shape = shape;
+                Root.Children.Clear();
+                _items.Clear();
+                foreach (var (tag, text, mark) in items)
+                {
+                    var label = new TextBlock { Text = text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                    var count = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+                    var line = new Grid { ColumnSpacing = 8 };
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    if (mark is not null) line.Children.Add(Chip(mark));
+                    else line.ColumnSpacing = 0;
+                    Grid.SetColumn(label, 1);
+                    Grid.SetColumn(count, 2);
+                    line.Children.Add(label);
+                    line.Children.Add(count);
+                    var box = new Button
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Height = 32,
+                        MinHeight = 0,
+                        Padding = new Thickness(mark is null ? 12 : 8, 0, 10, 0),
+                        CornerRadius = new CornerRadius(7),
+                        BorderThickness = new Thickness(0),
+                        Content = line,
+                    };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, text);
+                    box.Click += (_, _) =>
+                    {
+                        Select(tag);
+                        Picked?.Invoke(tag);
+                    };
+                    _items.Add((tag, box, label, count));
+                    Root.Children.Add(box);
+                }
+            }
+            Select(selected);
+        }
+
+        public void Count(string tag, int n)
+        {
+            var i = _items.First(x => x.Tag == tag);
+            i.Count.Text = n.ToString();
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(i.Box, $"{i.Label.Text}, {n}");
+        }
+
+        public void Select(string tag)
+        {
+            var p = Theme.Current;
+            foreach (var (t, box, label, count) in _items)
+            {
+                var on = t == tag;
+                var back = on ? accent ? Theme.Soft(p.Accent) : Theme.B(p.Card2) : Theme.B(p.Card, 0);
+                var ink = Theme.B(!on ? p.Text2 : accent ? p.AccentText : p.Text1);
+                Paint(box, back, on ? back : Theme.B(p.Card), on ? back : Theme.B(p.Card2), ink, ink, back, back);
+                label.Foreground = ink;
+                label.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+                count.Foreground = Theme.B(p.Text2);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(box, on ? "Current" : "");
+            }
+        }
     }
 
     /// <summary>A repository's two letters on its colour, small (branch rows, the Commit panel).</summary>

@@ -52,6 +52,16 @@ public sealed class SearchPicker : IPicker
     /// <summary>The popup always this wide (the Git tab's repository and branch lists), whatever it lists; 0: it fits.</summary>
     public double FixedWidth { get; init; }
 
+    /// <summary>The popup on this colour (the Git tab's repository list: its side panel's); null: Windows' own.</summary>
+    public string? Surface
+    {
+        init
+        {
+            _flyout.FlyoutPresenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, Theme.B(value ?? Theme.Current.Page)));
+            _flyout.FlyoutPresenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.B(Theme.Current.Border)));
+        }
+    }
+
     public SearchPicker(string glyph, string searchHint)
     {
         _icon.Glyph = glyph;
