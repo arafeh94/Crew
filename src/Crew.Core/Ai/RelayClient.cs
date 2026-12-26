@@ -123,13 +123,15 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         var cwd = r.Cwd ?? (r.Tools || NoToolsFolder is null ? null : NoTools.Folder(NoToolsFolder));
         if (cwd is not null) args["cwd"] = cwd;
         if (r.Session is { Length: > 0 } session) args["session"] = session;
-        if (r.OnText is not null || r.OnStep is not null) args["stream"] = true; // else Relay sends nothing before the answer
+        if (r.OnText is not null || r.OnStep is not null || r.OnEvent is not null) args["stream"] = true; // else Relay sends nothing before the answer
+        if (r.OnEvent is not null) args["events"] = true;
+        if (r.Agents is { } agents) args["agents"] = agents; // an older Relay runs it without
 
         var limit = r.TimeLimit is { } l && l > TimeSpan.Zero ? (l < WorkTimeout ? l : WorkTimeout) : CallTimeout;
         var sw = Stopwatch.StartNew();
         try
         {
-            var (text, isError) = await CallAsync("ask", args, ct, r.OnText, r.OnStep, limit);
+            var (text, isError) = await CallAsync("ask", args, ct, r.OnText, r.OnStep, limit, r.OnEvent);
             if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
@@ -240,7 +242,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
 
     /// <param name="limit">How long the call may take: <see cref="CallTimeout"/> unless an ask says longer.</param>
     private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct, Action<string>? onText = null,
-        Action<string>? onStep = null, TimeSpan? limit = null)
+        Action<string>? onStep = null, TimeSpan? limit = null, Action<RelayEvent>? onEvent = null)
     {
         using var timed = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timed.CancelAfter(limit ?? CallTimeout);
@@ -249,7 +251,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             var client = await ConnectAsync(timed.Token);
             try
             {
-                var progress = onText is null && onStep is null ? null : new TextProgress(new StreamedText(onText ?? (_ => { }), onStep));
+                var progress = onText is null && onStep is null && onEvent is null ? null : new TextProgress(new StreamedText(onText ?? (_ => { }), onStep, onEvent));
                 var result = await client.CallToolAsync(tool, args, progress, cancellationToken: timed.Token);
                 var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
                 return (text, result.IsError == true);

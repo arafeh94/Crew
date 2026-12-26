@@ -123,8 +123,7 @@ public class GitAgentReplyTests
         var a = GitAgent.Parse(r, "dev", ["dev"])!;
         Assert.Equal("claude/health", a.Plan!.Branch);
         var agents = a.Agents!;
-        Assert.Equal(GitAgent.MaxAgents, agents.Count);
-        Assert.Equal(["claude/health-2", "claude/check-the-registry-for-old-keys", "claude/four"], agents.Select(x => x.Plan.Branch));
+        Assert.Equal(["claude/health-2", "claude/check-the-registry-for-old-keys", "claude/four", "claude/five"], agents.Select(x => x.Plan.Branch));
         Assert.Equal("Check the registry for old keys", agents[1].Title);
         Assert.Equal(["Write tests for /health"], agents[0].Plan.Steps);
         Assert.Equal(("dev", "Health"), (agents[0].Plan.From, agents[0].Plan.Message));

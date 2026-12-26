@@ -40,4 +40,31 @@ public class StreamedTextTests
         Assert.Equal("Hello world", text);
         Assert.Equal(["Reading src/app.rs"], steps);
     }
+
+    [Fact]
+    public void An_asks_agents_are_followed_from_start_to_report()
+    {
+        var (text, runs, others) = ("", new AgentRuns(), new List<RelayEvent>());
+        var at = DateTimeOffset.UnixEpoch;
+        var s = new StreamedText(t => text = t, null, e => { if (!runs.Apply(e, at)) others.Add(e); });
+        s.Add(0, "\u001d{\"session\":\"abc\"}");
+        s.Add(0, "\u001d{\"said\":\"Splitting this up\"}");
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"running\",\"title\":\"Read the login form\"}");
+        s.Add(0, "\u001d{\"agent\":\"t2\",\"state\":\"running\",\"title\":\"Check the tests\"}");
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"step\":\"Reading a.ts\"}");
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"done\",\"report\":null,\"ms\":3000,\"tokens\":70}");
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"report\":\"It posts to /login\"}");
+        s.Add(0, "\u001dnot json");
+        s.Add(0, "\u001d{\"new\":1}");
+        s.Add(2, "ok");
+        Assert.Equal("ok", text);
+        Assert.Equal(["abc", null], others.Select(e => e.Session));
+        Assert.Equal("Splitting this up", others[1].Said);
+        var (one, two) = (runs.All[0], runs.All[1]);
+        Assert.Equal(("Read the login form", "done", "It posts to /login", TimeSpan.FromSeconds(3)), (one.Title, one.State, one.Report, one.Took));
+        Assert.Equal(["Reading a.ts"], one.Steps);
+        Assert.Equal(1, runs.Running);
+        runs.End(at.AddSeconds(5));
+        Assert.Equal(("stopped", TimeSpan.FromSeconds(5)), (two.State, two.Took));
+    }
 }

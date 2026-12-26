@@ -1171,6 +1171,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>How many agents Ask Claude may have at once, saved at once on its own.</summary>
+    public void SaveGitAskAgents(int most) => SaveProjectEdits(s => s.GitAskAgents = most);
+
     /// <summary>The Git tab's repository shortcuts, saved at once on their own.</summary>
     public void SaveGitShortcuts(IReadOnlyList<string> slots)
     {

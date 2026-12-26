@@ -106,6 +106,22 @@ public static partial class RelayAgents
         return false;
     }
 
+    /// <summary>
+    /// The provider can have agents, and a cap on them: its file, or the one it extends, has an [agents] section. An
+    /// installed Relay that knows none has no such section in its files either.
+    /// </summary>
+    public static bool HasAgents(string? provider, Func<string, string?>? read = null)
+    {
+        read ??= ReadFile;
+        for (var depth = 0; depth <= 4 && provider is { Length: > 0 } && read(provider) is { } text; depth++)
+        {
+            var file = Parse(text);
+            if (file.ContainsKey("agents")) return true;
+            provider = file.GetValueOrDefault("")?.GetValueOrDefault("extends") is { } parent ? Unquote(parent) : null;
+        }
+        return false;
+    }
+
     private static string? ReadFile(string provider)
     {
         try
