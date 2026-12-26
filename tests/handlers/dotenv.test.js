@@ -158,6 +158,11 @@ test("env read: no name or an odd name is still a variable, flagged, and not cou
   assert.equal(D.values(e)[""], undefined, "a program skips a line with no name");
 });
 
+test("env copy: the picked rows as they are in the file, a value over several lines whole", () => {
+  const text = "\uFEFF# Main\r\nA=1 # one\r\nB=\"x\r\ny\"\r\n# C=3\r\nD=4\r\n";
+  assert.deepEqual(D.linesOf(text, [5, 1, 3]), ["# Main", 'B="x', 'y"', "# C=3"]);
+});
+
 test("env edit: renaming to an empty name keeps the row, flagged", () => {
   const out = D.setKey(SAMPLE, pair(SAMPLE, "LAST"), "");
   assert.equal(lines(out)[10], "=1");

@@ -7,15 +7,27 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Inbox, Settings, Git and Pull Requests have no tab: they open from their title-bar buttons, which already sit in the bar like pinned
-/// tabs. While one is showing, its button takes the selected tab's shape (page colour, rounded top corners, a border,
+/// AI log, Git, Pull Requests, Widgets (one not built yet), Chats, Calendar, Inbox and Settings have no tab: their
+/// title-bar buttons are their tabs. While one is showing, its button takes the selected tab's shape (page colour, rounded top corners, a border,
 /// the icon in the accent), reaching down to the page it shows. Behind the scenes each is a hidden tab, so pages,
 /// selection and closing work as for any tab.
 /// </summary>
 public sealed partial class MainWindow
 {
+    /// <summary>A page whose title-bar button is its tab: hidden in the strip, never closed, pinned or moved there.</summary>
+    private bool InTitleBar(object? tab) => tab is TabViewItem t
+        && (ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _gitTab) || ReferenceEquals(t, _prTab)
+            || ReferenceEquals(t, _aiLogTab) || ReferenceEquals(t, _chatsTab) || ReferenceEquals(t, _calendarTab) || IsNewWidget(t));
+
+    /// <summary>The widgets page: a widget not built yet. Once it's saved it's a widget like the others.</summary>
+    private bool IsNewWidget(object? tab) => tab is TabViewItem t && _widgetPages.TryGetValue(t, out var page) && !page.Saved;
+
     private void UpdateGuards()
     {
+        Guard(_aiButton, _aiLogTab is not null && ReferenceEquals(_tabs.SelectedItem, _aiLogTab));
+        Guard(_launcherButton, IsNewWidget(_tabs.SelectedItem));
+        Guard(_chatButton.Host.Button, _chatsTab is not null && ReferenceEquals(_tabs.SelectedItem, _chatsTab));
+        Guard(_calendarButton.Host.Button, _calendarTab is not null && ReferenceEquals(_tabs.SelectedItem, _calendarTab));
         Guard(_bellButton, _inboxTab is not null && ReferenceEquals(_tabs.SelectedItem, _inboxTab));
         Guard(_settingsButton, _settingsTab is not null && ReferenceEquals(_tabs.SelectedItem, _settingsTab));
         Guard(_gitButton, _gitTab is not null && ReferenceEquals(_tabs.SelectedItem, _gitTab));

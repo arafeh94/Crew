@@ -103,7 +103,7 @@ internal sealed partial class GitPage
         var code = LineComments.Lines(left ? d.Old : d.New, start, end);
         var note = new LineComment(d.Commit.Hash, d.Commit.Short, d.File.Path, left, start, end, code, text.Trim());
         QueueOf(repo, id).Add(new Queued(Guid.NewGuid().ToString("N"), note.Text, note));
-        if (id != _threadId || _listView.Visibility == Visibility.Visible) OpenThread(id);
+        if (id != _threadId) OpenThread(id);
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         ShowQueue();
         _diff.Posted(key);

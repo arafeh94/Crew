@@ -137,7 +137,7 @@ internal sealed class TerminalView
             core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.WebMessageReceived += (_, e) => Received(web, e.WebMessageAsJson);
-            await AskKey.WatchAsync(core);
+            await AskKey.WatchAsync(core, findFirst: true);
             core.ProcessFailed += (_, e) =>
             {
                 Log.Write($"terminal view: browser {e.ProcessFailedKind}");
@@ -191,6 +191,9 @@ internal sealed class TerminalView
                 break;
             case AskKey.Message:
                 AskKey.Press();
+                break;
+            case AskKey.FindMessage:
+                AskKey.PressFind();
                 break;
             case "paste":
                 _ = PasteAsync();

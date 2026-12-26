@@ -36,7 +36,7 @@ public class ClaudeSkillsTests
     public void Crew_commands_first_and_a_name_once()
     {
         var all = ClaudeSkills.All([new("simplify", "repo's own", false), new("crew-ui", "", false)]);
-        Assert.Equal(["new", "clear", "threads", "simplify", "crew-ui", "code-review", "security-review"], all.Select(c => c.Name));
+        Assert.Equal(["new", "clear", "threads", "btw", "simplify", "crew-ui", "code-review", "security-review"], all.Select(c => c.Name));
         Assert.Equal("repo's own", all.First(c => c.Name == "simplify").Description);
         Assert.Equal(["clear", "crew-ui", "code-review"], ClaudeSkills.Matching(all, "c").Select(c => c.Name));
     }

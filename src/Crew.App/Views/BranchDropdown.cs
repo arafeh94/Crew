@@ -28,7 +28,8 @@ internal sealed class BranchDropdown
     public sealed record Row(string Tag, string Name, string Group, string When, string Counts, bool Current = false, bool Origin = false, IReadOnlyList<string>? Repos = null,
         string Last = "", DateTimeOffset At = default);
 
-    private const double PopupWidth = 680, PopupHeight = 500, RailWidth = 176, RowHeight = 56;
+    private const double PopupWidth = 680, PopupHeight = 500, RowHeight = 56;
+    internal const double RailWidth = 176;
     private const int MaxShown = 150;
 
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
@@ -134,13 +135,7 @@ internal sealed class BranchDropdown
         Grid.SetRow(_new, 1);
         rail.Children.Add(_new);
 
-        var field = SearchPill(_search);
-        // On the list's own surface, with a line under it instead of a box round it.
-        var bare = Theme.B(p.Page);
-        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush", "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" })
-            _search.Resources[key] = bare;
-        (_search.Background, _search.BorderBrush, _search.FontSize) = (bare, bare, 14);
-        var top = new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 6, 6, 6), Child = field };
+        var top = SearchTop(_search);
 
         var right = new Grid();
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -162,19 +157,7 @@ internal sealed class BranchDropdown
         _panel.Children.Add(rail);
         _panel.Children.Add(right);
         _flyout.Content = _panel;
-        _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
-        {
-            BasedOn = FlyoutBase(),
-            Setters =
-            {
-                new Setter(FrameworkElement.MaxWidthProperty, PopupWidth + 2),
-                new Setter(Control.PaddingProperty, new Thickness(0)),
-                new Setter(Control.BackgroundProperty, Theme.B(p.Page)),
-                new Setter(Control.BorderBrushProperty, Theme.B(p.Border)),
-                new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
-                new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
-            },
-        };
+        _flyout.FlyoutPresenterStyle = Presenter(PopupWidth);
         _flyout.Opening += (_, _) =>
         {
             (_group, _groupInSearch) = (Groups[0], false);
@@ -215,6 +198,67 @@ internal sealed class BranchDropdown
         _list.ItemClick += (_, e) =>
         {
             if (_list.Items.OfType<ListViewItem>().FirstOrDefault(i => ReferenceEquals(i.Content, e.ClickedItem) || ReferenceEquals(i, e.ClickedItem)) is { Tag: Row r }) Pick(r);
+        };
+    }
+
+    // ---- Shared with RepoDropdown, so the two look the same --------------------------------------------------------
+
+    /// <summary>The popup itself: the side panel's surface, no padding.</summary>
+    internal static Style Presenter(double width) => new(typeof(FlyoutPresenter))
+    {
+        BasedOn = FlyoutBase(),
+        Setters =
+        {
+            new Setter(FrameworkElement.MaxWidthProperty, width + 2),
+            new Setter(Control.PaddingProperty, new Thickness(0)),
+            new Setter(Control.BackgroundProperty, Theme.B(Theme.Current.Page)),
+            new Setter(Control.BorderBrushProperty, Theme.B(Theme.Current.Border)),
+            new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
+            new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
+        },
+    };
+
+    /// <summary>The search on the list's own surface, with a line under it instead of a box round it.</summary>
+    internal static Border SearchTop(TextBox search)
+    {
+        var field = SearchPill(search);
+        var bare = Theme.B(Theme.Current.Page);
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush", "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" })
+            search.Resources[key] = bare;
+        (search.Background, search.BorderBrush, search.FontSize) = (bare, bare, 14);
+        return new Border { BorderBrush = Theme.B(Theme.Current.Border), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 6, 6, 6), Child = field };
+    }
+
+    internal static Border CurrentPill() => new()
+    {
+        Background = Theme.Soft(Theme.Current.Accent),
+        CornerRadius = new CornerRadius(11),
+        Padding = new Thickness(10, 3, 10, 4),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = "Current", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.AccentText) },
+    };
+
+    /// <summary>A row of the list: outlined in the accent when it's the current one.</summary>
+    internal static ListViewItem RowItem(object tag, UIElement content, bool current)
+    {
+        var p = Theme.Current;
+        return new()
+        {
+            Tag = tag,
+            Content = new Border
+            {
+                Height = RowHeight,
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Theme.B(current ? p.Accent : p.Card, current ? (byte)255 : (byte)0),
+                Background = Theme.B(p.Card, current ? (byte)255 : (byte)0),
+                Child = content,
+            },
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 0, 4),
+            CornerRadius = new CornerRadius(8),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
     }
 
@@ -349,7 +393,7 @@ internal sealed class BranchDropdown
         (_differ.Background, _differ.CornerRadius, _differ.Padding, _differ.Child) = (Theme.B(p.Card), new CornerRadius(8), new Thickness(14, 10, 10, 10), rows);
     }
 
-    private static ListViewItem Note(string text) =>
+    internal static ListViewItem Note(string text) =>
         new() { IsEnabled = false, MinHeight = 0, Padding = new Thickness(10, 8, 10, 8), Content = new TextBlock { Text = text, FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text3) } };
 
     /// <summary>One branch: its name over its last commit; at the right who has it, when it was last worked on and its counts, or Current.</summary>
@@ -375,13 +419,7 @@ internal sealed class BranchDropdown
         {
             var on = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             if (r.Counts.Length > 0) on.Children.Add(CountsText(r.Counts));
-            on.Children.Add(new Border
-            {
-                Background = Theme.Soft(p.Accent),
-                CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(10, 3, 10, 4),
-                Child = new TextBlock { Text = "Current", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) },
-            });
+            on.Children.Add(CurrentPill());
             Put(on, 2);
         }
         else
@@ -396,24 +434,7 @@ internal sealed class BranchDropdown
             if (r.Counts.Length > 0) side.Children.Add(CountsText(r.Counts));
             Put(side, 2);
         }
-        var item = new ListViewItem
-        {
-            Tag = r,
-            Content = new Border
-            {
-                Height = RowHeight,
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                BorderBrush = Theme.B(r.Current ? p.Accent : p.Card, r.Current ? (byte)255 : (byte)0),
-                Background = Theme.B(p.Card, r.Current ? (byte)255 : (byte)0),
-                Child = grid,
-            },
-            MinHeight = 0,
-            Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 0, 4),
-            CornerRadius = new CornerRadius(8),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        };
+        var item = RowItem(r, grid, r.Current);
         var where = r.Repos is { Count: > 0 } repos ? ", in " + string.Join(", ", repos.Select(Crew.Core.Git.LinkedGit.NameOf)) : "";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, r.Name + (r.Current ? ", current" : "") + (r.Origin ? ", on origin" : "") + where);
         item.ContextFlyout = Menu?.Invoke(r);
@@ -428,7 +449,7 @@ internal sealed class BranchDropdown
     };
 
     /// <summary>A column of choices at the left, one picked: the groups (tinted in the accent, with how many each holds) or the repositories.</summary>
-    private sealed class Rail(bool accent)
+    internal sealed class Rail(bool accent)
     {
         private readonly List<(string Tag, Button Box, TextBlock Label, TextBlock Count)> _items = [];
         private string _shape = "";
@@ -519,7 +540,7 @@ internal sealed class BranchDropdown
     };
 
     /// <summary>The name with what was typed in the accent colour.</summary>
-    private static void Mark(TextBlock t, string name, string[] words)
+    internal static void Mark(TextBlock t, string name, string[] words)
     {
         var on = new bool[name.Length];
         foreach (var w in words)

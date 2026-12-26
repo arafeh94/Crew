@@ -224,6 +224,13 @@ internal sealed partial class GitPage
     /// <summary>The longest gap between the two taps of a double Shift (as in PyCharm).</summary>
     private const int DoubleShiftMs = 400;
 
+    /// <summary>Ctrl+Shift+F, wherever the keyboard is: the search, or its box again when it's open.</summary>
+    public void Find()
+    {
+        if (FindOpen) FocusFind();
+        else OpenFind();
+    }
+
     private void SearchEverywhere()
     {
         if (!FindOpen) OpenFind(kind: FindKind.All);

@@ -251,6 +251,7 @@ public sealed class AiLog
     /// </summary>
     public static string ShortStep(string step)
     {
+        step = step.Replace(WorkStep.Why.ToString(), ": ");
         var line = step.Split('\n')[0].TrimEnd();
         return line.Length > 100 ? line[..100].TrimEnd() + "…" : line.Length < step.TrimEnd().Length ? line + "…" : line;
     }

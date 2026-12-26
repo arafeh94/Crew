@@ -53,7 +53,7 @@ internal sealed partial class GitPage
     private bool _busy, _fetched;
 
     // Top bar
-    private readonly SearchPicker _repoPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, MoreGlyph = "\uE710", MoreCloses = true, FixedWidth = 510, Surface = Theme.Current.Page };
+    private readonly RepoDropdown _repoPicker = new();
     private readonly BranchDropdown _branchDrop = new();
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
 
@@ -122,9 +122,10 @@ internal sealed partial class GitPage
         _root.Children.Add(top);
         _root.Children.Add(body);
 
-        _repoPicker.Changed += tag => _ = OpenTagAsync(tag);
-        _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(links: true), _link?.Tag ?? _repo); // each repository's branch as it is now
-        _repoPicker.More = ("Add project", App.AddProject); // under the repos: Settings → Projects, picking a folder
+        _repoPicker.Picked += tag => _ = OpenTagAsync(tag);
+        _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(_link?.Tag ?? _repo), CanLink); // each repository's branch as it is now
+        _repoPicker.Add += App.AddProject; // Settings → Projects, picking a folder
+        _repoPicker.Link += async () => { if (await LinkDialogAsync(null) is { } link) await OpenLinkAsync(link); };
         _branchDrop.Opening += FillBranches;
         _branchDrop.Opening += () => _ = ReadPartsAsync(); // a branch changed outside Crew: the open list follows
         _branchDrop.ScopeChanged += FillBranches;
@@ -165,34 +166,31 @@ internal sealed partial class GitPage
 
     private void Repos()
     {
-        _repoPicker.Set(RepoChoices(links: true), _link?.Tag ?? _repo);
         _repoValue.Text = _link?.Name ?? (_repo.Length > 0 ? Name(_repo) : "No repository");
         ShowShortcuts();
     }
 
     /// <summary>
-    /// The repositories as the dropdowns list them: each in its project colour with its initials, its name over the
-    /// branch it has checked out (read from its files, so at once) and where it is; the four opened most first, under
-    /// their own heading only when others follow.
+    /// The linked projects, then the repositories, those opened most first: each over the branch it has checked out
+    /// (read from its files, so at once), and where it is when two have the same name.
     /// </summary>
-    private List<SearchPicker.Choice> RepoChoices(IEnumerable<string>? leaveOut = null, bool links = false)
+    private List<RepoDropdown.Row> RepoChoices(string current, IEnumerable<string>? leaveOut = null)
     {
-        var linked = !links ? [] : Links().Where(l => leaveOut?.Contains(l.Tag) != true)
-            .Select(l => new SearchPicker.Choice(l.Tag, l.Name, "Linked projects", Note: string.Join(", ", l.Repos.Select(Letters)), Tint: Theme.Project(l.Name), Initials: QuickSwitch.Initials(l.Name))).ToList();
+        var linked = Links().Where(l => leaveOut?.Contains(l.Tag) != true)
+            .Select(l => new RepoDropdown.Row(l.Tag, l.Name, string.Join(", ", l.Repos.Select(Name)), Linked: true, Current: l.Tag == current));
         var repos = _host.Settings.GitRepos().Except(leaveOut ?? [], StringComparer.OrdinalIgnoreCase).ToList();
         var most = QuickSwitch.Grid(QuickSwitch.Rank(RepoUses.Read()), _repo, repos.Contains, repos);
-        var grouped = repos.Count > most.Count || linked.Count > 0;
-        SearchPicker.Choice Row(string r, string group)
+        RepoDropdown.Row Row(string r, bool recent)
         {
-            var where = Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? "");
-            var branch = r == _repo && _current.Length > 0 ? _current : QuickSwitch.HeadBranch(r);
-            // One line each, as the branch list; the folder only when two have the same name.
+            var branch = r == _repo && _current.Length > 0 ? _current : QuickSwitch.HeadBranch(r) ?? "";
             var twice = repos.Count(x => Name(x) == Name(r)) > 1;
-            return new(r, Name(r), grouped ? group : null, Note: branch, Sub: twice ? where : null,
-                Tint: Theme.Project(Name(r)), Initials: QuickSwitch.Initials(Name(r)));
+            return new(r, Name(r), twice ? $"{branch} · {Home(System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? "")}" : branch, Recent: recent, Current: r == current);
         }
-        return [.. linked, .. most.Select(r => Row(r, repos.Count > most.Count ? "Most used" : "Repositories")), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, "Others"))];
+        return [.. linked, .. most.Select(r => Row(r, true)), .. repos.Where(r => !most.Contains(r)).Select(r => Row(r, false))];
     }
+
+    /// <summary>Enough repositories in no linked project yet to link some.</summary>
+    private bool CanLink => _host.Settings.GitRepos().Except(Links().SelectMany(l => l.Repos), StringComparer.OrdinalIgnoreCase).Count() >= LinkedProjects.Fewest;
 
     // ---- Top bar ------------------------------------------------------------------------------------------------
 

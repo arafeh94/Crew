@@ -21,13 +21,37 @@ public sealed partial class MainWindow
         // Ctrl+Space as "unselect", and Crew was left with no page (black).
         window.PreviewKeyDown += (_, e) =>
         {
+            // Ctrl+Shift+F with the Git tab open: its search, wherever on the window the keyboard is.
+            if (e.Key == VirtualKey.F && Down(VirtualKey.Control) && Down(VirtualKey.Shift) && !Down(VirtualKey.Menu) && !_ask.IsOpen)
+            {
+                e.Handled = FindInGit();
+                return;
+            }
             if (e.Key != VirtualKey.Space || !Down(VirtualKey.Control) || !Down(VirtualKey.Shift) || Down(VirtualKey.Menu)) return;
             e.Handled = true;
             if (!e.KeyStatus.WasKeyDown) OpenAsk();
         };
         static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         AskKey.Pressed += OpenAsk;
+        AskKey.FindPressed += () => FindInGit();
+        // Back in front with nothing focused (what had it is gone), Crew would hear no key until a click: the tab on screen takes it.
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated) return;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (window.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is null) (_tabs.SelectedItem as TabViewItem ?? _home).Focus(FocusState.Programmatic);
+            });
+        };
         return _ask.Root;
+    }
+
+    /// <summary>The Git tab's search, when that tab is the one on screen; false when it isn't.</summary>
+    private bool FindInGit()
+    {
+        if (_gitPage is not { } page || !ReferenceEquals(_tabs.SelectedItem, _gitTab)) return false;
+        page.Find();
+        return true;
     }
 
     private void OpenAsk()
@@ -68,20 +92,28 @@ public sealed partial class MainWindow
 }
 
 /// <summary>
-/// Ctrl+Shift+Space inside a web view of Crew's own (the code views, the terminals), which keeps its keys to itself:
-/// its page says so with a message, and the window opens Ask Crew.
+/// Ctrl+Shift+Space and Ctrl+Shift+F inside a web view of Crew's own (the code views, the terminals), which keeps its keys
+/// to itself: its page says so with a message, and the window opens Ask Crew, or the Git tab's search.
 /// </summary>
 internal static class AskKey
 {
-    public const string Message = "askCrew";
-    public static event Action? Pressed;
+    public const string Message = "askCrew", FindMessage = "findInGit";
+    public static event Action? Pressed, FindPressed;
     public static void Press() => Pressed?.Invoke();
+    public static void PressFind() => FindPressed?.Invoke();
 
-    public static async Task WatchAsync(Microsoft.Web.WebView2.Core.CoreWebView2 core) => await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
+    /// <param name="findFirst">Ctrl+Shift+F is heard before the page (a terminal takes every key); else only when the page
+    /// didn't use it itself (an open file searches for its selected text).</param>
+    public static async Task WatchAsync(Microsoft.Web.WebView2.Core.CoreWebView2 core, bool findFirst = false) => await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
         window.addEventListener('keydown', (e) => {
           if (e.code !== 'Space' || !e.ctrlKey || !e.shiftKey || e.altKey) return;
           e.preventDefault(); e.stopImmediatePropagation();
           if (!e.repeat) window.chrome.webview.postMessage({ type: '{{Message}}' });
         }, true);
+        if (window === window.top) window.addEventListener('keydown', (e) => {
+          if (e.code !== 'KeyF' || !e.ctrlKey || !e.shiftKey || e.altKey || e.defaultPrevented) return;
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (!e.repeat) window.chrome.webview.postMessage({ type: '{{FindMessage}}' });
+        }, {{(findFirst ? "true" : "false")}});
         """);
 }

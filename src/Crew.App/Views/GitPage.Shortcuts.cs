@@ -11,14 +11,17 @@ namespace Crew.App.Views;
 /// <summary>
 /// The repository shortcuts: four squares at the start of the top bar, before the repository block. An empty one is dashed with a +: a click lists
 /// the repositories, and the one picked fills it (its colour and initials; a long hover names it). A filled one opens its
-/// repository in one click; right-click changes or removes it. Saved in Settings (GitShortcuts). Each square is built
+/// repository in one click; right-click changes or removes it; dragged onto another square, the two change places. Saved in Settings (GitShortcuts). Each square is built
 /// once and changed in place.
 /// </summary>
 internal sealed partial class GitPage
 {
     private readonly Slot[] _slots = new Slot[QuickSwitch.GridSize];
-    private readonly SearchPicker _slotPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, FixedWidth = 420, MoreGlyph = "\uE710", MoreCloses = true };
+    private readonly RepoDropdown _slotPicker = new() { Empty = "Every project has a shortcut." };
     private int _slotEditing = -1;
+    // A square is being dragged, or was a moment ago: letting it go isn't a click on it.
+    private bool _slotDragging;
+    private long _slotDropped = -1000;
 
     // Each square owns its brushes (painted once): a change of repository changes their colours in place.
     private sealed record Slot(Button Button, Rectangle Dashes, FontIcon Plus, Grid Filled, TextBlock Letters, Border Link,
@@ -30,23 +33,17 @@ internal sealed partial class GitPage
         for (var i = 0; i < _slots.Length; i++)
         {
             var slot = _slots[i] = BuildSlot(i);
-            row.Children.Add(slot.Button);
+            row.Children.Add(DragCell(row, i));
         }
-        _slotPicker.More = ("Add project", App.AddProject);
-        _slotPicker.Changed += path =>
+        _slotPicker.Add += App.AddProject;
+        _slotPicker.Link += () => _ = LinkIntoSlotAsync(_slotEditing);
+        _slotPicker.Picked += path =>
         {
-            if (_slotEditing < 0) return;
-            if (path == LinkNew)
-            {
-                _ = LinkIntoSlotAsync(_slotEditing);
-                return;
-            }
             var slots = Shortcuts().ToArray();
             slots[_slotEditing] = path;
             _host.SaveGitShortcuts(slots);
             ShowShortcuts();
         };
-        _slotPicker.Closed += () => _slotEditing = -1;
         ShowShortcuts();
         // A block of the bar like the others: its own divider on the right.
         return new Border
@@ -56,6 +53,88 @@ internal sealed partial class GitPage
             BorderThickness = new Thickness(0, 0, 1, 0),
             Child = row,
         };
+    }
+
+    /// <summary>
+    /// A square in a cell of its own, so it can be dragged (as the sidebar's pinned tabs): past a few pixels it follows the
+    /// pointer, and the square under it moves to where it came from; dropped, the two have changed places. Without a drag
+    /// it's a click.
+    /// </summary>
+    private Grid DragCell(StackPanel row, int i)
+    {
+        var shift = new TranslateTransform();
+        var cell = new Grid { Children = { _slots[i].Button }, RenderTransform = shift };
+        double? startX = null;
+        var dragging = false;
+        double Step() => cell.ActualWidth + row.Spacing;
+        int Target() => Math.Clamp(i + (int)Math.Round(shift.X / Step()), 0, _slots.Length - 1);
+
+        void Move(double by)
+        {
+            if (!dragging)
+            {
+                dragging = _slotDragging = true;
+                Canvas.SetZIndex(cell, 1);
+            }
+            shift.X = Math.Clamp(by, -i * Step(), (_slots.Length - 1 - i) * Step());
+            var to = Target();
+            for (var j = 0; j < row.Children.Count; j++)
+                if (j != i && row.Children[j].RenderTransform is TranslateTransform other) other.X = j == to ? (i - j) * Step() : 0;
+        }
+
+        void Finish(bool drop)
+        {
+            startX = null;
+            if (!dragging) return;
+            dragging = _slotDragging = false;
+            _slotDropped = Environment.TickCount64;
+            var to = Target();
+            Canvas.SetZIndex(cell, 0);
+            foreach (var c in row.Children)
+                if (c.RenderTransform is TranslateTransform moved) moved.X = 0;
+            if (!drop || to == i) return;
+            var slots = Shortcuts().ToArray();
+            (slots[i], slots[to]) = (slots[to], slots[i]);
+            _host.SaveGitShortcuts(slots);
+            ShowShortcuts();
+        }
+
+        // The button takes these as its own, so they're heard after it.
+        void On(RoutedEvent what, Action<Microsoft.UI.Xaml.Input.PointerRoutedEventArgs> then) =>
+            cell.AddHandler(what, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => then(e)), handledEventsToo: true);
+        On(UIElement.PointerPressedEvent, e =>
+        {
+            if (Shortcuts()[i].Length > 0 && e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) startX = e.GetCurrentPoint(row).Position.X;
+        });
+        On(UIElement.PointerMovedEvent, e =>
+        {
+            if (startX is not { } x0) return;
+            var by = e.GetCurrentPoint(row).Position.X - x0;
+            if (!dragging)
+            {
+                if (Math.Abs(by) < 6) return;
+                cell.CapturePointer(e.Pointer); // from the button: no click when it's let go
+            }
+            Move(by);
+        });
+        On(UIElement.PointerReleasedEvent, e =>
+        {
+            var held = dragging;
+            Finish(drop: true);
+            if (held) cell.ReleasePointerCapture(e.Pointer);
+        });
+        // Let go, the button gives the pointer up before the release is heard here, so this is the drop. The same event as
+        // the drag starts is only the button handing the pointer to the cell.
+        On(UIElement.PointerCaptureLostEvent, _ =>
+        {
+            if (cell.PointerCaptures is { Count: > 0 }) return;
+            Finish(drop: true);
+        });
+        cell.PointerCanceled += (_, _) => Finish(drop: false);
+#if CREW_TEST
+        ResizeGrip.Drags.AddOrUpdate(_slots[i].Button, by => { Move(by); Finish(drop: true); });
+#endif
+        return cell;
     }
 
     private Slot BuildSlot(int i)
@@ -98,6 +177,7 @@ internal sealed partial class GitPage
         Paint(button, bg, bgHover, bgHover, Theme.B(p.Text1), Theme.B(p.Text1), edge, edgeHover);
         button.Click += (_, _) =>
         {
+            if (_slotDragging || Environment.TickCount64 - _slotDropped < 300) return;
             var path = Shortcuts()[i];
             if (path.Length == 0) PickSlot(i, button);
             else if (!Shown(path)) _ = OpenTagAsync(path);
@@ -136,7 +216,6 @@ internal sealed partial class GitPage
     /// <summary>The square of what's open: the linked project, or the repository on its own.</summary>
     private bool Shown(string slot) => _link is { } l ? slot == l.Tag : string.Equals(slot, _repo, StringComparison.OrdinalIgnoreCase);
 
-    private const string LinkNew = "link-new";
 
     /// <summary>Link repos from a square: the new linked project fills it and opens; squares of its repositories stay.</summary>
     private async Task LinkIntoSlotAsync(int slot)
@@ -154,10 +233,7 @@ internal sealed partial class GitPage
     {
         _slotEditing = i;
         var taken = Shortcuts().Where((s, j) => j != i && s.Length > 0);
-        var choices = RepoChoices(leaveOut: taken, links: true);
-        if (_host.Settings.GitRepos().Except(Links().SelectMany(l => l.Repos), StringComparer.OrdinalIgnoreCase).Count() >= LinkedProjects.Fewest)
-            choices.Add(new SearchPicker.Choice(LinkNew, "Link repos", "New", Sub: "Open several as one project", Icon: () => new FontIcon { Glyph = "\uE71B" }));
-        _slotPicker.Set(choices, Shortcuts()[i]);
+        _slotPicker.Set(RepoChoices(Shortcuts()[i], taken), CanLink);
         _slotPicker.OpenAt(at);
     }
 
@@ -183,6 +259,7 @@ internal sealed partial class GitPage
                 s.Edge.Color = s.EdgeHover.Color = Theme.B(p.Card, 0).Color;
                 s.Plus.Foreground = Theme.B(p.Text3);
                 Hint(s.Button, "Add shortcut");
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(s.Button, "Add shortcut");
                 continue;
             }
             var link = LinkOf(path);
@@ -197,6 +274,7 @@ internal sealed partial class GitPage
             s.EdgeHover.Color = Theme.B(Theme.TextOn(tint)).Color;
             s.Link.Visibility = link is null ? Visibility.Collapsed : Visibility.Visible;
             Hint(s.Button, name);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(s.Button, name);
         }
     }
 }

@@ -106,6 +106,9 @@ internal sealed class TitleBarPanelButton
     /// <summary>A double-click or a pop-out: the feature's tab (null: no tab, a double-click is two clicks).</summary>
     public Action? OpenTab { get; set; }
 
+    /// <summary>Whether the feature's page is on screen already: a click does nothing then.</summary>
+    public Func<bool>? InFront { get; set; }
+
     /// <summary>The dropdown opened (read what's new; the feature's checks may run).</summary>
     public event Action? Opened;
 
@@ -191,7 +194,7 @@ internal sealed class TitleBarPanelButton
     /// </summary>
     public Button PopOut(Action? open = null)
     {
-        var b = HeaderButton(new FontIcon { Glyph = "\uE8A7", FontSize = 15 }, "Open in a tab");
+        var b = HeaderButton(new FontIcon { Glyph = "\uE8A7", FontSize = 15 }, "Open");
         b.Click += (_, _) =>
         {
             Close();
@@ -220,6 +223,7 @@ internal sealed class TitleBarPanelButton
             Close();
             return;
         }
+        if (InFront?.Invoke() == true) return;
         if (now - _closedAt < TimeSpan.FromMilliseconds(300)) return; // this click's press closed it (light dismiss)
         Open();
     }

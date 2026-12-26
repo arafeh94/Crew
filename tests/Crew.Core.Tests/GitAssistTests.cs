@@ -97,13 +97,12 @@ public class GitAssistTests
     public void A_linked_project_names_every_repository_and_starts_no_agents()
     {
         var state = new GitState("Shop", "main", false, [], [], OpenFile: "shop_web/src/app.ts", On: "shop_web",
-            Linked: new LinkedChat("Shop", [new LinkedPart("shop_backend", "C:/a/shop_backend", "main", false, ["Use uv"]), new LinkedPart("shop_web", "C:/a/shop_web", "dev", true)]));
+            Linked: new LinkedChat("Shop", [new LinkedPart("shop_backend", "C:/a/shop_backend", "main", false), new LinkedPart("shop_web", "C:/a/shop_web", "dev", true)]));
         var prompt = GitAssist.Prompt(state, [], "add it", Now, reads: true, changes: true);
         Assert.Contains("- shop_backend: C:/a/shop_backend, on main\n", prompt.ReplaceLineEndings("\n"));
         Assert.Contains("- shop_web: C:/a/shop_web, on dev (uncommitted changes)", prompt);
         Assert.Contains("You're in shop_backend's folder.", prompt);
         Assert.Contains("Open on screen: shop_web/src/app.ts", prompt);
-        Assert.Contains("notes for shop_backend", prompt);
         Assert.DoesNotContain("Repository: Shop", prompt);
         Assert.DoesNotContain("linked in Crew", GitAssist.Prompt(state with { Linked = null }, [], "add it", Now, reads: true));
 

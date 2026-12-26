@@ -14,15 +14,15 @@ namespace Crew.Core.Git;
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
     IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
-    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null, IReadOnlyList<string>? Notes = null,
+    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0, string? Database = null, string? Context = null,
     IReadOnlyList<Handlers.FileSkill>? Skills = null, Handlers.FileSkill? OpenSkill = null, string? OpenSkillText = null,
     IReadOnlyList<Browser.BrowserTabInfo>? Browser = null, LinkedChat? Linked = null, string? On = null);
 
 /// <summary>A linked project a question is about: all its repositories, the first one's folder the one Claude starts in.</summary>
 public sealed record LinkedChat(string Name, IReadOnlyList<LinkedPart> Parts);
 
-/// <summary>One of them: its folder, what's checked out, and the developer's notes for it.</summary>
-public sealed record LinkedPart(string Name, string Folder, string Branch, bool Dirty, IReadOnlyList<string>? Notes = null);
+/// <summary>One of them: its folder, and what's checked out.</summary>
+public sealed record LinkedPart(string Name, string Folder, string Branch, bool Dirty);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -128,7 +128,7 @@ public static class GitAssist
             b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
             foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes, agents, s.Linked is not null);
+        AppendQuestion(b, question, changes, agents, s.Linked is not null, first: history.Count == 0);
         return b.ToString();
     }
 
@@ -155,7 +155,7 @@ public static class GitAssist
             b.AppendLine("Since your last answer:");
             foreach (var (mine, text) in missed.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "Crew: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes, agents, s.Linked is not null);
+        AppendQuestion(b, question, changes, agents, s.Linked is not null, first: false);
         return b.ToString();
     }
 
@@ -169,13 +169,14 @@ public static class GitAssist
         return [.. (carried?.Skills ?? []).Concat(added).Concat(s.Browser is { Count: > 0 } ? [BrowserSkillName] : []).Distinct()];
     }
 
-    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool linked)
+    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool linked, bool first)
     {
         b.AppendLine();
         // With each question, not only a session's first: the limit may have changed since.
         if (agents is { } most) b.AppendLine(GitAgent.AgentsGuide(most, handOff: changes && !linked)).AppendLine();
         b.AppendLine("Question: " + question.Trim());
         b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for a part that is a commit of its own." : ".")
+            + (first ? " Add \"title\" after it: what this conversation is about in 3 to 6 plain words (Limits missing on the app server), never a value, key or password from it." : "")
             + " \"answer\" comes first and holds only your words, never this JSON again.");
     }
 
@@ -217,17 +218,6 @@ public static class GitAssist
         }
         else if (s.OpenFile is { Length: > 0 } looking) // opened from the Files tab: the file in the folder, not a diff
             b.AppendLine($"Open on screen: {looking}{(s.OpenLine > 0 ? $", the cursor on line {s.OpenLine}" : "")}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
-        // What the developer taught Claude in this repo (RepoNotes): rules for every thread here.
-        if (s.Notes is { Count: > 0 } notes)
-        {
-            b.AppendLine("The developer's notes for this repo (follow them):");
-            foreach (var note in notes) b.AppendLine("- " + note);
-        }
-        foreach (var part in s.Linked?.Parts.Where(p => p.Notes is { Count: > 0 }) ?? [])
-        {
-            b.AppendLine($"The developer's notes for {part.Name} (follow them):");
-            foreach (var note in part.Notes!) b.AppendLine("- " + note);
-        }
         // What the developer attached from where they were (a selection, a commit from blame or the log): AskFrom.
         if (s.Context is { Length: > 0 } attached)
         {

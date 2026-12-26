@@ -29,7 +29,11 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
     IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null, bool Tools = true,
     Action<string>? OnStep = null, TimeSpan? TimeLimit = null, string? Session = null, string? FreshPrompt = null,
-    int? Agents = null, Action<RelayEvent>? OnEvent = null);
+    int? Agents = null, Action<RelayEvent>? OnEvent = null)
+{
+    /// <summary>A side question about this session of the provider: answered from a copy of it, even while it works.</summary>
+    public string? SideOf { get; init; }
+}
 
 /// <summary>
 /// Something that happened while an ask runs, beside its text and steps (Relay's events; from a background thread). One of:

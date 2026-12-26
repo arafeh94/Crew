@@ -24,6 +24,7 @@ public sealed partial class MainWindow
         Closed += (_, _) => _calendarButton.Unhook();
         var host = _calendarButton.Host;
         host.OpenTab = () => OpenCalendarTab();
+        host.InFront = CalendarInFront;
         _calendarButton.Panel.AddAction(host.PopOut());
         _tabs.SelectionChanged += (_, _) => _calendarPage?.Shown(CalendarInFront());
         AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange) _calendarPage?.Shown(CalendarInFront()); };
@@ -54,6 +55,8 @@ public sealed partial class MainWindow
                 Header = _calendarPage.Header,
                 IconSource = new FontIconSource { Glyph = CalendarGlyphs.Calendar },
                 Content = Opening(_calendarHolder),
+                IsClosable = false,
+                Visibility = Visibility.Collapsed, // no tab: its title-bar button shows it's open (UpdateGuards)
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_calendarTab, "Calendar");
             _tabs.TabItems.Add(_calendarTab);

@@ -123,6 +123,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         var cwd = r.Cwd ?? (r.Tools || NoToolsFolder is null ? null : NoTools.Folder(NoToolsFolder));
         if (cwd is not null) args["cwd"] = cwd;
         if (r.Session is { Length: > 0 } session) args["session"] = session;
+        if (r.SideOf is { Length: > 0 } side) args["btw"] = side;
         if (r.OnText is not null || r.OnStep is not null || r.OnEvent is not null) args["stream"] = true; // else Relay sends nothing before the answer
         if (r.OnEvent is not null) args["events"] = true;
         if (r.Agents is { } agents) args["agents"] = agents; // an older Relay runs it without

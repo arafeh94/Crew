@@ -26,6 +26,9 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IRead
     /// <summary>The agents that worked on an answer, as they ended; null when it had none.</summary>
     public IReadOnlyList<AgentWork>? Agents { get; init; }
 
+    /// <summary>What the model did for an answer, step by step; null when it did nothing, or the answer is older than this.</summary>
+    public IReadOnlyList<KeptStep>? Steps { get; init; }
+
     public const string User = "user", Claude = "claude", Build = "build";
 
     public bool IsUser => Role == User;
