@@ -15,17 +15,15 @@ public class RelayStreamTests
         using var relay = new StreamingRelay();
         await using var client = new RelayClient(relay.Address, "key");
         var seen = new List<string>();
-        var answer = await client.AskAsync(new AskRequest("hi", null, "claude", null, "readonly", null, OnText: s => { lock (seen) seen.Add(s); }), CancellationToken.None);
+        var answer = await client.AskAsync(new AskRequest("hi", null, "claude", null, "readonly", null, OnText: s =>
+        {
+            lock (seen) seen.Add(s);
+            if (s == "Which → repos") relay.Heard.TrySetResult();
+        }), CancellationToken.None);
 
         Assert.Null(answer.Error);
         Assert.Equal("Which → repos?", answer.Answer);
         Assert.True(relay.Streamed);
-        // The client hands each piece over on its own thread: the last one can land just after the answer.
-        for (var i = 0; i < 100; i++)
-        {
-            lock (seen) if (seen.Count > 0 && seen[^1] == "Which → repos") break;
-            await Task.Delay(50);
-        }
         lock (seen)
         {
             Assert.NotEmpty(seen);
@@ -128,6 +126,14 @@ public class RelayStreamTests
                             foreach (var (end, text) in new[] { (6, "Which "), (15, "repos"), (10, "→ ") })
                                 messages.Add(new { jsonrpc = "2.0", method = "notifications/progress", @params = new { progressToken = token, progress = (double)end, message = text } });
                         }
+                        // The client hands each piece over on its own thread, and drops those left when the answer is in:
+                        // on a slow machine the answer waits until the text was heard.
+                        if (messages.Count > 0)
+                        {
+                            await SendAsync(ctx, false, [.. messages]);
+                            messages.Clear();
+                            await Task.WhenAny(Heard.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+                        }
                         var body = JsonSerializer.Serialize(new { answer = "Which → repos?", provider = "claude", model = "opus", duration_ms = 5 });
                         messages.Add(new { jsonrpc = "2.0", id, result = new { content = new[] { new { type = "text", text = body } } } });
                         await SendAsync(ctx, [.. messages]);
@@ -140,16 +146,21 @@ public class RelayStreamTests
             catch { try { ctx.Response.Abort(); } catch { } }
         }
 
-        private static async Task SendAsync(HttpListenerContext ctx, params object[] messages)
+        /// <summary>Set by the test once all the text came.</summary>
+        public TaskCompletionSource Heard { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private static Task SendAsync(HttpListenerContext ctx, params object[] messages) => SendAsync(ctx, true, messages);
+
+        private static async Task SendAsync(HttpListenerContext ctx, bool last, object[] messages)
         {
-            ctx.Response.ContentType = "text/event-stream";
+            if (ctx.Response.ContentType is null) ctx.Response.ContentType = "text/event-stream";
             foreach (var m in messages)
             {
                 await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes($"event: message\ndata: {JsonSerializer.Serialize(m)}\n\n"));
                 await ctx.Response.OutputStream.FlushAsync();
                 await Task.Delay(60); // apart, as Relay sends them
             }
-            ctx.Response.Close();
+            if (last) ctx.Response.Close();
         }
 
         public void Dispose() => _http.Close();
