@@ -31,7 +31,11 @@ public partial class App : Application
             e.Handled = true;
             if (e.Exception.HResult == LayoutRecovery.LayoutCycle) LayoutStopped();
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("unhandled: " + e.ExceptionObject);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Log.Write("unhandled: " + e.ExceptionObject);
+            Log.Flush(TimeSpan.FromSeconds(2)); // the process ends next
+        };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("unobserved task", e.Exception); e.SetObserved(); };
         // A null thrown where WinUI called Crew (a layout pass, a native callback) ends the app with no trace: WinUI turns
         // it into a "stowed exception" (E_POINTER) that none of the handlers above sees. Its stack is written as it's
@@ -44,6 +48,7 @@ public partial class App : Application
             {
                 _nullsLogged++;
                 Log.Write($"null thrown: {e.Exception.Message}{Environment.NewLine}{Environment.StackTrace}");
+                Log.Flush(TimeSpan.FromMilliseconds(500)); // WinUI may end the app right after
             }
             catch { /* the log itself failed: nothing more to do */ }
             finally { _inFirstChance = false; }
@@ -712,6 +717,7 @@ public partial class App : Application
         _quitting = true;
         // The terminals' programs end with their consoles; a few seconds at most, so a stuck one can't keep Crew stuck.
         Task.Run(Terminals.CloseAll).Wait(TimeSpan.FromSeconds(3));
+        Log.Flush(TimeSpan.FromSeconds(2)); // Kill runs no exit handlers
         System.Diagnostics.Process.GetCurrentProcess().Kill();
     }
 
