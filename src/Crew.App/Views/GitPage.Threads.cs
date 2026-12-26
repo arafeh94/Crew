@@ -70,7 +70,7 @@ internal sealed partial class GitPage
     private void ThreadChanged(GitThread thread)
     {
         if (_threadRows.TryGetValue(thread.Id, out var row)) row.Show(thread);
-        if (_agentCards.TryGetValue(_repo + "|" + thread.Id, out var card)) card.Show(thread);
+        if (_agentCards.TryGetValue(ChatRepo + "|" + thread.Id, out var card)) card.Show(thread);
         if (_listView.Visibility == Visibility.Visible) Arrange();
     }
 
@@ -82,10 +82,10 @@ internal sealed partial class GitPage
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: threads list");
         if (_repo.Length == 0) { ForgetThreadRows(); _noThreads.Text = "Open a repo to see its threads."; return; }
-        var all = _host.GitThreads.All(_repo);
+        var all = ChatThreads();
         var children = all.Where(t => t.IsAgent).GroupBy(t => t.ParentId!).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Created).ToList());
         var words = _threadSearch.Text.Trim();
-        var branch = _selBranch ?? _current;
+        var branch = ChatBranch;
         bool Matches(GitThread t) => words.Length == 0
             || t.Title.Contains(words, StringComparison.OrdinalIgnoreCase)
             || t.Turns.Any(x => x.Text.Contains(words, StringComparison.OrdinalIgnoreCase));
@@ -178,10 +178,10 @@ internal sealed partial class GitPage
         {
             menu.Items.Clear();
             var now = Thread(id);
-            var working = now is not null && Busy(_repo, id);
+            var working = now is not null && Busy(ChatRepo, id);
             if (working)
             {
-                menu.Items.Add(MenuItem("Stop", "\uE71A", () => StopThread(_repo, id)));
+                menu.Items.Add(MenuItem("Stop", "\uE71A", () => StopThread(ChatRepo, id)));
             }
             menu.Items.Add(MenuItem("Delete", "\uE74D", async () => await DeleteThreadAsync(id, row), enabled: !working));
         };
@@ -217,11 +217,11 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task DeleteThreadAsync(string id, FrameworkElement row)
     {
-        if (Thread(id) is not { } thread || Busy(_repo, id)) return;
-        var agents = _host.GitThreads.All(_repo).Count(t => t.ParentId == id);
+        if (Thread(id) is not { } thread || Busy(ChatRepo, id)) return;
+        var agents = _host.GitThreads.All(ChatRepo).Count(t => t.ParentId == id);
         var also = agents == 0 ? "" : agents == 1 ? " and the agent it started" : $" and the {agents} agents it started";
         if (!await InlineConfirm.AtAsync(row, "Delete this thread?", "Delete", $"\"{thread.Title}\"{also} will be gone from Crew. Commits stay.")) return;
-        var repo = _repo;
+        var repo = ChatRepo;
         foreach (var gone in _host.GitThreads.All(repo).Where(t => t.Id == id || t.ParentId == id).Select(t => t.Id).ToList())
         {
             _convs.Remove(repo + "|" + gone);
@@ -231,7 +231,7 @@ internal sealed partial class GitPage
         _host.GitThreads.Delete(repo, id);
         if (_threadId == id || Thread(_threadId) is null)
         {
-            _draft = GitThread.New(_selBranch ?? _current, DateTimeOffset.Now);
+            _draft = (GitThread.New(ChatBranch, DateTimeOffset.Now) with { Link = ChatLink?.Id });
             _threadId = _draft.Id;
         }
         Arrange();

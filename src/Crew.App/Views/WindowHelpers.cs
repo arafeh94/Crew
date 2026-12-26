@@ -1047,7 +1047,7 @@ internal static partial class WindowHelpers
     /// that loses work, in the critical colour (<see cref="InlineConfirm"/>'s yes); otherwise outlined.
     /// </summary>
     public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false, bool danger = false) =>
-        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13 }, label, primary, text, danger);
+        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13, Visibility = glyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed }, label, primary, text, danger);
 
     /// <summary>A <see cref="CrewButton(string, string, bool, bool, bool)"/> with a drawn icon (<see cref="BranchIcon"/>), sized like a glyph.</summary>
     public static Button CrewButton(IconElement icon, string label, bool primary = false, bool text = false, bool danger = false)
@@ -1065,7 +1065,7 @@ internal static partial class WindowHelpers
                     new TextBlock { Text = label.ToUpperInvariant(), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 50 },
                 },
             },
-            Padding = new Thickness(14, 6, 16, 6),
+            Padding = new Thickness(icon.Visibility == Visibility.Visible ? 14 : 16, 6, 16, 6),
             MinHeight = 0,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -1090,6 +1090,10 @@ internal static partial class WindowHelpers
     {
         if (b.Content is not StackPanel { Children: [FontIcon icon, TextBlock text] }) return;
         icon.Glyph = glyph;
+        var shown = glyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (icon.Visibility == shown) return;
+        icon.Visibility = shown; // without an icon the label is in the middle
+        b.Padding = new Thickness(glyph.Length > 0 ? 14 : 16, b.Padding.Top, 16, b.Padding.Bottom);
         text.Text = label.ToUpperInvariant();
     }
 

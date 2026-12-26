@@ -156,7 +156,7 @@ internal sealed partial class GitPage
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
         _ask.Holding = () => mentioning() || commanding();
-        _ask.Input.GotFocus += (_, _) => _ = LoadFilesAsync(_repo);
+        _ask.Input.GotFocus += (_, _) => LoadChatFiles();
         _mode.Changed += tag => PickMode(readOnly: tag == ReadOnlyTag);
         ShowMode();
         _status.Root.Margin = new Thickness(2, 0, 0, 0);
@@ -322,28 +322,38 @@ internal sealed partial class GitPage
     private void ResetAssistant()
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: repo's threads");
-        if (_repo.Length == 0) return;
-        if (_threadsChecked.Add(_repo)) _host.GitThreads.Interrupted(_repo);
+        if (_repo.Length == 0 || _aiPanel is null) return;
+        var chat = ChatRepo + "|" + ChatLink?.Id;
+        if (chat == _chatShown && Thread(_threadId) is not null)
+        {
+            // Another of the linked project's repositories: the chat is the same one.
+            ShowAskContext();
+            ShowHeader();
+            return;
+        }
+        _chatShown = chat;
+        if (_threadsChecked.Add(ChatRepo)) _host.GitThreads.Interrupted(ChatRepo);
         ForgetThreadRows();
         _draft = null; // the empty thread on screen was the other repo's
-        var newest = _host.GitThreads.All(_repo).FirstOrDefault(t => !t.IsAgent);
+        var newest = ChatThreads().FirstOrDefault(t => !t.IsAgent);
         if (newest is not null && DateTimeOffset.Now - newest.Updated < TimeSpan.FromHours(12)) OpenThread(newest.Id);
         else NewThread();
-        _ = LoadFilesAsync(_repo);
+        ShowAskContext();
+        LoadChatFiles();
     }
 
     private readonly HashSet<string> _threadsChecked = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The thread with this id in the repo on screen (the draft included).</summary>
-    private GitThread? Thread(string id) => _draft is { } d && d.Id == id ? d : _repo.Length == 0 ? null : _host.GitThreads.Get(_repo, id);
+    private GitThread? Thread(string id) => _draft is { } d && d.Id == id ? d : _repo.Length == 0 ? null : _host.GitThreads.Get(ChatRepo, id);
 
-    private GitThread? Thread(string repo, string id) => repo == _repo ? Thread(id) : _host.GitThreads.Get(repo, id);
+    private GitThread? Thread(string repo, string id) => repo == ChatRepo ? Thread(id) : _host.GitThreads.Get(repo, id);
 
     /// <summary>A new, empty thread on screen (about the branch picked, else the one checked out).</summary>
     private void NewThread()
     {
         if (_draft is { } d && _threadId == d.Id && _listView.Visibility != Visibility.Visible) { _ask.Focus(); return; }
-        _draft = GitThread.New(_selBranch ?? _current, DateTimeOffset.Now);
+        _draft = GitThread.New(ChatBranch, DateTimeOffset.Now) with { Link = ChatLink?.Id };
         OpenThread(_draft.Id);
         _ask.Focus();
     }
@@ -354,7 +364,7 @@ internal sealed partial class GitPage
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: open thread");
         if (Thread(id) is not { } thread) return;
         _threadId = id;
-        var conv = Conversation(_repo, id);
+        var conv = Conversation(ChatRepo, id);
         if (!ReferenceEquals(_convHolder.Children.FirstOrDefault(), conv.Root))
         {
             _convHolder.Children.Clear();
@@ -376,7 +386,7 @@ internal sealed partial class GitPage
         ShowNext(thread);
         ShowQueue();
         ShowBox();
-        SendQueued(_repo, id); // left waiting while another repo was on screen
+        SendQueued(ChatRepo, id); // left waiting while another repo was on screen
     }
 
     private AgentConversation Conversation(string repo, string id)
@@ -386,8 +396,8 @@ internal sealed partial class GitPage
         conv = new AgentConversation("") { OwnStatus = true }; // an empty thread shows the starters over it
         conv.Root.Padding = new Thickness(14, 8, 14, 0);
         // `app/main.py:42` in an answer: a link to that line, when the repo has that file.
-        conv.CodeLinks = text => CodeRef.Parse(text) is { } at && at.In(repo, NearFile(repo), File.Exists) is { } rel
-            ? () => { if (repo == _repo) ShowCode(rel, at.Line, at.Col); }
+        conv.CodeLinks = text => CodeRef.Parse(text) is { } at && ChatFile(at, repo, Thread(repo, id)?.Link) is { } file
+            ? () => { if (file.Repo == _repo) ShowCode(file.Rel, at.Line, at.Col); else if (_link?.Has(file.Repo) == true) _ = InPartAsync(file.Repo, () => ShowCode(file.Rel, at.Line, at.Col)); }
             : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
         conv.UnderAnswer = turn => UnderAnswer(repo, id, turn);
@@ -398,7 +408,7 @@ internal sealed partial class GitPage
     private GitThread? Change(string repo, string id, Func<GitThread, GitThread> change)
     {
         GitThread? changed, before = null;
-        if (repo == _repo && _draft is { } d && d.Id == id)
+        if (repo == ChatRepo && _draft is { } d && d.Id == id)
         {
             before = d;
             changed = change(d) with { Updated = DateTimeOffset.Now };
@@ -413,7 +423,7 @@ internal sealed partial class GitPage
             conv.Show(changed.Turns, thinking: _asks.ContainsKey(id));
             ShowDoIt(repo, id, changed); // a newer turn: Do it goes from the answer before it
         }
-        if (repo != _repo) return changed;
+        if (repo != ChatRepo) return changed;
         ThreadChanged(changed);
         if (id == _threadId)
         {
@@ -440,7 +450,7 @@ internal sealed partial class GitPage
         var p = P;
         if (list)
         {
-            _crumb.Text = _repo.Length > 0 ? Name(_repo) : "";
+            _crumb.Text = _repo.Length > 0 ? ChatName : "";
             _title.Text = "Threads";
             _crumb.Foreground = Theme.B(p.Text3);
             return;
@@ -452,8 +462,8 @@ internal sealed partial class GitPage
         }
         else
         {
-            var branch = thread is { Turns.Count: > 0 } ? thread.Branch : _selBranch ?? _current;
-            _crumb.Text = _repo.Length == 0 ? "" : branch is { Length: > 0 } ? $"{Name(_repo)} · {branch}" : Name(_repo);
+            var branch = ChatLink is not null ? "" : thread is { Turns.Count: > 0 } ? thread.Branch : ChatBranch;
+            _crumb.Text = _repo.Length == 0 ? "" : ChatLink is { } link ? $"{link.Name} · {link.Repos.Count} repos" : branch is { Length: > 0 } ? $"{ChatName} · {branch}" : ChatName;
             _crumb.Foreground = Theme.B(p.Text3);
         }
         _title.Text = thread is { Turns.Count: > 0 } ? thread.Title : "Ask Claude";
@@ -478,13 +488,13 @@ internal sealed partial class GitPage
     private string? _dropCommit, _dropFile;
 
     /// <summary>The commit Claude is asked about: the one picked, unless its chip was taken off or a file from Files covers it.</summary>
-    private LogCommit? AskCommit => _dirShown is null && _selCommit is { } c && c.Hash != _dropCommit ? c : null;
+    private LogCommit? AskCommit => ChatSeesPage && _dirShown is null && _selCommit is { } c && c.Hash != _dropCommit ? c : null;
 
     /// <summary>The file on screen: one opened from Files, else the one open in the picked commit.</summary>
     private string? ViewedFile => _dirShown is { } on ? on.Repo == _repo ? on.Path : null : _selCommit is null ? null : _openFile;
 
     /// <summary>The file Claude is asked about: the one on screen (a commit's only with its commit), unless its chip was taken off.</summary>
-    private string? AskFile => (_dirShown is not null || AskCommit is not null) && ViewedFile is { Length: > 0 } f && f != _dropFile ? f : null;
+    private string? AskFile => ChatSeesPage && (_dirShown is not null || AskCommit is not null) && ViewedFile is { Length: > 0 } f && f != _dropFile ? f : null;
 
     /// <summary>
     /// The box's chips follow what's picked (design L1): the branch, the commit and the file open in it, the last two
@@ -496,7 +506,9 @@ internal sealed partial class GitPage
         if (_dropCommit is { } dc && _selCommit?.Hash != dc) _dropCommit = null;
         if (_dropFile is { } df && ViewedFile != df) _dropFile = null;
         var items = new List<AgentBar.ContextItem>();
-        if (_repo.Length > 0 && (_selBranch ?? _current) is { Length: > 0 } branch) items.Add(new("branch", "\uE8AB", branch, null));
+        if (_link is { } linked && linked.Has(_repo)) items.Add(new("scope", "\uE71B", ChatLink is null ? Name(ChatRepo) : "All repos", null, ChatScopeMenu));
+        if (_repo.Length > 0 && (ChatLink is null ? ChatBranch : Parts() is { Count: > 0 } parts && LinkedGit.Describe(parts, Name) is { Same: true } all ? all.Text : "") is { Length: > 0 } branch)
+            items.Add(new("branch", "\uE8AB", branch, null));
         if (AskCommit is { } c) items.Add(new("commit", "\uF003", c.Short, () => { _dropCommit = c.Hash; ShowAskContext(); }));
         if (AskFile is { } file) items.Add(new("file", "\uE8A5", System.IO.Path.GetFileName(file), () => { _dropFile = file; ShowAskContext(); }));
         if (AttachedChip() is { } attached) items.Add(attached);
@@ -526,22 +538,24 @@ internal sealed partial class GitPage
     /// <summary>The files an answer asked to open: each in a tab of Files, the first one in front.</summary>
     private void OpenAll(string repo, IReadOnlyList<CodeRef> opens)
     {
-        var found = opens.Select(o => (At: o, Rel: o.In(repo, NearFile(repo), File.Exists))).Where(x => x.Rel is not null).ToList();
+        var link = ChatLink;
+        var found = opens.Select(o => (At: o, File: ChatFile(o, repo, link?.Id))).Where(x => x.File is not null).ToList();
         var missing = opens.Count - found.Count;
-        if (missing > 0) Toast(_root, missing == 1 && opens.Count == 1 ? $"No file {opens[0].Path} in {Name(repo)}" : $"{missing} of the files to open aren't in {Name(repo)}", error: true);
+        if (missing > 0) Toast(_root, missing == 1 && opens.Count == 1 ? $"No file {opens[0].Path} in {link?.Name ?? Name(repo)}" : $"{missing} of the files to open aren't in {link?.Name ?? Name(repo)}", error: true);
         if (found.Count == 0) return;
         _ = Task.Run(async () =>
         {
             // In reverse, so the first one asked for ends up in front.
             for (var i = found.Count - 1; i >= 0; i--)
             {
-                var (at, rel, front) = (found[i].At, found[i].Rel!, i == 0);
+                var (at, (home, rel), front) = (found[i].At, found[i].File!.Value, i == 0);
                 var done = new TaskCompletionSource();
                 _root.DispatcherQueue.TryEnqueue(async () =>
                 {
                     try
                     {
-                        if (repo != _repo) return;
+                        if (home != _repo && _link?.Has(home) == true) await InPartAsync(home, () => { });
+                        if (home != _repo) return;
                         if (!FilesShown)
                         {
                             _tabs.Select(FilesTab);
@@ -580,9 +594,10 @@ internal sealed partial class GitPage
         if (question.Length == 0 || _repo.Length == 0) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         // From the list, a thread that's working, or an agent's: a new thread asks.
-        if (into is null && (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(_repo, current.Id) || current.IsAgent
+        if (into is null && (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
             || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
-        var (repo, id) = (_repo, into ?? _threadId);
+        var (repo, id) = (ChatRepo, into ?? _threadId);
+        var (page, link) = (_repo, ChatLink); // a commit or file picked on the page is that repository's
         if (Thread(id) is null) return;
         var thread = Thread(id)!;
         // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
@@ -603,7 +618,7 @@ internal sealed partial class GitPage
         Change(repo, id, t => t with
         {
             Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
-            Branch = t.Turns.Count == 0 ? _selBranch ?? _current : t.Branch,
+            Branch = t.Turns.Count == 0 ? ChatBranch : t.Branch,
             IssueKey = t.IssueKey ?? issueKey,
             Turns = [.. t.Turns, new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now)],
             State = GitThreadState.Working,
@@ -617,22 +632,23 @@ internal sealed partial class GitPage
         try
         {
             // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
-            var state = State();
+            var state = ChatState();
             var (commit, open) = (AskCommit, AskFile); // a chip taken off (×) leaves it out
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
-            state = state with { OpenFile = open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
+            var (sees, cursor) = (ChatSeesPage, _activeTab is { Diff: false } on && on.Repo == page && on.Path == open ? on.Cursor.Line : 0);
+            state = state with { OpenFile = open is null || link is null ? open : Name(page) + "/" + open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
-            var tabs = AllTabs(t => !t.Diff && t.Project is null && t.Web is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
+            var tabs = AllTabs(t => !t.Diff && t.Project is null && t.Web is null && (link is not null ? link.Has(t.Repo) : t.Repo == repo)).Select(t => link is null ? t.Path : Name(t.Repo) + "/" + t.Path).Distinct().ToList();
             state = state with
             {
                 OpenTabs = tabs.Count > 0 ? tabs : null,
-                OpenLine = commit is null && _activeTab is { Diff: false } on && on.Repo == repo && on.Path == open ? on.Cursor.Line : 0,
-                Browser = BrowserOfRepo(repo),
+                OpenLine = commit is null && sees ? cursor : 0,
+                Browser = link is null ? BrowserOfRepo(repo) : link.Repos.SelectMany(r => BrowserOfRepo(r) ?? []).ToList(),
             };
             // A .sql file: where its run configuration's database is (Crew keeps it, not the repository).
             if (commit is null && open is { } sqlFile && sqlFile.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
-                state = state with { Database = DatabaseOf(Runs, repo, sqlFile) };
+                state = state with { Database = DatabaseOf(Runs, page, sqlFile) };
             // The installed file handlers' skills (how to read and make their files), the open file's in full.
             if (Crew.Core.Handlers.FileSkills.List(FileHandlerHost.Installed) is { Count: > 0 } skills)
             {
@@ -649,8 +665,8 @@ internal sealed partial class GitPage
             {
                 if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open || kept.Whole != whole)
                 {
-                    var files = await _git.FilesAsync(repo, c.Hash, CancellationToken.None); // remembered: the list may still be loading
-                    kept = (c.Hash, open, whole, await CommitDiffAsync(repo, c, GitAssist.DiffFiles(files, open, whole), whole ? GitAssist.MaxDiff : GitAssist.ShortDiff));
+                    var files = await _git.FilesAsync(page, c.Hash, CancellationToken.None); // remembered: the list may still be loading
+                    kept = (c.Hash, open, whole, await CommitDiffAsync(page, c, GitAssist.DiffFiles(files, open, whole), whole ? GitAssist.MaxDiff : GitAssist.ShortDiff));
                     state = state with { CommitFiles = files };
                     _commitDiffForAi = kept;
                 }
@@ -664,7 +680,7 @@ internal sealed partial class GitPage
                 {
                     run.Writing = true;
                     _activity[id] = _activity[id] with { Label = "Writing", Detail = "the answer" };
-                    if (id == _threadId && repo == _repo) ShowWorking();
+                    if (id == _threadId && repo == ChatRepo) ShowWorking();
                 }
                 if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Write(soFar);
             });
@@ -672,7 +688,7 @@ internal sealed partial class GitPage
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
                 steps.Add(step);
-                if (id == _threadId && repo == _repo) ShowWorking();
+                if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
             var answeredReadOnly = readOnly || !GitAssist.Auto(_host.Settings);
@@ -696,20 +712,27 @@ internal sealed partial class GitPage
                 return;
             }
             // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
-            var before = answeredReadOnly ? null : await Snapshot(repo);
+            IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
+            var before = answeredReadOnly ? null : await SnapshotsAsync(repos);
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed));
-            var touched = before is null || await Snapshot(repo) is not { } after ? [] : WorkSnapshot.Changed(before, after);
+            var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
+            var touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();
             // A design it made: Claude sees it once, as Crew draws it, and fixes what looks wrong.
             if (before is not null && answer is not null && touched.Where(p => DesignShots.Is(p) && File.Exists(Path.Combine(repo, p))).Take(2).ToList() is { Count: > 0 } designs)
             {
                 answer = await LookAtDesignsAsync(repo, id, run, state, history, asked, answer, designs, Written, Stepped);
-                if (await Snapshot(repo) is { } looked) touched = WorkSnapshot.Changed(before, looked);
+                if (await SnapshotsAsync(repos) is { } looked)
+                {
+                    touchedIn = TouchedIn(before, looked);
+                    touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();
+                }
             }
             if (touched.Count > 0)
             {
-                Log.Write($"git ask: {touched.Count} file(s) changed in {Name(repo)}");
-                if (repo == _repo) _ = RefreshAsync();
+                Log.Write($"git ask: {string.Join(", ", touchedIn.Select(t => $"{t.Files.Count} file(s) changed in {Name(t.Repo)}"))}");
+                if (repo == _repo || _link is not null) _ = RefreshAsync();
+                if (_link is not null) _ = ReadOtherFilesAsync();
             }
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
@@ -723,11 +746,12 @@ internal sealed partial class GitPage
                 var card = NewCard(repo, id, single, request);
                 cards.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now, Plan: [single.Message, ""]));
             }
+            if (link is not null && touchedIn.Count > 0) cards.Add(TouchedTurn(touchedIn));
             var agents = answer?.Agents ?? [];
             var children = agents.Select(a => GitThread.New(a.Plan.From, DateTimeOffset.Now, parentId: id, task: a.Task, title: a.Title)).ToList();
             foreach (var child in children) cards.Add(new ChatTurn(AgentRole, child.Id, DateTimeOffset.Now));
-            var working = cards.Count > 0;
-            if (!answeredReadOnly) cards.AddRange((answer?.Run ?? []).Select(RunTurn)); // shown with Run: nothing starts without the click
+            var working = cards.Any(c => c.Role != TouchedRole);
+            if (!answeredReadOnly) cards.AddRange((answer?.Run ?? []).Select(c => RunTurn(c, link))); // shown with Run: nothing starts without the click
             Change(repo, id, t => t with
             {
                 Turns = [.. t.Turns, turn, .. cards],
@@ -738,7 +762,7 @@ internal sealed partial class GitPage
                 Session = answer is null ? t.Session : answer.Session is { } ran ? ran with { Turns = t.Turns.Count + 1 } : null,
             });
             foreach (var change in cards.Where(c => c.Role == ChangeRole)) _ = RunChangeAsync(_cards[change.Text]); // Auto: it starts at once (a compare's all together)
-            if (answer?.Open is { Count: > 0 } opens && repo == _repo) OpenAll(repo, opens);
+            if (answer?.Open is { Count: > 0 } opens && repo == ChatRepo) OpenAll(repo, opens);
             for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], request);
         }
         catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
@@ -772,7 +796,7 @@ internal sealed partial class GitPage
         {
             run.Writing = false;
             _activity[id] = _activity[id] with { Label = "Checking", Detail = "the design" };
-            if (id == _threadId && repo == _repo) ShowWorking();
+            if (id == _threadId && repo == ChatRepo) ShowWorking();
             var (pictures, shows, broken) = (new List<string>(), new List<string>(), new List<string>());
             foreach (var design in designs)
             {
@@ -840,6 +864,7 @@ internal sealed partial class GitPage
             return;
         }
         if (repo != _repo) return; // another repo was picked meanwhile
+        ScopeChat(repo);
         var local = _branches.Any(b => b.Name == branch);
         if (local && branch != _selBranch) SelectBranch(branch);
         // The plan is about the task: a commit or file left picked on screen isn't part of it (their chips come off, as ×).
@@ -858,6 +883,7 @@ internal sealed partial class GitPage
         RunRole => $"(You offered to run: {t.Text})",
         ReportRole => $"(The agent \"{t.By}\" reported back: {t.Text})",
         TaskRole => "",
+        TouchedRole => "",
         FailedRole => t.Plan is { Count: > 4 } failed ? $"({t.Text} failed: {string.Join(", ", failed.Skip(4))})" : "",
         TodoRole => $"(The open review comments on pull request #{t.Text}, as a list.)",
         ResolveRole => $"({t.Text}: its conflicts, resolved with Claude one by one.)",
@@ -893,7 +919,7 @@ internal sealed partial class GitPage
             TodoSettled(repo, id);
             SendQueued(repo, id);
         }
-        if (repo == _repo && id == _threadId) ShowWorking();
+        if (repo == ChatRepo && id == _threadId) ShowWorking();
     }
 
     // ---- Queued messages (design Q3-Q4) ------------------------------------------------------------------------------
@@ -923,7 +949,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(_queueWhen, 1);
         Grid.SetColumn(_sendComments, 1);
         _sendComments.VerticalAlignment = VerticalAlignment.Center;
-        _sendComments.Click += (_, _) => SendComments(_repo, _threadId, QueueOf(_repo, _threadId).Where(q => q.Note is not null).ToList());
+        _sendComments.Click += (_, _) => SendComments(ChatRepo, _threadId, QueueOf(ChatRepo, _threadId).Where(q => q.Note is not null).ToList());
         head.Children.Add(_queueCount);
         head.Children.Add(_queueWhen);
         head.Children.Add(_sendComments);
@@ -945,7 +971,7 @@ internal sealed partial class GitPage
         if (RunCrewCommand(_ask.Input.Text)) return;
         var text = _ask.Request().Trim();
         if (text.Length == 0 || _repo.Length == 0) return;
-        var (repo, id) = (_repo, _threadId);
+        var (repo, id) = (ChatRepo, _threadId);
         var list = QueueOf(repo, id);
         var item = new Queued(Guid.NewGuid().ToString("N"), text);
         if (now) list.Insert(0, item); else list.Add(item);
@@ -969,7 +995,7 @@ internal sealed partial class GitPage
     /// <summary>The thread is done: its next queued message is asked there (once, on the page's next turn).</summary>
     private void SendQueued(string repo, string id)
     {
-        if (repo != _repo || Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list)) return;
+        if (repo != ChatRepo || Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list)) return;
         // Comments on lines are held: they go with Send, not by themselves.
         if (list.FirstOrDefault(q => q.Note is null) is not { } next) return;
         list.Remove(next);
@@ -980,7 +1006,7 @@ internal sealed partial class GitPage
     /// <summary>The thread on screen's queue over the box: kept rows re-arranged, new ones built, gone ones dropped.</summary>
     private void ShowQueue()
     {
-        var list = _repo.Length > 0 && _listView.Visibility != Visibility.Visible && _queued.TryGetValue(_repo + "|" + _threadId, out var l) ? l : [];
+        var list = _repo.Length > 0 && _listView.Visibility != Visibility.Visible && _queued.TryGetValue(ChatRepo + "|" + _threadId, out var l) ? l : [];
         var ids = list.Select(q => q.Id).ToHashSet();
         foreach (var gone in _queueRowViews.Keys.Where(k => !ids.Contains(k)).ToList())
         {
@@ -989,7 +1015,7 @@ internal sealed partial class GitPage
         }
         for (var i = 0; i < list.Count; i++)
         {
-            if (!_queueRowViews.TryGetValue(list[i].Id, out var view)) view = _queueRowViews[list[i].Id] = QueueRow(_repo, _threadId, list[i]);
+            if (!_queueRowViews.TryGetValue(list[i].Id, out var view)) view = _queueRowViews[list[i].Id] = QueueRow(ChatRepo, _threadId, list[i]);
             view.Number.Text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             var at = _queueRows.Children.IndexOf(view.Row);
             if (at == i) continue;
@@ -1044,10 +1070,11 @@ internal sealed partial class GitPage
     {
         var id = _threadId;
         var list = _listView.Visibility == Visibility.Visible;
-        if (!list && _repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(_repo, id))
+        if (!list && _repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(ChatRepo, id))
         {
             _status.Show(a.Label, a.Detail, a.Since, a.By, _steps.GetValueOrDefault(id) ?? NoSteps);
-            _ask.SetStop(() => StopThread(_repo, id));
+            var repo = ChatRepo;
+            _ask.SetStop(() => StopThread(repo, id));
         }
         else
         {
@@ -1149,7 +1176,7 @@ internal sealed partial class GitPage
     /// </summary>
     private void DoIt(string repo, string id, ChatTurn answer)
     {
-        if (repo != _repo || Busy(repo, id) || Thread(repo, id) is not { } thread) return;
+        if (repo != ChatRepo || Busy(repo, id) || Thread(repo, id) is not { } thread) return;
         if (!DoItShows(thread, answer.At)) return; // something came after it meanwhile
         if (!ToAuto()) { ShowDoIts(); return; }
         Ask(GitAssist.DoIt, followUp: true, into: id, carryOut: answer);
@@ -1253,13 +1280,13 @@ internal sealed partial class GitPage
     private void ShowSuggestions()
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: starters");
-        var state = State();
+        var state = ChatState();
         var auto = GitAssist.Auto(_host.Settings);
-        var branch = _selBranch ?? _current;
-        _startTitle.Text = branch.Length > 0 ? $"What should Claude do on {branch}?" : "What should Claude do?";
-        _startSub.Text = auto ? "It reads the repo. In Auto it commits each change for you to review." : "It reads the repo and answers. Read only changes nothing.";
+        var branch = ChatBranch;
+        _startTitle.Text = state.Linked is { } linked ? $"What should Claude do in {linked.Name}?" : branch.Length > 0 ? $"What should Claude do on {branch}?" : "What should Claude do?";
+        _startSub.Text = state.Linked is { } all ? (auto ? $"It works across all {all.Parts.Count} repos." : $"It reads all {all.Parts.Count} repos and answers. Read only changes nothing.") : auto ? "It reads the repo. In Auto it commits each change for you to review." : "It reads the repo and answers. Read only changes nothing.";
 
-        var starters = _repo.Length > 0 ? GitAssist.Starters(state, MainBranch(), auto) : new GitStarters("", []);
+        var starters = state is { Linked: { } its, SelectedCommit: null } ? GitAssist.LinkedStarters(its, auto) : _repo.Length > 0 ? GitAssist.Starters(state, MainBranch(), auto) : new GitStarters("", []);
         _startLabel.Text = starters.Label.ToUpperInvariant();
         _startLabel.Visibility = _starterGrid.Visibility = starters.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var kinds = starters.Items.Select(s => s.Kind).ToHashSet();
@@ -1288,7 +1315,7 @@ internal sealed partial class GitPage
             Grid.SetColumn(view.Card, i % 2);
         }
 
-        var chores = _repo.Length > 0 ? GitAssist.Suggestions(state, MainBranch(), DateTimeOffset.Now, PrFeedbackNow()) : [];
+        var chores = _repo.Length > 0 && ChatLink is null && ChatRepo == _repo ? GitAssist.Suggestions(state, MainBranch(), DateTimeOffset.Now, PrFeedbackNow()) : [];
         var texts = chores.Select(c => c.Text).ToHashSet();
         foreach (var gone in _choreChips.Keys.Where(k => !texts.Contains(k)).ToList())
         {
@@ -1329,6 +1356,14 @@ internal sealed partial class GitPage
 
     // ---- @ in the box: files, branches, issues ------------------------------------------------------------------------
 
+    /// <summary>What the chat is about, by name: the linked project, or the repository.</summary>
+    private string ChatName => ChatLink?.Name ?? Name(ChatRepo);
+
+    private void LoadChatFiles()
+    {
+        foreach (var repo in ChatLink?.Repos ?? [ChatRepo]) _ = LoadFilesAsync(repo);
+    }
+
     private readonly Dictionary<string, IReadOnlyList<string>> _repoFiles = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The repo's files (git ls-files), read once a repo, the first time the box is used.</summary>
@@ -1355,7 +1390,7 @@ internal sealed partial class GitPage
     private IReadOnlyList<SlashCommand> SlashAll()
     {
         var provider = GitAssist.Model(_host.Settings).Provider;
-        var key = _repo + "|" + provider;
+        var key = ChatRepo + "|" + provider;
         if (_slash is { } kept && kept.Key == key) return kept.All;
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: / commands");
         string? toml = null;
@@ -1367,7 +1402,7 @@ internal sealed partial class GitPage
         }
         var profile = ClaudeSkills.ConfigDir(toml, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         var dirs = new List<string>();
-        if (_repo.Length > 0) dirs.Add(System.IO.Path.Combine(_repo, ".claude", "skills"));
+        if (_repo.Length > 0) dirs.Add(System.IO.Path.Combine(ChatRepo, ".claude", "skills"));
         dirs.Add(System.IO.Path.Combine(profile, "skills"));
         var all = ClaudeSkills.All(ClaudeSkills.Read(dirs));
         _slash = (key, all);
@@ -1400,7 +1435,7 @@ internal sealed partial class GitPage
         var list = new List<Crew.Core.Issues.MentionSuggestion>();
         bool Has(string s) => s.Contains(partial, StringComparison.OrdinalIgnoreCase);
         int Rank(string s) => s.StartsWith(partial, StringComparison.OrdinalIgnoreCase) ? 0 : System.IO.Path.GetFileName(s.TrimEnd('/')).StartsWith(partial, StringComparison.OrdinalIgnoreCase) ? 1 : 2;
-        var files = _repoFiles.GetValueOrDefault(_repo) ?? [];
+        var files = ChatLink is { } link ? link.Repos.SelectMany(r => (_repoFiles.GetValueOrDefault(r) ?? []).Select(f => Name(r) + "/" + f)).ToList() : _repoFiles.GetValueOrDefault(ChatRepo) ?? [];
         if (partial.Length > 0)
         {
             var folders = files.Select(f => f.LastIndexOf('/') is var at and > 0 ? f[..(at + 1)] : null).OfType<string>()

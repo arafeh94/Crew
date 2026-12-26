@@ -146,6 +146,7 @@ internal sealed partial class GitPage
         ShowRepoCaption();
         Repos();
         ShowTop();
+        ResetAssistant(); // the chat is the linked project's, or this repository's
         ShowCommit();
         ShowParts();
         ShowRun();

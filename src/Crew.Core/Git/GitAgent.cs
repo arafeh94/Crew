@@ -12,7 +12,8 @@ namespace Crew.Core.Git;
 public sealed record GitPlan(string Branch, string From, IReadOnlyList<string> Steps, string Message);
 
 /// <summary>A command Ask Claude offers to run in the developer's own folder: Crew runs it in a terminal on a click.</summary>
-public sealed record GitCommand(string Title, string Command);
+/// <param name="Repo">In a linked project: the name of the repository it runs in.</param>
+public sealed record GitCommand(string Title, string Command, string? Repo = null);
 
 /// <summary>How an agent's run ended: what it said, and "passed", "failed" or "not run" for its tests (null: it didn't say).</summary>
 public sealed record GitReport(string Text, string? Tests);
@@ -96,7 +97,7 @@ public static partial class GitAgent
               "type": "array",
               "items": {
                 "type": "object",
-                "properties": { "title": { "type": "string" }, "command": { "type": "string" } },
+                "properties": { "title": { "type": "string" }, "command": { "type": "string" }, "repo": { "type": "string" } },
                 "required": ["command"]
               }
             },
@@ -199,6 +200,22 @@ public static partial class GitAgent
         opens each in a tab of Files, the first in front. A file a change of yours creates opens by itself when it lands.
         """;
 
+    /// <summary>
+    /// The prompt's part for a linked project (several repositories worked on as one): what "the repository's folder"
+    /// means in the guides above, and how to name what's in each.
+    /// </summary>
+    public const string LinkedGuide = """
+        These repositories are one product, linked in Crew: work across all of them as the task needs (an API and the page
+        that uses it), in one go. Where you were told "the repository" or "the repository's folder", it means every folder
+        listed here: reading, editing and running commands in each is expected; anything outside them stays off limits.
+        You start in the first one's folder: reach the others by their full paths (git -C <folder>, or cd there first).
+        Each is its own git repository with its own branch and commits. Before you change one, read its CLAUDE.md or
+        AGENTS.md when it has one: only the first one's was loaded for you.
+        Always name files with their repository first, in "answer" and in "open": `shop_web/src/app.ts:42`. In "run", add
+        "repo", the repository's name, to each command: it runs in that one's folder. For a run's log (terminal_output) name
+        that repository as the project. Do the work yourself: never "agents" here.
+        """;
+
     public const string NextGuide = """
         Add "next": up to 3 follow-ups the developer is likely to want after this answer, each an instruction under 45
         characters ("Add a test for it", "Open a PR"). None when nothing obvious follows.
@@ -266,7 +283,8 @@ public static partial class GitAgent
             var title = DiffReview.S(item, "title").Trim();
             if (title.Length == 0) title = command;
             if (title.Length > 40) title = title[..39].TrimEnd() + "…";
-            if (runs.All(r => r.Command != command)) runs.Add(new GitCommand(title, command));
+            var repo = DiffReview.S(item, "repo").Trim();
+            if (runs.All(r => r.Command != command || (r.Repo ?? "") != repo)) runs.Add(new GitCommand(title, command, repo.Length > 0 ? repo : null));
             if (runs.Count == MaxRun) break;
         }
         return runs;

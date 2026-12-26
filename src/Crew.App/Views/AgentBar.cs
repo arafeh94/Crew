@@ -22,7 +22,8 @@ namespace Crew.App.Views;
 internal sealed class AgentBar
 {
     /// <summary>A chip over the prompt: what the agent works with. <paramref name="Remove"/> null: it can't be taken off.</summary>
-    public sealed record ContextItem(string Key, string Glyph, string Label, Action? Remove);
+    /// <param name="Open">It opens something instead (a menu, at the chip): no ×.</param>
+    public sealed record ContextItem(string Key, string Glyph, string Label, Action? Remove, Action<FrameworkElement>? Open = null);
 
     private readonly Button _attach = IconButton("\uE723", "Attach files");
     private readonly Button _send = RoundButton("\uE74A", "Send");
@@ -32,6 +33,7 @@ internal sealed class AgentBar
     private readonly PullRequestsPage.WrapRow _context = new() { Spacing = 6, LineSpacing = 6, Visibility = Visibility.Collapsed };
     private readonly Dictionary<string, Button> _contextChips = [];
     private readonly Dictionary<string, Action?> _removers = [];
+    private readonly Dictionary<string, Action<FrameworkElement>?> _openers = [];
     private readonly Border _drop;
     private Action? _stop;
     private bool _inputShown = true;
@@ -190,6 +192,7 @@ internal sealed class AgentBar
             _context.Children.Remove(_contextChips[gone]);
             _contextChips.Remove(gone);
             _removers.Remove(gone);
+            _openers.Remove(gone);
         }
         for (var i = 0; i < items.Count; i++)
         {
@@ -198,14 +201,15 @@ internal sealed class AgentBar
             if (!_contextChips.TryGetValue(item.Key, out var chip))
             {
                 var key = item.Key;
-                chip = _contextChips[key] = ComposerKit.Chip(text, accent: true, glyph: item.Glyph, small: true);
-                chip.Click += (_, _) => { if (_removers.GetValueOrDefault(key) is { } remove) remove(); };
+                var made = chip = _contextChips[key] = ComposerKit.Chip(text, accent: true, glyph: item.Glyph, small: true);
+                made.Click += (_, _) => { if (_openers.GetValueOrDefault(key) is { } open) open(made); else if (_removers.GetValueOrDefault(key) is { } remove) remove(); };
             }
             else ComposerKit.SetChip(chip, item.Glyph, text);
             _removers[item.Key] = item.Remove;
+            _openers[item.Key] = item.Open;
             // One that can't be taken off is only a label: no hover, no click, no tab stop.
-            chip.IsHitTestVisible = chip.IsTabStop = item.Remove is not null;
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, item.Remove is null ? item.Label : "Take off " + item.Label);
+            chip.IsHitTestVisible = chip.IsTabStop = item.Remove is not null || item.Open is not null;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, item.Open is not null ? "Ask about " + item.Label : item.Remove is null ? item.Label : "Take off " + item.Label);
             var at = _context.Children.IndexOf(chip);
             if (at == i) continue;
             if (at >= 0) _context.Children.RemoveAt(at);

@@ -101,7 +101,7 @@ internal sealed partial class GitPage
             _issueBar.Visibility = Visibility.Collapsed;
             return;
         }
-        _issueShown = (_repo, thread.Id, key);
+        _issueShown = (ChatRepo, thread.Id, key);
         _issueBar.Visibility = Visibility.Visible;
         var p = P;
 
@@ -135,7 +135,7 @@ internal sealed partial class GitPage
         Hint(_stepChips[IssueStep.Plan], thread.Marked(IssueFlow.PlanPosted) ? $"Posted on {key}" : "Post to Jira");
 
         // The next step as a button, while nothing runs. Build's Do it already shows under the plan when that's the last answer.
-        var go = next is { } n && !thread.IsWorking && !Busy(_repo, thread.Id) ? GoOf(thread, n, done) : null;
+        var go = next is { } n && !thread.IsWorking && !Busy(ChatRepo, thread.Id) ? GoOf(thread, n, done) : null;
         if (go is { } g) Relabel(_stepGo, g.Glyph, g.Label);
         _stepGo.Visibility = go is null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -178,7 +178,7 @@ internal sealed partial class GitPage
     /// <summary>An open pull request from the thread's branch (or naming its issue) that the thread doesn't know yet: linked.</summary>
     private void LinkOpenPr(GitThread thread)
     {
-        if (thread.PrNumber is not null || thread.IssueKey is not { } key || _prsRepo != _repo || _prLists.GetValueOrDefault("open") is not { } open) return;
+        if (thread.PrNumber is not null || thread.IssueKey is not { } key || _prsRepo != _repo || ChatRepo != _repo || _prLists.GetValueOrDefault("open") is not { } open) return;
         if (PullRequests.ForIssue([.. open.Select(x => x.Pr)], key, thread.Branch) is not { } pr) return;
         var (repo, id) = (_repo, thread.Id);
         _root.DispatcherQueue.TryEnqueue(() => Change(repo, id, t => t with { PrNumber = t.PrNumber ?? pr.Number }));
@@ -210,7 +210,7 @@ internal sealed partial class GitPage
 
     private void RunStep(IssueStep step, FrameworkElement at)
     {
-        if (_issueShown is not { } s || s.Repo != _repo || Thread(s.Repo, s.Id) is not { } thread) return;
+        if (_issueShown is not { } s || s.Repo != ChatRepo || Thread(s.Repo, s.Id) is not { } thread) return;
         if (thread.IsWorking || Busy(s.Repo, s.Id)) { Toast(_root, "Claude is still working on this thread."); return; }
         var done = IssueFlow.Done(thread, ChangeRole);
         switch (step)
@@ -461,7 +461,9 @@ internal sealed partial class GitPage
             Toast(_root, $"Couldn't open {Name(repo)}: {First(ex.Message)}", error: true);
             return;
         }
-        if (repo != _repo || Thread(id) is null) return;
+        if (repo != _repo) return;
+        ScopeChat(_host.GitThreads.Get(repo, id)?.Link is null ? repo : null);
+        if (Thread(id) is null) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         OpenThread(id);
     }

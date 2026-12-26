@@ -82,6 +82,7 @@ internal sealed partial class GitPage
         var rows = PrTodo.From(b.Threads);
         if (rows.Count == 0) { Toast(_root, $"#{b.Number} has no open comments now."); return; }
         if (_aiFolded) FoldAssistant(false);
+        ScopeChat(_repo);
         NewThread();
         var (repo, id) = (_repo, _threadId);
         Change(repo, id, t => t with
@@ -393,6 +394,7 @@ internal sealed partial class GitPage
             requests.Add(PrChecks.Request(b.Number, check, log));
         }
         if (repo != _repo) return;
+        ScopeChat(repo);
         var labels = string.Join(", ", failed.Select(c => c.Label));
         Ask($"Fix CI: {labels} failed on #{b.Number}", title: $"Fix CI on #{b.Number}", attach: new AskFrom.Attached("CI log", string.Join("\n\n", requests)));
     }

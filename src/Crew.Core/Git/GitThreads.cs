@@ -22,10 +22,11 @@ public static class GitThreadState
 /// <param name="PrNumber">The pull request made from the thread's branch, once there is one.</param>
 /// <param name="Session">The model's session behind the last answer, which the next question carries on.</param>
 /// <param name="Marks">What was done outside the turns (<see cref="IssueFlow.PlanPosted"/>, <see cref="IssueFlow.Reported"/>).</param>
+/// <param name="Link">The linked project the thread is about, all its repositories (kept with its first one's threads); null: the repo's own.</param>
 public sealed record GitThread(string Id, string Title, string Branch, DateTimeOffset Created, DateTimeOffset Updated,
     string State, string? Status, IReadOnlyList<ChatTurn> Turns, string? ParentId = null, string? Task = null,
     IReadOnlyList<string>? Next = null, string? IssueKey = null, int? PrNumber = null, IReadOnlyList<string>? Marks = null,
-    GitSession? Session = null)
+    GitSession? Session = null, string? Link = null)
 {
     public bool IsAgent => ParentId is not null;
     public bool IsWorking => State == GitThreadState.Working;

@@ -112,6 +112,7 @@ internal sealed partial class GitPage
             return;
         }
         App.ShowGit();
+        ScopeChat(repo); // its files and trace are named from its folder
         var output = session.Tail(RunFailure.MostTail * 2);
         var tail = RunFailure.Tail(output);
         var refs = RunFailure.Refs(output, repo, rel => File.Exists(Path.Combine(repo, rel.Replace('/', '\\'))));

@@ -41,6 +41,26 @@ public class GitAssistTests
     }
 
     [Fact]
+    public void A_linked_project_names_every_repository_and_starts_no_agents()
+    {
+        var state = new GitState("Shop", "main", false, [], [], OpenFile: "shop_web/src/app.ts", On: "shop_web",
+            Linked: new LinkedChat("Shop", [new LinkedPart("shop_backend", "C:/a/shop_backend", "main", false, ["Use uv"]), new LinkedPart("shop_web", "C:/a/shop_web", "dev", true)]));
+        var prompt = GitAssist.Prompt(state, [], "add it", Now, reads: true, changes: true);
+        Assert.Contains("- shop_backend: C:/a/shop_backend, on main\n", prompt.ReplaceLineEndings("\n"));
+        Assert.Contains("- shop_web: C:/a/shop_web, on dev (uncommitted changes)", prompt);
+        Assert.Contains("You're in shop_backend's folder.", prompt);
+        Assert.Contains("Open on screen: shop_web/src/app.ts", prompt);
+        Assert.Contains("notes for shop_backend", prompt);
+        Assert.DoesNotContain("Repository: Shop", prompt);
+        Assert.DoesNotContain("linked in Crew", GitAssist.Prompt(state with { Linked = null }, [], "add it", Now, reads: true));
+
+        var json = System.Text.Json.JsonDocument.Parse("""{"answer":"ok","agents":[{"title":"t","task":"x"}],"run":[{"title":"Web","command":"npm run dev","repo":"shop_web"},{"title":"Api","command":"npm run dev","repo":"shop_backend"}]}""").RootElement;
+        var answer = GitAgent.Parse(new AskResult(null, json, null, null, null, 0), "", [])!;
+        Assert.Null(answer.Agents);
+        Assert.Equal(["shop_web", "shop_backend"], answer.Run!.Select(r => r.Repo));
+    }
+
+    [Fact]
     public void Prompt_has_the_state_the_history_and_a_cut_diff()
     {
         var commit = new LogCommit("9c1f2b0aaaa", ["1e44d6a"], "Ahmad", Now.AddHours(-3), "FeedRow: refit");
