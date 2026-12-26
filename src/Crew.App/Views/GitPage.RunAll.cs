@@ -31,6 +31,33 @@ internal sealed partial class GitPage
     private readonly Button _runAllMore = ToolButton("\uE70D", "Run options", glyphSize: 11, size: 32);
     private readonly StackPanel _runAllBox = new() { Orientation = Orientation.Horizontal, Spacing = 2, Visibility = Visibility.Collapsed };
     private bool _runningAll;
+    private CancellationTokenSource? _runAllStop;
+
+    /// <summary>
+    /// A run that just started: what it started with is kept for Reload, and its row says when it's up (any run, also one
+    /// started on its own).
+    /// </summary>
+    private async Task FollowRunAsync(string repo, string terminal, Task<string> stamp)
+    {
+        UpAt.Remove(repo);
+        RunStamps.Remove(repo);
+        ProjectRunsChanged?.Invoke();
+        var up = WatchUpAsync(repo, terminal);
+        RunsUp[repo] = up;
+        RunStamps[repo] = await stamp;
+        await up;
+    }
+
+    /// <summary>Each repository's last run coming up: true once it answers. UI thread only.</summary>
+    private static readonly Dictionary<string, Task<bool>> RunsUp = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether the repository's run is up, waiting until it is; false when it failed, or Stop all was clicked.</summary>
+    private static async Task<bool> UpAsync(string repo, CancellationToken stop)
+    {
+        if (!RunsUp.TryGetValue(repo, out var up)) return false;
+        try { return await up.WaitAsync(stop); }
+        catch (OperationCanceledException) { return false; }
+    }
 
     private StackPanel RunAllButton()
     {
@@ -104,48 +131,80 @@ internal sealed partial class GitPage
         await RunAllAsync(everything: false);
     }
 
+    /// <summary>Whether ▶ has a command to run in the repository: a module of shared code has none.</summary>
+    private async Task<bool> CanRunAsync(string repo)
+    {
+        var s = ProjectOf(repo);
+        try
+        {
+            var guess = await Task.Run(() => GuessRunOf(repo, s));
+            return ProjectRuns.RunOf(s, guess).Command.Length > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return s.RunCommand.Trim().Length > 0; }
+    }
+
     /// <summary>
     /// Starts what isn't running and starts again what changed since it started (<paramref name="everything"/>: all of
-    /// them). One that waits for another starts once that one is up; if that one fails it doesn't start, and a toast says so.
+    /// them). One that waits for another starts once that one is up; if that one fails it doesn't start, and a toast
+    /// says so. A repository with nothing to run is left out, and nobody waits for it. Stop all ends the waiting too.
     /// </summary>
     private async Task RunAllAsync(bool everything)
     {
         if (_link is not { } link || _runningAll) return;
         _runningAll = true;
         ShowRunAll();
+        var stop = (_runAllStop = new CancellationTokenSource()).Token;
         var was = link.Repos.Where(r => RunningOf(r) is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var up = new Dictionary<string, Task<bool>>(StringComparer.OrdinalIgnoreCase);
         var started = new List<string>();
         try
         {
-            Task<bool> Start(string repo) => up.TryGetValue(repo, out var t) ? t : up[repo] = StartAsync(repo);
+            var can = await Task.WhenAll(link.Repos.Select(async r => (Repo: r, Can: await CanRunAsync(r))));
+            var runs = can.Where(c => c.Can).Select(c => c.Repo).ToList();
+            if (runs.Count == 0)
+            {
+                Toast(_root, $"Nothing to run in {link.Name} yet", error: true, ("Set", () => _ = OpenProjectTabAsync(link.Repos[0], "Run")));
+                return;
+            }
+            // Each one started (or left as it is); whether it's up can take longer, and only the ones after it wait for that.
+            var launched = runs.ToDictionary(r => r, _ => new TaskCompletionSource(), StringComparer.OrdinalIgnoreCase);
+            var up = runs.ToDictionary(r => r, _ => new TaskCompletionSource<bool>(), StringComparer.OrdinalIgnoreCase);
             async Task<bool> StartAsync(string repo)
             {
-                await Task.Yield(); // in the table before it asks for the one it waits for
-                if (link.WaitsFor(repo) is { } first && !was.Contains(repo))
+                if (link.WaitsFor(repo) is { } first && up.TryGetValue(first, out var firstUp) && !was.Contains(repo))
                 {
                     WaitingFor[repo] = first;
-                    ProjectRunsChanged?.Invoke();
+                    ShowParts();
                     bool ok;
-                    try { ok = await Start(first); }
-                    finally { WaitingFor.Remove(repo); ProjectRunsChanged?.Invoke(); }
+                    try { ok = await firstUp.Task; }
+                    finally { WaitingFor.Remove(repo); ShowParts(); }
+                    if (stop.IsCancellationRequested) return false;
                     if (!ok)
                     {
                         Toast(_root, $"{Name(repo)} didn't start: {Name(first)} isn't running", error: true);
                         return false;
                     }
                 }
-                if (was.Contains(repo) && !everything && !await ChangedSinceStartAsync(repo)) return true;
-                started.Add(repo);
-                UpAt.Remove(repo);
-                await RunRepoAsync(_runAll, repo);
-                return await UpAsync(repo);
+                if (!was.Contains(repo) || everything || await ChangedSinceStartAsync(repo))
+                {
+                    if (stop.IsCancellationRequested) return false;
+                    started.Add(repo);
+                    await RunRepoAsync(_runAll, repo);
+                }
+                launched[repo].TrySetResult();
+                return await UpAsync(repo, stop);
             }
-            var all = link.Repos.Select(Start).ToList();
-            // The button comes back once everything has been started; being up can take longer.
-            _ = Task.WhenAll(all).ContinueWith(_ => ProjectRunsChanged?.Invoke(), TaskScheduler.Default);
-            await Task.WhenAll(all.Select(async t => { try { await t; } catch (Exception ex) { Log.Error("git run all", ex); } }));
+            async Task FollowAsync(string repo)
+            {
+                var ok = false;
+                try { ok = await StartAsync(repo); }
+                catch (Exception ex) { Log.Error("git run all " + Name(repo), ex); }
+                launched[repo].TrySetResult();
+                up[repo].TrySetResult(ok);
+            }
+            foreach (var repo in runs) _ = FollowAsync(repo);
+            await Task.WhenAll(launched.Values.Select(l => l.Task));
             Log.Write($"git run all: {link.Name}: {(started.Count == 0 ? "nothing changed" : "started " + string.Join(", ", started.Select(Name)))}");
+            if (stop.IsCancellationRequested) return;
             if (started.Count == 0) Toast(_root, "Nothing changed since they started", action: ("Reload all", () => _ = RunAllAsync(everything: true)));
             else if (was.Count > 0) Toast(_root, "Reloaded " + string.Join(", ", started.Select(Name)));
         }
@@ -156,32 +215,28 @@ internal sealed partial class GitPage
             ShowParts();
         }
     }
-
     /// <summary>
     /// Waits until the repository's run is up: the address it prints (or Project settings' address) answers. One that
     /// ends without errors counts (a build step), one that fails doesn't; one that says no address in 90 s is let go on.
     /// </summary>
-    private async Task<bool> UpAsync(string repo)
+    private async Task<bool> WatchUpAsync(string repo, string terminal)
     {
-        if (!ProjectTerminals.TryGetValue(repo, out var at) || Terminals.Find(at.Terminal) is not { } session) return false;
+        if (Terminals.Find(terminal) is not { } session) return false;
         var set = ProjectOf(repo).RunAddress.Trim();
         var until = DateTime.UtcNow + UpPatience;
         while (DateTime.UtcNow < until)
         {
+            await Task.Delay(500);
             if (!session.Running) return session.ExitCode == 0;
             var url = set.Length > 0 ? set : ProjectRuns.LocalAddress(session.Tail(8000));
-            if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && await AnswersAsync(uri))
-            {
-                UpAt[repo] = url;
-                ProjectRunsChanged?.Invoke();
-                return true;
-            }
-            await Task.Delay(500);
+            if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || !await AnswersAsync(uri)) continue;
+            UpAt[repo] = url;
+            ProjectRunsChanged?.Invoke();
+            return true;
         }
-        if (!session.Running) return session.ExitCode == 0;
         UpAt[repo] = "";
         ProjectRunsChanged?.Invoke();
-        Log.Write($"git run all: {Name(repo)} gave no address in {UpPatience.TotalSeconds:0} s, going on");
+        Log.Write($"git run: {Name(repo)} gave no address in {UpPatience.TotalSeconds:0} s");
         return true;
     }
 
@@ -200,6 +255,7 @@ internal sealed partial class GitPage
     /// <summary>Stops the runs, each with everything it started; their tabs stay with what they printed.</summary>
     private async Task StopRunsAsync(IReadOnlyList<string> repos)
     {
+        _runAllStop?.Cancel(); // the ones waiting for another don't start either
         var sessions = repos.Select(r => RunningOf(r) is { } at ? Terminals.Find(at.Terminal) : null).OfType<TerminalSession>().ToList();
         foreach (var r in repos) UpAt.Remove(r);
         await Task.WhenAll(sessions.Select(s => Task.Run(s.Stop)));

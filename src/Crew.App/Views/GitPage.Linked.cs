@@ -57,7 +57,11 @@ internal sealed partial class GitPage
         var was = _link;
         (_link, _lastLink) = (null, null);
         if (repo != _repo) await OpenRepoLoggedAsync(repo);
-        else if (was is not null) ShowLink();
+        else if (was is not null)
+        {
+            ShowLink();
+            PlaceChanged();
+        }
     }
 
     private async Task OpenLinkAsync(LinkedProject link, string? repo = null)
@@ -71,6 +75,7 @@ internal sealed partial class GitPage
         else
         {
             ShowLink();
+            PlaceChanged();
             await ReadPartsAsync();
         }
         if (changed) _ = FetchPartsAsync(link);
@@ -335,7 +340,7 @@ internal sealed partial class GitPage
 
     private void PickBranch(string tag)
     {
-        if (_link is not null) _ = SwitchLinkAsync(tag);
+        if (_link is not null) _ = SwitchLinkAsync(tag.StartsWith(OriginTag, StringComparison.Ordinal) ? tag[(tag.IndexOf('/') + 1)..] : tag); // the shown repository's own list, before the others were read
         else if (tag.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(tag[OriginTag.Length..]);
         else if (tag != _current) _ = SwitchAsync(tag);
     }
@@ -343,12 +348,23 @@ internal sealed partial class GitPage
     /// <summary>A branch's right-click in the list: in a linked project, one repository alone, or made in the ones without it.</summary>
     private MenuFlyout? BranchListMenu(BranchDropdown.Row r)
     {
-        if (_link is not { } link || r.Repos is not { } has) return null;
         var menu = new MenuFlyout();
+        void Copy() => menu.Items.Add(MenuItem("Copy name", "\uE8C8", () =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(r.Name);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+        }));
+        if (_link is not { } link || r.Repos is not { } has)
+        {
+            Copy();
+            return menu;
+        }
         menu.Items.Add(MenuItem("Switch", "\uE8AB", () => { _branchDrop.Hide(); PickBranch(r.Tag); }));
         foreach (var repo in has.Where(_ => has.Count > 1))
             menu.Items.Add(MenuItem($"Only in {Name(repo)}", () => { _branchDrop.Hide(); _ = SwitchLinkAsync(r.Name, only: repo); }));
         if (has.Count < link.Repos.Count) menu.Items.Add(MenuItem("Create in the others and switch", "\uE710", () => { _branchDrop.Hide(); _ = SwitchLinkAsync(r.Name, create: true); }));
+        Copy();
         return menu;
     }
 
@@ -373,7 +389,7 @@ internal sealed partial class GitPage
         if (_busy || _link is not { } link || name.Length == 0) return;
         var repos = from is not null ? from.Keys.ToList() : only is not null ? [only] : link.Repos.ToList();
         var bases = from ?? (create ? Parts().ToDictionary(s => s.Repo, BaseOf, StringComparer.OrdinalIgnoreCase) : null);
-        _busy = true; // from the plan on: nothing else may move the repositories under it
+        var mine = _busy = true; // from the plan on: nothing else may move the repositories under it
         ShowSwitching(name);
         try
         {
@@ -393,7 +409,7 @@ internal sealed partial class GitPage
                 changes = answer;
                 ShowSwitching(name);
             }
-            _busy = false;
+            mine = _busy = false; // RunAsync takes it from here
             await RunAsync("", async ct =>
             {
                 var moved = await Task.Run(() => _linked.SwitchAsync(plan, name, changes, ct));
@@ -410,8 +426,9 @@ internal sealed partial class GitPage
         }
         finally
         {
-            _busy = false;
+            if (mine) _busy = false;
             if (_switching) ShowSwitching(null);
+            ShowLinkTop();
         }
     }
 

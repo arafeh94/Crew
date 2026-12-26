@@ -347,14 +347,14 @@ internal sealed partial class GitPage
             return (run, browser && !system ? ProjectRuns.NoOwnBrowser(ProjectEnv(repo)) : ProjectEnv(repo)); // Crew's browser opens it, not the server
         }
         var inputs = CommandInputs.Parse(command);
-        var stamp = await StampAsync(repo, command); // what it starts with: Reload in a linked project compares it
+        var stamp = StampAsync(repo, command); // read beside the start, which doesn't wait for it: what it starts with: Reload in a linked project compares it
         if (last is { } at && !CommandRunner.IsAgent(program) && inputs.All(i => at.Values.ContainsKey(i.Token)))
         {
             var (run, env) = Ready(at.Values);
             var settings = _host.Settings;
             var error = await Task.Run(() => CommandRunner.Run(run, settings, at.Terminal, env)); // waits for the old one to end
             if (error is not null) { Toast(_root, error, error: true); return; }
-            RunStamps[repo] = stamp;
+            _ = FollowRunAsync(repo, at.Terminal, stamp);
             Log.Write($"git files: reloaded {title}");
             OfferFix(at.Terminal, repo, title, command);
             if (browser) OpenWhenUp(repo, at.Terminal, s.RunAddress.Trim(), system, again: true);
@@ -367,7 +367,7 @@ internal sealed partial class GitPage
             MainWindow.OpenDocked(terminal);
             if (CommandRunner.Run(run, _host.Settings, terminal, env) is { } error) return error;
             ProjectTerminals[repo] = (terminal, values);
-            RunStamps[repo] = stamp;
+            _ = FollowRunAsync(repo, terminal, stamp);
             if (Terminals.Find(terminal) is { } session) session.Changed += () => ProjectRunsChanged?.Invoke();
             ProjectRunsChanged?.Invoke();
             Log.Write($"git files: ran {title} ({guess?.Framework ?? "own"}){(browser ? ", for the browser" : "")}");
