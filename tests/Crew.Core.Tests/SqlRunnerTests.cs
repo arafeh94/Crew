@@ -76,11 +76,12 @@ public class SqlRunnerTests
     [Fact]
     public async Task A_run_is_stopped_when_cancelled_even_inside_a_statement()
     {
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        using var cancel = new CancellationTokenSource();
         var watch = System.Diagnostics.Stopwatch.StartNew();
 
-        // Counting forever: only SQLite's interrupt stops it.
-        var r = await Run("SELECT 1; WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c; SELECT 3", ct: cancel.Token);
+        // Counting forever: only SQLite's interrupt stops it. Cancelled once the first statement gave its row, however slow the machine.
+        var r = await Run("SELECT 1; WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c; SELECT 3",
+            new SqlRunOptions(Keep: _ => { cancel.CancelAfter(500); return true; }), cancel.Token);
 
         Assert.True(r.Cancelled);
         Assert.Null(r.Error);
