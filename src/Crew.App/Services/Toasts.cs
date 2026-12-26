@@ -282,6 +282,20 @@ public static class Toasts
     public static void ShowWidget(string title, string body, string widgetId) =>
         Show(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body).BuildNotification());
 
+    /// <summary>
+    /// A widget's crew.reminders notification; a click brings up its tab. One that stays is on screen until dismissed
+    /// (Windows only keeps a reminder up when it has a button), and leaves Action Center once it's out of date.
+    /// </summary>
+    public static void ShowWidgetReminder(Crew.Core.Widgets.WidgetReminder r)
+    {
+        if (!r.Stay) { ShowWidget(r.Title, r.Text, r.Widget); return; }
+        var note = new AppNotificationBuilder().AddArgument(WidgetArg, r.Widget).SetScenario(AppNotificationScenario.Reminder)
+            .AddText(r.Title).AddText(r.Text)
+            .AddButton(new AppNotificationButton("Open").AddArgument(WidgetArg, r.Widget)).BuildNotification();
+        if (r.Until is { } until && until > DateTimeOffset.Now) note.Expiration = until;
+        Show(note);
+    }
+
     /// <summary>A message's Remind me: a click opens its chat. It stays on screen until answered, as a reminder does.</summary>
     public static void ShowChatReminder(string title, string body, string chatId) =>
         Show(new AppNotificationBuilder().AddArgument(ChatArg, chatId).SetScenario(AppNotificationScenario.Reminder).AddText(title).AddText(body)

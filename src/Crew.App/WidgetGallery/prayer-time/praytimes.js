@@ -155,25 +155,26 @@
    * days: [{date, t}] (dayTimes per day, soonest first); s: {before, alerts: {fajr: {before, at}}, athkarRemind};
    * place: shown in the text; clock(ms): "2:21 PM"; horizon: how far ahead (ms).
    */
-  function plan(days, s, now, place, clock, horizon = 14 * 3.6e6) {
+  const PLAN_DAYS = 14, LATE = 30 * 60000;
+  function plan(days, s, now, place, clock, horizon = PLAN_DAYS * 864e5) {
     const out = [];
     const where = place ? ` in ${place}` : '';
     for (const { date, t } of days) {
       for (const k of PRAYERS) {
         const a = (s.alerts && s.alerts[k]) || {};
         const at = t[k], name = NAMES[k];
-        if (a.before && s.before > 0) out.push({ id: `${key(date)}-${k}-before`, at: at - s.before * 60000,
+        if (a.before && s.before > 0) out.push({ id: `${key(date)}-${k}-before`, at: at - s.before * 60000, until: at, stay: true,
           title: `${name} in ${s.before} minutes`, text: `${clock(at)}${where}` });
-        if (a.at) out.push({ id: `${key(date)}-${k}-at`, at,
+        if (a.at) out.push({ id: `${key(date)}-${k}-at`, at, until: at + LATE, stay: false,
           title: k === 'sunrise' ? 'Sunrise: Fajr time has ended' : `It's time for ${name}`, text: `${clock(at)}${where}` });
       }
       if (s.athkarRemind) {
         const at = Math.min(t.fajr + 20 * 60000, t.sunrise - 5 * 60000);
-        out.push({ id: `${key(date)}-athkar`, at, title: 'Morning athkar', text: 'A few minutes for the morning athkar' });
+        out.push({ id: `${key(date)}-athkar`, at, until: t.sunrise, stay: false, title: 'Morning athkar', text: 'A few minutes for the morning athkar' });
       }
     }
     return out.filter(r => r.at > now && r.at <= now + horizon).sort((a, b) => a.at - b.at);
   }
 
-  return { PRAYERS, NAMES, METHODS, method, methodFacts, times, dayTimes, ymd, addDays, key, weekday, hijri, HIJRI_MONTHS, plan };
+  return { PRAYERS, NAMES, METHODS, method, methodFacts, times, dayTimes, ymd, addDays, key, weekday, hijri, HIJRI_MONTHS, plan, PLAN_DAYS };
 });
