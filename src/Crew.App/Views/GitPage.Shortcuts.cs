@@ -19,6 +19,9 @@ internal sealed partial class GitPage
     private readonly Slot[] _slots = new Slot[QuickSwitch.GridSize];
     private readonly RepoDropdown _slotPicker = new() { Empty = "Every project has a shortcut." };
     private int _slotEditing = -1;
+    // A square is being dragged, or was a moment ago: letting it go isn't a click on it.
+    private bool _slotDragging;
+    private long _slotDropped = -1000;
 
     // Each square owns its brushes (painted once): a change of repository changes their colours in place.
     private sealed record Slot(Button Button, Rectangle Dashes, FontIcon Plus, Grid Filled, TextBlock Letters, Border Link,
@@ -70,7 +73,7 @@ internal sealed partial class GitPage
         {
             if (!dragging)
             {
-                dragging = true;
+                dragging = _slotDragging = true;
                 Canvas.SetZIndex(cell, 1);
             }
             shift.X = Math.Clamp(by, -i * Step(), (_slots.Length - 1 - i) * Step());
@@ -83,7 +86,8 @@ internal sealed partial class GitPage
         {
             startX = null;
             if (!dragging) return;
-            dragging = false;
+            dragging = _slotDragging = false;
+            _slotDropped = Environment.TickCount64;
             var to = Target();
             Canvas.SetZIndex(cell, 0);
             foreach (var c in row.Children)
@@ -119,7 +123,13 @@ internal sealed partial class GitPage
             Finish(drop: true);
             if (held) cell.ReleasePointerCapture(e.Pointer);
         });
-        cell.PointerCaptureLost += (_, _) => Finish(drop: false);
+        // Let go, the button gives the pointer up before the release is heard here, so this is the drop. The same event as
+        // the drag starts is only the button handing the pointer to the cell.
+        On(UIElement.PointerCaptureLostEvent, _ =>
+        {
+            if (cell.PointerCaptures is { Count: > 0 }) return;
+            Finish(drop: true);
+        });
         cell.PointerCanceled += (_, _) => Finish(drop: false);
 #if CREW_TEST
         ResizeGrip.Drags.AddOrUpdate(_slots[i].Button, by => { Move(by); Finish(drop: true); });
@@ -167,6 +177,7 @@ internal sealed partial class GitPage
         Paint(button, bg, bgHover, bgHover, Theme.B(p.Text1), Theme.B(p.Text1), edge, edgeHover);
         button.Click += (_, _) =>
         {
+            if (_slotDragging || Environment.TickCount64 - _slotDropped < 300) return;
             var path = Shortcuts()[i];
             if (path.Length == 0) PickSlot(i, button);
             else if (!Shown(path)) _ = OpenTagAsync(path);
