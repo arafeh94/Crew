@@ -50,6 +50,16 @@ public class QuickSwitchTests
     public void Initials_are_two_letters_that_tell_names_apart(string name, string initials) =>
         Assert.Equal(initials, QuickSwitch.Initials(name));
 
+    [Theory]
+    [InlineData("Turn lms_plan into a tool", "TL")]
+    [InlineData("Check the local database", "CL")]
+    [InlineData("what is this", "Wh")]
+    [InlineData("is it on", "II")]
+    [InlineData("Fix auth/login on dev", "FA")]
+    [InlineData("", "?")]
+    public void A_title_s_letters_skip_the_small_words(string title, string initials) =>
+        Assert.Equal(initials, QuickSwitch.TitleInitials(title));
+
     [Fact]
     public void Used_often_lately_ranks_first()
     {

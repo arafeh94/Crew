@@ -104,7 +104,7 @@ internal sealed partial class GitPage
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Show conversations");
-        _listButton.Click += (_, _) => ShowSide(!SideShown);
+        _listButton.Click += (_, _) => NextSide();
         _backButton = IconButton("\uE72B", "Back");
         // From an agent: to the thread that started it.
         _backButton.Click += (_, _) => { if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent); };
@@ -195,6 +195,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(panel, 1);
         Grid.SetColumnSpan(_sideShade, 2);
         whole.Children.Add(panel);
+        whole.Children.Add(ThreadBoxes());
         whole.Children.Add(_sideShade);
         whole.Children.Add(list);
         panel.RenderTransform = _chatAt;
@@ -395,7 +396,7 @@ internal sealed partial class GitPage
     /// <summary>A new, empty thread on screen (about the branch picked, else the one checked out).</summary>
     private void NewThread()
     {
-        if (_draft is { } d && _threadId == d.Id) { if (!_sideRoom) ShowSide(false); _ask.Focus(); return; }
+        if (_draft is { } d && _threadId == d.Id) { CloseOver(); _ask.Focus(); return; }
         _draft = GitThread.New(ChatBranch, DateTimeOffset.Now) with { Link = ChatLink?.Id };
         OpenThread(_draft.Id);
         _ask.Focus();
@@ -425,7 +426,7 @@ internal sealed partial class GitPage
         conv.Show(thread.Turns, thinking: _asks.ContainsKey(id));
         ShowStarters(thread.Turns.Count == 0);
         MarkShown(before);
-        if (!_sideRoom && _sideOver) ShowSide(false); // picked from over it
+        CloseOver(); // picked from over it
         ShowHeader();
         ShowSideAnswer();
         ShowWorking();
@@ -1482,7 +1483,7 @@ internal sealed partial class GitPage
         if (ClaudeSkills.Typed(text, ClaudeSkills.CrewCommands) is not { } typed) return false;
         if (typed.Command.Name == "btw") { AskAside(typed.Args); return true; }
         _ask.Clear();
-        if (typed.Command.Name == "threads") ShowSide(!SideShown);
+        if (typed.Command.Name == "threads") NextSide();
         else NewThread();
         return true;
     }

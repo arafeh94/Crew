@@ -76,6 +76,17 @@ public static partial class QuickSwitch
         return (words[0][..1] + words[1][..1]).ToUpperInvariant();
     }
 
+    /// <summary>Two letters for a sentence ("Turn lms_plan into a tool": TL): its first two words that say something.</summary>
+    public static string TitleInitials(string title)
+    {
+        var words = title.Split([' ', '/', '\\', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var telling = words.Where(w => !Small.Contains(w)).ToList();
+        return Initials(string.Join(' ', telling.Count > 0 ? telling : [.. words]));
+    }
+
+    private static readonly HashSet<string> Small = new(StringComparer.OrdinalIgnoreCase)
+        { "a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "into", "with", "and", "or", "is", "are", "be", "can", "do", "does", "i", "we", "you", "it", "this", "that", "my", "me", "please" };
+
     /// <summary>
     /// Names ranked by use: <paramref name="latestFirst"/> is every use, the newest first (repeats count); a use counts
     /// less the older it is, so a name used often lately leads.

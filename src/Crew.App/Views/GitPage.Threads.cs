@@ -9,17 +9,20 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Ask Claude's conversations at the side: the repo's threads, newest first under Today / Yesterday / Earlier, each agent
-/// under the thread that started it. Beside the conversation when the panel has the room, sliding over it when it's
-/// narrow; the header's list button shows and hides it. A row is built once a thread and changed in place; the search
+/// under the thread that started it. Three sizes, the header's list button going from one to the next: hidden, a strip of
+/// small boxes, the whole list (beside the conversation when the panel has the room, over it when it's narrow). A row is built once a thread and changed in place; the search
 /// only re-arranges the kept rows.
 /// </summary>
 internal sealed partial class GitPage
 {
     /// <summary>The panel is wide enough for both from here; the list's own width.</summary>
-    private const double SideFrom = 660, SideWidth = 250;
-    /// <summary>Whether the list stands beside the conversation when there's room (kept between runs; at first it does).</summary>
+    private const double SideFrom = 660, SideWidth = 250, BoxesWidth = 60, BoxSize = 36;
+    /// <summary>The size chosen, as <see cref="SideSize"/>'s number (kept between runs; at first the list).</summary>
     private static readonly SavedWidth SideFolded = new("git-chats-folded.txt");
     private readonly Grid _listView = new() { Visibility = Visibility.Collapsed };
+    private readonly Grid _boxView = new() { Visibility = Visibility.Collapsed };
+    private readonly StackPanel _boxesPanel = new() { Spacing = 10, Padding = new Thickness(0, 12, 0, 12) };
+    private readonly Dictionary<string, (Grid Root, Action<GitThread> Show)> _threadBoxes = [];
     /// <summary>Behind the list when it's over the conversation: a click there closes it.</summary>
     private readonly Border _sideShade = new() { Visibility = Visibility.Collapsed };
     private readonly ColumnDefinition _sideColumn = new() { Width = new GridLength(0) };
@@ -27,7 +30,7 @@ internal sealed partial class GitPage
     private readonly Button _sideClose = IconButton("\uE700", "Hide the list");
     private bool _sideRoom, _sideOver;
     /// <summary>Where the list and the conversation are on their way to their places (0: there).</summary>
-    private readonly Microsoft.UI.Xaml.Media.TranslateTransform _sideAt = new(), _chatAt = new();
+    private readonly Microsoft.UI.Xaml.Media.TranslateTransform _sideAt = new(), _boxAt = new(), _chatAt = new();
     private Microsoft.UI.Xaml.Media.Animation.Storyboard? _sideMove;
     private readonly StackPanel _rowsPanel = new() { Spacing = 2, Padding = new Thickness(8, 0, 8, 12) };
     private readonly TextBox _threadSearch = new() { PlaceholderText = "Search" };
@@ -43,7 +46,7 @@ internal sealed partial class GitPage
         var add = IconButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "New thread");
         add.Width = add.Height = 32;
         add.Click += (_, _) => NewThread();
-        _sideClose.Click += (_, _) => ShowSide(false);
+        _sideClose.Click += (_, _) => NextSide();
         _sideClose.Height = 32;
         var top = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 13, 10, 8) };
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -64,12 +67,12 @@ internal sealed partial class GitPage
         Grid.SetColumnSpan(_listView, 2);
         _listView.HorizontalAlignment = HorizontalAlignment.Left;
         _sideShade.Background = Theme.B(p.Page, 0x99);
-        _sideShade.Tapped += (_, _) => ShowSide(false);
+        _sideShade.Tapped += (_, _) => CloseOver();
         _listView.KeyDown += (_, e) =>
         {
             if (e.Key != Windows.System.VirtualKey.Escape || _sideRoom) return;
             e.Handled = true;
-            ShowSide(false);
+            CloseOver();
             _ask.Focus();
         };
         _listView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -80,15 +83,33 @@ internal sealed partial class GitPage
         return _listView;
     }
 
-    private bool SideShown => _sideRoom ? SideFolded.Value != 1 : _sideOver;
+    /// <summary>How much of the conversations shows: the list, nothing, or a strip of small boxes. The numbers are what's kept.</summary>
+    private enum SideSize { List = 0, Hidden = 1, Boxes = 2 }
 
-    /// <summary>Shows or hides the conversations: beside this one (remembered), or over it in a narrow panel.</summary>
-    private void ShowSide(bool show)
+    private static SideSize Side => SideFolded.Value switch { 1 => SideSize.Hidden, 2 => SideSize.Boxes, _ => SideSize.List };
+
+    /// <summary>The whole list shows. A narrow panel hasn't the room for it beside the conversation: there it's over it, until one is picked.</summary>
+    private bool ListShown => _sideRoom ? Side == SideSize.List : _sideOver;
+
+    /// <summary>The strip of boxes stands beside the conversation: chosen, or all a narrow panel has room for.</summary>
+    private bool BoxesShown => Side != SideSize.Hidden && !(_sideRoom && Side == SideSize.List);
+
+    /// <summary>The header's list button: hidden, boxes, the list, and hidden again.</summary>
+    private void NextSide()
     {
-        if (_sideRoom) SideFolded.Save(show ? 0 : 1);
-        else _sideOver = show;
+        var next = ListShown ? SideSize.Hidden : Side == SideSize.Hidden ? SideSize.Boxes : SideSize.List;
+        SideFolded.Save((int)next);
+        _sideOver = !_sideRoom && next == SideSize.List;
         PlaceSide(slide: true);
-        if (show && !_sideRoom) _threadSearch.Focus(FocusState.Programmatic);
+        if (_sideOver) _threadSearch.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>The list goes from over the conversation; the boxes stay.</summary>
+    private void CloseOver()
+    {
+        if (!_sideOver) return;
+        _sideOver = false;
+        PlaceSide(slide: true);
     }
 
     /// <summary>The panel's width changed: past the point where both fit, the list goes beside the conversation or off it.</summary>
@@ -100,30 +121,38 @@ internal sealed partial class GitPage
         PlaceSide();
     }
 
-    /// <param name="slide">The list slides in or out, and the conversation beside it moves along.</param>
+    /// <param name="slide">The list or the boxes slide in or out, and the conversation beside them moves along.</param>
     private void PlaceSide(bool slide = false)
     {
-        var (was, shown) = (_listView.Visibility == Visibility.Visible, SideShown);
-        var column = shown && _sideRoom ? SideWidth : 0;
+        var (listWas, boxesWas) = (_listView.Visibility == Visibility.Visible, _boxView.Visibility == Visibility.Visible);
+        var (list, boxes) = (ListShown, BoxesShown);
+        var column = list && _sideRoom ? SideWidth : boxes ? BoxesWidth : 0;
         // Laid out for its new place at once, so its text wraps once; what's animated is only where it's drawn.
-        var (list, chat, shade) = (was ? _sideAt.X : -SideWidth, _chatAt.X + _sideColumn.Width.Value - column, _sideShade.Visibility == Visibility.Visible ? _sideShade.Opacity : 0);
+        var edge = _chatAt.X + _sideColumn.Width.Value; // where the conversation starts now
+        var listFrom = listWas ? _sideAt.X : _sideRoom ? edge - SideWidth : -SideWidth;
+        var listTo = list ? 0 : _sideRoom ? column - SideWidth : -SideWidth;
+        // The boxes wait under the list while it covers or uncovers them.
+        var boxesFrom = boxesWas ? _boxAt.X : listWas ? 0 : -BoxesWidth;
+        var boxesTo = boxes || list ? 0 : -BoxesWidth;
+        var shade = _sideShade.Visibility == Visibility.Visible ? _sideShade.Opacity : 0;
         _sideMove?.Stop();
         _sideMove = null;
         _sideColumn.Width = new GridLength(column);
         _sideClose.Visibility = _sideRoom ? Visibility.Collapsed : Visibility.Visible;
-        _listView.IsHitTestVisible = _sideShade.IsHitTestVisible = shown;
-        if (shown && !was) Arrange(refresh: true);
+        _listView.IsHitTestVisible = _sideShade.IsHitTestVisible = list;
+        _boxView.IsHitTestVisible = boxes;
+        if (list && !listWas) Arrange(refresh: true);
+        if (boxes && !boxesWas) ArrangeBoxes(refresh: true);
         void Rest()
         {
-            _listView.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
-            _sideShade.Visibility = shown && !_sideRoom ? Visibility.Visible : Visibility.Collapsed;
-            (_sideAt.X, _chatAt.X, _sideShade.Opacity) = (0, 0, 1);
+            _listView.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+            _boxView.Visibility = boxes ? Visibility.Visible : Visibility.Collapsed;
+            _sideShade.Visibility = list && !_sideRoom ? Visibility.Visible : Visibility.Collapsed;
+            (_sideAt.X, _boxAt.X, _chatAt.X, _sideShade.Opacity, _listView.Opacity) = (0, 0, 0, 1, 1);
         }
-        if (!slide || was == shown && _sideAt.X == 0 || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) Rest();
+        if (!slide || list == listWas && boxes == boxesWas && _sideAt.X == 0 && _boxAt.X == 0 || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) Rest();
         else
         {
-            _listView.Visibility = Visibility.Visible;
-            if (!_sideRoom) _sideShade.Visibility = Visibility.Visible;
             var move = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
             void To(DependencyObject what, string property, double from, double to)
             {
@@ -131,16 +160,31 @@ internal sealed partial class GitPage
                 {
                     From = from,
                     To = to,
-                    Duration = TimeSpan.FromMilliseconds(shown ? 220 : 170),
+                    Duration = TimeSpan.FromMilliseconds(list || boxes && !listWas ? 220 : 170),
                     EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
                 };
                 Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(a, what);
                 Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(a, property);
                 move.Children.Add(a);
             }
-            To(_sideAt, "X", list, shown ? 0 : -SideWidth);
-            if (_sideRoom) To(_chatAt, "X", chat, 0);
-            else To(_sideShade, "Opacity", shade, shown ? 1 : 0);
+            if (list || listWas)
+            {
+                _listView.Visibility = Visibility.Visible;
+                To(_sideAt, "X", listFrom, listTo);
+                // Beside the conversation the list opens out of the boxes: it fades in over them as it widens.
+                if (_sideRoom && (boxes || boxesWas)) To(_listView, "Opacity", listWas ? _listView.Opacity : 0, list ? 1 : 0);
+            }
+            if (boxes || boxesWas)
+            {
+                _boxView.Visibility = Visibility.Visible;
+                To(_boxAt, "X", boxesFrom, boxesTo);
+            }
+            if (!_sideRoom && (list || listWas))
+            {
+                _sideShade.Visibility = Visibility.Visible;
+                To(_sideShade, "Opacity", shade, list ? 1 : 0);
+            }
+            if (edge != column) To(_chatAt, "X", edge - column, 0);
             move.Completed += (_, _) =>
             {
                 if (!ReferenceEquals(_sideMove, move)) return; // pressed again meanwhile
@@ -151,14 +195,127 @@ internal sealed partial class GitPage
             _sideMove = move;
             move.Begin();
         }
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_listButton, shown ? "Hide conversations" : "Show conversations");
+        var says = list ? "Hide conversations" : boxes ? "Show all conversations" : "Show conversations";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_listButton, says);
+    }
+
+    /// <summary>The strip: a new conversation, then one box each, the newest first.</summary>
+    private Grid ThreadBoxes()
+    {
+        var p = P;
+        var add = IconButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "New thread");
+        add.Width = add.Height = BoxSize;
+        add.CornerRadius = new CornerRadius(8);
+        add.BorderThickness = new Thickness(1);
+        add.BorderBrush = Theme.B(p.Border);
+        add.Margin = new Thickness(0, 11, 0, 10);
+        add.HorizontalAlignment = HorizontalAlignment.Center;
+        add.Click += (_, _) => NewThread();
+        var line = new Border { Height = 1, Width = 28, Background = Theme.B(p.Border), HorizontalAlignment = HorizontalAlignment.Center };
+        var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Content = _boxesPanel };
+        _boxView.Background = Theme.B(p.Card);
+        _boxView.BorderBrush = Theme.B(p.Border);
+        _boxView.BorderThickness = new Thickness(0, 0, 1, 0);
+        _boxView.Width = BoxesWidth;
+        _boxView.HorizontalAlignment = HorizontalAlignment.Left;
+        _boxView.RenderTransform = _boxAt;
+        Grid.SetColumnSpan(_boxView, 2);
+        foreach (var h in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) }) _boxView.RowDefinitions.Add(new RowDefinition { Height = h });
+        Grid.SetRow(line, 1);
+        Grid.SetRow(scroll, 2);
+        _boxView.Children.Add(add);
+        _boxView.Children.Add(line);
+        _boxView.Children.Add(scroll);
+        return _boxView;
+    }
+
+    /// <summary>Puts the conversations' boxes in their order, building only new ones. An agent has none: the one that started it stands for it.</summary>
+    private void ArrangeBoxes(bool refresh = false)
+    {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: thread boxes");
+        var threads = _repo.Length == 0 ? [] : ChatThreads().Where(t => !t.IsAgent).ToList();
+        foreach (var gone in _threadBoxes.Keys.Where(id => threads.All(t => t.Id != id)).ToList()) _threadBoxes.Remove(gone);
+        Place(_boxesPanel, threads.Select(t => (UIElement)Box(t, refresh)).ToList());
+    }
+
+    /// <summary>A conversation's box, in the repository squares' look: its letters in its colour, outlined when it's the one
+    /// on screen, a ring while it works, a dot when it waits for you.</summary>
+    private Grid Box(GitThread thread, bool refresh)
+    {
+        if (_threadBoxes.TryGetValue(thread.Id, out var kept))
+        {
+            if (refresh) kept.Show(thread);
+            return kept.Root;
+        }
+        var p = P;
+        var id = thread.Id;
+        var tint = Theme.Project(id);
+        var ink = Theme.B(Theme.TextOn(tint));
+        var letters = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var edge = new Microsoft.UI.Xaml.Media.SolidColorBrush();
+        var button = new Button { Width = BoxSize, Height = BoxSize, Padding = new Thickness(0), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Content = letters, HorizontalAlignment = HorizontalAlignment.Center };
+        var over = Theme.B(tint, p.Dark ? (byte)0x48 : (byte)0x36); // a step stronger than Soft on hover
+        Paint(button, Theme.Soft(tint), over, over, ink, ink, edge, ink);
+        button.Click += (_, _) => OpenThread(id);
+        // At the box's corner, on a round of the panel's own colour so it reads over any box.
+        var ring = new ProgressRing { Width = 11, Height = 11, MinWidth = 0, MinHeight = 0, IsActive = true };
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.AccentText) };
+        var state = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = Theme.B(p.Card), Child = new Grid { Children = { ring, dot } }, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -5, 7, 0), IsHitTestVisible = false };
+        var bar = new Border { Width = 3, Height = 22, CornerRadius = new CornerRadius(1.5), Background = Theme.B(p.AccentText), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        var root = new Grid { Children = { button, bar, state } };
+        button.ContextFlyout = ThreadMenu(id, root);
+        void Show(GitThread t)
+        {
+            var on = t.Id == _threadId || Thread(_threadId)?.ParentId == t.Id;
+            letters.Text = QuickSwitch.TitleInitials(t.Title);
+            edge.Color = on ? ink.Color : Theme.B(p.Card, 0).Color;
+            bar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            ring.Visibility = t.IsWorking ? Visibility.Visible : Visibility.Collapsed;
+            dot.Visibility = !t.IsWorking && t.State == GitThreadState.Waiting ? Visibility.Visible : Visibility.Collapsed;
+            state.Visibility = t.IsWorking || t.State == GitThreadState.Waiting ? Visibility.Visible : Visibility.Collapsed;
+            Hint(button, t.Title);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, t.Title);
+        }
+        Show(thread);
+        _threadBoxes[id] = (root, Show);
+        return root;
+    }
+
+    /// <summary>What a conversation's row and box offer on a right-click.</summary>
+    private MenuFlyout ThreadMenu(string id, FrameworkElement at)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var working = Thread(id) is not null && Busy(ChatRepo, id);
+            if (working) menu.Items.Add(MenuItem("Stop", "\uE71A", () => StopThread(ChatRepo, id)));
+            menu.Items.Add(MenuItem("Delete", "\uE74D", async () => await DeleteThreadAsync(id, at), enabled: !working));
+        };
+        return menu;
+    }
+
+    /// <summary>The panel holds these, in this order; the ones already in place aren't touched.</summary>
+    private static void Place(StackPanel panel, List<UIElement> wanted)
+    {
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            if (i < panel.Children.Count && ReferenceEquals(panel.Children[i], wanted[i])) continue;
+            panel.Children.Remove(wanted[i]);
+            panel.Children.Insert(i, wanted[i]);
+        }
+        while (panel.Children.Count > wanted.Count) panel.Children.RemoveAt(panel.Children.Count - 1);
     }
 
     /// <summary>The thread on screen changed: the row left and the one now on show it.</summary>
     private void MarkShown(string before)
     {
         foreach (var id in new[] { before, _threadId })
-            if (_threadRows.TryGetValue(id, out var row) && Thread(id) is { } t) row.Show(t);
+        {
+            if (Thread(id) is not { } t) continue;
+            if (_threadRows.TryGetValue(id, out var row)) row.Show(t);
+            if (_threadBoxes.TryGetValue(t.ParentId ?? id, out var box) && Thread(t.ParentId ?? id) is { } first) box.Show(first);
+        }
     }
 
     /// <summary>Another repo: its rows are its own.</summary>
@@ -167,6 +324,8 @@ internal sealed partial class GitPage
         _rowsPanel.Children.Clear();
         _threadRows.Clear();
         _groupHeads.Clear();
+        _boxesPanel.Children.Clear();
+        _threadBoxes.Clear();
     }
 
     /// <summary>A thread changed: its row and its agent card change in place; the list re-arranges if it's on screen.</summary>
@@ -174,7 +333,15 @@ internal sealed partial class GitPage
     {
         if (_threadRows.TryGetValue(thread.Id, out var row)) row.Show(thread);
         if (_agentCards.TryGetValue(ChatRepo + "|" + thread.Id, out var card)) card.Show(thread);
+        if (_threadBoxes.TryGetValue(thread.Id, out var box)) box.Show(thread);
+        ArrangeShown();
+    }
+
+    /// <summary>The list and the boxes, whichever is on screen, in order again.</summary>
+    private void ArrangeShown()
+    {
         if (_listView.Visibility == Visibility.Visible) Arrange();
+        if (_boxView.Visibility == Visibility.Visible) ArrangeBoxes();
     }
 
     /// <summary>
@@ -208,13 +375,7 @@ internal sealed partial class GitPage
             wanted.Add(Row(t, refresh));
             foreach (var a in agents) wanted.Add(Row(a, refresh));
         }
-        for (var i = 0; i < wanted.Count; i++)
-        {
-            if (i < _rowsPanel.Children.Count && ReferenceEquals(_rowsPanel.Children[i], wanted[i])) continue;
-            _rowsPanel.Children.Remove(wanted[i]);
-            _rowsPanel.Children.Insert(i, wanted[i]);
-        }
-        while (_rowsPanel.Children.Count > wanted.Count) _rowsPanel.Children.RemoveAt(_rowsPanel.Children.Count - 1);
+        Place(_rowsPanel, wanted);
         // Rows of threads that are gone (deleted, trimmed) aren't kept.
         foreach (var gone in _threadRows.Keys.Where(id => all.All(t => t.Id != id)).ToList()) _threadRows.Remove(gone);
         _noThreads.Text = all.Count == 0 ? "No threads yet: ask Claude something, and it's kept here." : "No threads match.";
@@ -275,19 +436,7 @@ internal sealed partial class GitPage
         Hover(row, () => Reach(true), () => Reach(false));
         drop.GotFocus += (_, _) => Reach(true);
         drop.LostFocus += (_, _) => Reach(false);
-        var menu = new MenuFlyout();
-        menu.Opening += (_, _) =>
-        {
-            menu.Items.Clear();
-            var now = Thread(id);
-            var working = now is not null && Busy(ChatRepo, id);
-            if (working)
-            {
-                menu.Items.Add(MenuItem("Stop", "\uE71A", () => StopThread(ChatRepo, id)));
-            }
-            menu.Items.Add(MenuItem("Delete", "\uE74D", async () => await DeleteThreadAsync(id, row), enabled: !working));
-        };
-        row.ContextFlyout = menu;
+        row.ContextFlyout = ThreadMenu(id, row);
         void Show(GitThread t)
         {
             var on = t.Id == _threadId; // the one on screen
@@ -332,6 +481,6 @@ internal sealed partial class GitPage
             _draft = (GitThread.New(ChatBranch, DateTimeOffset.Now) with { Link = ChatLink?.Id });
             OpenThread(_draft.Id);
         }
-        Arrange();
+        ArrangeShown();
     }
 }
