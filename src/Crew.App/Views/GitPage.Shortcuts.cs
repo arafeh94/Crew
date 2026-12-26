@@ -121,7 +121,9 @@ internal sealed partial class GitPage
         });
         cell.PointerCaptureLost += (_, _) => Finish(drop: false);
         cell.PointerCanceled += (_, _) => Finish(drop: false);
+#if CREW_TEST
         ResizeGrip.Drags.AddOrUpdate(_slots[i].Button, by => { Move(by); Finish(drop: true); });
+#endif
         return cell;
     }
 
