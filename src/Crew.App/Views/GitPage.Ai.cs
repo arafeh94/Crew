@@ -146,7 +146,7 @@ internal sealed partial class GitPage
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
         var fold = FoldButton(toLeft: false, "Fold Ask Claude", () => { FoldAssistant(true); AiFolded.Save(1); });
         var column = 0;
-        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, NotesButton(), ShareButton(), _newThread, wide, fold })
+        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, ShareButton(), _newThread, wide, fold })
         {
             Grid.SetColumn(e, column++);
             head.Children.Add(e);
@@ -428,7 +428,7 @@ internal sealed partial class GitPage
             ? () => { if (file.Repo == _repo) ShowCode(file.Rel, at.Line, at.Col); else if (_link?.Has(file.Repo) == true) _ = InPartAsync(file.Repo, () => ShowCode(file.Rel, at.Line, at.Col)); }
             : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
-        conv.UnderAnswer = turn => UnderAnswer(repo, id, turn);
+        conv.UnderAnswer = turn => DoItButton(repo, id, turn);
         return _convs[key] = conv;
     }
 
@@ -600,7 +600,7 @@ internal sealed partial class GitPage
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
     private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, AskCommit,
-        AskCommit is null ? null : _commitFiles, Notes: _repo.Length > 0 ? _host.RepoNotes.All(_repo) : null);
+        AskCommit is null ? null : _commitFiles);
 
     /// <summary>
     /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain, an issue's Start plan). The box and
@@ -801,6 +801,8 @@ internal sealed partial class GitPage
             if (!answeredReadOnly) cards.AddRange((answer?.Run ?? []).Select(c => RunTurn(c, link))); // shown with Run: nothing starts without the click
             Change(repo, id, t => t with
             {
+                // Claude's own words for the thread, once: until then it's the question's first line.
+                Title = t.Turns.Count == 1 && title is null && answer?.Title is { } named ? named : t.Title,
                 Turns = [.. t.Turns, turn, .. cards],
                 State = answer is null ? GitThreadState.Failed : working ? GitThreadState.Working : answer.Text.TrimEnd().EndsWith('?') ? GitThreadState.Waiting : GitThreadState.Done,
                 Status = answer is null ? (touched.Count > 0 ? $"Stopped · changed {Files(touched.Count)}" : "Couldn't answer") : working ? "Working"

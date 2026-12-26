@@ -151,6 +151,7 @@ public sealed partial class MainWindow
         item.Header = pinned ? null : _widgetHeaders[item];
         item.IsClosable = !pinned;
         item.MinWidth = 0;
+        item.Visibility = page.Saved ? Visibility.Visible : Visibility.Collapsed; // not built yet: the title bar's Widgets button is its tab
         SyncSidebar(); // pinned: in the sidebar; unpinned: back in the strip
     }
 

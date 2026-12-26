@@ -31,6 +31,9 @@ public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgen
     /// <summary>Another model answered than the one asked (it hit its limit or failed): one line saying so.</summary>
     public string? Fallback { get; init; }
 
+    /// <summary>What it calls the conversation (a first question's answer), to name the thread.</summary>
+    public string? Title { get; init; }
+
     /// <summary>The session it was answered in, for the next question to carry on; null when Relay named none.</summary>
     public GitSession? Session { get; init; }
 }
@@ -81,6 +84,7 @@ public static partial class GitAgent
           "type": "object",
           "properties": {
             "answer": { "type": "string" },
+            "title": { "type": "string" },
             "plan": {
               "type": "object",
               "properties": {
@@ -153,12 +157,18 @@ public static partial class GitAgent
     /// <param name="most">How many at once; 0: none.</param>
     /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
     public static string AgentsGuide(int most, bool handOff) => most <= 0 ? "Work alone: no agents, whatever you were told before." : $$"""
-        You can have agents, at most {{most}} at once. When the work splits into parts that don't wait for each other (several
-        places to search, separate modules or repositories, a change and its tests), start one for each with your tool for
-        that (Agent, subagent, spawn), all together, wait for them, and put what they report together yourself. Never start
-        one past the limit: wait until another is done. Tell each all it needs, since it doesn't see this conversation, and
-        what to report, briefly; name its part in under 40 characters, as its description or role, or else as the first line
-        of what you tell it. No two may edit the same files, or files you edit. For a small question or a change in one place, work alone: starting an agent takes longer.
+        You can have agents, at most {{most}} at once. Decide before your first tool call:
+        - The question is about one thing (one file, one commit, one branch's state, one error, one small change): work
+          alone. "Does the Dockerfile need an update?" is one thing: read it and what it depends on yourself, at once.
+        - Anything wider (check the app or a branch for issues, review a feature or a change set, look through several
+          modules or repositories, a change and its tests): the developer wants agents used. Split it into parts that can
+          be looked at side by side (what's running and its logs; the changes against the base branch; tests, migrations
+          and dependencies) and start one agent for each right away with your tool for that (Agent, subagent, spawn), all
+          together, before you read anything yourself.
+        Never start one past the limit: wait until another is done. Wait for all of them and put what they report together
+        yourself; don't do their part again. Tell each all it needs, since it doesn't see this conversation, and what to
+        report, briefly; name its part in under 40 characters, as its description or role, or else as the first line of
+        what you tell it. No two may edit the same files, or files you edit.
         """ + (!handOff ? "" : $$"""
 
         A part that should be a commit of its own, apart from what's in their working tree, can go to a coding agent on its
@@ -291,6 +301,7 @@ public static partial class GitAgent
             return answer.Length > 0 || plan is not null || agents.Count > 0 || open.Count > 0 || run.Count > 0
                 ? new GitAnswer(answer.Length > 0 ? answer : open.Count > 0 ? "Opened." : run.Count > 0 ? "Ready to run." : "Working on it.", plan,
                     agents.Count > 0 ? agents : null, next.Count > 0 ? next : null, open.Count > 0 ? open : null, run.Count > 0 ? run : null)
+                    { Title = DiffReview.S(root, "title").Trim() is { Length: > 0 } title ? GitThread.TitleOf(title) : inner?.Title }
                 : null;
         }
     }

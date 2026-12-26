@@ -34,6 +34,7 @@ public sealed partial class MainWindow
         Closed += (_, _) => _chatButton.Unhook();
         var host = _chatButton.Host;
         host.OpenTab = () => OpenChatsTab(null);
+        host.InFront = ChatsInFront;
         _chatButton.Panel.AddListAction(host.PopOut());
         _chatButton.Panel.AddThreadAction(host.PopOut(() => OpenChatsTab(_chatButton.Panel.Thread.Chat?.Id)));
         // A group's members: its details, in the tab.
@@ -85,6 +86,8 @@ public sealed partial class MainWindow
             Header = _chatsPage?.Header ?? TabTitle("Chats"),
             IconSource = new FontIconSource { Glyph = ChatGlyphs.Message },
             Content = Opening(_chatsHolder),
+            IsClosable = false,
+            Visibility = Visibility.Collapsed, // no tab: its title-bar button shows it's open (UpdateGuards)
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_chatsTab, "Chats");
         _tabs.TabItems.Add(_chatsTab);

@@ -214,7 +214,7 @@ public sealed partial class MainWindow : Window
         _tabs.TabCloseRequested += async (_, e) =>
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
-            if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab) || ReferenceEquals(e.Tab, _gitTab) || ReferenceEquals(e.Tab, _prTab)) return; // hidden tabs never close here
+            if (InTitleBar(e.Tab)) return; // hidden tabs never close here
             if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab) && CloseSqlTab(e.Tab) && CloseBrowserTab(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
@@ -281,8 +281,7 @@ public sealed partial class MainWindow : Window
         };
         _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_aiButton);
-        _gitBadge = new TitleBadge(_gitButton, "Git");
-        _titleButtons.Children.Add(_gitBadge.Root);
+        _titleButtons.Children.Add(_gitButton);
         // Pull Requests, beside Git: opens its tab (shown while a project folder is a git repo).
         _prButton.Click += (_, _) => OpenPullRequestsTab();
         _titleButtons.Children.Add(_prButton);
@@ -518,6 +517,8 @@ public sealed partial class MainWindow : Window
             _aiLogTab = new TabViewItem
             {
                 Header = TabTitle("AI log"),
+                IsClosable = false,
+                Visibility = Visibility.Collapsed, // no tab: its title-bar button shows it's open (UpdateGuards)
                 IconSource = new FontIconSource { Glyph = "\uE945" },
                 Content = Page(_aiLog.Root),
             };
@@ -526,8 +527,6 @@ public sealed partial class MainWindow : Window
         _tabs.SelectedItem = _aiLogTab;
     }
     private readonly Button _gitButton = CaptionButton(GitIcon(), "Git");
-    /// <summary>The Git button's mark: how many Ask Claude threads are at work, or a dot while some wait for you.</summary>
-    private TitleBadge? _gitBadge;
     private readonly Button _prButton = CaptionButton(BranchIcon(), "Pull Requests");
     private readonly Button _launcherButton = CaptionButton(new FontIcon { Glyph = "\uE71D", FontSize = 15 }, "Widgets");
 
@@ -876,15 +875,6 @@ public sealed partial class MainWindow : Window
         if (_gitPage is { } git) _ = git.OpenBranchFilesAsync(repo, branch);
     }
 
-    /// <summary>Threads at work: their count on the Git button; none at work and some waiting for you: a dot that says so.</summary>
-    private void ShowGitThreads(int working, int waiting)
-    {
-        if (_gitBadge is not { } badge) return;
-        badge.SetMark(null);
-        badge.SetBadge(working, "at work");
-        if (working == 0 && waiting > 0) badge.SetMark($"{waiting} waiting");
-    }
-
     /// <summary>The Git page built ahead (<see cref="GitPageReady"/>) and not shown yet: its first open reads nothing again.</summary>
     private bool _gitBuiltAhead;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _gitWait;
@@ -895,7 +885,6 @@ public sealed partial class MainWindow : Window
         if (_gitPage is not null) return _gitPage;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         _gitPage = new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
-        _gitPage.ThreadsAtWork += ShowGitThreads;
         _gitHolder ??= Page(_gitPage.Root); // a kept holder (as the Pull Requests tab: re-parenting threw)
         _gitBuiltAhead = _gitTab is null;
         Log.Write($"timing: git page built in {watch.ElapsedMilliseconds} ms{(_gitBuiltAhead ? " (ahead)" : "")}");
@@ -1952,7 +1941,6 @@ public sealed partial class MainWindow : Window
         {
             var on = _host.Settings.GitUi && _host.Settings.GitRepos().Count > 0;
             _gitButton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (_gitBadge is not null) _gitBadge.Root.Visibility = _gitButton.Visibility;
             SizeTitleDrag();
             if (!on && _gitTab is not null && _tabs.TabItems.Contains(_gitTab))
             {

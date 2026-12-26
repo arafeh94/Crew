@@ -77,13 +77,13 @@ internal sealed partial class GitPage
         if (ChatLink is { } link)
         {
             var parts = link.Repos.Select(r => new LinkedPart(Name(r), r, BranchOf(r),
-                (r == _repo ? _changes.Count : _parts.GetValueOrDefault(r)?.Changes ?? 0) > 0, _host.RepoNotes.All(r))).ToList();
+                (r == _repo ? _changes.Count : _parts.GetValueOrDefault(r)?.Changes ?? 0) > 0)).ToList();
             return new GitState(link.Name, BranchOf(ChatRepo), parts[0].Dirty, [], [], SelectedCommit: AskCommit,
                 CommitFiles: AskCommit is null ? null : _commitFiles, Linked: new LinkedChat(link.Name, parts), On: Name(_repo));
         }
         if (ChatRepo == _repo) return State();
         var part = _parts.GetValueOrDefault(ChatRepo);
-        return new GitState(Name(ChatRepo), part?.Current ?? "", part?.Changes > 0, part?.Branches ?? [], part?.Stashes ?? [], Notes: _host.RepoNotes.All(ChatRepo));
+        return new GitState(Name(ChatRepo), part?.Current ?? "", part?.Changes > 0, part?.Branches ?? [], part?.Stashes ?? []);
     }
 
     /// <summary>The file a place names in the chat's repositories: with its repository first ("shop_web/src/app.ts"), a full path, or one only one of them has.</summary>

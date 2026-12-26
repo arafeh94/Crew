@@ -93,6 +93,11 @@ public class GitThreadsTests : IDisposable
         Assert.Equal("Look", GitThread.TitleOf("Look\n\n" + AgentAttachments.Heading + "\n- C:\\a.png"));
         // Pasted terminal output: lines end with a lone \r, and spaces line things up.
         Assert.Equal("> my_ai_instructor_web@0.1.0 dev", GitThread.TitleOf("\r  > my_ai_instructor_web@0.1.0   dev\r  > vite\r\r  VITE v8.3.5  ready"));
+        // Settings and passwords pasted before the question never show.
+        Assert.Equal("what else do I need?", GitThread.TitleOf("DB_URL=mysql://admin:s3cret@host/db\nexport KEY = abc\nwhat else do I need?"));
+        Assert.Equal("DB_URL", GitThread.TitleOf("DB_URL=mysql://admin:s3cret@host/db"));
+        Assert.Equal("check the database on mysql+pymysql://localhost:3306/db", GitThread.TitleOf("check the database on mysql+pymysql://admin:s3cret@localhost:3306/db"));
+        Assert.Equal("why is a == b false here", GitThread.TitleOf("why is a == b false here"));
     }
 
     [Fact]

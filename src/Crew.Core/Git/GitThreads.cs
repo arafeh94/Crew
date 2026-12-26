@@ -23,7 +23,7 @@ public static class GitThreadState
 /// <param name="Session">The model's session behind the last answer, which the next question carries on.</param>
 /// <param name="Marks">What was done outside the turns (<see cref="IssueFlow.PlanPosted"/>, <see cref="IssueFlow.Reported"/>).</param>
 /// <param name="Link">The linked project the thread is about, all its repositories (kept with its first one's threads); null: the repo's own.</param>
-public sealed record GitThread(string Id, string Title, string Branch, DateTimeOffset Created, DateTimeOffset Updated,
+public sealed partial record GitThread(string Id, string Title, string Branch, DateTimeOffset Created, DateTimeOffset Updated,
     string State, string? Status, IReadOnlyList<ChatTurn> Turns, string? ParentId = null, string? Task = null,
     IReadOnlyList<string>? Next = null, string? IssueKey = null, int? PrNumber = null, IReadOnlyList<string>? Marks = null,
     GitSession? Session = null, string? Link = null)
@@ -38,15 +38,24 @@ public sealed record GitThread(string Id, string Title, string Branch, DateTimeO
 
     /// <summary>
     /// A new thread's title: the first line of what was asked, short, its spaces folded. Lines end at \r too: pasted
-    /// terminal output ends its lines with a lone \r, and its whole text became the title.
+    /// terminal output ends its lines with a lone \r, and its whole text became the title. A setting (KEY=value) is
+    /// never shown (the first line of words is, else its name), nor the name and password in an address.
     /// </summary>
     public static string TitleOf(string request)
     {
-        var line = Ai.AgentAttachments.Words(request).Split(['\r', '\n'])
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\s+", " ").Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
-        if (line.Length == 0) return "Images";
+        var lines = Ai.AgentAttachments.Words(request).Split(['\r', '\n'])
+            .Select(l => Login().Replace(System.Text.RegularExpressions.Regex.Replace(l, @"\s+", " ").Trim(), "://")).Where(l => l.Length > 0).ToList();
+        if (lines.Count == 0) return "Images";
+        var line = lines.FirstOrDefault(l => !Setting().IsMatch(l) && !l.StartsWith("```", StringComparison.Ordinal))
+            ?? (lines.Select(l => Setting().Match(l)).FirstOrDefault(m => m.Success)?.Groups[1].Value ?? "Pasted text");
         return line.Length <= 60 ? line : line[..59].TrimEnd() + "…";
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:#\s*)?(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*\S")]
+    private static partial System.Text.RegularExpressions.Regex Setting();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"://[^\s/@]*:[^\s/]*@")]
+    private static partial System.Text.RegularExpressions.Regex Login();
 
     /// <summary>A fresh thread, empty, about <paramref name="branch"/>.</summary>
     public static GitThread New(string branch, DateTimeOffset now, string? parentId = null, string? task = null, string? title = null) =>
@@ -175,11 +184,15 @@ public sealed class GitThreadStore(string folder)
         try
         {
             var path = PathOf(repo);
-            if (File.Exists(path)) list = JsonSerializer.Deserialize<List<GitThread>>(File.ReadAllText(path), Json)?.Where(t => t is not null).ToList() ?? [];
+            if (File.Exists(path)) list = JsonSerializer.Deserialize<List<GitThread>>(File.ReadAllText(path), Json)?.Where(t => t is not null)
+                .Select(t => t with { Title = TitleShown(t.Title) }).ToList() ?? [];
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
         return _repos[repo] = list;
     }
+
+    /// <summary>A title saved before settings and passwords were kept out of it.</summary>
+    private static string TitleShown(string? title) => string.IsNullOrWhiteSpace(title) ? "New thread" : GitThread.TitleOf(title);
 
     private void Save(string repo, List<GitThread> list)
     {
