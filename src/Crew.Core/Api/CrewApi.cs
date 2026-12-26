@@ -243,6 +243,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         cards = b.Cards.Select(c => new
         {
             issueKey = c.IssueKey,
+            role = c.Role,
             person = c.Person,
             issue = c.Issue,
             action = c.Action,

@@ -4,7 +4,6 @@ using Crew.Core.Teams;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Shapes;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -29,7 +28,12 @@ internal sealed class ChatListView
     private readonly StackPanel _online = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private readonly ScrollViewer _onlineRow;
     private readonly Border _onlineRule;
-    private readonly TextBlock _recent = ChatSession.Caps("Recent");
+    /// <summary>"Recent", with Mark all read at its right while a chat in the list is unread.</summary>
+    private readonly Grid _recent = new() { Children = { ChatSession.Caps("Recent") } };
+    private readonly Button _markAll = Small(CrewButton("\uE8FB", "Mark all read", text: true));
+    private bool _marking;
+    /// <summary>The unread chats the list shows now (searched and filtered): what Mark all read marks.</summary>
+    private List<string> _unreadShown = [];
     private readonly TextBlock _pinnedHead = ChatSession.Caps("Pinned");
     /// <summary>The chats pinned to the top, Crew's own (Teams tells no app its pins): shared by every list.</summary>
     internal static readonly ChatPins Pins = new(System.IO.Path.Combine(Paths.LocalState, "chat-pins.json"));
@@ -83,6 +87,10 @@ internal sealed class ChatListView
 
         _search.TextChanged += (_, _) => Render();
         _pinnedHead.Margin = _recent.Margin = new Thickness(4, 6, 4, 4);
+        _markAll.HorizontalAlignment = HorizontalAlignment.Right;
+        _markAll.Margin = new Thickness(0, -4, -4, -4); // no taller than the heading
+        _markAll.Click += async (_, _) => await MarkReadAsync(_unreadShown, _markAll);
+        _recent.Children.Add(_markAll);
         PinsChanged += Render;
         if (chips)
         {
@@ -135,6 +143,40 @@ internal sealed class ChatListView
 
     public FrameworkElement Root => _root;
 
+    /// <summary>A button that fits a chat row's second line or a heading.</summary>
+    private static Button Small(Button b)
+    {
+        b.MinHeight = 0;
+        b.Height = 24;
+        b.Padding = new Thickness(8, 0, 8, 0);
+        b.FontSize = 11.5;
+        b.VerticalAlignment = VerticalAlignment.Center;
+        return b;
+    }
+
+    /// <summary>Marks chats read, here and in Teams, one after the other; stops at the first Teams refuses.</summary>
+    private async Task MarkReadAsync(IReadOnlyList<string> chats, Button clicked)
+    {
+        if (_marking) return;
+        _marking = true;
+        clicked.IsEnabled = false;
+        try
+        {
+            foreach (var id in chats.ToList())
+                if (await TeamsChat.Instance.MarkReadAsync(id) is { Ok: false } failed)
+                {
+                    Toast(_root, failed.Error ?? "Couldn't mark it read.", error: true);
+                    break;
+                }
+        }
+        catch (Exception ex) { Toast(_root, "Couldn't mark it read: " + ex.Message, error: true); }
+        finally
+        {
+            _marking = false;
+            clicked.IsEnabled = true;
+        }
+    }
+
     /// <summary>The picked filter's chip lit, the others outlined.</summary>
     private void PaintChips()
     {
@@ -171,6 +213,8 @@ internal sealed class ChatListView
         var chats = ChatView.Search(ChatPins.Filter(all, _filter), _search.Text);
         if (_chipButtons.Count > 1) ComposerKit.SetChip(_chipButtons[1], null, all.Count(c => c.Unread) is var n and > 0 ? $"Unread {n}" : "Unread");
         var (pinned, others) = ChatPins.Split(chats, Pins.Ids);
+        _unreadShown = chats.Where(c => c.Unread).Select(c => c.Id).ToList();
+        _markAll.Visibility = _unreadShown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var now = DateTimeOffset.Now;
         var built = 0;
         var seq = new List<UIElement>(chats.Count + 2);
@@ -178,8 +222,8 @@ internal sealed class ChatListView
         var index = 0;
         foreach (var chat in pinned.Concat(others))
         {
-            // "Recent" only where it separates: under the pinned chats or the faces of who's online.
-            if (index++ == pinned.Count && (pinned.Count > 0 || _onlineRow.Visibility == Visibility.Visible)) seq.Add(_recent);
+            // "Recent" only where it separates (under the pinned chats or the faces of who's online), or for its button.
+            if (index++ == pinned.Count && (pinned.Count > 0 || _onlineRow.Visibility == Visibility.Visible || _unreadShown.Count > 0)) seq.Add(_recent);
             if (!_kept.TryGetValue(chat.Id, out var row))
             {
                 row = new Row(chat, _background, this);
@@ -267,7 +311,7 @@ internal sealed class ChatListView
     }
 
     /// <summary>
-    /// One chat: its face(s), name and time, the last message (bold while unread) and the unread dot; while a call goes
+    /// One chat: its face(s), name and time, the last message (bold while unread) and Read while it's unread; while a call goes
     /// on in it, "Meeting in progress" and Join in the last message's place.
     /// </summary>
     private sealed class Row
@@ -279,7 +323,7 @@ internal sealed class ChatListView
         private readonly TextBlock _name;
         private readonly TextBlock _time;
         private readonly TextBlock _preview;
-        private readonly Ellipse _unread;
+        private readonly Button _read = Small(CrewButton("\uE8FB", "Read"));
         private readonly StackPanel _live = ChatSession.LiveLabel(ChatView.LiveWords);
         private readonly Button _join = ChatSession.JoinButton(small: true);
         private bool _selected;
@@ -308,7 +352,8 @@ internal sealed class ChatListView
             _name = new TextBlock { FontSize = 13, Foreground = Theme.B(t.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
             _time = new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             _preview = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            _unread = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(t.Accent), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            _read.Margin = new Thickness(0, -3, 0, -3); // the row stays as tall as a read one
+            _read.Click += async (_, _) => await list.MarkReadAsync([Chat.Id], _read);
             var top = new Grid { ColumnSpacing = 8 };
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -319,7 +364,7 @@ internal sealed class ChatListView
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(_unread, 1);
+            Grid.SetColumn(_read, 1);
             Grid.SetColumn(_join, 2);
             _join.Click += async (_, _) => await ChatSession.OpenInTeamsAsync(_join,
                 ChatView.JoinTarget(Chat.Last is { } last ? [last] : [], Chat, Chat.LiveMeeting), "Teams gave no join link.");
@@ -327,7 +372,7 @@ internal sealed class ChatListView
             _live.Visibility = _join.Visibility = Visibility.Collapsed;
             bottom.Children.Add(_preview);
             bottom.Children.Add(_live);
-            bottom.Children.Add(_unread);
+            bottom.Children.Add(_read);
             bottom.Children.Add(_join);
             Bottom = bottom;
             var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { top, bottom } };
@@ -344,7 +389,7 @@ internal sealed class ChatListView
                 Padding = new Thickness(10, 10, 10, 10),
                 Child = grid,
             };
-            Pressable(press, () => list.Opened?.Invoke(Chat), _join);
+            Pressable(press, () => list.Opened?.Invoke(Chat), _join, _read);
             // Right-click: Pin or Unpin (Crew's own pins, at the top of the list).
             var pin = MenuItem("Pin", ChatGlyphs.Pin, () => TogglePin(Chat.Id));
             var menu = new MenuFlyout { Items = { pin } };
@@ -377,7 +422,7 @@ internal sealed class ChatListView
             _preview.FontWeight = chat.Unread ? FontWeights.SemiBold : FontWeights.Normal;
             _preview.Foreground = Theme.B(chat.Unread ? t.Text1 : t.Text2);
             _time.Foreground = Theme.B(chat.Unread ? t.AccentText : t.Text3);
-            _unread.Visibility = chat.Unread ? Visibility.Visible : Visibility.Collapsed;
+            _read.Visibility = chat.Unread ? Visibility.Visible : Visibility.Collapsed;
             var live = chat.LiveMeeting is not null;
             _live.Visibility = _join.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
             _preview.Visibility = live ? Visibility.Collapsed : Visibility.Visible;

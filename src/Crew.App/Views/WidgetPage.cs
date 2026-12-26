@@ -231,7 +231,7 @@ public sealed partial class WidgetPage
         else
         {
             Show(Mode.Loading);
-            _ = LoadAsync();
+            _host.LoadLater(LoadAsync); // at once when its tab is picked (Shown)
             StartIdle(); // a restored tab nobody picks sleeps after a while
         }
     }
@@ -242,6 +242,7 @@ public sealed partial class WidgetPage
         _shown = true;
         _idle?.Stop();
         if (_mode == Mode.Asleep) Wake();
+        else if (_mode == Mode.Loading) _ = LoadAsync(); // still waiting its turn at Crew's start
     }
 
     /// <summary>Its tab was left: unseen for <see cref="SleepAfter"/>, it sleeps.</summary>
@@ -386,7 +387,7 @@ public sealed partial class WidgetPage
 
     private async Task LoadAsync()
     {
-        if (_loaded) return;
+        if (_loaded || _closed) return;
         _loaded = true;
         try { await _view.LoadAsync(); }
         catch (Exception ex)

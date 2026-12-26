@@ -771,6 +771,20 @@ public sealed class QuickIssuePanel
         UpdateDrop();
     }
 
+    /// <summary>
+    /// <see cref="Prefill"/> that never loses work: text already in the description gets this under it. False, and
+    /// nothing changes, while an issue is on its second step (finish or cancel it first).
+    /// </summary>
+    public bool Offer(string text)
+    {
+        if (_step2.Visibility == Visibility.Visible) return false;
+        if (_input.Text.Trim().Length == 0) { Prefill(text); return true; }
+        _input.Text = _input.Text.TrimEnd() + "\n\n" + text;
+        _input.Focus(FocusState.Programmatic);
+        _input.SelectionStart = _input.Text.Length;
+        return true;
+    }
+
     /// <summary>Opens the description box (a Task unless the text has an @type) with text in it, focused at the end.</summary>
     /// <param name="assignTo">Someone the new issue is for: their assignee chip is set (an @name in the text only tags).</param>
     public void Prefill(string text, TeamMember? assignTo = null)
