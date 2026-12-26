@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The repository shortcuts: four squares at the start of the top bar, before the repository block. An empty one is dashed with a +: a click lists
 /// the repositories, and the one picked fills it (its colour and initials; a long hover names it). A filled one opens its
-/// repository in one click; right-click changes or removes it. Saved in Settings (GitShortcuts). Each square is built
+/// repository in one click; right-click changes or removes it; dragged onto another square, the two change places. Saved in Settings (GitShortcuts). Each square is built
 /// once and changed in place.
 /// </summary>
 internal sealed partial class GitPage
@@ -30,7 +30,7 @@ internal sealed partial class GitPage
         for (var i = 0; i < _slots.Length; i++)
         {
             var slot = _slots[i] = BuildSlot(i);
-            row.Children.Add(slot.Button);
+            row.Children.Add(DragCell(row, i));
         }
         _slotPicker.Add += App.AddProject;
         _slotPicker.Link += () => _ = LinkIntoSlotAsync(_slotEditing);
@@ -50,6 +50,79 @@ internal sealed partial class GitPage
             BorderThickness = new Thickness(0, 0, 1, 0),
             Child = row,
         };
+    }
+
+    /// <summary>
+    /// A square in a cell of its own, so it can be dragged (as the sidebar's pinned tabs): past a few pixels it follows the
+    /// pointer, and the square under it moves to where it came from; dropped, the two have changed places. Without a drag
+    /// it's a click.
+    /// </summary>
+    private Grid DragCell(StackPanel row, int i)
+    {
+        var shift = new TranslateTransform();
+        var cell = new Grid { Children = { _slots[i].Button }, RenderTransform = shift };
+        double? startX = null;
+        var dragging = false;
+        double Step() => cell.ActualWidth + row.Spacing;
+        int Target() => Math.Clamp(i + (int)Math.Round(shift.X / Step()), 0, _slots.Length - 1);
+
+        void Move(double by)
+        {
+            if (!dragging)
+            {
+                dragging = true;
+                Canvas.SetZIndex(cell, 1);
+            }
+            shift.X = Math.Clamp(by, -i * Step(), (_slots.Length - 1 - i) * Step());
+            var to = Target();
+            for (var j = 0; j < row.Children.Count; j++)
+                if (j != i && row.Children[j].RenderTransform is TranslateTransform other) other.X = j == to ? (i - j) * Step() : 0;
+        }
+
+        void Finish(bool drop)
+        {
+            startX = null;
+            if (!dragging) return;
+            dragging = false;
+            var to = Target();
+            Canvas.SetZIndex(cell, 0);
+            foreach (var c in row.Children)
+                if (c.RenderTransform is TranslateTransform moved) moved.X = 0;
+            if (!drop || to == i) return;
+            var slots = Shortcuts().ToArray();
+            (slots[i], slots[to]) = (slots[to], slots[i]);
+            _host.SaveGitShortcuts(slots);
+            ShowShortcuts();
+        }
+
+        // The button takes these as its own, so they're heard after it.
+        void On(RoutedEvent what, Action<Microsoft.UI.Xaml.Input.PointerRoutedEventArgs> then) =>
+            cell.AddHandler(what, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => then(e)), handledEventsToo: true);
+        On(UIElement.PointerPressedEvent, e =>
+        {
+            if (Shortcuts()[i].Length > 0 && e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) startX = e.GetCurrentPoint(row).Position.X;
+        });
+        On(UIElement.PointerMovedEvent, e =>
+        {
+            if (startX is not { } x0) return;
+            var by = e.GetCurrentPoint(row).Position.X - x0;
+            if (!dragging)
+            {
+                if (Math.Abs(by) < 6) return;
+                cell.CapturePointer(e.Pointer); // from the button: no click when it's let go
+            }
+            Move(by);
+        });
+        On(UIElement.PointerReleasedEvent, e =>
+        {
+            var held = dragging;
+            Finish(drop: true);
+            if (held) cell.ReleasePointerCapture(e.Pointer);
+        });
+        cell.PointerCaptureLost += (_, _) => Finish(drop: false);
+        cell.PointerCanceled += (_, _) => Finish(drop: false);
+        ResizeGrip.Drags.AddOrUpdate(_slots[i].Button, by => { Move(by); Finish(drop: true); });
+        return cell;
     }
 
     private Slot BuildSlot(int i)
