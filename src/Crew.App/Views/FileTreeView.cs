@@ -224,6 +224,11 @@ internal sealed class ChangedFileRow
         };
     }
 
+    private FontIcon? _link;
+
+    /// <summary>The link's colour: how the repository's run is (<see cref="MarkLinked"/>).</summary>
+    public string LinkColor { set { if (_link is not null) _link.Foreground = Theme.B(value); } }
+
     /// <summary>
     /// Marks the folder as a repository of a linked project: the small link its shortcut has too, on the icon's corner,
     /// on the page's colour so it reads over the folder.
@@ -240,7 +245,7 @@ internal sealed class ChangedFileRow
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, -5, -4),
             IsHitTestVisible = false,
-            Child = new FontIcon { Glyph = "\uE71B", FontSize = 9, Foreground = Theme.B(Theme.Current.Text1) },
+            Child = _link = new FontIcon { Glyph = "\uE71B", FontSize = 9, Foreground = Theme.B(Theme.Current.Text1) },
         };
         Canvas.SetZIndex(link, 1); // over the open and the closed folder alike
         _icon.Children.Add(link);

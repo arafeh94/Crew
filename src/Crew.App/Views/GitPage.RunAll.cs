@@ -92,14 +92,14 @@ internal sealed partial class GitPage
         _runAll.IsEnabled = !_runningAll;
     }
 
-    /// <summary>A repository's row while it runs: its dot's colour, and its address or what it's waiting for.</summary>
-    private static (string? Dot, string Text) RunLook(string repo)
+    /// <summary>The colour of a repository's link in the lists: how its run is; plain when it isn't running.</summary>
+    private static string RunColor(string repo) => StateOf(repo).State switch
     {
-        if (WaitingFor.TryGetValue(repo, out var first)) return (P.Text3, "after " + Letters(first));
-        if (!ProjectTerminals.TryGetValue(repo, out var at) || Terminals.Find(at.Terminal) is not { } session) return (null, "");
-        if (!session.Running) return session.ExitCode is null or 0 ? (null, "") : (P.CriticalText, "failed");
-        return UpAt.TryGetValue(repo, out var url) ? (P.SuccessText, url.Length > 0 ? ":" + new Uri(url).Port : "") : (P.WarningText, "starting");
-    }
+        RunState.Ready => P.SuccessText,
+        RunState.Starting or RunState.Waiting => P.WarningText,
+        RunState.Failed => P.CriticalText,
+        _ => P.Text1,
+    };
 
     /// <summary>Where a repository's last run is, and a word more: its address, what it waits for, or why it failed.</summary>
     internal static (RunState State, string Detail) StateOf(string repo)

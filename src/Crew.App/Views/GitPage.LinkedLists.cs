@@ -45,7 +45,7 @@ internal sealed partial class GitPage
         public Dictionary<string, (Border Root, TextBlock Counts, Border Pill)> RowOf { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed record PartHead(ChangedFileRow Row, TextBlock Branch, TextBlock Changes, Microsoft.UI.Xaml.Shapes.Ellipse Dot, TextBlock Run);
+    private sealed record PartHead(ChangedFileRow Row, TextBlock Branch, TextBlock Changes);
 
     private void ShowParts()
     {
@@ -87,17 +87,16 @@ internal sealed partial class GitPage
             ShowOwnRows();
         }
         if (!_partOf.ContainsKey(_repo)) return; // moving to the project: shown once its repository is the page's
+        // The branch most of them are on is in the top bar: a row says its own only when it differs.
+        var most = Parts().GroupBy(x => x.Current).OrderByDescending(g => g.Count()).FirstOrDefault(g => g.Count() > 1 && g.Key.Length > 0)?.Key;
         foreach (var part in _partOf.Values)
         {
             var s = _parts.GetValueOrDefault(part.Repo);
             var branch = s is null ? "" : s.Current.Length > 0 ? s.Current : "no branch";
-            var (dot, run) = RunLook(part.Repo);
             var changes = part.Repo == _repo && _changes.Count > 0 ? _changes.Count : s?.Changes ?? 0;
-            part.Files.Branch.Text = branch;
+            part.Files.Branch.Text = branch == most ? "" : branch;
             part.Files.Changes.Text = changes > 0 ? "\u2022 " + changes : "";
-            part.Files.Dot.Visibility = dot is null ? Visibility.Collapsed : Visibility.Visible;
-            if (dot is not null) part.Files.Dot.Fill = Theme.B(dot);
-            part.Files.Run.Text = run;
+            part.Files.Row.LinkColor = part.Branches.Row.LinkColor = RunColor(part.Repo);
             ShowPartFiles(part);
             ShowPartBranches(part);
         }
@@ -161,7 +160,7 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// A repository's folder: the same row as any folder in the tree (chevron, folder, name), and at its end, in Files,
-    /// its branch, run and changes; in Branches, a + for a new branch.
+    /// its branch when it's not the others' and its changes; how its run is colours the link on its icon. In Branches, a + for a new branch.
     /// </summary>
     private PartHead BuildPartHead(string repo, bool files)
     {
@@ -173,10 +172,8 @@ internal sealed partial class GitPage
             ShowParts();
         });
         row.MarkLinked();
-        var branch = new TextBlock { FontSize = 12, MaxWidth = 120, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
+        var branch = new TextBlock { FontSize = 12, MaxWidth = 96, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis };
         var changes = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(ChangedFileRow.StatusColor("M")), VerticalAlignment = VerticalAlignment.Center };
-        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        var run = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         if (files)
         {
@@ -190,7 +187,7 @@ internal sealed partial class GitPage
                 e.Handled = true;
                 _branchDrop.OpenAt(line, repo);
             };
-            foreach (var e in new UIElement[] { dot, run, line, changes }) end.Children.Add(e);
+            foreach (var e in new UIElement[] { line, changes }) end.Children.Add(e);
         }
         else
         {
@@ -207,7 +204,7 @@ internal sealed partial class GitPage
         var menu = new MenuFlyout();
         menu.Opening += (_, _) => PartMenu(menu, repo);
         row.Root.ContextFlyout = menu;
-        return new PartHead(row, branch, changes, dot, run);
+        return new PartHead(row, branch, changes);
     }
 
     // ---- Files ----------------------------------------------------------------------------------------------------
