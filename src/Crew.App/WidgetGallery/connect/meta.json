@@ -1,8 +1,8 @@
 {
   "name": "Connect",
-  "version": "1.5",
+  "version": "1.6",
   "type": "utility",
   "icon": "",
   "color": "info",
-  "description": "Live logs from your AWS environments for QA: add a profile per environment and service, search and filter requests, open any line raw, and report a bug to Jira from it."
+  "description": "Live logs from your AWS and OCI environments for QA: add a profile per environment and service, search and filter requests, open any line raw, and report a bug to Jira from it."
 }

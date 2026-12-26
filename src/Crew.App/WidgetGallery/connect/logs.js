@@ -648,6 +648,7 @@
 
   /** An AWS error → what to tell the user. group: the log group the call was about, if any. */
   function explain(err, group) {
+    if (err && err.plain) return err.message; // OCI's errors are already in the user's words
     const type = (err && err.type) || '';
     const msg = String((err && err.message) || '');
     if (/expired|RequestTimeTooSkewed|Signature not yet current/i.test(type + ' ' + msg)) return "Your PC's clock is off. Set the time to automatic and try again.";
