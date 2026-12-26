@@ -129,6 +129,7 @@ internal sealed partial class GitPage
         if (read != _partsRead || _link?.Id != link.Id) return;
         foreach (var s in states.OfType<PartState>()) _parts[s.Repo] = s;
         ShowLink();
+        if (_branchDrop.IsOpen) FillBranches();
         // The open repository was switched outside Crew: the page reads it again, so what it shows is what's checked out.
         if (!_busy && _parts.GetValueOrDefault(_repo)?.Current is { Length: > 0 } now && now != _current) _ = RefreshAsync();
     }
@@ -159,10 +160,10 @@ internal sealed partial class GitPage
         }
         var parts = Parts();
         if (parts.Count == 0) return; // not read yet: the shown repository's own, a moment
-        var (text, same) = LinkedGit.Describe(parts, Letters);
+        var (text, same) = LinkedGit.Describe(parts, Name);
         if (!_switching)
         {
-            _branchCaption.Text = same ? $"BRANCH · ALL {parts.Count}" : "BRANCHES";
+            _branchCaption.Text = same ? $"BRANCH · ALL {parts.Count}" : "DIFFERENT BRANCHES";
             _branchValue.Text = text;
             _branchValue.Foreground = Theme.B(same ? P.Text1 : P.WarningText);
             Hint(_branchCell, text);
@@ -235,11 +236,14 @@ internal sealed partial class GitPage
         if (_link is not null && Parts() is { Count: > 0 } parts)
         {
             _branchDrop.SetScopes([("", $"All {parts.Count}", null), .. parts.Select(s => (s.Repo, Name(s.Repo), (BranchDropdown.RepoMark?)MarkOf(s.Repo)))]);
+            _branchDrop.Differ = parts.GroupBy(s => s.Current).OrderByDescending(g => g.Count())
+                .Select(g => (g.Key, (IReadOnlyList<BranchDropdown.RepoMark>)g.Select(s => MarkOf(s.Repo)).ToList())).ToList();
             if (parts.FirstOrDefault(s => s.Repo == _branchDrop.Scope) is { } one) FillBranchesOf(one.Repo, one.Branches, one.Remotes, one.Current);
             else FillLinkedBranches(parts);
             return;
         }
         _branchDrop.SetScopes([]);
+        _branchDrop.Differ = [];
         FillBranchesOf(_repo, _branches, _remotes, _current);
     }
 

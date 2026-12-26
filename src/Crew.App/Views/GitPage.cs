@@ -122,9 +122,11 @@ internal sealed partial class GitPage
         _repoPicker.Opening += () => _repoPicker.Set(RepoChoices(links: true), _link?.Tag ?? _repo); // each repository's branch as it is now
         _repoPicker.More = ("Add project", App.AddProject); // under the repos: Settings → Projects, picking a folder
         _branchDrop.Opening += FillBranches;
+        _branchDrop.Opening += () => _ = ReadPartsAsync(); // a branch changed outside Crew: the open list follows
         _branchDrop.ScopeChanged += FillBranches;
         _branchDrop.Picked += PickBranch;
         _branchDrop.New += NewBranch;
+        _branchDrop.UseInAll += name => _ = SwitchLinkAsync(name, create: true); // made in the ones without it
         _branchDrop.Menu = BranchListMenu;
         _branchDrop.NameOf = t => GitAgent.TypedBranch(t, whole: true);
         _stash.Click += async (_, _) => await (_link is { } link ? StashLinkAsync(link.Repos) : StashAsync());

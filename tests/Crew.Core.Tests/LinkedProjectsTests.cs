@@ -139,8 +139,8 @@ public class LinkedProjectsTests : IDisposable
         static PartState P(string repo, string on) => new(repo, on, [], [], 0);
         static string L(string r) => r.ToUpperInvariant();
         Assert.Equal(("x", true), LinkedGit.Describe([P("sb", "x"), P("sw", "x")], L));
-        Assert.Equal(("2 the same, SM on dev", false), LinkedGit.Describe([P("sb", "x"), P("sw", "x"), P("sm", "dev")], L));
-        Assert.Equal(("SB on x, SW on y", false), LinkedGit.Describe([P("sb", "x"), P("sw", "y")], L));
+        Assert.Equal(("SM not on x", false), LinkedGit.Describe([P("sb", "x"), P("sw", "x"), P("sm", "dev")], L));
+        Assert.Equal(("2 different branches", false), LinkedGit.Describe([P("sb", "x"), P("sw", "y")], L));
     }
 
     [Fact]

@@ -58,6 +58,15 @@ internal sealed class BranchDropdown
 
     public event Action? Opening, Closed;
 
+    /// <summary>A linked project's branches in use, each with the repositories on it; more than one: the list opens with them, each a click from being everyone's.</summary>
+    public IReadOnlyList<(string Branch, IReadOnlyList<RepoMark> Repos)> Differ { get; set; } = [];
+
+    /// <summary>One of <see cref="Differ"/> picked for every repository.</summary>
+    public event Action<string>? UseInAll;
+
+    private readonly Border _differ = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(8, 8, 8, 0) };
+    private string _differShown = "";
+
     /// <summary>The repository it's about in a linked project; "" all of them (each time it opens, unless opened for one).</summary>
     public string Scope { get; private set; } = "";
 
@@ -135,10 +144,13 @@ internal sealed class BranchDropdown
 
         var right = new Grid();
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(_list, 1);
-        Grid.SetRow(_createRow, 2);
+        Grid.SetRow(_differ, 1);
+        Grid.SetRow(_list, 2);
+        Grid.SetRow(_createRow, 3);
+        right.Children.Add(_differ);
         right.Children.Add(top);
         right.Children.Add(_list);
         right.Children.Add(_createRow);
@@ -215,6 +227,8 @@ internal sealed class BranchDropdown
 
     public void Hide() => _flyout.Hide();
 
+    public bool IsOpen => _open;
+
     /// <summary>The list's rows (in their order, grouped), the shared branches, and a linked project's repositories.</summary>
     public void Set(IReadOnlyList<Row> shared, IReadOnlyList<Row> rows, IReadOnlyList<RepoMark>? marks = null)
     {
@@ -270,6 +284,7 @@ internal sealed class BranchDropdown
         List<Row> Hits(string g) => Of(g).Where(r => words.All(w => r.Name.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
         var group = searching && !_groupInSearch ? "All" : _group; // typing looks everywhere
         var all = Hits(group);
+        ShowDiffer(Differ.Count > 1 && Scope.Length == 0 && !searching);
         _groups.Select(group);
         foreach (var g in Groups) _groups.Count(g, g == group ? all.Count : Hits(g).Count);
         var name = Typed();
@@ -292,6 +307,46 @@ internal sealed class BranchDropdown
         }
         if (all.Count > MaxShown) _list.Items.Add(Note($"{all.Count - MaxShown} more: type to narrow down"));
         if (all.Count == 0) _list.Items.Add(Note(searching ? "No branch matches." : "No branches here."));
+    }
+
+    /// <summary>"Repos on different branches": each branch in use, who is on it, and a button that puts them all there.</summary>
+    private void ShowDiffer(bool show)
+    {
+        _differ.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        var key = string.Join("\n", Differ.Select(d => d.Branch + "|" + string.Join(",", d.Repos.Select(r => r.Repo))));
+        if (key == _differShown) return;
+        _differShown = key;
+        var p = Theme.Current;
+        var rows = new StackPanel { Spacing = 8 };
+        rows.Children.Add(new TextBlock { Text = "Repos on different branches", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.WarningText) });
+        foreach (var (branch, repos) in Differ)
+        {
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new StackPanel
+            {
+                Spacing = 1,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new TextBlock { Text = string.Join(", ", repos.Select(r => Crew.Core.Git.LinkedGit.NameOf(r.Repo))), FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock { Text = branch.Length > 0 ? branch : "No branch", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
+                },
+            });
+            if (branch.Length > 0)
+            {
+                var use = CrewButton(BranchIcon(), "Use for all");
+                use.VerticalAlignment = VerticalAlignment.Center;
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(use, "Use for all, " + branch);
+                use.Click += (_, _) => Leave(() => UseInAll?.Invoke(branch));
+                Grid.SetColumn(use, 1);
+                row.Children.Add(use);
+            }
+            rows.Children.Add(row);
+        }
+        (_differ.Background, _differ.CornerRadius, _differ.Padding, _differ.Child) = (Theme.B(p.Card), new CornerRadius(8), new Thickness(14, 10, 10, 10), rows);
     }
 
     private static ListViewItem Note(string text) =>

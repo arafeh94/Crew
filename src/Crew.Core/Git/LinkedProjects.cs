@@ -164,18 +164,17 @@ public sealed class LinkedGit(IGitRunner git)
     }
 
     /// <summary>
-    /// The top bar's words for what's checked out: the one name when all are on it, else the most common one left out
-    /// and the others named ("2 the same, SM on dev"), or each when no two agree.
+    /// The top bar's words for what's checked out: the one name when all are on it, else who isn't on the branch most
+    /// are ("shop_web not on main"), or how many branches there are when no one branch leads.
     /// </summary>
-    public static (string Text, bool Same) Describe(IReadOnlyList<PartState> parts, Func<string, string> letters)
+    public static (string Text, bool Same) Describe(IReadOnlyList<PartState> parts, Func<string, string> name)
     {
         static string Of(PartState p) => p.Current.Length > 0 ? p.Current : "no branch";
         var groups = parts.GroupBy(Of).OrderByDescending(g => g.Count()).ToList();
         if (groups.Count == 0) return ("", true);
         if (groups.Count == 1) return (groups[0].Key, true);
-        var rest = groups[0].Count() > 1 ? groups.Skip(1) : groups;
-        var named = string.Join(", ", rest.SelectMany(g => g.Select(p => $"{letters(p.Repo)} on {g.Key}")));
-        return (groups[0].Count() > 1 ? $"{groups[0].Count()} the same, {named}" : named, false);
+        if (groups[0].Count() == groups[1].Count()) return ($"{groups.Count} different branches", false);
+        return ($"{string.Join(", ", groups.Skip(1).SelectMany(g => g).Select(p => name(p.Repo)))} not on {groups[0].Key}", false);
     }
 
     /// <summary>
