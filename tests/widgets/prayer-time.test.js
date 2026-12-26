@@ -82,6 +82,19 @@ test('plan: before and at reminders, only ahead and within the horizon', () => {
   assert.strictEqual(out[0].title, 'Asr in 10 minutes');
   assert.strictEqual(out[0].text, `${hm(t.asr, 'Asia/Amman')} in Amman`);
   assert.strictEqual(out[1].title, "It's time for Asr");
+  assert.deepStrictEqual([out[0].until, out[0].stay], [t.asr, true]);
+  assert.deepStrictEqual([out[1].until, out[1].stay], [t.asr + 30 * 60000, false]);
+});
+
+test('plan: two weeks ahead, each late one with an end', () => {
+  const days = Array.from({ length: PT.PLAN_DAYS + 1 }, (_, i) => { const date = PT.addDays(DAY, i); return { date, t: PT.dayTimes(date, 45.95, -66.67, {}) }; });
+  const alerts = Object.fromEntries(PT.PRAYERS.map(k => [k, { before: true, at: true }]));
+  const now = days[0].t.isha;
+  const out = PT.plan(days, { before: 10, alerts, athkarRemind: true }, now, '', String);
+  for (const { date } of days.slice(1, -1)) assert.strictEqual(out.filter(r => r.id.startsWith(PT.key(date) + '-')).length, 13);
+  assert.ok(out.every(r => Number.isInteger(r.at) && Number.isInteger(r.until)));  // Crew reads whole milliseconds
+  assert.ok(out.every(r => Number.isFinite(r.until) && r.until > r.at));
+  assert.strictEqual(new Set(out.map(r => r.id)).size, out.length);
 });
 
 test('plan: switched-off alerts and the athkar reminder', () => {

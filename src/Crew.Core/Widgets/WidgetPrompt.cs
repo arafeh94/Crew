@@ -279,13 +279,14 @@ public static class WidgetPrompt
         ## Reminders
 
         Notifications at a time, kept by Crew: they fire while the widget's page sleeps or its tab is closed, and one
-        missed while Crew was closed fires when it starts. A click on the notification opens the widget. Each widget has
+        missed while Crew was closed fires when it starts (unless its `until` has passed). A click on the notification opens the widget. Each widget has
         its own ids; setting an id again moves that reminder. Set them from the widget's own data each time it starts
-        (and remove the ones it no longer has), since only the widget knows which are still wanted.
+        (and remove the ones it no longer has), since only the widget knows which are still wanted. A page asleep sets
+        nothing, so set repeating ones days ahead, each with an `until`.
 
         | Call | What |
         |---|---|
-        | `crew.reminders.set(id, {at, title, text?})` | Shows `title` and `text` as a Windows notification at `at` (a Date, `Date.now() + ms`, or an ISO date). Returns `{id, at, title, text}` (`at` in ms). A time already past fires within 15 seconds. |
+        | `crew.reminders.set(id, {at, title, text?, until?, stay?})` | Shows `title` and `text` as a Windows notification at `at` (a Date, `Date.now() + ms`, or an ISO date). Returns `{id, at, title, text, until, stay}` (times in ms). A time already past fires within 15 seconds. `until`: a time after `at` from which it's out of date and never shown. `stay: true` keeps it on screen until dismissed. |
         | `crew.reminders.remove(id)` | Cancels it. True if there was one. |
         | `crew.reminders.list()` | The widget's reminders still to come, soonest first. |
 

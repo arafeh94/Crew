@@ -46,6 +46,30 @@ public class WidgetRemindersTests : IDisposable
     }
 
     [Fact]
+    public void One_past_its_until_is_taken_out_but_not_shown()
+    {
+        var r = new WidgetReminders(FilePath);
+        r.Set("w", "old", T0.AddDays(-2), "old", null, T0.AddDays(-2).AddMinutes(10));
+        r.Set("w", "ends now", T0.AddMinutes(-10), "ends now", null, T0);
+        r.Set("w", "late", T0.AddMinutes(-5), "late", null, T0.AddMinutes(5));
+        Assert.Equal("late", Assert.Single(r.TakeDue(T0)).Id);
+        Assert.Empty(new WidgetReminders(FilePath).List("w"));
+        Assert.Throws<ArgumentException>(() => r.Set("w", "id", T0, "t", null, T0));
+    }
+
+    [Fact]
+    public void Until_and_stay_are_kept_and_a_file_without_them_still_reads()
+    {
+        new WidgetReminders(FilePath).Set("w", "n", T0, "t", null, T0.AddMinutes(10), stay: true);
+        var kept = Assert.Single(new WidgetReminders(FilePath).List("w"));
+        Assert.Equal((T0.AddMinutes(10), true), (kept.Until!.Value, kept.Stay));
+        File.WriteAllText(FilePath, """[{"widget":"w","id":"n","at":"2026-12-09T10:00:00+00:00","title":"t","text":""}]""");
+        var old = Assert.Single(new WidgetReminders(FilePath).TakeDue(T0));
+        Assert.Null(old.Until);
+        Assert.False(old.Stay);
+    }
+
+    [Fact]
     public void They_survive_a_restart()
     {
         new WidgetReminders(FilePath).Set("w", "n", T0, "kept", "text");

@@ -16,7 +16,7 @@
   window.crew = {
     storage: { get: async k => store[k] ?? null, set: async (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); }, remove: async k => { delete store[k]; }, keys: async () => Object.keys(store) },
     reminders: {
-      set: async (id, r) => { const at = new Date(r.at).getTime(); reminders.set(id, { id, at, title: r.title, text: r.text }); return reminders.get(id); },
+      set: async (id, r) => { const at = new Date(r.at).getTime(); reminders.set(id, { id, at, title: r.title, text: r.text, until: r.until ?? null, stay: !!r.stay }); return reminders.get(id); },
       remove: async id => reminders.delete(id),
       list: async () => [...reminders.values()].filter(r => r.at > Date.now()).sort((a, b) => a.at - b.at),
     },

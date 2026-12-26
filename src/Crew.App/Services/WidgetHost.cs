@@ -246,21 +246,21 @@ public sealed class WidgetHost
             foreach (var r in due.Where(r => installed.Contains(r.Widget)))
             {
                 Log.Write($"widget {r.Widget}: reminder {r.Id} at {r.At:yyyy-MM-dd HH:mm}");
-                Toasts.ShowWidget(r.Title, r.Text, r.Widget);
+                Toasts.ShowWidgetReminder(r);
                 RaiseTo(r.Widget, "reminder", new { id = r.Id, title = r.Title, text = r.Text, at = r.At.ToUnixTimeMilliseconds() });
             }
         });
     }
 
-    /// <summary>crew.reminders.set's time: milliseconds since 1970 (Date.now(), date.getTime()) or an ISO date string.</summary>
+    /// <summary>crew.reminders.set's times: milliseconds since 1970 (Date.now(), date.getTime()) or an ISO date string.</summary>
     private static DateTimeOffset ReminderTime(JsonElement at) => at.ValueKind switch
     {
         JsonValueKind.Number => DateTimeOffset.FromUnixTimeMilliseconds(at.GetInt64()),
         JsonValueKind.String when DateTimeOffset.TryParse(at.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t) => t,
-        _ => throw new ArgumentException("a reminder's at is a time: Date.now() + ms, date.getTime() or an ISO date"),
+        _ => throw new ArgumentException("a reminder's at and until are times: Date.now() + ms, date.getTime() or an ISO date"),
     };
 
-    private static object ReminderReply(WidgetReminder r) => new { id = r.Id, at = r.At.ToUnixTimeMilliseconds(), title = r.Title, text = r.Text };
+    private static object ReminderReply(WidgetReminder r) => new { id = r.Id, at = r.At.ToUnixTimeMilliseconds(), title = r.Title, text = r.Text, until = r.Until?.ToUnixTimeMilliseconds(), stay = r.Stay };
 
     public static ContextTheme CurrentTheme()
     {
@@ -637,10 +637,12 @@ public sealed class WidgetHost
                     var sharedFile = await TeamsChat.Instance.ShareTextAsync(Arg(0), Arg(1), readers);
                     return Bridge.Reply(call.Id, new { id = sharedFile.Id, url = sharedFile.Url, name = sharedFile.Name });
                 case "remindersSet":
-                    var reminder = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : throw new ArgumentException("reminders.set(id, {at, title, text})");
+                    var reminder = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : throw new ArgumentException("reminders.set(id, {at, title, text, until, stay})");
                     string? Field(string n) => reminder.TryGetProperty(n, out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
                     return Bridge.Reply(call.Id, ReminderReply(Reminders.Set(view.Id, Arg(0),
-                        ReminderTime(reminder.TryGetProperty("at", out var at) ? at : default), Field("title") ?? Store.Get(view.Id).Name, Field("text"))));
+                        ReminderTime(reminder.TryGetProperty("at", out var at) ? at : default), Field("title") ?? Store.Get(view.Id).Name, Field("text"),
+                        reminder.TryGetProperty("until", out var until) && until.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? ReminderTime(until) : null,
+                        reminder.TryGetProperty("stay", out var stay) && stay.ValueKind == JsonValueKind.True)));
                 case "remindersRemove":
                     return Bridge.Reply(call.Id, Reminders.Remove(view.Id, Arg(0)));
                 case "remindersList":

@@ -527,7 +527,7 @@
     syncing = true;
     try {
       const now = Date.now(), today = PT.ymd(now, tz());
-      const days = [0, 1].map(i => day(PT.addDays(today, i)));
+      const days = Array.from({ length: PT.PLAN_DAYS + 1 }, (_, i) => day(PT.addDays(today, i)));  // this page sleeps when unseen
       const want = PT.plan(days, S, now, S.loc.name, clock);
       const have = await crew.reminders.list() || [];
       const ids = new Set(want.map(w => w.id));
@@ -535,8 +535,8 @@
       const byId = new Map(have.map(h => [h.id, h]));
       for (const w of want) {
         const h = byId.get(w.id);
-        if (!h || Math.abs(h.at - w.at) > 1000 || h.title !== w.title || (h.text || '') !== w.text)
-          await crew.reminders.set(w.id, { at: w.at, title: w.title, text: w.text });
+        if (!h || Math.abs(h.at - w.at) > 1000 || h.title !== w.title || (h.text || '') !== w.text || h.until !== w.until || h.stay !== w.stay)
+          await crew.reminders.set(w.id, { at: w.at, title: w.title, text: w.text, until: w.until, stay: w.stay });
       }
     } catch (e) { console.warn('reminders', e); }
     syncing = false;

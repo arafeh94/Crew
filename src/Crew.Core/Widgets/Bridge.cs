@@ -145,7 +145,7 @@ public static class Bridge
               show: id => call('terminalShow', String(id || '')),
             }),
             reminders: Object.freeze({
-              set: (id, reminder) => call('remindersSet', String(id), Object.assign({}, reminder || {}, { at: reminder && reminder.at instanceof Date ? reminder.at.getTime() : reminder && reminder.at })),
+              set: (id, reminder) => call('remindersSet', String(id), Object.assign({}, reminder || {}, { at: reminder && reminder.at instanceof Date ? reminder.at.getTime() : reminder && reminder.at, until: reminder && reminder.until instanceof Date ? reminder.until.getTime() : reminder && reminder.until })),
               remove: id => call('remindersRemove', String(id)),
               list: () => call('remindersList'),
             }),
