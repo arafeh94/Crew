@@ -1091,9 +1091,11 @@ internal static partial class WindowHelpers
         if (b.Content is not StackPanel { Children: [FontIcon icon, TextBlock text] }) return;
         icon.Glyph = glyph;
         var shown = glyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (icon.Visibility == shown) return;
-        icon.Visibility = shown; // without an icon the label is in the middle
-        b.Padding = new Thickness(glyph.Length > 0 ? 14 : 16, b.Padding.Top, 16, b.Padding.Bottom);
+        if (icon.Visibility != shown)
+        {
+            icon.Visibility = shown; // without an icon the label is in the middle
+            b.Padding = new Thickness(glyph.Length > 0 ? 14 : 16, b.Padding.Top, 16, b.Padding.Bottom);
+        }
         text.Text = label.ToUpperInvariant();
     }
 

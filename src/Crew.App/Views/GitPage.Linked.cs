@@ -604,6 +604,7 @@ internal sealed partial class GitPage
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        var commands = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var pickers = new Dictionary<string, SearchPicker>(StringComparer.OrdinalIgnoreCase);
         void State()
         {
@@ -638,9 +639,23 @@ internal sealed partial class GitPage
                 else draft.After[repo] = first;
                 State();
             };
-            var line = RepoLine(repo, "…", p.Text3, on, (FrameworkElement)starts.Root);
+            var set = CrewButton("", "Set", text: true);
+            set.Visibility = Visibility.Collapsed;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(set, "Set the run command of " + Name(repo));
+            var line = RepoLine(repo, "…", p.Text3, on, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { set, (FrameworkElement)starts.Root } });
             list.Children.Add(line);
-            _ = ShowRunCommandAsync(repo, (TextBlock)((StackPanel)((Grid)line.Child).Children[2]).Children[1]);
+            var words = (StackPanel)((Grid)line.Child).Children[2];
+            set.Click += (_, _) =>
+            {
+                // Typed in its place; saved in the repository's own settings with the dialog.
+                var box = new TextBox { PlaceholderText = "npm run dev", FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Run command of " + Name(repo));
+                box.TextChanged += (_, _) => commands[repo] = box.Text.Trim();
+                words.Children[1].Visibility = set.Visibility = Visibility.Collapsed;
+                words.Children.Add(box);
+                box.Focus(FocusState.Programmatic);
+            };
+            _ = ShowRunCommandAsync(repo, (TextBlock)words.Children[1], set);
         }
         name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = draft.Repos.Count >= LinkedProjects.Fewest && name.Text.Trim().Length > 0;
         State();
@@ -652,6 +667,11 @@ internal sealed partial class GitPage
             draft.Name = name.Text.Trim();
             var at = _host.Settings.LinkedProjects.FindIndex(l => l.Id == draft.Id);
             saved.Insert(at < 0 ? saved.Count : at, draft);
+            foreach (var (repo, command) in commands.Where(c => c.Value.Length > 0 && draft.Has(c.Key)))
+            {
+                ProjectOf(repo).RunCommand = command;
+                if (!Runs.Save(repo)) Toast(_root, $"Couldn't save the run command of {Name(repo)}", error: true);
+            }
         }
         _host.SaveLinkedProjects(saved);
         Log.Write($"git linked: {(answer == ContentDialogResult.Primary ? $"saved {draft.Name}: {string.Join(", ", draft.Repos.Select(Name))}" : "unlinked " + edit!.Name)}");
@@ -661,13 +681,14 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The command ▶ runs in a repository, under its name in the link's settings.</summary>
-    private async Task ShowRunCommandAsync(string repo, TextBlock at)
+    private async Task ShowRunCommandAsync(string repo, TextBlock at, Button set)
     {
         var s = ProjectOf(repo);
         try
         {
             var command = await Task.Run(() => Crew.Core.Projects.ProjectRuns.RunOf(s, s.RunCommand.Trim().Length > 0 ? null : GuessRunOf(repo, s)).Command);
             at.Text = command.Length > 0 ? command : "No run command yet";
+            set.Visibility = command.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { at.Text = "No run command yet"; }
     }

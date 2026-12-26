@@ -330,6 +330,21 @@ public sealed class LinkedGit(IGitRunner git)
         });
     }
 
+    /// <summary>
+    /// Deletes a branch in each repository, and on its remote first where an upstream is given: if the remote refuses,
+    /// that repository keeps its branch.
+    /// </summary>
+    public Task<IReadOnlyList<PartResult>> DeleteAsync(IReadOnlyList<(string Repo, string? Upstream)> parts, string name, CancellationToken ct)
+    {
+        var up = parts.ToDictionary(p => p.Repo, p => p.Upstream, StringComparer.OrdinalIgnoreCase);
+        return EachAsync(parts.Select(p => p.Repo).ToList(), async repo =>
+        {
+            if (up[repo] is { } upstream) await _bench.DeleteRemoteBranchesAsync(repo, [upstream], ct);
+            await _bench.DeleteBranchesAsync(repo, [name], ct);
+            return new PartResult(repo, true, up[repo] is null ? $"deleted {name}" : $"deleted {name} here and on origin", 1);
+        });
+    }
+
     private static async Task<IReadOnlyList<PartResult>> EachAsync(IReadOnlyList<string> repos, Func<string, Task<PartResult>> run) =>
         await Task.WhenAll(repos.Select(async repo =>
         {

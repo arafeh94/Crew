@@ -667,8 +667,10 @@ internal sealed partial class GitPage
         if (update.Count > 0) menu.Items.Add(Item("Update" + Count(update.Count), "\uE896", () => UpdateBranchesAsync(update)));
         if (delete.Count > 0)
         {
-            menu.Items.Add(Danger(Item(many ? "Delete" + Count(delete.Count) : "Delete branch", "\uE74D", () => DeleteBranchesAsync(delete))));
+            menu.Items.Add(Danger(Item(many ? "Delete" + Count(delete.Count) : _link is null ? "Delete branch" : "Delete in " + Name(_repo), "\uE74D", () => DeleteBranchesAsync(delete))));
         }
+        if (!many && DeletableIn(name) is { Count: > 1 } everywhere)
+            menu.Items.Add(Danger(Item($"Delete in {(everywhere.Count == _link!.Repos.Count ? "all " : "")}{everywhere.Count} repos", "\uE74D", () => DeleteEverywhereAsync(name))));
     }
 
     /// <summary>A branch name in a menu item, cut with "\u2026" so the menu keeps its width (design M1: at most 300).</summary>

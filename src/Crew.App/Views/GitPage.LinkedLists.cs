@@ -154,6 +154,7 @@ internal sealed partial class GitPage
             _anchor = path;
             _root.DispatcherQueue.TryEnqueue(() => { if (repo == _repo) ShowMenu(_dirTree.ElementOf(path) ?? _dirScroll, at, path); });
         });
+        WireDrag(tree, repo);
         var part = new Part { Repo = repo, Tree = tree, Files = BuildPartHead(repo, files: true), Branches = BuildPartHead(repo, files: false) };
         return part;
     }

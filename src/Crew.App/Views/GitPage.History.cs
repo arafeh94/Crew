@@ -618,6 +618,7 @@ internal sealed partial class GitPage
     /// <summary>Create PR: into which branch, the title and description (AI can write them), draft or not.</summary>
     private void CreatePr(FrameworkElement anchor, string branch)
     {
+        if (PartsWith(branch).Count > 1) { CreateLinkedPrs(anchor, branch); return; } // one in each repository that has it
         var p = P;
         var repo = _repo;
         var key = (repo, branch);
@@ -694,16 +695,19 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// Claude writes the pull request's title and description into the draft. With the box open they show at once;
-    /// closed, a toast says they're ready and opens the box with them.
+    /// closed, a toast says they're ready and opens the box with them. For a linked project, one text for <paramref name="all"/>.
     /// </summary>
-    private async Task WritePrAsync(FrameworkElement anchor, string repo, string branch, string target, PrDraft d)
+    private async Task WritePrAsync(FrameworkElement anchor, string repo, string branch, string target, PrDraft d, IReadOnlyList<string>? all = null, string? link = null)
     {
         d.Writing = true;
         string? failed = null;
         try
         {
-            var log = await _git.LogAsync(repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None);
-            var question = $"Write a pull request from {branch} into {target}. Its commits: " + string.Join("; ", log.Select(c => c.Subject)) +
+            string commits;
+            if (all is null) commits = string.Join("; ", (await _git.LogAsync(repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None)).Select(c => c.Subject));
+            else commits = string.Join(". ", await Task.WhenAll(all.Select(r => Task.Run(async () => $"In {Name(r)}: "
+                + (await _linkedPrs.RangeAsync(r, branch, target, CancellationToken.None) is { } range ? string.Join("; ", (await _git.LogAsync(r, [range], 30, CancellationToken.None)).Select(c => c.Subject)) : "none")))));
+            var question = $"Write a pull request from {branch} into {target}{(all is { Count: > 1 } ? ", one text for the same work in several repositories" : "")}. Its commits: " + commits +
                 ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
             var state = State();
             var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], question, _host.Settings, CancellationToken.None, _host.Health, repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
@@ -713,7 +717,7 @@ internal sealed partial class GitPage
                 var lines = answer.Text.Trim().Split('\n');
                 d.Title = lines[0].Trim().TrimStart('#', ' ');
                 d.Body = string.Join("\n", lines.Skip(1)).Trim();
-                if (IssueOfBranch(repo, branch) is { } issue)
+                if ((all ?? [repo]).Select(r => IssueOfBranch(r, branch)).FirstOrDefault(i => i is not null) is { } issue)
                 {
                     d.Title = IssueFlow.PrTitle(issue.Key, d.Title);
                     d.Body = $"{d.Body}\n\nJira: {_host.Settings.IssueUrl(issue.Key)}".Trim();
@@ -724,11 +728,11 @@ internal sealed partial class GitPage
         finally { d.Writing = false; }
         if (failed is not null) Toast(_root, $"Claude couldn't write the pull request for {branch}: {failed}", error: true);
         if (d.Done is { } open) { open(); return; }
-        if (failed is not null || !_prDrafts.ContainsKey((repo, branch))) return;
+        if (failed is not null || !_prDrafts.ContainsKey((link ?? repo, branch))) return;
         // The box was closed meanwhile: what Claude wrote waits in the draft.
         Toast(_root, $"Claude wrote the pull request for {branch}", action: ("Open", () =>
         {
-            if (_repo != repo) { Toast(_root, $"It's in {Name(repo)}: open that repo, then Create PR on {branch}."); return; }
+            if (link is not null ? _link?.Tag != link : _repo != repo) { Toast(_root, $"It's in {(link is null ? Name(repo) : Links().FirstOrDefault(l => l.Tag == link)?.Name)}: open that, then Create PR on {branch}."); return; }
             CreatePr(anchor.XamlRoot is not null ? anchor : _root, branch);
         }));
     }

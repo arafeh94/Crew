@@ -30,6 +30,9 @@ internal sealed partial class GitPage
     private (string Repo, string Path)? _compareWith;
     /// <summary>The files being dragged from the list (full paths), until the drop is done.</summary>
     private string[]? _dragFiles;
+
+    /// <summary>The file being dragged out of a linked project's repository the page isn't on.</summary>
+    private string? _dragOther;
     private DispatcherTimerLite? _openOnHover;
     /// <summary>Ctrl+N's box is open: the key again (from the window and the editor's page both) opens no second one.</summary>
     private bool _newByKey;
@@ -52,26 +55,36 @@ internal sealed partial class GitPage
             ShowMenu(row, at, path);
         };
         _dirTree.RowDoubleTapped = (path, folder) => { if (!folder) _ = OpenTabAsync(path, focus: true); };
-        _dirTree.RowPointerPressed = (row, path, e) =>
+        WireDrag(_dirTree, null);
+    }
+
+    /// <summary>
+    /// Dragging rows out of a tree: the page's own (the picked files), or that of a linked project's other repository
+    /// (<paramref name="repo"/>; the row under the pointer, the page staying where it is).
+    /// </summary>
+    private void WireDrag(FileTreeView<RepoFile> tree, string? repo)
+    {
+        tree.RowPointerPressed = (row, path, e) =>
         {
             var p = e.GetCurrentPoint(row);
             _press = p.Properties.IsLeftButtonPressed ? (path, p.Position) : null;
         };
-        _dirTree.RowPointerMoved = async (row, path, e) =>
+        tree.RowPointerMoved = async (row, path, e) =>
         {
             if (_press is not { } press || press.Path != path) return;
             var p = e.GetCurrentPoint(row);
             if (!p.Properties.IsLeftButtonPressed) { _press = null; return; }
             if (Math.Abs(p.Position.X - press.At.X) + Math.Abs(p.Position.Y - press.At.Y) < 8) return;
             _press = null;
-            _dirTree.Root.ReleasePointerCaptures();
+            tree.Root.ReleasePointerCaptures();
             row.ReleasePointerCaptures();
-            if (!_sel.Contains(path)) { Pick([path]); _anchor = path; }
+            if (repo is null && !_sel.Contains(path)) { Pick([path]); _anchor = path; }
             if (row is UIElement u && _dragHooked.Add(row))
             {
                 u.DragStarting += DragStarting;
                 u.DropCompleted += (_, _) => _dragFiles = null;
             }
+            _dragOther = repo is null ? null : RepoFileOps.Full(repo, path);
             try { await row.StartDragAsync(p); }
             catch (Exception ex) { Log.Write("git files: drag: " + ex.Message); }
         };
@@ -516,7 +529,7 @@ internal sealed partial class GitPage
 
     private void DragStarting(UIElement sender, DragStartingEventArgs e)
     {
-        var full = _sel.Select(FullOf).ToList();
+        var full = _dragOther is { } other ? [other] : _sel.Select(FullOf).ToList();
         if (full.Count == 0) { e.Cancel = true; return; }
         _dragFiles = [.. full];
         e.AllowedOperations = DataPackageOperation.Copy; // to Explorer: a copy, never a move out of the repo

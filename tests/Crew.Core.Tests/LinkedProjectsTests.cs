@@ -278,4 +278,72 @@ public class LinkedProjectsTests : IDisposable
         Assert.Equal(["pulled 1 commit", "not on origin yet", "up to date"], done.Select(d => d.Text));
         Assert.True(File.Exists(Path.Combine(Back, "c.txt")));
     }
+
+    /// <summary>GitHub's CLI as the pull requests see it: numbers each one it opens, and refuses for a repository named in Refuses.</summary>
+    private sealed class FakeGh : IGitRunner
+    {
+        public List<(string Repo, IReadOnlyList<string> Args)> Ran { get; } = [];
+        public Dictionary<string, string> Open { get; } = [];
+        public string Refuses { get; set; } = "";
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            var name = Path.GetFileName(repo);
+            lock (Ran) Ran.Add((name, args));
+            if (args[1] == "list") return Task.FromResult(Open.TryGetValue(name, out var url) ? $$"""[{"url":"{{url}}","isCrossRepository":false}]""" : "[]");
+            if (name == Refuses) return Task.FromException<string>(new InvalidOperationException("no rights here\nmore"));
+            return Task.FromResult(args[1] == "create" ? $"https://github.com/o/{name}/pull/{name.Length}\n" : "");
+        }
+    }
+
+    [Fact]
+    public async Task A_pull_request_opens_where_the_branch_has_commits_and_names_the_others()
+    {
+        await SetUp();
+        foreach (var repo in All) await Git(repo, "switch", "-q", "-c", "feature/x");
+        await Commit(Back, "b.txt", "b\n");
+        await Commit(Front, "f.txt", "f\n");
+        await Commit(Front, "g.txt", "g\n");
+        var gh = new FakeGh();
+        var prs = new LinkedPrs(_git, gh);
+        var parts = await Task.WhenAll(All.Select(r => prs.ReadAsync(r, "feature/x", "dev", None)));
+        Assert.Equal(["1 commit", "2 commits", "Nothing to merge"], parts.Select(p => p.Text));
+        Assert.Equal("No main here", (await prs.ReadAsync(Back, "feature/x", "main", None)).Text);
+        Assert.Equal("No other here", (await prs.ReadAsync(Back, "other", "dev", None)).Text);
+
+        var done = await prs.CreateAsync(parts.Where(p => p.Ready).ToList(), "feature/x", "dev", "T", "Why", false, [], None);
+        Assert.Equal(["opened #4", "opened #5"], done.Select(d => d.Part.Text));
+        Assert.Equal(await Git(Front, "rev-parse", "feature/x"), await Git(Front, "rev-parse", "origin/feature/x")); // pushed first
+        var edits = gh.Ran.Where(r => r.Args[1] == "edit").ToDictionary(r => r.Repo, r => r.Args[^1]);
+        Assert.Equal("Why\n\nGoes with:\n- https://github.com/o/front/pull/5", edits["back"]);
+        Assert.Equal("Why\n\nGoes with:\n- https://github.com/o/back/pull/4", edits["front"]);
+
+        // One open already: not opened again, and the new one names it. One refused: said, the other stands.
+        gh.Open["back"] = "https://github.com/o/back/pull/4";
+        Assert.False((await prs.ReadAsync(Back, "feature/x", "dev", None)).Ready);
+        gh.Ran.Clear();
+        gh.Refuses = "back";
+        done = await prs.CreateAsync(parts.Where(p => p.Ready).ToList(), "feature/x", "dev", "T", "", true, [], None);
+        Assert.Equal((false, "no rights here"), (done[0].Part.Ok, done[0].Part.Text));
+        Assert.Equal("opened #5", done[1].Part.Text);
+        Assert.DoesNotContain(gh.Ran, r => r.Args[1] == "edit"); // alone: nothing to link
+    }
+
+    [Fact]
+    public async Task A_branch_is_deleted_in_every_repository_and_kept_where_the_remote_refuses()
+    {
+        await SetUp();
+        foreach (var repo in new[] { Back, Front })
+        {
+            await Git(repo, "switch", "-q", "-c", "feature/x");
+            await Commit(repo, "x.txt", "x\n");
+            await Git(repo, "push", "-q", "-u", "origin", "feature/x");
+            await Git(repo, "switch", "-q", "dev");
+        }
+        await Git(Back + ".git", "config", "receive.denyDeletes", "true");
+        var done = await Linked.DeleteAsync([(Back, "origin/feature/x"), (Front, "origin/feature/x")], "feature/x", None);
+        Assert.Equal([false, true], done.Select(d => d.Ok));
+        Assert.Contains(await Bench.BranchesAsync(Back, None), b => b.Name == "feature/x");
+        Assert.DoesNotContain(await Bench.BranchesAsync(Front, None), b => b.Name == "feature/x");
+        Assert.Equal("", await Git(Front + ".git", "branch", "--list", "feature/x"));
+    }
 }

@@ -69,6 +69,7 @@ internal static class UiTest
         var what = Text(body, "do");
         if (what == "window") return WinRT.Interop.WindowNative.GetWindowHandle(_window).ToString();
         if (what == "switcher") { ((Views.MainWindow)_window!).OpenSwitcher(); return "ok"; } // Ctrl+P
+        if (what == "path") { Environment.SetEnvironmentVariable("PATH", Text(body, "text") + ";" + Environment.GetEnvironmentVariable("PATH")); return "ok"; } // a stand-in gh first
         if (what == "size")
         {
             var wh = Text(body, "text").Split('x');
