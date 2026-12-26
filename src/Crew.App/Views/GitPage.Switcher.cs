@@ -89,7 +89,7 @@ internal sealed partial class GitPage
             Height = SwitcherHeight,
             Padding = new Thickness(10),
             CornerRadius = new CornerRadius(12),
-            Background = Theme.B(p.Card),
+            Background = Theme.B(p.Page),
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
             Shadow = new Microsoft.UI.Xaml.Media.ThemeShadow(),

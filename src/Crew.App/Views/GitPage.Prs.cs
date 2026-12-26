@@ -553,7 +553,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The stashes' flyout, under Stashes at the top.</summary>
-    private void ShowStashMenu() => _stashFlyout.ShowAt(_stashMenu);
+    private void ShowStashMenu() => _stashDrop.OpenAt(_stashMenu);
 
     /// <summary>The header's Create PR becomes View PR when the branch has an open one.</summary>
     private void ShowPrButton(string branch)

@@ -70,22 +70,19 @@ internal sealed partial class GitPage
     private readonly Button _stash = CrewButton("\uE8F1", "Stash");
     /// <summary>Beside Stash: the stashes, in a flyout (design 24); its label counts them.</summary>
     private readonly Button _stashMenu = CrewButton("\uE8FD", "Stashes");
-    private readonly Flyout _stashFlyout = IssuePage.PickerFlyout(FlyoutPlacementMode.BottomEdgeAlignedRight);
-    private readonly TextBlock _stashEmpty = new() { Text = "No stashes. Stash puts your uncommitted changes aside.", FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly StashDropdown _stashDrop = new();
 
     // Left
     private readonly Segments _tabs = new([("", "Branches"), ("", "PRs"), ("", "Files")], new Thickness(0));
     private readonly TextBox _filter = new() { PlaceholderText = "Filter branches" };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
-    private readonly StackPanel _stashList = new() { Spacing = 2 };
     private readonly ScrollViewer _leftScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Button _pullAll = CrewButton("\uE896", "Pull all branches");
     private readonly StackPanel _branchFoot = new() { Spacing = 8 };
     private readonly TextBlock _leftEmpty = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 16, 12, 0), Visibility = Visibility.Collapsed };
     // Each repo's rows stay in memory (GitPage.Memory.cs): coming back to a repo shows them at once.
     private Dictionary<string, BranchRow> _branchRows = [];
-    private Dictionary<string, Border> _stashRows = [];
 
     public UIElement Root => _root;
 
@@ -134,8 +131,13 @@ internal sealed partial class GitPage
         _branchDrop.UseInAll += name => _ = SwitchLinkAsync(name, create: true); // made in the ones without it
         _branchDrop.Menu = BranchListMenu;
         _branchDrop.NameOf = t => GitAgent.TypedBranch(t, whole: true);
-        _stash.Click += async (_, _) => await (_link is { } link ? StashLinkAsync(link.Repos) : StashAsync());
-        _stashMenu.Flyout = _stashFlyout;
+        Task PutAside() => _link is { } link ? StashLinkAsync(link.Repos) : StashAsync();
+        _stash.Click += async (_, _) => await PutAside();
+        _stashMenu.Click += (_, _) => ShowStashMenu();
+        _stashDrop.Stash += async () => await PutAside();
+        _stashDrop.Apply += async (repo, at, title) => await RunAsync($"Applied {title}", ct => _git.ApplyStashAsync(repo, at, ct));
+        _stashDrop.Pop += async (repo, at, title) => await RunAsync($"Popped {title}", ct => _git.PopStashAsync(repo, at, ct));
+        _stashDrop.Drop += async (repo, at, title) => await RunAsync($"Dropped {title}", ct => _git.DropStashAsync(repo, at, ct));
         _pullAll.Click += async (_, _) => await PullAllAsync();
 
         Repos();
@@ -406,18 +408,6 @@ internal sealed partial class GitPage
         _branchOwn.Children.Add(_branchList);
         _branchOwn.Children.Add(_leftEmpty);
         _leftScroll.Content = _branchHome = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchParts, _branchOwn } };
-        _stashEmpty.Foreground = Theme.B(P.Text3);
-        _stashFlyout.Content = new StackPanel
-        {
-            Width = 420,
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock { Text = "Stashes", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), Margin = new Thickness(0, 0, 0, 2) },
-                _stashEmpty,
-                new ScrollViewer { MaxHeight = 460, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _stashList },
-            },
-        };
         _pullAll.HorizontalAlignment = HorizontalAlignment.Left;
         _branchFoot.Padding = new Thickness(16, 12, 16, 14);
         _branchFoot.BorderBrush = Theme.B(P.Border);
@@ -866,97 +856,14 @@ internal sealed partial class GitPage
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git stash list");
         var now = DateTimeOffset.Now;
-        // A linked project: every repository's, each under its name.
-        var shown = _link is not { } link ? _stashes.Select(s => (Repo: _repo, Stash: (StashEntry?)s)).ToList()
-            : link.Repos.Select(r => (Repo: r, All: r == _repo ? _stashes : _parts.GetValueOrDefault(r)?.Stashes ?? [])).Where(x => x.All.Count > 0)
-                .SelectMany(x => x.All.Select(s => (x.Repo, Stash: (StashEntry?)s)).Prepend((x.Repo, Stash: (StashEntry?)null))).ToList();
-        var count = shown.Count(x => x.Stash is not null);
-        var keys = shown.Select(x => x.Repo + "|" + (x.Stash is { } s ? StashKey(s) : "")).ToList();
-        foreach (var gone in _stashRows.Keys.Except(keys).ToList())
-        {
-            _stashList.Children.Remove(_stashRows[gone]);
-            _stashRows.Remove(gone);
-        }
-        for (var i = 0; i < shown.Count; i++)
-        {
-            var (repo, s) = shown[i];
-            var key = keys[i];
-            if (!_stashRows.TryGetValue(key, out var row))
-                _stashRows[key] = row = s is not null ? BuildStashRow(repo, s, now)
-                    : new Border { Padding = new Thickness(10, 8, 10, 2), Child = DescriptionView.Caps(Name(repo), P.Text3) };
-            if (s is not null) row.Tag = s.Ref; // refs move up as stashes above are dropped
-            if (_stashList.Children.IndexOf(row) != i)
-            {
-                _stashList.Children.Remove(row);
-                _stashList.Children.Insert(i, row);
-            }
-        }
-        Relabel(_stashMenu, "\uE8FD", count > 0 ? $"Stashes ({count})" : "Stashes");
-        _stashEmpty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private static string StashKey(StashEntry s) => s.Message + "|" + s.At.ToUnixTimeSeconds();
-
-    /// <summary>
-    /// A stash's row: its title (what it holds, without git's "On dev:") over the branch and when, then Apply, Pop and a
-    /// bin. The row lights on hover; the full message is its hint.
-    /// </summary>
-    private Border BuildStashRow(string repo, StashEntry s, DateTimeOffset now)
-    {
-        var p = P;
-        var (branch, title) = s.Face();
-        var card = new Border { CornerRadius = new CornerRadius(8), Background = Theme.B(p.Card2, 0), Padding = new Thickness(10, 8, 6, 8) };
-        string Ref() => (string)card.Tag;
-        Button Small(Button b)
-        {
-            b.MinHeight = 0;
-            b.Height = 28;
-            b.Padding = new Thickness(10, 0, 10, 0);
-            b.VerticalAlignment = VerticalAlignment.Center;
-            return b;
-        }
-        var apply = Small(CrewButton("", "Apply", text: true));
-        var pop = Small(CrewButton("", "Pop"));
-        var drop = ToolButton("\uE74D", "Drop");
-        drop.VerticalAlignment = VerticalAlignment.Center;
-        Hint(apply, "Put the changes back, keep the stash");
-        Hint(pop, "Put the changes back and drop the stash");
-        Hint(drop, "Drop the stash");
-        apply.Click += async (_, _) => await RunAsync($"Applied {title}", ct => _git.ApplyStashAsync(repo, Ref(), ct));
-        pop.Click += async (_, _) => await RunAsync($"Popped {title}", ct => _git.PopStashAsync(repo, Ref(), ct));
-        drop.Click += async (_, _) =>
-        {
-            // Asked in the row itself, the popup staying open (its changes are gone for good once dropped).
-            if (!await InlineConfirm.InPlaceAsync(card, "Drop this stash?", "Drop")) return;
-            await RunAsync($"Dropped {title}", ct => _git.DropStashAsync(repo, Ref(), ct));
-        };
-
-        var icon = new Border
-        {
-            Width = 28,
-            Height = 28,
-            CornerRadius = new CornerRadius(7),
-            Background = Theme.Soft(p.Accent),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = "\uE8F1", FontSize = 13, Foreground = Theme.B(p.AccentText) },
-        };
-        var name = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-        var sub = new TextBlock { Text = branch.Length > 0 ? $"{branch} · {Ago(s.At, now)}" : Ago(s.At, now), FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { name, sub } };
-        Hint(text, s.Message);
-        var row = new Grid { ColumnSpacing = 10 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { apply, pop, drop } };
-        Grid.SetColumn(text, 1);
-        Grid.SetColumn(buttons, 2);
-        row.Children.Add(icon);
-        row.Children.Add(text);
-        row.Children.Add(buttons);
-        card.Child = row;
-        Hover(card, () => card.Background = Theme.B(p.Card2), () => card.Background = Theme.B(p.Card2, 0));
-        return card;
+        List<StashDropdown.Row> Of(string repo, IReadOnlyList<StashEntry> all, string on) =>
+            all.Select(s => new StashDropdown.Row(repo, s, Ago(s.At, now), on.Length > 0 && s.Face().Branch == on)).ToList();
+        // A linked project: every repository's, the newest first whoever's they are.
+        var rows = _link is not { } link ? Of(_repo, _stashes, _current)
+            : link.Repos.SelectMany(r => Of(r, r == _repo ? _stashes : _parts.GetValueOrDefault(r)?.Stashes ?? [], r == _repo ? _current : _parts.GetValueOrDefault(r)?.Current ?? ""))
+                .OrderByDescending(x => x.Stash.At).ToList();
+        _stashDrop.Set(rows, _link is { } l ? l.Repos.Select(MarkOf).ToList() : []);
+        Relabel(_stashMenu, "\uE8FD", rows.Count > 0 ? $"Stashes ({rows.Count})" : "Stashes");
     }
 
     // ---- Loading ------------------------------------------------------------------------------------------------

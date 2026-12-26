@@ -14,14 +14,17 @@ namespace Crew.App.Views;
 /// <summary>
 /// Crew's one confirm for an action started in a popup, a flyout or a row (drop a stash, roll back files, delete a
 /// thread): no dialog over the window. <see cref="InPlaceAsync"/>: the row or bar that started it swaps, at its own
-/// height, for the question, the action in the critical colour and Cancel (under the pointer, where the row's button
-/// was: a double-click cancels), so nothing around it moves. <see cref="AtAsync"/>: from a menu, which closes on its
+/// height, for the question, Cancel and the action in the critical colour (under the pointer, where the row's button was:
+/// a second click there does it, but not the second half of a double-click), so nothing around it moves. <see cref="AtAsync"/>: from a menu, which closes on its
 /// click, the same question in a small light flyout at the row, with what it acts on folded by <see cref="ShowMore"/>
 /// when long. Esc, Cancel or a click anywhere else answers no. Only a confirm for something started from a whole page,
 /// with nothing open over it, stays a dialog (<see cref="WindowHelpers.ConfirmAsync"/>).
 /// </summary>
 internal static class InlineConfirm
 {
+    /// <summary>A click this soon after the one that asked is the same double-click, not an answer.</summary>
+    private const int DoubleClickMs = 250;
+
     /// <summary>The lines of a list shown before Show more.</summary>
     private const int Folded = 5;
 
@@ -54,11 +57,11 @@ internal static class InlineConfirm
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(go, 1);
-        Grid.SetColumn(cancel, 2);
+        Grid.SetColumn(cancel, 1);
+        Grid.SetColumn(go, 2);
         bar.Children.Add(text);
-        bar.Children.Add(go);
         bar.Children.Add(cancel);
+        bar.Children.Add(go);
 
         UIElement? top = null;
         PointerEventHandler? outside = null;
@@ -71,7 +74,8 @@ internal static class InlineConfirm
             if (ReferenceEquals(host.Child, bar)) host.Child = was;
             done.TrySetResult(answer);
         }
-        go.Click += (_, _) => End(true);
+        var asked = Environment.TickCount64;
+        go.Click += (_, _) => { if (Environment.TickCount64 - asked > DoubleClickMs) End(true); };
         cancel.Click += (_, _) => End(false);
         bar.PreviewKeyDown += (_, e) =>
         {

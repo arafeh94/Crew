@@ -203,14 +203,14 @@ internal sealed class BranchDropdown
 
     // ---- Shared with RepoDropdown, so the two look the same --------------------------------------------------------
 
-    /// <summary>The popup itself: the side panel's surface, no padding.</summary>
-    internal static Style Presenter(double width) => new(typeof(FlyoutPresenter))
+    /// <summary>The popup itself: the side panel's surface; <paramref name="padding"/>: round a form (Commit, Create pull request).</summary>
+    internal static Style Presenter(double width, Thickness padding = default) => new(typeof(FlyoutPresenter))
     {
         BasedOn = FlyoutBase(),
         Setters =
         {
             new Setter(FrameworkElement.MaxWidthProperty, width + 2),
-            new Setter(Control.PaddingProperty, new Thickness(0)),
+            new Setter(Control.PaddingProperty, padding),
             new Setter(Control.BackgroundProperty, Theme.B(Theme.Current.Page)),
             new Setter(Control.BorderBrushProperty, Theme.B(Theme.Current.Border)),
             new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),

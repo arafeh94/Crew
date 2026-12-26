@@ -309,6 +309,7 @@ internal sealed partial class GitPage
         var cancel = CrewButton("", "Cancel");
         var flyout = new Flyout
         {
+            FlyoutPresenterStyle = BranchDropdown.Presenter(480, new Thickness(20, 16, 20, 16)),
             Content = new StackPanel
             {
                 Width = 380,

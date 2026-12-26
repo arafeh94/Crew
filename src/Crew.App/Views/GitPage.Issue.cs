@@ -337,6 +337,7 @@ internal sealed partial class GitPage
         if (key is null) post.Visibility = move.Visibility = Visibility.Collapsed;
         var flyout = new Flyout
         {
+            FlyoutPresenterStyle = BranchDropdown.Presenter(480, new Thickness(20, 16, 20, 16)),
             Content = new StackPanel
             {
                 Width = 420,

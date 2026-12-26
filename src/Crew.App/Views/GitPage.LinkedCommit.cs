@@ -15,7 +15,7 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    private readonly Flyout _linkCommit = IssuePage.PickerFlyout(FlyoutPlacementMode.BottomEdgeAlignedLeft);
+    private readonly Flyout _linkCommit = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterStyle = BranchDropdown.Presenter(640, new Thickness(20, 16, 20, 16)) };
     private string _linkSummary = "", _linkBody = "";
 
     private async Task OpenLinkedCommitAsync()

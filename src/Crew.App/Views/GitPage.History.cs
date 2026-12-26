@@ -650,7 +650,7 @@ internal sealed partial class GitPage
         head.Children.Add(from);
         head.Children.Add(word);
         head.Children.Add(into);
-        var flyout = new Flyout { Content = new StackPanel { Width = 420, Spacing = 12, Children = { new TextBlock { Text = "Create pull request", FontSize = 16, FontWeight = FontWeights.SemiBold }, head, title, body, buttons } } };
+        var flyout = new Flyout { FlyoutPresenterStyle = BranchDropdown.Presenter(480, new Thickness(20, 16, 20, 16)), Content = new StackPanel { Width = 420, Spacing = 12, Children = { new TextBlock { Text = "Create pull request", FontSize = 16, FontWeight = FontWeights.SemiBold }, head, title, body, buttons } } };
 
         // What's in the box goes into the draft when it closes; Claude's writing keeps going and lands in the draft.
         void Keep() => (d.Into, d.Title, d.Body, d.Draft) = (into.SelectedItem as string, title.Text, body.Text, draft.IsChecked == true);

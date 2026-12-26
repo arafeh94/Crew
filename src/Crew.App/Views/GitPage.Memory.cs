@@ -13,7 +13,6 @@ internal sealed partial class GitPage
     private sealed class RepoMemory
     {
         public required Dictionary<string, BranchRow> BranchRows { get; init; }
-        public required Dictionary<string, Border> StashRows { get; init; }
         public required Dictionary<string, GraphView> Graphs { get; init; }
         public required LinkedList<string> GraphOrder { get; init; }
         public required HashSet<string> Picked { get; init; }
@@ -37,10 +36,9 @@ internal sealed partial class GitPage
         if (_repo.Length == 0) return;
         foreach (var r in _branchRows.Values) Unplace(r.Root);
         if (_pinBoxPanel is { } pins) pins.Visibility = Visibility.Collapsed; // no empty dashed box while the next repo's branches load
-        _stashList.Children.Clear();
         _memory[_repo] = new RepoMemory
         {
-            BranchRows = _branchRows, StashRows = _stashRows, Graphs = _graphs, GraphOrder = _graphOrder, Picked = _picked,
+            BranchRows = _branchRows, Graphs = _graphs, GraphOrder = _graphOrder, Picked = _picked,
             Branches = _branches, BranchesRead = _branchesRead, Remotes = _remotes, Stashes = _stashes, Current = _current,
             Dirty = _dirty, DefaultBranch = _defaultBranch, Recent = _recent, SelBranch = _selBranch, SelCommit = _selCommit,
         };
@@ -51,12 +49,12 @@ internal sealed partial class GitPage
     {
         if (!_memory.Remove(repo, out var m))
         {
-            (_branchRows, _stashRows, _graphs, _graphOrder, _picked) = ([], [], [], new(), []);
+            (_branchRows, _graphs, _graphOrder, _picked) = ([], [], new(), []);
             (_branches, _branchesRead, _remotes, _stashes, _current, _dirty, _defaultBranch, _recent) = ([], [], [], [], "", false, null, []);
             (_selBranch, _selCommit) = (null, null);
             return false;
         }
-        (_branchRows, _stashRows, _graphs, _graphOrder, _picked) = (m.BranchRows, m.StashRows, m.Graphs, m.GraphOrder, m.Picked);
+        (_branchRows, _graphs, _graphOrder, _picked) = (m.BranchRows, m.Graphs, m.GraphOrder, m.Picked);
         (_branches, _branchesRead, _remotes, _stashes, _current, _dirty, _defaultBranch, _recent) =
             (m.Branches, m.BranchesRead, m.Remotes, m.Stashes, m.Current, m.Dirty, m.DefaultBranch, m.Recent);
         (_selBranch, _selCommit) = (m.SelBranch, m.SelCommit);
