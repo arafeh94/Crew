@@ -82,7 +82,7 @@ public static class LinkedProjects
 }
 
 /// <summary>One repository of a linked project, as last read.</summary>
-public sealed record PartState(string Repo, string Current, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<RemoteBranch> Remotes, int Changes, int ToPush = 0)
+public sealed record PartState(string Repo, string Current, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<RemoteBranch> Remotes, int Changes, int ToPush = 0, IReadOnlyList<StashEntry>? Stashes = null)
 {
     public LocalBranch? Branch => Branches.FirstOrDefault(b => b.Name == Current);
 }
@@ -133,8 +133,9 @@ public sealed class LinkedGit(IGitRunner git)
         var remotes = _bench.RemoteBranchesAsync(repo, ct);
         var changes = _bench.ChangesAsync(repo, ct);
         var push = ToPushAsync(repo, ct);
-        await Task.WhenAll(current, branches, remotes, changes, push);
-        return new PartState(repo, current.Result, branches.Result, remotes.Result, changes.Result.Count, push.Result);
+        var stashes = _bench.StashesAsync(repo, ct);
+        await Task.WhenAll(current, branches, remotes, changes, push, stashes);
+        return new PartState(repo, current.Result, branches.Result, remotes.Result, changes.Result.Count, push.Result, stashes.Result);
     }
 
     /// <summary>Every branch name of the repositories, each once, the latest commit first.</summary>
@@ -294,6 +295,15 @@ public sealed class LinkedGit(IGitRunner git)
         if (n == 0) return new PartResult(repo, true, "nothing to push");
         await _bench.PushAsync(repo, ct);
         return new PartResult(repo, true, $"pushed {n} commit{(n == 1 ? "" : "s")}", n);
+    });
+
+    /// <summary>Puts each repository's uncommitted changes aside, new files too; one with none is left alone.</summary>
+    public Task<IReadOnlyList<PartResult>> StashAsync(IReadOnlyList<string> repos, CancellationToken ct) => EachAsync(repos, async repo =>
+    {
+        var files = await _bench.ChangesAsync(repo, ct);
+        if (files.Count == 0) return new PartResult(repo, true, "no changes");
+        await _bench.StashAsync(repo, StashEntry.MessageFor(files.Select(f => f.Path).ToList()), ct);
+        return new PartResult(repo, true, $"stashed {files.Count} file{(files.Count == 1 ? "" : "s")}", files.Count);
     });
 
     /// <summary>How many of the checked-out branch's commits origin hasn't got on any branch, or on its own once it's there.</summary>

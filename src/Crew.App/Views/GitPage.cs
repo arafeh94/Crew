@@ -127,7 +127,7 @@ internal sealed partial class GitPage
         _branchDrop.New += NewBranch;
         _branchDrop.Menu = BranchListMenu;
         _branchDrop.NameOf = t => GitAgent.TypedBranch(t, whole: true);
-        _stash.Click += async (_, _) => await StashAsync();
+        _stash.Click += async (_, _) => await (_link is { } link ? StashLinkAsync(link.Repos) : StashAsync());
         _stashMenu.Flyout = _stashFlyout;
         _pullAll.Click += async (_, _) => await PullAllAsync();
 
@@ -223,6 +223,8 @@ internal sealed partial class GitPage
         }
         Hint(_stash, "Stash");
         Hint(_stashMenu, "Stashes");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_stash, "Stash"); // also while only their icons show
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_stashMenu, "Stashes");
         bar.SizeChanged += (_, _) => Fit();
         actions.SizeChanged += (_, _) => Fit(); // Run all came or went
         for (var i = 0; i < cells.Length; i++)
@@ -856,26 +858,33 @@ internal sealed partial class GitPage
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git stash list");
         var now = DateTimeOffset.Now;
-        var keys = _stashes.Select(StashKey).ToList();
+        // A linked project: every repository's, each under its name.
+        var shown = _link is not { } link ? _stashes.Select(s => (Repo: _repo, Stash: (StashEntry?)s)).ToList()
+            : link.Repos.Select(r => (Repo: r, All: r == _repo ? _stashes : _parts.GetValueOrDefault(r)?.Stashes ?? [])).Where(x => x.All.Count > 0)
+                .SelectMany(x => x.All.Select(s => (x.Repo, Stash: (StashEntry?)s)).Prepend((x.Repo, Stash: (StashEntry?)null))).ToList();
+        var count = shown.Count(x => x.Stash is not null);
+        var keys = shown.Select(x => x.Repo + "|" + (x.Stash is { } s ? StashKey(s) : "")).ToList();
         foreach (var gone in _stashRows.Keys.Except(keys).ToList())
         {
             _stashList.Children.Remove(_stashRows[gone]);
             _stashRows.Remove(gone);
         }
-        for (var i = 0; i < _stashes.Count; i++)
+        for (var i = 0; i < shown.Count; i++)
         {
-            var s = _stashes[i];
+            var (repo, s) = shown[i];
             var key = keys[i];
-            if (!_stashRows.TryGetValue(key, out var row)) _stashRows[key] = row = BuildStashRow(s, now);
-            row.Tag = s.Ref; // refs move up as stashes above are dropped
+            if (!_stashRows.TryGetValue(key, out var row))
+                _stashRows[key] = row = s is not null ? BuildStashRow(repo, s, now)
+                    : new Border { Padding = new Thickness(10, 8, 10, 2), Child = DescriptionView.Caps(Name(repo), P.Text3) };
+            if (s is not null) row.Tag = s.Ref; // refs move up as stashes above are dropped
             if (_stashList.Children.IndexOf(row) != i)
             {
                 _stashList.Children.Remove(row);
                 _stashList.Children.Insert(i, row);
             }
         }
-        Relabel(_stashMenu, "\uE8FD", _stashes.Count > 0 ? $"Stashes ({_stashes.Count})" : "Stashes");
-        _stashEmpty.Visibility = _stashes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Relabel(_stashMenu, "\uE8FD", count > 0 ? $"Stashes ({count})" : "Stashes");
+        _stashEmpty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static string StashKey(StashEntry s) => s.Message + "|" + s.At.ToUnixTimeSeconds();
@@ -884,7 +893,7 @@ internal sealed partial class GitPage
     /// A stash's row: its title (what it holds, without git's "On dev:") over the branch and when, then Apply, Pop and a
     /// bin. The row lights on hover; the full message is its hint.
     /// </summary>
-    private Border BuildStashRow(StashEntry s, DateTimeOffset now)
+    private Border BuildStashRow(string repo, StashEntry s, DateTimeOffset now)
     {
         var p = P;
         var (branch, title) = s.Face();
@@ -905,13 +914,13 @@ internal sealed partial class GitPage
         Hint(apply, "Put the changes back, keep the stash");
         Hint(pop, "Put the changes back and drop the stash");
         Hint(drop, "Drop the stash");
-        apply.Click += async (_, _) => await RunAsync($"Applied {title}", ct => _git.ApplyStashAsync(_repo, Ref(), ct));
-        pop.Click += async (_, _) => await RunAsync($"Popped {title}", ct => _git.PopStashAsync(_repo, Ref(), ct));
+        apply.Click += async (_, _) => await RunAsync($"Applied {title}", ct => _git.ApplyStashAsync(repo, Ref(), ct));
+        pop.Click += async (_, _) => await RunAsync($"Popped {title}", ct => _git.PopStashAsync(repo, Ref(), ct));
         drop.Click += async (_, _) =>
         {
             // Asked in the row itself, the popup staying open (its changes are gone for good once dropped).
             if (!await InlineConfirm.InPlaceAsync(card, "Drop this stash?", "Drop")) return;
-            await RunAsync($"Dropped {title}", ct => _git.DropStashAsync(_repo, Ref(), ct));
+            await RunAsync($"Dropped {title}", ct => _git.DropStashAsync(repo, Ref(), ct));
         };
 
         var icon = new Border
@@ -1110,7 +1119,7 @@ internal sealed partial class GitPage
         if (!_switching) _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD"; // while switching it names the target
         ShowSync(cur); // Pull origin, Push origin or Publish branch; while pulling it says the pull's step
         ShowCommit(); // the branch's name in the changed colour while changes wait
-        var behind = _branches.Count(b => b.Behind > 0 && !b.UpstreamGone);
+        var behind = (_link is null ? _branches : Parts().SelectMany(s => s.Branches)).Count(b => b.Behind > 0 && !b.UpstreamGone);
         ShowLinkTop(); // a linked project's blocks speak for all its repositories
         _tabs.SetLabel(0, "Branches");
         Relabel(_pullAll, "\uE896", behind > 0 ? $"Pull all branches ({behind})" : "Pull all branches");
@@ -1279,6 +1288,7 @@ internal sealed partial class GitPage
     private async Task PullAllAsync()
     {
         if (_busy || _repo.Length == 0) return;
+        if (_link is { } link) { await PullAllLinkAsync(link); return; }
         _busy = true;
         _pullAll.IsEnabled = false;
         try

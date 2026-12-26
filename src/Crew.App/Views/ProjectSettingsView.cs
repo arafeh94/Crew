@@ -34,6 +34,10 @@ internal sealed class ProjectSettingsView : ITabPage
         public required Action Saved { get; init; }
         /// <summary>Puts words in the Git tab's Ask Claude box (not sent): the AI sets up the run settings with project_run.</summary>
         public required Action<string> Ask { get; init; }
+        /// <summary>The linked project's repositories when this one is open as part of it, else none.</summary>
+        public Func<IReadOnlyList<string>> Linked { get; init; } = () => [];
+        /// <summary>Opens another repository's Project settings.</summary>
+        public Action<string> Open { get; init; } = _ => { };
     }
 
     private readonly string _repo;
@@ -70,6 +74,8 @@ internal sealed class ProjectSettingsView : ITabPage
     private readonly TextBlock _sub;
     private readonly Button _save;
     private readonly Border _tabsHost = new();
+    private readonly Border _reposHost = new() { Visibility = Visibility.Collapsed };
+    private string _reposBuilt = "";
     private readonly Grid _body = new();
     private readonly StackPanel _column = new() { Padding = new Thickness(28, 4, 28, 28), HorizontalAlignment = HorizontalAlignment.Left };
 
@@ -106,7 +112,7 @@ internal sealed class ProjectSettingsView : ITabPage
         head.Children.Add(_save);
         _headHost.Child = head;
 
-        var top = new StackPanel { Padding = new Thickness(28, 18, 28, 4), Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left, Children = { _headHost, _tabsHost } };
+        var top = new StackPanel { Padding = new Thickness(28, 18, 28, 4), Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left, Children = { _headHost, _reposHost, _tabsHost } };
         Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Root.Children.Add(top);
@@ -149,6 +155,7 @@ internal sealed class ProjectSettingsView : ITabPage
     /// <summary>The tab shows: what the project has is read the first time; later, what Settings changed meanwhile shows.</summary>
     public void Shown()
     {
+        ShowRepos();
         if (!_looked)
         {
             _looked = true;
@@ -159,6 +166,26 @@ internal sealed class ProjectSettingsView : ITabPage
             LoadOutside();
             Fill();
         }
+    }
+
+    /// <summary>In a linked project: its repositories over the page, this one picked; another opens its own settings.</summary>
+    private void ShowRepos()
+    {
+        var repos = _host.Linked();
+        _reposHost.Visibility = repos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var key = string.Join('|', repos);
+        if (key == _reposBuilt || repos.Count < 2) return;
+        _reposBuilt = key;
+        var own = Math.Max(0, repos.ToList().FindIndex(r => string.Equals(r, _repo, StringComparison.OrdinalIgnoreCase)));
+        var pick = new Segments(repos.Select(r => ("", Path.GetFileName(r.TrimEnd('\\', '/')))).ToList(), new Thickness(0));
+        pick.Select(own);
+        pick.Picked += i =>
+        {
+            if (i == own) return;
+            pick.Select(own); // this page stays its repository's: the other one has its own
+            _host.Open(repos[i]);
+        };
+        _reposHost.Child = pick.Root;
     }
 
     public void Closed() => _store.Changed -= StoreChanged;

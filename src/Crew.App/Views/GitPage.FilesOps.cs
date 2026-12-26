@@ -27,7 +27,7 @@ internal sealed partial class GitPage
     /// <summary>What Copy or Cut put on the clipboard (full paths), to know a paste is ours and whether it was a cut.</summary>
     private (List<string> Full, bool Cut)? _clip;
     private (string Path, Point At)? _press;
-    private string? _compareWith;
+    private (string Repo, string Path)? _compareWith;
     /// <summary>The files being dragged from the list (full paths), until the drop is done.</summary>
     private string[]? _dragFiles;
     private DispatcherTimerLite? _openOnHover;
@@ -107,7 +107,7 @@ internal sealed partial class GitPage
             Add("Show in Explorer", "\uE838", () => Reveal(path is null ? _repo : FullOf(path), select: path is not null));
             Add("Open in terminal", "\uE756", () => OpenTerminalAt(target));
             if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(path is null ? _repo : FullOf(path)));
-            if (path is null || folder) Add("Search in folder", "\uE721", () => OpenFind(scope: path));
+            if (path is null || folder) Add("Search in folder", "\uE721", () => OpenFind(scope: path, here: true));
             Line();
         }
         if (picked.Count > 0)
@@ -132,8 +132,8 @@ internal sealed partial class GitPage
         else if (files.Count == 1 && picked.Count == 1)
         {
             var f = files[0];
-            if (_compareWith is { } other && other != f) Add($"Compare with {RepoFileOps.NameOf(other)}", "\uE8A0", () => _ = CompareAsync(other, f));
-            Add("Pick to compare", "\uE8A0", () => { _compareWith = f; Toast(_root, $"Picked {RepoFileOps.NameOf(f)}: right-click another file to compare."); });
+            if (_compareWith is { } other && other != (_repo, f)) Add($"Compare with {(other.Repo == _repo ? "" : Name(other.Repo) + "/")}{RepoFileOps.NameOf(other.Path)}", "\uE8A0", () => _ = CompareAsync(other.Path, f, other.Repo));
+            Add("Pick to compare", "\uE8A0", () => { _compareWith = (_repo, f); Toast(_root, $"Picked {RepoFileOps.NameOf(f)}: right-click another file to compare."); });
         }
         Line();
         if (picked.Count > 0)
@@ -509,7 +509,7 @@ internal sealed partial class GitPage
         }
         for (var i = 0; i < _sel.Count; i++) if (RepoFileOps.Within(_sel[i], from)) _sel[i] = Follow(_sel[i]);
         foreach (var tab in OpenTabs(t => !t.Diff && RepoFileOps.Within(t.Path, from)).ToList()) RetitleTab(tab, Follow(tab.Path));
-        if (_compareWith is { } c && RepoFileOps.Within(c, from)) _compareWith = Follow(c);
+        if (_compareWith is { } c && c.Repo == _repo && RepoFileOps.Within(c.Path, from)) _compareWith = (c.Repo, Follow(c.Path));
         Bookmarks.Move(_repo, from, to);
         RunsMoved(from, to);
     }
@@ -534,33 +534,33 @@ internal sealed partial class GitPage
     }
 
     /// <summary>A row or the list's empty space as a place to drop files: its folder outlined, opened after a moment.</summary>
-    private void DropTarget(UIElement target, Func<DragEventArgs, string> folderOf)
+    private void DropTarget(UIElement target, Func<DragEventArgs, (string Repo, string Folder)> folderOf)
     {
         target.AllowDrop = true;
         target.DragOver += (_, e) =>
         {
             e.Handled = true;
-            var folder = folderOf(e);
+            var (repo, folder) = folderOf(e);
             var ours = Ours(e.DataView);
             if (ours is not null)
             {
-                var into = FullOf(folder);
+                var into = RepoFileOps.Full(repo, folder);
                 var bad = ours.Any(f => (into + Path.DirectorySeparatorChar).StartsWith(f.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                     || ours.All(f => string.Equals(Path.GetDirectoryName(f.TrimEnd(Path.DirectorySeparatorChar)), into.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase));
                 var copy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control);
                 if (bad && !copy) { e.AcceptedOperation = DataPackageOperation.None; _dirTree.Target(null); return; }
                 e.AcceptedOperation = DataPackageOperation.Copy;
-                e.DragUIOverride.Caption = (copy ? "Copy to " : "Move to ") + (folder.Length == 0 ? Name(_repo) : RepoFileOps.NameOf(folder));
+                e.DragUIOverride.Caption = (copy ? "Copy to " : "Move to ") + (folder.Length == 0 ? Name(repo) : RepoFileOps.NameOf(folder));
                 e.DragUIOverride.IsGlyphVisible = copy;
             }
             else if (e.DataView.Contains(StandardDataFormats.StorageItems))
             {
                 e.AcceptedOperation = DataPackageOperation.Copy;
-                e.DragUIOverride.Caption = "Copy to " + (folder.Length == 0 ? Name(_repo) : RepoFileOps.NameOf(folder));
+                e.DragUIOverride.Caption = "Copy to " + (folder.Length == 0 ? Name(repo) : RepoFileOps.NameOf(folder));
             }
             else { e.AcceptedOperation = DataPackageOperation.None; return; }
-            _dirTree.Target(folder);
-            OpenAfterAWhile(folder);
+            if (repo == _repo) { _dirTree.Target(folder); OpenAfterAWhile(folder); }
+            else { _dirTree.Target(null); _openOnHover?.Stop(); }
         };
         target.DragLeave += (_, _) => { _dirTree.Target(null); _openOnHover?.Stop(); };
         target.Drop += async (_, e) =>
@@ -568,11 +568,13 @@ internal sealed partial class GitPage
             e.Handled = true;
             _dirTree.Target(null);
             _openOnHover?.Stop();
-            var folder = folderOf(e);
+            var (repo, folder) = folderOf(e);
             var copy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control);
             if (Ours(e.DataView) is { } sources)
             {
                 _dragFiles = null;
+                if (repo != _repo) await OpenRepoLoggedAsync(repo);
+                if (repo != _repo) return;
                 await MoveOrCopyAsync(sources, folder, copy, (copy ? "Copied " : "Moved ") + Count(sources.Length) + " to " + (folder.Length == 0 ? Name(_repo) : RepoFileOps.NameOf(folder)));
             }
             else if (e.DataView.Contains(StandardDataFormats.StorageItems))
@@ -581,6 +583,8 @@ internal sealed partial class GitPage
                 List<string> paths;
                 try { paths = (await e.DataView.GetStorageItemsAsync()).Select(i => i.Path).Where(p => p.Length > 0).ToList(); }
                 finally { deferral.Complete(); }
+                if (repo != _repo) await OpenRepoLoggedAsync(repo);
+                if (repo != _repo) return;
                 await MoveOrCopyAsync(paths, folder, copy: true, "Copied " + Count(paths.Count) + " in");
             }
         };

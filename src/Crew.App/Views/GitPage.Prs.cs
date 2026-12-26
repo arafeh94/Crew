@@ -38,7 +38,7 @@ internal sealed partial class GitPage
     private string _prIntoPick = "";
     private int _prLoad;
     /// <summary>The rows built so far, kept by number: a filter or state switch only re-arranges them.</summary>
-    private readonly Dictionary<int, (string Face, Border Row, Grid Mark)> _prRows = [];
+    private readonly Dictionary<(string Repo, int Number), (string Face, Border Row, Grid Mark)> _prRows = [];
     private PrDetails? _prShown;
     private (IReadOnlyList<PrDetails> All, string? Author, string Into, string Me)? _choicesOf;
 
@@ -82,6 +82,8 @@ internal sealed partial class GitPage
     private void ResetPrs(string repo)
     {
         if (repo == _prsRepo) return;
+        // A linked project shows every repository's: these stay in the list while the page moves on.
+        foreach (var (state, list) in _prLists) _sidePrs[(_prsRepo, state)] = list;
         _prsRepo = repo;
         _prLoad++;
         _prLists.Clear();
@@ -92,6 +94,11 @@ internal sealed partial class GitPage
         ClosePrView();
         _tabs.SetLabel(1, "PRs");
         if (repo.Length == 0) return;
+        if (_link is not null)
+        {
+            foreach (var state in PrStates) if (_sidePrs.TryGetValue((repo, state), out var list)) _prLists[state] = list;
+            ArrangePrs();
+        }
         ReadLogin(repo);
         _ = LoadPrsAsync("open");
     }
@@ -105,6 +112,7 @@ internal sealed partial class GitPage
         var repo = _prsRepo;
         state ??= PrStateNow;
         if (repo.Length == 0) return;
+        _ = LoadSidePrsAsync(state, force);
         if (!force && _prRead.TryGetValue(state, out var at) && DateTimeOffset.Now - at < PrsLately) return;
         _prRead[state] = DateTimeOffset.Now;
         var load = ++_prLoad;
@@ -135,6 +143,47 @@ internal sealed partial class GitPage
         }
     }
 
+    /// <summary>The other repositories' lists in a linked project, by state, as last read. UI thread only.</summary>
+    private static readonly Dictionary<(string Repo, string State), IReadOnlyList<PrDetails>> _sidePrs = [];
+    private static readonly Dictionary<(string Repo, string State), DateTimeOffset> _sidePrRead = [];
+    private string? _prsLink;
+
+    /// <summary>Reads the other repositories' pull requests, each on its own: one that fails (not on GitHub) is left out.</summary>
+    private async Task LoadSidePrsAsync(string state, bool force)
+    {
+        if (_link is not { } link) return;
+        await Task.WhenAll(link.Repos.Where(r => r != _prsRepo).ToList().Select(async repo =>
+        {
+            if (!force && _sidePrRead.TryGetValue((repo, state), out var at) && DateTimeOffset.Now - at < PrsLately) return;
+            _sidePrRead[(repo, state)] = DateTimeOffset.Now;
+            try
+            {
+                var filter = new PrFilter(State: state);
+                _sidePrs[(repo, state)] = (await Task.Run(() => _prs.ReadAsync(repo, [filter], CancellationToken.None))).Lists[PrBatch.Asked(filter)];
+                if (_link?.Id == link.Id && (state == PrStateNow || state == "open")) ArrangePrs();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git linked: {Name(repo)} pull requests: {First(ex.Message)}"); }
+        }));
+    }
+
+    /// <summary>The linked project was opened or left: the list is all its repositories', or this one's again.</summary>
+    private void ShowLinkPrs()
+    {
+        if (_prsLink == _link?.Id) return;
+        _prsLink = _link?.Id;
+        ArrangePrs();
+        _ = LoadSidePrsAsync("open", force: false);
+    }
+
+    /// <summary>A state's pull requests: the repository's, in a linked project every repository's; null when none is read yet.</summary>
+    private IReadOnlyList<PrDetails>? PrsOf(string state)
+    {
+        var own = _prLists.GetValueOrDefault(state);
+        if (_link is not { } link) return own;
+        var side = link.Repos.Where(r => r != _prsRepo).Select(r => _sidePrs.GetValueOrDefault((r, state))).OfType<IReadOnlyList<PrDetails>>().ToList();
+        return side.Count == 0 ? own : side.SelectMany(l => l).Concat(own ?? []).ToList();
+    }
+
     private void ShowPrSkeleton(bool on) => _prSkeleton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
     private void ShowPrEmpty(string? text)
@@ -155,7 +204,7 @@ internal sealed partial class GitPage
     {
         using var _ui = UiWatch.Doing("git pull request list");
         var state = PrStateNow;
-        if (!_prLists.TryGetValue(state, out var all))
+        if (PrsOf(state) is not { } all)
         {
             foreach (var row in _prList.Children.ToList()) _prList.Children.Remove(row);
             ShowPrEmpty(null);
@@ -164,8 +213,9 @@ internal sealed partial class GitPage
         }
         ShowPrSkeleton(false);
         if (state == "open") _tabs.SetLabel(1, all.Count > 0 ? $"PRs  {all.Count}" : "PRs");
+        else if (PrsOf("open") is { Count: > 0 } waiting) _tabs.SetLabel(1, $"PRs  {waiting.Count}");
         for (var i = 0; i < PrStates.Length; i++)
-            _prState.SetLabel(i, _prLists.TryGetValue(PrStates[i], out var l) && (i == 0 || l.Count < 40) ? $"{Cap(PrStates[i])}  {l.Count}" : Cap(PrStates[i]));
+            _prState.SetLabel(i, PrsOf(PrStates[i]) is { } l && (i == 0 || l.Count < 40) ? $"{Cap(PrStates[i])}  {l.Count}" : Cap(PrStates[i]));
         ShowPrChoices(all);
         var text = _prSearch.Text.Trim();
         var shown = all
@@ -180,14 +230,14 @@ internal sealed partial class GitPage
         foreach (var pr in shown)
         {
             var face = Face(pr, now);
-            if (!_prRows.TryGetValue(pr.Pr.Number, out var kept) || kept.Face != face)
+            if (!_prRows.TryGetValue((pr.Repo, pr.Pr.Number), out var kept) || kept.Face != face)
             {
                 var old = kept.Row;
                 var (row, mark) = BuildPrRow(pr, now);
                 if (old is not null && _prList.Children.IndexOf(old) is var at and >= 0) _prList.Children[at] = row;
-                _prRows[pr.Pr.Number] = kept = (face, row, mark);
+                _prRows[(pr.Repo, pr.Pr.Number)] = kept = (face, row, mark);
             }
-            kept.Mark.Visibility = _prShown?.Pr.Number == pr.Pr.Number ? Visibility.Visible : Visibility.Collapsed;
+            kept.Mark.Visibility = _prShown is { } on && on.Pr.Number == pr.Pr.Number && on.Repo == pr.Repo ? Visibility.Visible : Visibility.Collapsed;
             rows.Add(kept.Row);
         }
         var keep = rows.ToHashSet();
@@ -199,15 +249,15 @@ internal sealed partial class GitPage
             _prList.Children.Insert(i, rows[i]);
         }
         ShowPrEmpty(rows.Count > 0 ? null
-            : all.Count == 0 ? $"No {state} pull requests in {Name(_prsRepo)}."
+            : all.Count == 0 ? $"No {state} pull requests in {_link?.Name ?? Name(_prsRepo)}."
             : "No pull request matches these filters.");
     }
 
     private static string Cap(string s) => char.ToUpperInvariant(s[0]) + s[1..];
 
     /// <summary>What a row shows: the same face again keeps the row as it is.</summary>
-    private static string Face(PrDetails pr, DateTimeOffset now) =>
-        string.Join('|', pr.Pr.Title, pr.Pr.Head, pr.Pr.Base, pr.Pr.Author, pr.Pr.Draft, pr.State, pr.Mergeable, pr.ReviewDecision, pr.Comments,
+    private string Face(PrDetails pr, DateTimeOffset now) =>
+        string.Join('|', _link is null ? "" : pr.Repo, pr.Pr.Title, pr.Pr.Head, pr.Pr.Base, pr.Pr.Author, pr.Pr.Draft, pr.State, pr.Mergeable, pr.ReviewDecision, pr.Comments,
             string.Join(',', pr.Reviewers.Select(r => r.State)), Ago(pr.UpdatedAt, now));
 
     /// <summary>The GitHub login gh is signed in as ("" until known), asked once: Author's "Me".</summary>
@@ -285,11 +335,14 @@ internal sealed partial class GitPage
         where.Children.Add(into);
         where.Children.Add(arrow);
         where.Children.Add(head);
-        var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        // The words give way, never the status.
+        var meta = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
+        meta.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        meta.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var when = pr.State.Equals("MERGED", StringComparison.OrdinalIgnoreCase) ? "merged " + Ago(pr.UpdatedAt, now)
             : pr.State.Equals("CLOSED", StringComparison.OrdinalIgnoreCase) ? "closed " + Ago(pr.UpdatedAt, now) : Ago(pr.UpdatedAt, now);
-        meta.Children.Add(new TextBlock { Text = $"{pr.Pr.Author} · {when}", FontSize = 11.5, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center });
-        if (StatusPill(pr) is { } status) meta.Children.Add(status);
+        meta.Children.Add(new TextBlock { Text = (_link is null ? "" : Name(pr.Repo) + " · ") + $"{pr.Pr.Author} · {when}", FontSize = 11.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        if (StatusPill(pr) is { } status) { Grid.SetColumn(status, 1); meta.Children.Add(status); }
         var text = new StackPanel { Spacing = 4, Children = { titleLine, where, meta } };
         var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 9, 10, 9) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -299,11 +352,11 @@ internal sealed partial class GitPage
         grid.Children.Add(text);
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
         var number_ = pr.Pr.Number;
-        var row = Pressable(card, () => ShowPrByNumber(number_));
+        var row = Pressable(card, () => ShowPrByNumber(pr.Repo, number_));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, $"Pull request #{pr.Pr.Number} {pr.Pr.Title}");
         var menu = new MenuFlyout();
         // Filled as it opens, from the pull request as last read (its state may have changed since the row was built).
-        menu.Opening += (_, _) => FillPrMenu(menu, row, _prLists.Values.SelectMany(l => l).FirstOrDefault(x => x.Pr.Number == number_) ?? pr);
+        menu.Opening += (_, _) => FillPrMenu(menu, row, AllPrs().FirstOrDefault(x => x.Pr.Number == number_ && x.Repo == pr.Repo) ?? pr);
         row.ContextFlyout = menu;
         return (row, mark);
     }
@@ -316,20 +369,23 @@ internal sealed partial class GitPage
     {
         menu.Items.Clear();
         var number = pr.Pr.Number;
-        var repo = _prsRepo;
-        menu.Items.Add(MenuItem("Open", "\uE8A0", () => ShowPrByNumber(number)));
+        var repo = pr.Repo;
+        menu.Items.Add(MenuItem("Open", "\uE8A0", () => ShowPrByNumber(repo, number)));
         menu.Items.Add(MenuItem("Open in Pull Requests", "\uE8A7", () => _openPr(repo, number)));
         foreach (var item in MergeDialog.PrLinks(pr, row)) menu.Items.Add(item);
         var isOpen = pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase);
         var head = pr.Pr.Head;
-        var local = _branches.Any(b => b.Name == head);
-        var remote = _remotes.Any(r => r.Branch == head);
-        if (isOpen && head != _current && (local || remote))
+        var side = repo == _prsRepo ? null : _parts.GetValueOrDefault(repo); // another repository of the linked project
+        var current = side?.Current ?? _current;
+        var local = (side?.Branches ?? _branches).Any(b => b.Name == head);
+        var remote = (side?.Remotes ?? _remotes).Any(r => r.Branch == head);
+        if (isOpen && head != current && (local || remote))
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(MenuItem("Switch to " + MenuName(head), "\uE8AB", async () =>
             {
-                if (_branches.Any(b => b.Name == head)) await SwitchAsync(head);
+                if (side is not null) await SwitchLinkAsync(head, only: repo);
+                else if (_branches.Any(b => b.Name == head)) await SwitchAsync(head);
                 else if (_remotes.FirstOrDefault(r => r.Branch == head) is { } r) await CheckOutAsync(r.Name);
             }));
         }
@@ -339,10 +395,10 @@ internal sealed partial class GitPage
             var method = _host.Settings.MergeMethod is "merge" or "squash" or "rebase" ? _host.Settings.MergeMethod : "squash";
             var merge = MenuItem("Merge\u2026", "\uE8C8", () => MergeDialog.Show(row, [pr], method, merged => { ClosePrView(); _ = LoadPrsAsync("open", force: true); }),
                 enabled: pr.CanMerge);
-            if (!(head != _current && (local || remote))) menu.Items.Add(new MenuFlyoutSeparator());
+            if (!(head != current && (local || remote))) menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(merge);
         }
-        foreach (var item in MergeDialog.PrActions(pr, row, closed => { if (_prShown?.Pr.Number == number) ClosePrView(); _ = LoadPrsAsync("open", force: true); }))
+        foreach (var item in MergeDialog.PrActions(pr, row, closed => { if (_prShown is { } on && on.Pr.Number == number && on.Repo == repo) ClosePrView(); _ = LoadPrsAsync("open", force: true); }))
             menu.Items.Add(item);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem("Refresh", "\uE72C", () => _ = LoadPrsAsync(force: true)));
@@ -406,9 +462,12 @@ internal sealed partial class GitPage
 
     // ---- The picked pull request, in the middle -------------------------------------------------------------------------
 
-    private void ShowPrByNumber(int number)
+    /// <summary>Every pull request read, of every state.</summary>
+    private IEnumerable<PrDetails> AllPrs() => PrStates.SelectMany(s => PrsOf(s) ?? []);
+
+    private void ShowPrByNumber(string repo, int number)
     {
-        var pr = _prLists.Values.SelectMany(l => l).FirstOrDefault(x => x.Pr.Number == number);
+        var pr = AllPrs().FirstOrDefault(x => x.Pr.Number == number && x.Repo == repo);
         if (pr is not null) ShowPrView(pr);
     }
 
@@ -417,11 +476,10 @@ internal sealed partial class GitPage
     {
         using var _ui = UiWatch.Doing("git pull request open");
         CloseWorkDiff();
-        if (_prShown is { } shown && shown.Pr.Number == pr.Pr.Number && _prView.Visibility == Visibility.Visible) return;
+        if (_prShown is { } shown && shown.Pr.Number == pr.Pr.Number && shown.Repo == pr.Repo && _prView.Visibility == Visibility.Visible) return;
         _prShown = pr;
         _prView.Children.Clear();
-        var repo = _prsRepo;
-        var number = pr.Pr.Number;
+        var number = (pr.Repo, pr.Pr.Number);
         // Closed (its X, or after a merge or close there): the list is read again, so the row shows what happened.
         var page = new DiffPage(pr, close: () => { ClosePrView(); _ = LoadPrsAsync(force: true); if (PrStateNow != "open") _ = LoadPrsAsync("open", force: true); },
             fullScreen: WidenPrView);
@@ -490,7 +548,7 @@ internal sealed partial class GitPage
     /// <summary>A review sent from any menu: this repo's pull requests are read again (its pill and status follow).</summary>
     private void PrReviewed(string repo, int number)
     {
-        if (!string.Equals(repo, _prsRepo, StringComparison.OrdinalIgnoreCase)) return;
+        if (!string.Equals(repo, _prsRepo, StringComparison.OrdinalIgnoreCase) && _link?.Has(repo) != true) return;
         _root.DispatcherQueue.TryEnqueue(() => _ = LoadPrsAsync("open", force: true));
     }
 

@@ -248,6 +248,22 @@ public class LinkedProjectsTests : IDisposable
     }
 
     [Fact]
+    public async Task Stash_puts_every_repositorys_changes_aside_and_reading_lists_them()
+    {
+        await SetUp();
+        await Write(Back, "a.txt", "two\n");
+        await Write(Front, "new.txt", "new\n");
+        var done = await Linked.StashAsync(All, None);
+        Assert.Equal([1, 1, 0], done.Select(d => d.Count));
+        Assert.All(done, d => Assert.True(d.Ok));
+        Assert.Equal("one\n", await Read(Back, "a.txt"));
+        Assert.False(File.Exists(Path.Combine(Front, "new.txt")));
+        Assert.Single((await Linked.ReadAsync(Back, None)).Stashes!);
+        Assert.Single((await Linked.ReadAsync(Front, None)).Stashes!);
+        Assert.Empty((await Linked.ReadAsync(Mods, None)).Stashes!);
+    }
+
+    [Fact]
     public async Task Pull_says_each_repositorys_result()
     {
         await SetUp();

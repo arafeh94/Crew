@@ -58,6 +58,8 @@ internal sealed partial class GitPage
                 SetHidden = folders => SetHiddenOf(repo, folders),
                 Saved = () => ProjectSaved(repo),
                 Ask = ViewerAsk,
+                Linked = () => _link is { } link && link.Has(repo) ? link.Repos : [],
+                Open = other => _ = OpenProjectTabAsync(other),
             });
             t = new FileTab { Repo = repo, Path = "", Project = view };
             var tab = t;
@@ -113,8 +115,12 @@ internal sealed partial class GitPage
     private void ProjectMenuOn(FrameworkElement repoCell)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(_repo), enabled: true));
-        menu.Opening += (_, _) => { foreach (var i in menu.Items) i.IsEnabled = _repo.Length > 0; };
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            menu.Items.Add(ForRepo(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, r => _ = OpenProjectTabAsync(r)));
+        };
+        menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => { })); // an empty menu wouldn't open
         repoCell.ContextFlyout = menu;
     }
 

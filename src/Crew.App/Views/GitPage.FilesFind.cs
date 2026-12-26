@@ -21,7 +21,8 @@ namespace Crew.App.Views;
 /// tab; Esc or a click outside closes it. Text is git grep's as you type (Aa matches case, ab whole words, .* a regular
 /// expression), at most <see cref="RepoSearch.MaxHits"/> lines; classes and functions come from one git grep of the
 /// definition lines (<see cref="RepoSymbols"/>), kept for half a minute, and match as PyCharm's do (STR finds
-/// SttTokenResponse).
+/// SttTokenResponse). In a linked project it looks in every repository, and each result says whose it is; Search in
+/// folder keeps to that folder's repository.
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -30,7 +31,7 @@ internal sealed partial class GitPage
     private static readonly BookmarkStore Bookmarks = new(Path.Combine(Paths.LocalState, "bookmarks.json"));
 
     /// <summary>A result (or, under All, a group's head): what it is, where it is, and the words it shows.</summary>
-    private sealed record FindRow(FindKind Kind, string Path, int Line = 0, int Col = 1, int Len = 0, string Text = "", string Name = "", bool Head = false);
+    private sealed record FindRow(FindKind Kind, string Path, int Line = 0, int Col = 1, int Len = 0, string Text = "", string Name = "", bool Head = false, string Repo = "");
 
     private readonly Grid _findLayer = new() { Visibility = Visibility.Collapsed };
     private readonly Border _findCard = new();
@@ -60,8 +61,8 @@ internal sealed partial class GitPage
     private int _pick = -1;
     /// <summary>The tint of each result row on screen (rows are built only where they show), by row.</summary>
     private readonly Dictionary<FindRow, Grid> _foundMarks = new(ReferenceEqualityComparer.Instance);
-    /// <summary>The repo's classes and functions, as last read (and when): read again after half a minute.</summary>
-    private (string Repo, Task<IReadOnlyList<RepoSymbol>> Load, DateTime At)? _symbols;
+    /// <summary>Each repo's classes and functions, as last read (and when): read again after half a minute.</summary>
+    private readonly Dictionary<string, (Task<IReadOnlyList<RepoSymbol>> Load, DateTime At)> _symbols = new(StringComparer.OrdinalIgnoreCase);
 
     private bool FindOpen => _findLayer.Visibility == Visibility.Visible;
 
@@ -91,7 +92,7 @@ internal sealed partial class GitPage
         var drop = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 10 }, "Whole repository");
         drop.Width = drop.Height = 22;
         drop.CornerRadius = new CornerRadius(11);
-        drop.Click += (_, _) => { _findIn = null; ShowScope(); _ = FindAsync(); FocusFind(); };
+        drop.Click += (_, _) => { _findIn = null; ShowScope(); SetFindKind(_findKind); FocusFind(); };
         _findScope.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _findScope.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _findScope.Padding = new Thickness(4, 0, 0, 0);
@@ -182,10 +183,11 @@ internal sealed partial class GitPage
     /// Opens the search: with <paramref name="text"/> in the box (the selected text), under <paramref name="scope"/> (a
     /// folder; none: the whole repo), on the tab <paramref name="kind"/> (none: the last one, or All after Bookmarks).
     /// </summary>
-    private void OpenFind(string? text = null, string? scope = null, FindKind? kind = null)
+    /// <param name="here">In a linked project: only the repository the page is on.</param>
+    private void OpenFind(string? text = null, string? scope = null, FindKind? kind = null, bool here = false)
     {
         if (_repo.Length == 0) return;
-        _findIn = scope is { Length: > 0 } ? scope : null;
+        _findIn = scope is { Length: > 0 } ? scope : here && _link is not null ? "" : null;
         SetFindKind(kind ?? (_findKind == FindKind.Bookmarks ? FindKind.All : _findKind), search: false);
         if (!string.IsNullOrEmpty(text)) _find.Text = text;
         ShowScope();
@@ -253,7 +255,7 @@ internal sealed partial class GitPage
             FindKind.Files => "File name",
             FindKind.Text => "Text",
             FindKind.Bookmarks => "Filter bookmarks",
-            _ => "Search everything",
+            _ => _link is { } link && _findIn is null ? $"Search all {link.Repos.Count} repos" : "Search everything",
         };
         var text = kind is FindKind.All or FindKind.Text ? Visibility.Visible : Visibility.Collapsed;
         foreach (var s in _findSwitches) s.Visibility = text;
@@ -292,7 +294,7 @@ internal sealed partial class GitPage
     private void ShowScope()
     {
         _findScope.Visibility = _findIn is not null ? Visibility.Visible : Visibility.Collapsed;
-        _findScopeText.Text = "In " + _findIn;
+        _findScopeText.Text = "In " + (_link is not null ? _findIn is { Length: > 0 } ? Name(_repo) + "/" : Name(_repo) : "") + _findIn;
     }
 
     /// <summary>Another repo: its results and names aren't these.</summary>
@@ -306,7 +308,7 @@ internal sealed partial class GitPage
         _findList.ItemsSource = null;
         _findSummary.Text = "";
         _findIn = null;
-        _symbols = null;
+        _symbols.Clear();
     }
 
     /// <summary>Searches a moment after typing stops.</summary>
@@ -326,7 +328,7 @@ internal sealed partial class GitPage
     /// <summary>The repo's classes and functions: read once, then kept for half a minute (Ctrl+Space asks often).</summary>
     private Task<IReadOnlyList<RepoSymbol>> SymbolsAsync(string repo)
     {
-        if (_symbols is { } s && s.Repo == repo && DateTime.UtcNow - s.At < TimeSpan.FromSeconds(30) && (s.Load.IsCompletedSuccessfully || !s.Load.IsCompleted)) return s.Load;
+        if (_symbols.TryGetValue(repo, out var s) && DateTime.UtcNow - s.At < TimeSpan.FromSeconds(30) && (s.Load.IsCompletedSuccessfully || !s.Load.IsCompleted)) return s.Load;
         var load = Task.Run(async () =>
         {
             var watch = Stopwatch.StartNew();
@@ -342,8 +344,34 @@ internal sealed partial class GitPage
                 return (IReadOnlyList<RepoSymbol>)[];
             }
         });
-        _symbols = (repo, load, DateTime.UtcNow);
+        _symbols[repo] = (load, DateTime.UtcNow);
         return load;
+    }
+
+    /// <summary>The paths of a repository's files: the page's own as listed, a linked project's others as last read.</summary>
+    private async Task<IReadOnlyList<string>> FilePathsAsync(string repo, CancellationToken ct)
+    {
+        if (repo == _dirRepo && _dirFiles.Count > 0) return AllDirFiles().Select(f => f.Path).ToList();
+        if (!SideFolders.TryGetValue(repo, out var folder)) folder = await Task.Run(() => _git.FolderAsync(repo, ct), ct);
+        return folder.Files.Concat(folder.IgnoredFiles).Select(f => f.Path).ToList();
+    }
+
+    /// <summary>Text in each repository, side by side. One that can't be searched is left out, unless none can.</summary>
+    private async Task<List<(string Repo, SearchResult Found)>> SearchTextAsync(IReadOnlyList<string> repos, string query, SearchOptions options, string? folder, Dictionary<string, string[]> hidden, CancellationToken ct)
+    {
+        Exception? why = null;
+        var all = await Task.WhenAll(repos.Select(async repo =>
+        {
+            try { return (Repo: repo, Found: (SearchResult?)await Task.Run(() => _git.SearchAsync(repo, query, options, folder, ct, hidden[repo]), ct)); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Write($"git find in {Name(repo)}: {First(ex.Message)}");
+                why = ex;
+                return (Repo: repo, Found: null);
+            }
+        }));
+        if (why is not null && all.All(a => a.Found is null)) throw why;
+        return all.Where(a => a.Found is not null).Select(a => (a.Repo, a.Found!)).ToList();
     }
 
     private async Task FindAsync()
@@ -353,11 +381,14 @@ internal sealed partial class GitPage
         if (!FindOpen || _repo.Length == 0) return;
         var run = _findRun = new CancellationTokenSource();
         var (repo, query, kind, options, folder) = (_repo, _find.Text, _findKind, _findOptions, _findIn);
+        // A linked project: all its repositories, unless it's a folder of one.
+        IReadOnlyList<string> repos = _link is { } link && folder is null ? [.. link.Repos] : [repo];
+        if (folder is "") folder = null; // one repository, all of it
         try
         {
             if (kind == FindKind.Bookmarks)
             {
-                var marks = await Task.Run(() => BookmarkRows(repo, query, folder), run.Token);
+                var marks = await Task.Run(() => repos.SelectMany(r => BookmarkRows(r, query, folder)).ToList(), run.Token);
                 if (run.IsCancellationRequested || repo != _repo) return;
                 ShowFound(marks, marks.Count == 0 ? "" : $"{marks.Count} bookmark{(marks.Count == 1 ? "" : "s")}",
                     marks.Count == 0 ? (query.Trim().Length > 0 ? "No bookmark matches." : "No bookmarks yet. F11 marks a line.") : "");
@@ -369,10 +400,16 @@ internal sealed partial class GitPage
             var watch = Stopwatch.StartNew();
             var all = kind == FindKind.All;
             // Hidden folders and files (Hide, Project settings → Files) aren't searched, unless Show hidden is on.
-            var hidden = _showHidden && repo == _dirRepo ? [] : HiddenOf(repo).Where(h => h.Length > 0).ToArray();
-            bool In(string path) => (folder is null || RepoFileOps.Within(path, folder)) && !hidden.Any(h => RepoFileOps.Within(path, h));
-            var text = kind is FindKind.All or FindKind.Text ? Task.Run(() => _git.SearchAsync(repo, query, options, folder, run.Token, hidden), run.Token) : null;
-            var symbols = kind is FindKind.All or FindKind.Classes or FindKind.Functions or FindKind.Variables ? await SymbolsAsync(repo) : [];
+            var hidden = repos.ToDictionary(r => r, r => _showHidden ? [] : HiddenOf(r).Where(h => h.Length > 0).ToArray());
+            bool In(string of, string path) => (folder is null || RepoFileOps.Within(path, folder)) && !hidden[of].Any(h => RepoFileOps.Within(path, h));
+            var text = kind is FindKind.All or FindKind.Text ? SearchTextAsync(repos, query, options, folder, hidden, run.Token) : null;
+            // Whose each symbol is: by the object, as two repositories can hold the same one.
+            var symbols = new Dictionary<RepoSymbol, string>(ReferenceEqualityComparer.Instance);
+            if (kind is FindKind.All or FindKind.Classes or FindKind.Functions or FindKind.Variables)
+            {
+                var read = await Task.WhenAll(repos.Select(SymbolsAsync));
+                for (var i = 0; i < repos.Count; i++) foreach (var s in read[i]) if (In(repos[i], s.Path)) symbols[s] = repos[i];
+            }
             if (run.IsCancellationRequested || repo != _repo) return;
             var take = all ? 6 : 300;
             var rows = new List<FindRow>();
@@ -388,16 +425,27 @@ internal sealed partial class GitPage
                 foreach (var (k, symbol, title) in new[] { (FindKind.Classes, SymbolKind.Class, "Classes"), (FindKind.Functions, SymbolKind.Function, "Functions"), (FindKind.Variables, SymbolKind.Variable, "Variables") })
                 {
                     if (kind != FindKind.All && kind != k) continue;
-                    var found = RepoSymbols.Find(symbols.Where(s => In(s.Path)), q, symbol, take);
+                    var found = RepoSymbols.Find(symbols.Keys, q, symbol, take);
                     named += found.Count;
-                    Group(k, title, "", found.Select(s => new FindRow(k, s.Path, s.Line, s.Column, s.Name.Length, s.Text, s.Name)).ToList());
+                    Group(k, title, "", found.Select(s => new FindRow(k, s.Path, s.Line, s.Column, s.Name.Length, s.Text, s.Name, Repo: symbols[s])).ToList());
                 }
             }
             if (kind is FindKind.All or FindKind.Files)
             {
-                var files = RepoSymbols.Files(AllDirFiles().Select(f => f.Path).Where(In), q, take);
+                // Ranked together, a path once; then a row for each repository that has it.
+                var has = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                var lists = await Task.WhenAll(repos.Select(r => FilePathsAsync(r, run.Token)));
+                if (run.IsCancellationRequested || repo != _repo) return;
+                for (var i = 0; i < repos.Count; i++)
+                    foreach (var f in lists[i])
+                    {
+                        if (!In(repos[i], f)) continue;
+                        if (!has.TryGetValue(f, out var of)) has[f] = of = [];
+                        of.Add(repos[i]);
+                    }
+                var files = RepoSymbols.Files(has.Keys, q, take).SelectMany(f => has[f].Select(r => new FindRow(FindKind.Files, f, Name: RepoFileOps.NameOf(f), Repo: r))).Take(take).ToList();
                 named += files.Count;
-                Group(FindKind.Files, "Files", "", files.Select(f => new FindRow(FindKind.Files, f, Name: RepoFileOps.NameOf(f))).ToList());
+                Group(FindKind.Files, "Files", "", files);
             }
             var summary = kind switch
             {
@@ -409,23 +457,25 @@ internal sealed partial class GitPage
             };
             if (text is not null)
             {
-                var result = await text;
+                var results = await text;
                 if (run.IsCancellationRequested || repo != _repo) return;
-                var lines = result.Hits.Select(h =>
+                var more = results.Any(r => r.Found.More);
+                var lines = results.SelectMany(r => r.Found.Hits.Select(h => (r.Repo, Hit: h))).Select(x =>
                 {
+                    var h = x.Hit;
                     var marks = RepoSearch.Marks(h.Text, query, options);
                     // git counts columns in bytes; the marks are in characters, so they place the match when they found it.
                     var (col, len) = marks.Count > 0 ? (marks[0].Start + 1, marks[0].Length) : (Math.Max(1, h.Column), 0);
-                    return new FindRow(FindKind.Text, h.Path, h.Line, col, len, h.Text);
+                    return new FindRow(FindKind.Text, h.Path, h.Line, col, len, h.Text, Repo: x.Repo);
                 }).ToList();
-                var inFiles = result.Hits.Select(h => h.Path).Distinct().Count();
-                var matches = $"{lines.Count}{(result.More ? "+" : "")} match{(lines.Count == 1 ? "" : "es")} in {inFiles} file{(inFiles == 1 ? "" : "s")}";
+                var inFiles = lines.Select(l => (l.Repo, l.Path)).Distinct().Count();
+                var matches = $"{lines.Count}{(more ? "+" : "")} match{(lines.Count == 1 ? "" : "es")} in {inFiles} file{(inFiles == 1 ? "" : "s")}";
                 Group(FindKind.Text, "Text", matches, lines);
-                summary = lines.Count > 0 ? matches + (result.More ? $" · the first {RepoSearch.MaxHits}" : "") : all && named > 0 ? Count(named, "name", "names") : "";
+                summary = lines.Count > 0 ? matches + (more ? $" · the first {RepoSearch.MaxHits}{(repos.Count > 1 ? " of each repo" : "")}" : "") : all && named > 0 ? Count(named, "name", "names") : "";
             }
             if (run.IsCancellationRequested || repo != _repo) return;
             ShowFound(rows, summary, rows.Count == 0 ? "Nothing found." : "");
-            Log.Write($"timing: git find in {Name(repo)}: {rows.Count} rows in {watch.ElapsedMilliseconds} ms");
+            Log.Write($"timing: git find in {(repos.Count > 1 ? repos.Count + " repos" : Name(repo))}: {rows.Count} rows in {watch.ElapsedMilliseconds} ms");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -453,7 +503,7 @@ internal sealed partial class GitPage
             {
                 var text = b.Line <= lines.Length ? lines[b.Line - 1] : "";
                 if (q.Length > 0 && !file.Key.Contains(q, StringComparison.OrdinalIgnoreCase) && !text.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-                rows.Add(new FindRow(FindKind.Bookmarks, file.Key, b.Line, 1, 0, text));
+                rows.Add(new FindRow(FindKind.Bookmarks, file.Key, b.Line, 1, 0, text, Repo: repo));
             }
         }
         return rows;
@@ -512,10 +562,10 @@ internal sealed partial class GitPage
     {
         var read = ++_previewRead;
         _previewName.Text = RepoFileOps.NameOf(r.Path);
-        _previewPath.Text = RepoFileOps.Parent(r.Path);
+        _previewPath.Text = WhereOf(r, folder: true);
         _previewHead.Visibility = Visibility.Visible;
         FileText file;
-        try { file = await Task.Run(() => RepoFiles.Read(FullOf(r.Path))); }
+        try { file = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(r.Repo, r.Path))); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { file = new FileText(null, "Couldn't read this file: " + First(ex.Message), null, false, 0); }
         if (read != _previewRead || !FindOpen) return;
         if (file.Text is null)
@@ -527,7 +577,7 @@ internal sealed partial class GitPage
         }
         _previewNote.Visibility = Visibility.Collapsed;
         _preview.Root.Visibility = Visibility.Visible;
-        var key = "find:" + r.Path;
+        var key = "find:" + r.Repo + "|" + r.Path;
         var (line, col, len) = r.Kind == FindKind.Files ? (1, 1, 0) : (Math.Max(1, r.Line), Math.Max(1, r.Col), r.Len);
         _preview.OpenDoc(key, file.Text, readOnly: true, "code", null, null, new { line, col, len, focus = false });
         if (_previewKey is { } before && before != key) _preview.CloseDoc(before);
@@ -548,8 +598,18 @@ internal sealed partial class GitPage
     {
         if (r.Head) return;
         CloseFind(back: false);
-        if (r.Kind == FindKind.Files) _ = OpenTabAsync(r.Path, focus: true);
-        else _ = OpenTabAsync(r.Path, focus: true, (Math.Max(1, r.Line), Math.Max(1, r.Col), r.Len));
+        _ = InPartAsync(r.Repo, () =>
+        {
+            if (r.Kind == FindKind.Files) _ = OpenTabAsync(r.Path, focus: true);
+            else _ = OpenTabAsync(r.Path, focus: true, (Math.Max(1, r.Line), Math.Max(1, r.Col), r.Len));
+        });
+    }
+
+    /// <summary>Where a result is: its path (or its folder's), in a linked project after its repository's name.</summary>
+    private string WhereOf(FindRow r, bool folder)
+    {
+        var path = folder ? RepoFileOps.Parent(r.Path) : r.Path;
+        return _link is null ? path : path.Length == 0 ? Name(r.Repo) : Name(r.Repo) + "/" + path;
     }
 
     /// <summary>
@@ -586,7 +646,7 @@ internal sealed partial class GitPage
         else Marked(main, r.Name, _find.Text.Trim());
         var where = new TextBlock
         {
-            Text = r.Kind == FindKind.Files ? RepoFileOps.Parent(r.Path) : r.Path,
+            Text = WhereOf(r, folder: r.Kind == FindKind.Files),
             FontSize = 11.5,
             Foreground = Theme.B(p.Text3),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -624,9 +684,9 @@ internal sealed partial class GitPage
         row.DoubleTapped += (_, e) => { e.Handled = true; OpenFound(r); };
         AutomationProperties.SetName(row, r.Kind switch
         {
-            FindKind.Files => r.Path,
-            FindKind.Classes or FindKind.Functions or FindKind.Variables => $"{r.Name}, {r.Path} line {r.Line}",
-            _ => $"{r.Path} line {r.Line}",
+            FindKind.Files => WhereOf(r, folder: false),
+            FindKind.Classes or FindKind.Functions or FindKind.Variables => $"{r.Name}, {WhereOf(r, folder: false)} line {r.Line}",
+            _ => $"{WhereOf(r, folder: false)} line {r.Line}",
         });
         return row;
     }

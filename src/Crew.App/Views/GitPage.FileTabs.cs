@@ -1225,16 +1225,17 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>Two files of the repo side by side.</summary>
-    private async Task CompareAsync(string left, string right)
+    /// <summary>Two files side by side; the left one can be another repository's (<paramref name="leftRepo"/>).</summary>
+    private async Task CompareAsync(string left, string right, string? leftRepo = null)
     {
         var repo = _repo;
-        var a = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, left)));
+        var a = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(leftRepo ?? repo, left)));
         var b = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, right)));
         if (repo != _repo) return;
         if (a.Text is null || b.Text is null) { Toast(_root, "Only text files can be compared.", error: true); return; }
         _compareWith = null;
-        OpenDiff($"compare:{left}|{right}", right, $"{RepoFileOps.NameOf(left)} ↔ {RepoFileOps.NameOf(right)}", (left, right, a.Text, b.Text));
+        var from = leftRepo is null || leftRepo == repo ? "" : Name(leftRepo) + "/";
+        OpenDiff($"compare:{from}{left}|{right}", right, $"{from}{RepoFileOps.NameOf(left)} ↔ {RepoFileOps.NameOf(right)}", (from + left, right, a.Text, b.Text));
     }
 
     private void OpenDiff(string key, string rel, string title, (string Left, string Right, string Old, string New) sides, Func<object?>? conflict = null)

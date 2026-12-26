@@ -484,7 +484,7 @@ internal sealed partial class GitPage
     private string? ViewedFile => _dirShown?.Path ?? (_selCommit is null ? null : _openFile);
 
     /// <summary>The file Claude is asked about: the one on screen (a commit's only with its commit), unless its chip was taken off.</summary>
-    private string? AskFile => (_dirShown is not null || AskCommit is not null) && ViewedFile is { } f && f != _dropFile ? f : null;
+    private string? AskFile => (_dirShown is not null || AskCommit is not null) && ViewedFile is { Length: > 0 } f && f != _dropFile ? f : null;
 
     /// <summary>
     /// The box's chips follow what's picked (design L1): the branch, the commit and the file open in it, the last two

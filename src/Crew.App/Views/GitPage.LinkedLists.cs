@@ -126,6 +126,14 @@ internal sealed partial class GitPage
         if (!ReferenceEquals(body.Child, list)) body.Child = list;
     }
 
+    /// <summary>The repository whose folder or files are under a point of the window (a drag's), or null.</summary>
+    private Part? PartUnder(Windows.Foundation.Point inWindow)
+    {
+        if (_link is null) return null;
+        var under = Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(inWindow, _dirParts, includeAllElements: true).ToHashSet();
+        return _partOf.Values.FirstOrDefault(p => under.Contains(p.Files.Row.Root) || under.Contains(p.FilesBody));
+    }
+
     private Part BuildPart(string repo)
     {
         FileTreeView<RepoFile> tree = null!;

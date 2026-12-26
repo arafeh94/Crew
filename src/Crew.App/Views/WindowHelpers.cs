@@ -1111,6 +1111,7 @@ internal static partial class WindowHelpers
             {
                 own.MinWidth = 0;
                 own.Width = 0;
+                own.Opacity = 0; // its × is drawn past a button with no width
                 own.IsHitTestVisible = false;
                 return;
             }

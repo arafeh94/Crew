@@ -44,7 +44,7 @@ internal sealed partial class GitPage
         _switchBranchRows.Clear(); // "current" and the last commits as they are now
         if (_repo.Length > 0) _switchBranchLists[_repo] = _branches;
         _switchSearch.Text = "";
-        _switchRepo = _repo;
+        _switchRepo = _link?.Tag ?? _repo;
         FillSwitchRepos();
         _ = ShowSwitchBranchesAsync(_switchRepo);
         var size = _root.XamlRoot.Size;
@@ -157,16 +157,17 @@ internal sealed partial class GitPage
     /// <summary>The repositories, used most first, those matching what's typed; the highlighted one picked.</summary>
     private void FillSwitchRepos()
     {
-        var repos = _host.Settings.GitRepos();
-        var order = QuickSwitch.Rank(RepoUses.Read()).Where(repos.Contains).Concat(repos).Distinct().ToList();
+        var repos = Links().Select(l => l.Tag).Concat(_host.Settings.GitRepos()).ToList(); // linked projects first
+        var order = Links().Select(l => l.Tag).Concat(QuickSwitch.Rank(RepoUses.Read()).Where(repos.Contains)).Concat(repos).Distinct().ToList();
         _switchRepos.Items.Clear();
         foreach (var r in order)
         {
             // A repository matches by its own name, or when its branch list (if read) has a match: "dev" keeps both.
-            var shown = Matches(Name(r)) || (_switchBranchLists.TryGetValue(r, out var bs) && bs.Any(b => Matches(b.Name)));
+            var shown = Matches(TagName(r)) || (_switchBranchLists.TryGetValue(r, out var bs) && bs.Any(b => Matches(b.Name)));
             if (!shown) continue;
             if (!_switchRepoRows.TryGetValue(r, out var row))
-                row = _switchRepoRows[r] = SwitchRow(r, Name(r), Home(Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? ""), folder: true);
+                row = _switchRepoRows[r] = LinkOf(r) is { } link ? SwitchRow(r, link.Name, string.Join(", ", link.Repos.Select(Name)), folder: true, "\uE71B")
+                    : SwitchRow(r, Name(r), Home(Path.GetDirectoryName(r.TrimEnd('\\', '/')) ?? ""), folder: true);
             _switchRepos.Items.Add(row);
         }
         if (_switchRepoRows.TryGetValue(_switchRepo, out var on) && _switchRepos.Items.Contains(on)) _switchRepos.SelectedItem = on;
@@ -176,7 +177,7 @@ internal sealed partial class GitPage
     private async Task ShowSwitchBranchesAsync(string repo)
     {
         _switchRepo = repo;
-        _switchBranchesTitle.Text = ("Branches in " + Name(repo)).ToUpperInvariant();
+        _switchBranchesTitle.Text = ("Branches in " + TagName(repo)).ToUpperInvariant();
         var load = ++_switchLoad;
         if (!_switchBranchLists.ContainsKey(repo))
         {
@@ -184,7 +185,10 @@ internal sealed partial class GitPage
             for (var i = 0; i < 4; i++)
                 _switchBranches.Items.Add(new ListViewItem { IsEnabled = false, Content = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 6), Children = { Bone(160, 12), Bone(100, 10) } } });
             IReadOnlyList<LocalBranch> read;
-            try { read = await Task.Run(() => _git.BranchesAsync(repo, CancellationToken.None)); }
+            try { read = LinkOf(repo) is not { } link ? await Task.Run(() => _git.BranchesAsync(repo, CancellationToken.None))
+                // A linked project: each name once, current when every repository is on it.
+                : (await Task.WhenAll(link.Repos.Select(r => Task.Run(() => _git.BranchesAsync(r, CancellationToken.None))))).SelectMany(b => b).GroupBy(b => b.Name)
+                    .Select(g => g.MaxBy(b => b.At)! with { Current = g.Count(b => b.Current) == link.Repos.Count }).OrderByDescending(b => b.Current).ThenByDescending(b => b.At).ToList(); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Log.Write($"git switcher: branches of {Name(repo)}: {ex.Message}");
@@ -202,7 +206,8 @@ internal sealed partial class GitPage
         _switchBranches.Items.Clear();
         if (!_switchBranchLists.TryGetValue(_switchRepo, out var branches)) return;
         var names = branches.Select(b => b.Name).ToList();
-        var first = BranchPins.Of(_host.Settings, _switchRepo).Concat(_switchRepo == _repo ? QuickSwitch.Rank(_branchUses) : []);
+        var linked = LinkOf(_switchRepo) is not null;
+        var first = linked ? SharedNames() : BranchPins.Of(_host.Settings, _switchRepo).Concat(_switchRepo == _repo ? QuickSwitch.Rank(_branchUses) : []);
         var order = first.Where(names.Contains).Concat(names).Distinct().ToList();
         var now = DateTimeOffset.Now;
         foreach (var n in order.Where(Matches))
@@ -212,7 +217,7 @@ internal sealed partial class GitPage
             {
                 var b = branches.First(x => x.Name == n);
                 var ago = Ago(b.At, now);
-                var current = _switchRepo == _repo && n == _current;
+                var current = linked ? b.Current : _switchRepo == _repo && n == _current;
                 row = _switchBranchRows[key] = SwitchRow(n, n, (current ? "current · " : "") + (ago.Length == 0 ? "" : ago == "now" ? "last commit just now" : $"last commit {ago} ago"), folder: false);
             }
             _switchBranches.Items.Add(row);
@@ -221,10 +226,13 @@ internal sealed partial class GitPage
             _switchBranches.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("No branch matches.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)) });
     }
 
-    private static ListViewItem SwitchRow(string tag, string name, string sub, bool folder)
+    /// <summary>A repository's name, or a linked project's.</summary>
+    private string TagName(string tag) => LinkOf(tag)?.Name ?? Name(tag);
+
+    private static ListViewItem SwitchRow(string tag, string name, string sub, bool folder, string glyph = "\uE8B7")
     {
         var p = Theme.Current;
-        var icon = folder ? (IconElement)new FontIcon { Glyph = "\uE8B7", FontSize = 14 } : BranchIcon();
+        var icon = folder ? (IconElement)new FontIcon { Glyph = glyph, FontSize = 14 } : BranchIcon();
         icon.Width = icon.Height = 14;
         icon.Foreground = Theme.B(p.Text2);
         icon.VerticalAlignment = VerticalAlignment.Center;
@@ -246,6 +254,12 @@ internal sealed partial class GitPage
         if (_switcher is { } s) s.IsOpen = false;
         try
         {
+            if (LinkOf(repo) is { } link)
+            {
+                await OpenLinkAsync(link);
+                if (branch is not null && _link?.Id == link.Id) await SwitchLinkAsync(branch);
+                return;
+            }
             if (repo != _repo) await OpenRepoLoggedAsync(repo);
             if (repo != _repo || branch is null || branch == _current) return;
             await SwitchAsync(branch);

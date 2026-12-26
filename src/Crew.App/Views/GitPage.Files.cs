@@ -200,7 +200,7 @@ internal sealed partial class GitPage
         var runs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Children = { run, runFile } };
         // The tools, and the order they move into ⋯ when the row is too narrow (least used first; Run, Run file and ⋯ stay).
         // New file (Ctrl+N), Refresh and Search (Ctrl+Shift+F) are in the tree's right-click menu.
-        var console = Tool("\uE756", "Console", OpenConsole);
+        var console = _console = Tool("\uE756", "Console", OpenConsole);
         var newFolder = Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
         var locate = Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
         var collapse = Tool("\uE73F", "Collapse all", CollapseAll);
@@ -248,7 +248,14 @@ internal sealed partial class GitPage
             ShowMenu(_dirScroll, e.GetPosition(_dirScroll), null);
         };
         // One drop target for the whole tree: the folder of the row under the drag (a file's own folder), else the top.
-        DropTarget(_dirScroll, e => (_dirTree.RowUnder(e.GetPosition(null)) ?? _dirTree.RowAt(e.OriginalSource)) is { } r ? (r.Folder ? r.Path : RepoFileOps.Parent(r.Path)) : "");
+        // In a linked project: of the repository under the drag.
+        DropTarget(_dirScroll, e =>
+        {
+            var at = e.GetPosition(null);
+            static string FolderOf((string Path, bool Folder, FrameworkElement Element)? row) => row is { } r ? r.Folder ? r.Path : RepoFileOps.Parent(r.Path) : "";
+            return PartUnder(at) is { } part && part.Repo != _repo ? (part.Repo, FolderOf(part.Tree.RowUnder(at)))
+                : (_repo, FolderOf(_dirTree.RowUnder(at) ?? _dirTree.RowAt(e.OriginalSource)));
+        });
         _dirBody.Children.Add(_dirScroll);
         WorkPanelIn(_dirBody); // the Commit panel's Diff: the changed files, under the tree
 
@@ -257,6 +264,17 @@ internal sealed partial class GitPage
         Grid.SetRowSpan(_dirBody, 2);
         col.Children.Add(_dirHead);
         col.Children.Add(_dirBody);
+    }
+
+    private Button? _console;
+
+    /// <summary>A menu item for the repository; in a linked project a submenu, to say which one.</summary>
+    private MenuFlyoutItemBase ForRepo(string text, string glyph, Action<string> run)
+    {
+        if (_link is not { } link) return MenuItem(text, glyph, () => run(_repo), enabled: _repo.Length > 0);
+        var sub = new MenuFlyoutSubItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+        foreach (var repo in link.Repos) sub.Items.Add(MenuItem(Name(repo), "\uE8B7", () => run(repo)));
+        return sub;
     }
 
     private bool Filtering => _dirFilter.Text.Trim().Length > 0 || _changedOnly;
@@ -810,15 +828,37 @@ internal sealed partial class GitPage
 
     private void CollapseAll()
     {
+        if (_link is { } link)
+            foreach (var repo in link.Repos)
+            {
+                FoldedFiles.Add(repo);
+                if (repo != _repo) LeftAt.For(repo).Open.Clear();
+            }
         _openDirs.Clear();
         ShowDir();
+        ShowParts(); // the open repository's own folder folds too
+    }
+
+    /// <summary>A folder and the ones it's in: a/b/c, a/b, a.</summary>
+    private static IEnumerable<string> Upwards(string folder)
+    {
+        for (; folder.Length > 0; folder = RepoFileOps.Parent(folder)) yield return folder;
     }
 
     private void ExpandAll()
     {
         if (_dirTree.FolderPaths().Count > 2000) { Toast(_root, "Too many folders to open them all.", error: true); return; }
         _openDirs.UnionWith(_dirTree.FolderPaths().Where(f => !IsIgnoredFolder(f))); // not .venv and the like: read only when opened by hand
+        if (_link is { } link)
+            foreach (var repo in link.Repos)
+            {
+                FoldedFiles.Remove(repo);
+                if (repo == _repo || !SideFolders.TryGetValue(repo, out var side)) continue;
+                LeftAt.For(repo).Open = side.Files.Select(f => RepoFileOps.Parent(f.Path)).Concat(side.Folders).Distinct(StringComparer.Ordinal)
+                    .SelectMany(Upwards).Distinct(StringComparer.Ordinal).ToList();
+            }
         ShowDir();
+        ShowParts();
     }
 
     /// <summary>Opens the folders a path is in.</summary>
@@ -862,16 +902,17 @@ internal sealed partial class GitPage
         var hidden = _toolsByNeed.Where(t => t.Button.Visibility != Visibility.Visible).Reverse().ToList();
         foreach (var t in hidden) menu.Items.Add(MenuItem(t.Name, t.Glyph, t.Run));
         if (hidden.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(MenuItem("Open in Explorer", "\uE838", () => Reveal(_repo, select: false)));
-        if (AgentApps.CodeExe() is not null) menu.Items.Add(MenuItem("Open in VS Code", "\uE943", () => OpenInCode(_repo)));
+        menu.Items.Add(ForRepo("Open in Explorer", "\uE838", r => Reveal(r, select: false)));
+        if (AgentApps.CodeExe() is not null) menu.Items.Add(ForRepo("Open in VS Code", "\uE943", r => OpenInCode(r)));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(MenuItem("Run tests", "\uE9D5", () => RunTests(_repo), enabled: _repo.Length > 0));
-        menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(_repo), enabled: _repo.Length > 0));
+        menu.Items.Add(ForRepo("Run tests", "\uE9D5", RunTests));
+        menu.Items.Add(ForRepo(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, r => _ = OpenProjectTabAsync(r)));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(ToggleMenuItem("Changed only", "\uE71C", _changedOnly, on => { _changedOnly = on; ShowDir(); }));
         menu.Items.Add(ToggleMenuItem("Hide ignored", "\uED1A", _hideIgnored, on => { _hideIgnored = on; ShowDir(); }));
-        if (_hidden.Count > 0)
-            menu.Items.Add(ToggleMenuItem($"Show hidden ({_hidden.Count})", "\uE890", _showHidden, on => { _showHidden = on; ShowDir(); }));
+        var hiddenHere = _link is { } link ? link.Repos.Sum(r => HiddenOf(r).Count) : _hidden.Count;
+        if (hiddenHere > 0)
+            menu.Items.Add(ToggleMenuItem($"Show hidden ({hiddenHere})", "\uE890", _showHidden, on => { _showHidden = on; ShowDir(); }));
         menu.Items.Add(ToggleMenuItem("Follow open file", "\uE81D", _follow, on => { _follow = on; if (on) Locate(_activeTab?.Path, focus: false); }));
         if (_undo.Count > 0)
         {
@@ -904,22 +945,27 @@ internal sealed partial class GitPage
     /// <summary>Console: a terminal in the project's main folder, in the bottom panel as its runs, its venv active.</summary>
     private void OpenConsole()
     {
-        if (_repo.Length > 0) OpenTerminalAt(_repo, console: true);
+        if (_repo.Length == 0) return;
+        if (_link is not { } link) { OpenTerminalAt(_repo, console: true); return; }
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+        foreach (var repo in link.Repos) menu.Items.Add(MenuItem(Name(repo), "\uE756", () => OpenTerminalAt(repo, console: true, repo)));
+        menu.ShowAt(_console is { Visibility: Visibility.Visible } button ? button : _dirHead);
     }
 
     /// <summary>
     /// PowerShell in Crew's own terminal, started in a folder. <paramref name="console"/>:
     /// exactly there (not Project settings' working folder), in the bottom panel.
     /// </summary>
-    private void OpenTerminalAt(string folder, bool console = false)
+    private void OpenTerminalAt(string folder, bool console = false, string? of = null)
     {
+        var repo = of ?? _repo;
         var p = Terminals.DefaultProfiles()[0]; // PowerShell, whatever Settings' default is (that may be an agent)
         // The repo's own: in Project settings' working folder; any terminal of it with the project's environment
         // (its .env files and variables, its venv active).
-        if (!console && _repo.Length > 0 && string.Equals(folder.TrimEnd('\\', '/'), _repo.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
-            folder = ProjectRuns.WorkFolder(_repo, ProjectOf(_repo));
+        if (!console && repo.Length > 0 && string.Equals(folder.TrimEnd('\\', '/'), repo.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            folder = ProjectRuns.WorkFolder(repo, ProjectOf(repo));
         var here = new Crew.Core.Settings.TerminalProfile { Name = Name(folder), Command = p.Command, Folder = folder, CrewTools = p.CrewTools };
-        var env = _repo.Length > 0 && RepoFileOps.Rel(_repo, folder) is not null ? ProjectEnv(_repo) : null;
+        var env = repo.Length > 0 && RepoFileOps.Rel(repo, folder) is not null ? ProjectEnv(repo) : null;
         var id = Terminals.NewId();
         if (console) MainWindow.OpenDocked(id);
         if (Terminals.OpenProfile(here, id: id, env: env) is { } why) Toast(_root, why, error: true);

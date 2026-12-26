@@ -13,7 +13,7 @@ namespace Crew.App.Services;
 /// <summary>
 /// Only in the test copy (build\test-copy.ps1, "Crew Test"): its window is off the screen and never takes the focus,
 /// and it's driven in code over http://127.0.0.1:4893, so a test needs neither the mouse nor the user's own Crew.
-/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window", "name": regex, "nth": 0, "text": ""}.
+/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window" | "switcher", "name": regex, "nth": 0, "text": ""}.
 /// </summary>
 internal static class UiTest
 {
@@ -68,6 +68,7 @@ internal static class UiTest
     {
         var what = Text(body, "do");
         if (what == "window") return WinRT.Interop.WindowNative.GetWindowHandle(_window).ToString();
+        if (what == "switcher") { ((Views.MainWindow)_window!).OpenSwitcher(); return "ok"; } // Ctrl+P
         if (what == "size")
         {
             var wh = Text(body, "text").Split('x');

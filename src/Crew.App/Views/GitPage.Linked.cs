@@ -145,6 +145,8 @@ internal sealed partial class GitPage
         ShowCommit();
         ShowParts();
         ShowRunAll();
+        ShowStashes();
+        ShowLinkPrs();
     }
 
     /// <summary>After the shown repository's own top bar: in a linked project the blocks speak for all of them.</summary>
@@ -204,6 +206,19 @@ internal sealed partial class GitPage
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem("Switch branch", BranchIcon(), () => _branchDrop.OpenAt(_branchCell, repo)));
         menu.Items.Add(MenuItem("Open on its own", "\uE8A7", () => _ = OpenAloneAsync(repo)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        // What any folder's menu has.
+        menu.Items.Add(MenuItem("New file", "\uE710", () => _ = InPartAsync(repo, () => NewItem("", folder: false, _dirHead))));
+        menu.Items.Add(MenuItem("New folder", "\uE8F4", () => _ = InPartAsync(repo, () => NewItem("", folder: true, _dirHead))));
+        menu.Items.Add(MenuItem("Paste", "\uE77F", () => _ = InPartAsync(repo, () => _ = PasteAsync("")), enabled: _clip is not null || ClipHasFiles()));
+        menu.Items.Add(MenuItem("Search here", "\uE721", () => _ = InPartAsync(repo, () => OpenFind(here: true))));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem("Show in Explorer", "\uE838", () => Reveal(repo, select: false)));
+        menu.Items.Add(MenuItem("Open in terminal", "\uE756", () => OpenTerminalAt(repo, of: repo)));
+        if (AgentApps.CodeExe() is not null) menu.Items.Add(MenuItem("Open in VS Code", "\uE943", () => OpenInCode(repo)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem("Run tests", "\uE9D5", () => RunTests(repo)));
+        menu.Items.Add(MenuItem("Stash", "\uE8F1", () => _ = StashLinkAsync([repo]), enabled: (repo == _repo ? _changes.Count : _parts.GetValueOrDefault(repo)?.Changes ?? 0) > 0));
         menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(repo)));
     }
 
@@ -503,6 +518,42 @@ internal sealed partial class GitPage
             Tell(done, push ? "Nothing to push" : "Every repository is up to date", done.Any(d => !d.Ok) ? ("Retry", () => _ = SyncLinkAsync()) : null);
         });
         ShowPulling(false);
+    }
+
+    /// <summary>Stash in a linked project: every repository's changes are put aside, each in its own repository.</summary>
+    private Task StashLinkAsync(IReadOnlyList<string> repos) => RunAsync("", async ct =>
+    {
+        var done = await Task.Run(() => _linked.StashAsync(repos, ct));
+        Log.Write($"git linked: stash: {string.Join(", ", done.Select(d => $"{Name(d.Repo)} {d.Text}"))}");
+        Tell(done, "Nothing to stash: no uncommitted changes", done.Any(d => d.Ok && d.Count > 0) ? ("Show", ShowStashMenu) : null);
+    });
+
+    /// <summary>Pull all branches in a linked project: every repository's, side by side; a branch that would conflict is skipped and said.</summary>
+    private async Task PullAllLinkAsync(LinkedProject link)
+    {
+        _pullAll.IsEnabled = false;
+        try
+        {
+            await RunAsync("", async ct =>
+            {
+                var done = await Task.Run(() => Task.WhenAll(link.Repos.Select(async repo =>
+                {
+                    try
+                    {
+                        var all = await _git.PullAllAsync(repo, ct);
+                        var pulled = all.Count(r => r.Outcome == PullOutcome.Pulled);
+                        var skipped = all.Where(r => r.Outcome == PullOutcome.Skipped).ToList();
+                        var said = new[] { pulled > 0 ? $"pulled {pulled} branch{(pulled == 1 ? "" : "es")}" : "", skipped.Count > 0 ? "skipped " + string.Join(", ", skipped.Select(s => $"{s.Branch} ({s.Reason})")) : "" };
+                        return (Part: new PartResult(repo, true, string.Join(", ", said.Where(x => x.Length > 0)), pulled + skipped.Count), All: (IReadOnlyList<BranchPull>?)all);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { return (Part: new PartResult(repo, false, First(ex.Message)), All: (IReadOnlyList<BranchPull>?)null); }
+                })));
+                if (done.FirstOrDefault(d => d.Part.Repo == _repo).All is { } own) _lastPullAll = own;
+                Log.Write($"git linked: pull all {link.Name}: {string.Join(", ", done.Select(d => $"{Name(d.Part.Repo)} {d.Part.Text}"))}");
+                Tell(done.Select(d => d.Part).ToList(), "Every branch is up to date");
+            });
+        }
+        finally { _pullAll.IsEnabled = true; }
     }
 
     /// <summary>What each repository did, the ones that failed first; <paramref name="nothing"/> when none had anything to do.</summary>
