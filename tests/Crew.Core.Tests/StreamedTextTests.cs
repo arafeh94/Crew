@@ -66,5 +66,11 @@ public class StreamedTextTests
         Assert.Equal(1, runs.Running);
         runs.End(at.AddSeconds(5));
         Assert.Equal(("stopped", TimeSpan.FromSeconds(5)), (two.State, two.Took));
+        // An answer keeps them, and they come back the same.
+        var kept = System.Text.Json.JsonSerializer.Deserialize<List<AgentWork>>(System.Text.Json.JsonSerializer.Serialize(runs.Kept(at)))!;
+        var back = AgentRuns.From(kept);
+        Assert.Equal(TimeSpan.FromSeconds(5), back.Took(at));
+        Assert.Equal(("done", "It posts to /login", "Reading a.ts"), (back.All[0].State, back.All[0].Report, back.All[0].Steps[0]));
+        Assert.Null(new AgentRuns().Kept(at));
     }
 }

@@ -61,7 +61,9 @@ public static partial class RelayAgents
     /// <summary>CLIs that can be started in a terminal with a first message.</summary>
     public static readonly IReadOnlyList<string> Interactive = ["claude", "opencode", "codex", "agy"];
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay", "providers");
+    /// <summary>Relay's providers, in its own folder (RELAY_HOME moves it, as it does for Relay).</summary>
+    public static string Folder => Path.Combine(Environment.GetEnvironmentVariable("RELAY_HOME") is { Length: > 0 } home ? home
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay"), "providers");
 
     /// <summary>The first model of <paramref name="chain"/> (the review's order) whose provider runs an interactive CLI; null when none does.</summary>
     public static RelayAgentCli? First(IEnumerable<ModelRef> chain, Func<string, string?>? read = null)

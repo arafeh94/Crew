@@ -16,6 +16,11 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
     public bool IsRunning => State == "running";
 }
 
+/// <summary>An agent as an answer keeps it.</summary>
+/// <param name="After">Seconds after the first agent it started.</param>
+/// <param name="Seconds">How long it took.</param>
+public sealed record AgentWork(string Title, string State, double After, double Seconds, IReadOnlyList<string> Steps, string? Report);
+
 /// <summary>The agents of one ask, in the order they started, kept up with Relay's events.</summary>
 public sealed class AgentRuns
 {
@@ -43,6 +48,32 @@ public sealed class AgentRuns
             if (!agent.IsRunning) agent.Took = e.Ms > 0 ? TimeSpan.FromMilliseconds(e.Ms) : now - agent.Started;
         }
         return true;
+    }
+
+    /// <summary>An answer keeps this many of an agent's steps (its last ones).</summary>
+    private const int KeptSteps = 30;
+
+    /// <summary>From the first one's start until none runs any more (until <paramref name="now"/> while one does).</summary>
+    public TimeSpan Took(DateTimeOffset now) => _all.Count == 0 ? TimeSpan.Zero
+        : _all.Max(a => a.Took is { } took ? a.Started + took : now) - _all.Min(a => a.Started);
+
+    /// <summary>What the answer keeps of them; null when there were none.</summary>
+    public IReadOnlyList<AgentWork>? Kept(DateTimeOffset now) => _all.Count == 0 ? null
+        : [.. _all.Select(a => new AgentWork(a.Title, a.State, (a.Started - _all[0].Started).TotalSeconds, (a.Took ?? now - a.Started).TotalSeconds,
+            [.. a.Steps.TakeLast(KeptSteps)], a.Report))];
+
+    /// <summary>The agents of an answer, back from what it kept.</summary>
+    public static AgentRuns From(IReadOnlyList<AgentWork> kept)
+    {
+        var runs = new AgentRuns();
+        foreach (var (k, i) in kept.Select((k, i) => (k, i)))
+        {
+            var agent = new AgentRun(i.ToString(System.Globalization.CultureInfo.InvariantCulture), k.Title, DateTimeOffset.UnixEpoch.AddSeconds(k.After))
+                { State = k.State, Report = k.Report, Took = TimeSpan.FromSeconds(k.Seconds) };
+            agent.Steps.AddRange(k.Steps);
+            runs._all.Add(agent);
+        }
+        return runs;
     }
 
     /// <summary>The ask ended: none still runs (stopped with it).</summary>

@@ -68,7 +68,7 @@ public class GitAssistTests
         Assert.Contains(told, with.Prompt);
         var without = await Asked(has: false);
         Assert.Null(without.Agents);
-        Assert.DoesNotContain("Agent tool", without.Prompt);
+        Assert.DoesNotContain("You can have agents", without.Prompt);
     }
 
     private sealed class Heard(Func<AskRequest, AskResult> answer) : IRelay

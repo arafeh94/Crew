@@ -22,6 +22,8 @@ internal sealed partial class GitPage
 
     /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
     private readonly SearchPicker _mode = new("", "") { NoSearch = true };
+    /// <summary>How many agents it may have at once, in the ask box after the model (<see cref="CrewSettings.GitAskAgents"/>); hidden when the model's provider has none.</summary>
+    private readonly SearchPicker _agentLimit = new("", "") { NoSearch = true, Ticks = true, Quiet = true, GroupInLabel = false, FixedWidth = 228, Named = "Agents at once", Drawn = AgentsBlock.Mark(Theme.Current.AccentText) };
     private readonly TextBlock _modelName = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 };
 
     /// <summary>
@@ -48,6 +50,11 @@ internal sealed partial class GitPage
     {
         public CancellationTokenSource Stop { get; } = new();
         public bool Writing { get; set; }
+        /// <summary>What it said last before it went on working, the agents that help it, and the session it runs in.</summary>
+        public string? Said { get; set; }
+        public AgentRuns Agents { get; } = new();
+        public AgentsBlock? Block { get; set; }
+        public GitSession? Session { get; set; }
     }
 
     private readonly Dictionary<string, AskRun> _asks = [];
@@ -152,7 +159,9 @@ internal sealed partial class GitPage
         _ask.Queue += () => QueueAsk(now: false);
         _ask.SendNow += () => QueueAsk(now: true);
         _ask.AddTool((FrameworkElement)_mode.Root);
-        _ask.AddTool(ModelButton());
+        _ask.AddTool(ModelButton(), shrinks: true);
+        _ask.AddTool((FrameworkElement)_agentLimit.Root);
+        _agentLimit.Changed += tag => _host.SaveGitAskAgents(int.Parse(tag, System.Globalization.CultureInfo.InvariantCulture));
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
         _ask.Holding = () => mentioning() || commanding();
@@ -265,7 +274,14 @@ internal sealed partial class GitPage
     {
         var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 9, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
         var button = _modelButton = CrewButton("", "", text: true);
-        button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _modelName, chevron } };
+        // The name is cut when the row is short of room, the chevron stays.
+        var words = new Grid { ColumnSpacing = 6 };
+        words.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        words.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(chevron, 1);
+        words.Children.Add(_modelName);
+        words.Children.Add(chevron);
+        button.Content = words;
         button.Padding = new Thickness(8, 4, 8, 4);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Model");
         button.Click += async (_, _) =>
@@ -308,9 +324,21 @@ internal sealed partial class GitPage
         // The pick's icon on the button: Auto's lightning in the accent, Read only's eye.
         var autoOn = _mode.Selected == AutoTag;
         _mode.ShowGlyph(autoOn ? "\uE945" : "\uE890", autoOn ? Theme.B(P.AccentText) : null);
-        _modelName.Text = RelayAgentCli.ModelName(model.Model ?? model.Provider ?? "");
+        _modelName.Text = RelayAgentCli.ModelName(model.Model ?? model.Provider ?? "") is var name && name.LastIndexOf('/') is >= 0 and var slash ? name[(slash + 1)..] : name; // "opencode/deepseek-v4.1-flash-free": the model's own name
+        ShowAgentLimit(model);
         ShowBox();
         ShowDoIts(); // another model may have no Auto, or have one now
+    }
+
+    private void ShowAgentLimit(ModelRef model)
+    {
+        const string group = "Agents at once";
+        var most = Math.Clamp(_host.Settings.GitAskAgents, 0, GitAgent.MaxAgents);
+        var amounts = new List<int> { 0, 2, 3, 5, GitAgent.MaxAgents };
+        if (!amounts.Contains(most)) { amounts.Add(most); amounts.Sort(); } // set by hand in the settings
+        _agentLimit.Set([.. amounts.Select(n => new SearchPicker.Choice(n.ToString(System.Globalization.CultureInfo.InvariantCulture), n == 0 ? "Off" : n.ToString(System.Globalization.CultureInfo.InvariantCulture), group,
+            n switch { 0 => "One model works alone", 3 => "Default", GitAgent.MaxAgents => "Uses your limit faster", _ => null }))], most.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ((FrameworkElement)_agentLimit.Root).Visibility = RelayAgents.HasAgents(model.Provider) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Claude's mark in the accent (the header, the empty thread, a follow-up).</summary>
@@ -679,14 +707,31 @@ internal sealed partial class GitPage
                 if (!run.Writing)
                 {
                     run.Writing = true;
-                    _activity[id] = _activity[id] with { Label = "Writing", Detail = "the answer" };
+                    if (run.Agents.Running == 0) _activity[id] = _activity[id] with { Label = "Writing", Detail = "the answer" };
                     if (id == _threadId && repo == ChatRepo) ShowWorking();
                 }
                 if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Write(soFar);
             });
+            void Happened(RelayEvent e) => ui.TryEnqueue(() =>
+            {
+                if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                if (e.Said is { Length: > 0 } said) run.Said = said;
+                if (run.Agents.Apply(e, DateTimeOffset.Now))
+                {
+                    (run.Block ??= new AgentsBlock()).Show(run.Agents, working: true);
+                    // Also once it wrote something: some say what they're about to do as the start of their answer.
+                    var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };
+                    _activity[id] = _activity[id] with { Label = label, Detail = detail };
+                }
+                else if (e.Said is null) return;
+                if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Working(run.Said, run.Block?.Root);
+                if (id == _threadId && repo == ChatRepo) ShowWorking();
+            });
+            void Began(GitSession session) => ui.TryEnqueue(() => run.Session = session);
             void Stepped(string step) => ui.TryEnqueue(() =>
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
+                if (step.StartsWith("Starting an agent", StringComparison.Ordinal)) return; // it has its own row
                 steps.Add(step);
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
@@ -715,7 +760,8 @@ internal sealed partial class GitPage
             IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
             var before = answeredReadOnly ? null : await SnapshotsAsync(repos);
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed));
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began)));
+            run.Agents.End(DateTimeOffset.Now);
             var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
             var touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();
             // A design it made: Claude sees it once, as Crew draws it, and fixes what looks wrong.
@@ -739,6 +785,7 @@ internal sealed partial class GitPage
             _steps.Remove(id);
             var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly) { Usage = answer.Usage, Fallback = answer.Fallback }
                 : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
+            turn = turn with { Agents = run.Agents.Kept(DateTimeOffset.Now) };
             var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan && compare is { Count: > 0 }) cards.AddRange(CompareCards(repo, id, plan, request, compare)); // a card a model
             else if (answer?.Plan is { } single)
@@ -768,7 +815,15 @@ internal sealed partial class GitPage
         catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
         {
             _asks.Remove(id);
-            Change(repo, id, t => t with { Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: "Stopped.")], State = GitThreadState.Stopped, Status = "Stopped" });
+            run.Agents.End(DateTimeOffset.Now);
+            // The next question goes on in the session it was stopped in: what it had read isn't read again.
+            Change(repo, id, t => t with
+            {
+                Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: "Stopped.") { Agents = run.Agents.Kept(DateTimeOffset.Now) }],
+                State = GitThreadState.Stopped,
+                Status = "Stopped",
+                Session = run.Session is { } ran ? ran with { Turns = t.Turns.Count + 1 } : t.Session,
+            });
         }
         catch (Exception ex)
         {
@@ -1072,7 +1127,7 @@ internal sealed partial class GitPage
         var list = _listView.Visibility == Visibility.Visible;
         if (!list && _repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(ChatRepo, id))
         {
-            _status.Show(a.Label, a.Detail, a.Since, a.By, _steps.GetValueOrDefault(id) ?? NoSteps);
+            _status.Show(a.Label, a.Detail, a.Since, a.By, _steps.GetValueOrDefault(id) ?? NoSteps, named: _asks.GetValueOrDefault(id) is { } asked && (asked.Said is not null || asked.Block is not null));
             var repo = ChatRepo;
             _ask.SetStop(() => StopThread(repo, id));
         }

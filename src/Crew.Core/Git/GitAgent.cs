@@ -154,10 +154,11 @@ public static partial class GitAgent
     /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
     public static string AgentsGuide(int most, bool handOff) => most <= 0 ? "Work alone: no agents, whatever you were told before." : $$"""
         You can have agents, at most {{most}} at once. When the work splits into parts that don't wait for each other (several
-        places to search, separate modules or repositories, a change and its tests), start one for each with your Agent tool,
-        all in the same message, and put what they report together yourself. Tell each all it needs, since it doesn't see this
-        conversation, and what to report, briefly; its description names its part in under 40 characters. No two may edit the
-        same files, or files you edit. For a small question or a change in one place, work alone: starting an agent takes longer.
+        places to search, separate modules or repositories, a change and its tests), start one for each with your tool for
+        that (Agent, subagent, spawn), all together, wait for them, and put what they report together yourself. Never start
+        one past the limit: wait until another is done. Tell each all it needs, since it doesn't see this conversation, and
+        what to report, briefly; name its part in under 40 characters, as its description or role, or else as the first line
+        of what you tell it. No two may edit the same files, or files you edit. For a small question or a change in one place, work alone: starting an agent takes longer.
         """ + (!handOff ? "" : $$"""
 
         A part that should be a commit of its own, apart from what's in their working tree, can go to a coding agent on its

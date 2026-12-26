@@ -1614,6 +1614,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _ = SyncKvKeyAsync(); // the key the team shares in Jira, read with this login
         var old = _relay;
         var key = Secrets.Get(SecretNames.Relay);
+#if CREW_TEST
+        // The test copy may ask a Relay of its own: address, key and home folder, a line each.
+        if (File.Exists(Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "test-relay.txt")))
+        {
+            var at = File.ReadAllLines(Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "test-relay.txt"));
+            Environment.SetEnvironmentVariable("RELAY_HOME", at[2]);
+            _relay = new RelayClient(new Uri(at[0]), at[1]) { NoToolsFolder = Paths.NoTools };
+        }
+        else
+#endif
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools };
         Health = new ModelHealth(State, (title, body, model) =>
         {

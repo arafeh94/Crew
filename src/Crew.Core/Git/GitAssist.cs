@@ -328,8 +328,9 @@ public static class GitAssist
             // A question asked read only (cheaper) only when it can't work: in Auto the model may have to.
             var ask = mode == "auto" && !changes && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
             var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
-            int? agents = live is not null && folder is not null && mode == "auto" && live.HasAgents(m.Provider) ? Math.Clamp(s.GitAskAgents, 0, GitAgent.MaxAgents) : null;
-            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes, agents) : r.Prompt;
+            int? agents = live is not null && folder is not null && !m.IsAuto && live.HasAgents(m.Provider) ? Math.Clamp(s.GitAskAgents, 0, GitAgent.MaxAgents) : null;
+            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes, agents)
+                : agents is not null ? Prompt(state, history, question, now, changes: changes, agents: agents) : r.Prompt;
             // A session needs a model that looks things up itself: one that only reads is sent them each time.
             var carried = folder is not null && mode == "auto" && session?.Carries(m, ask, now) == true;
             asked = (m, ask, carried);
