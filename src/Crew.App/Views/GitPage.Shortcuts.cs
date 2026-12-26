@@ -17,7 +17,7 @@ namespace Crew.App.Views;
 internal sealed partial class GitPage
 {
     private readonly Slot[] _slots = new Slot[QuickSwitch.GridSize];
-    private readonly SearchPicker _slotPicker = new("\uE8B7", "Repositories") { GroupInLabel = false, FixedWidth = 420, MoreGlyph = "\uE710", MoreCloses = true };
+    private readonly RepoDropdown _slotPicker = new();
     private int _slotEditing = -1;
 
     // Each square owns its brushes (painted once): a change of repository changes their colours in place.
@@ -32,21 +32,15 @@ internal sealed partial class GitPage
             var slot = _slots[i] = BuildSlot(i);
             row.Children.Add(slot.Button);
         }
-        _slotPicker.More = ("Add project", App.AddProject);
-        _slotPicker.Changed += path =>
+        _slotPicker.Add += App.AddProject;
+        _slotPicker.Link += () => _ = LinkIntoSlotAsync(_slotEditing);
+        _slotPicker.Picked += path =>
         {
-            if (_slotEditing < 0) return;
-            if (path == LinkNew)
-            {
-                _ = LinkIntoSlotAsync(_slotEditing);
-                return;
-            }
             var slots = Shortcuts().ToArray();
             slots[_slotEditing] = path;
             _host.SaveGitShortcuts(slots);
             ShowShortcuts();
         };
-        _slotPicker.Closed += () => _slotEditing = -1;
         ShowShortcuts();
         // A block of the bar like the others: its own divider on the right.
         return new Border
@@ -136,7 +130,6 @@ internal sealed partial class GitPage
     /// <summary>The square of what's open: the linked project, or the repository on its own.</summary>
     private bool Shown(string slot) => _link is { } l ? slot == l.Tag : string.Equals(slot, _repo, StringComparison.OrdinalIgnoreCase);
 
-    private const string LinkNew = "link-new";
 
     /// <summary>Link repos from a square: the new linked project fills it and opens; squares of its repositories stay.</summary>
     private async Task LinkIntoSlotAsync(int slot)
@@ -154,10 +147,7 @@ internal sealed partial class GitPage
     {
         _slotEditing = i;
         var taken = Shortcuts().Where((s, j) => j != i && s.Length > 0);
-        var choices = RepoChoices(leaveOut: taken, links: true);
-        if (_host.Settings.GitRepos().Except(Links().SelectMany(l => l.Repos), StringComparer.OrdinalIgnoreCase).Count() >= LinkedProjects.Fewest)
-            choices.Add(new SearchPicker.Choice(LinkNew, "Link repos", "New", Sub: "Open several as one project", Icon: () => new FontIcon { Glyph = "\uE71B" }));
-        _slotPicker.Set(choices, Shortcuts()[i]);
+        _slotPicker.Set(RepoChoices(Shortcuts()[i], taken), CanLink);
         _slotPicker.OpenAt(at);
     }
 
@@ -183,6 +173,7 @@ internal sealed partial class GitPage
                 s.Edge.Color = s.EdgeHover.Color = Theme.B(p.Card, 0).Color;
                 s.Plus.Foreground = Theme.B(p.Text3);
                 Hint(s.Button, "Add shortcut");
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(s.Button, "Add shortcut");
                 continue;
             }
             var link = LinkOf(path);
@@ -197,6 +188,7 @@ internal sealed partial class GitPage
             s.EdgeHover.Color = Theme.B(Theme.TextOn(tint)).Color;
             s.Link.Visibility = link is null ? Visibility.Collapsed : Visibility.Visible;
             Hint(s.Button, name);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(s.Button, name);
         }
     }
 }

@@ -26,6 +26,9 @@ internal sealed partial class GitPage
     /// <summary>The header's list button again, on the list where it covers it.</summary>
     private readonly Button _sideClose = IconButton("\uE700", "Hide the list");
     private bool _sideRoom, _sideOver;
+    /// <summary>Where the list and the conversation are on their way to their places (0: there).</summary>
+    private readonly Microsoft.UI.Xaml.Media.TranslateTransform _sideAt = new(), _chatAt = new();
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _sideMove;
     private readonly StackPanel _rowsPanel = new() { Spacing = 2, Padding = new Thickness(8, 0, 8, 12) };
     private readonly TextBox _threadSearch = new() { PlaceholderText = "Search" };
     private readonly TextBlock _noThreads = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(12, 32, 12, 0) };
@@ -57,6 +60,8 @@ internal sealed partial class GitPage
         _listView.BorderBrush = Theme.B(p.Border);
         _listView.BorderThickness = new Thickness(0, 0, 1, 0);
         _listView.Width = SideWidth;
+        _listView.RenderTransform = _sideAt;
+        Grid.SetColumnSpan(_listView, 2);
         _listView.HorizontalAlignment = HorizontalAlignment.Left;
         _sideShade.Background = Theme.B(p.Page, 0x99);
         _sideShade.Tapped += (_, _) => ShowSide(false);
@@ -82,7 +87,7 @@ internal sealed partial class GitPage
     {
         if (_sideRoom) SideFolded.Save(show ? 0 : 1);
         else _sideOver = show;
-        PlaceSide();
+        PlaceSide(slide: true);
         if (show && !_sideRoom) _threadSearch.Focus(FocusState.Programmatic);
     }
 
@@ -95,15 +100,57 @@ internal sealed partial class GitPage
         PlaceSide();
     }
 
-    private void PlaceSide()
+    /// <param name="slide">The list slides in or out, and the conversation beside it moves along.</param>
+    private void PlaceSide(bool slide = false)
     {
         var (was, shown) = (_listView.Visibility == Visibility.Visible, SideShown);
-        _sideColumn.Width = new GridLength(shown && _sideRoom ? SideWidth : 0);
-        Grid.SetColumnSpan(_listView, _sideRoom ? 1 : 2);
-        _listView.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        var column = shown && _sideRoom ? SideWidth : 0;
+        // Laid out for its new place at once, so its text wraps once; what's animated is only where it's drawn.
+        var (list, chat, shade) = (was ? _sideAt.X : -SideWidth, _chatAt.X + _sideColumn.Width.Value - column, _sideShade.Visibility == Visibility.Visible ? _sideShade.Opacity : 0);
+        _sideMove?.Stop();
+        _sideMove = null;
+        _sideColumn.Width = new GridLength(column);
         _sideClose.Visibility = _sideRoom ? Visibility.Collapsed : Visibility.Visible;
-        _sideShade.Visibility = shown && !_sideRoom ? Visibility.Visible : Visibility.Collapsed;
+        _listView.IsHitTestVisible = _sideShade.IsHitTestVisible = shown;
         if (shown && !was) Arrange(refresh: true);
+        void Rest()
+        {
+            _listView.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            _sideShade.Visibility = shown && !_sideRoom ? Visibility.Visible : Visibility.Collapsed;
+            (_sideAt.X, _chatAt.X, _sideShade.Opacity) = (0, 0, 1);
+        }
+        if (!slide || was == shown && _sideAt.X == 0 || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) Rest();
+        else
+        {
+            _listView.Visibility = Visibility.Visible;
+            if (!_sideRoom) _sideShade.Visibility = Visibility.Visible;
+            var move = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+            void To(DependencyObject what, string property, double from, double to)
+            {
+                var a = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+                {
+                    From = from,
+                    To = to,
+                    Duration = TimeSpan.FromMilliseconds(shown ? 220 : 170),
+                    EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+                };
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(a, what);
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(a, property);
+                move.Children.Add(a);
+            }
+            To(_sideAt, "X", list, shown ? 0 : -SideWidth);
+            if (_sideRoom) To(_chatAt, "X", chat, 0);
+            else To(_sideShade, "Opacity", shade, shown ? 1 : 0);
+            move.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(_sideMove, move)) return; // pressed again meanwhile
+                move.Stop();
+                _sideMove = null;
+                Rest();
+            };
+            _sideMove = move;
+            move.Begin();
+        }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_listButton, shown ? "Hide conversations" : "Show conversations");
     }
 

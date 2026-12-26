@@ -197,7 +197,15 @@ internal sealed partial class GitPage
         whole.Children.Add(panel);
         whole.Children.Add(_sideShade);
         whole.Children.Add(list);
-        whole.SizeChanged += (_, e) => SideFits(e.NewSize.Width);
+        panel.RenderTransform = _chatAt;
+        // Nothing slides past the panel's edges.
+        var edge = new Microsoft.UI.Xaml.Media.RectangleGeometry();
+        whole.Clip = edge;
+        whole.SizeChanged += (_, e) =>
+        {
+            edge.Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
+            SideFits(e.NewSize.Width);
+        };
         _aiPanel = whole;
 
         // Folded: a strip with the panel's mark; a click opens it again.
