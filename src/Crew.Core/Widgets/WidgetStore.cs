@@ -17,9 +17,12 @@ public record WidgetFolder(string Id, string Name, string Path);
 /// The buttons its page last put on Crew's components (crew.buttons), kept so they show while the widget isn't running
 /// (no tab open, asleep, after a restart); a click on one opens the widget and hands it the click.
 /// </param>
+/// <param name="Commands">The commands the user let it run in a terminal (crew.terminal), as <see cref="WidgetCommand.Key"/>.
+/// Kept here, where its page can't write; a pack doesn't carry them.</param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
     IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true, bool Paused = false,
-    string? GalleryHash = null, IReadOnlyList<WidgetButton>? Buttons = null, string? Color = null);
+    string? GalleryHash = null, IReadOnlyList<WidgetButton>? Buttons = null, string? Color = null,
+    IReadOnlyList<string>? Commands = null);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -118,6 +121,16 @@ public sealed partial class WidgetStore(string root)
         if ((info.Buttons ?? []).SequenceEqual(buttons)) return false;
         Put(info with { Buttons = buttons.ToList() });
         return true;
+    }
+
+    /// <summary>Whether the user already let the widget run this command in this folder.</summary>
+    public bool CommandAllowed(string id, WidgetCommand command) => (Get(id).Commands ?? []).Contains(command.Key, StringComparer.Ordinal);
+
+    /// <summary>The user said yes to it: not asked again for this command in this folder.</summary>
+    public void AllowCommand(string id, WidgetCommand command)
+    {
+        var info = Get(id);
+        if (!(info.Commands ?? []).Contains(command.Key, StringComparer.Ordinal)) Put(info with { Commands = [.. info.Commands ?? [], command.Key] });
     }
 
     /// <summary>A ready-made widget (a gallery folder) copied in as saved round 1, with no agent session yet.</summary>

@@ -22,6 +22,7 @@ public static class Bridge
             "kvStatus", "kvGet", "kvSet", "kvRemove", "kvList", "kvWatch", "kvUnwatch",
             "remindersSet", "remindersRemove", "remindersList",
             "gitBranches", "gitLog",
+            "terminalRun", "terminalList", "terminalShow",
         };
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -137,6 +138,11 @@ public static class Bridge
             git: Object.freeze({
               branches: (repo, options) => call('gitBranches', String(repo || ''), options || {}),
               log: (repo, options) => call('gitLog', String(repo || ''), options || {}),
+            }),
+            terminal: Object.freeze({
+              run: (command, options) => call('terminalRun', String(command || ''), options || {}),
+              list: () => call('terminalList'),
+              show: id => call('terminalShow', String(id || '')),
             }),
             reminders: Object.freeze({
               set: (id, reminder) => call('remindersSet', String(id), Object.assign({}, reminder || {}, { at: reminder && reminder.at instanceof Date ? reminder.at.getTime() : reminder && reminder.at })),

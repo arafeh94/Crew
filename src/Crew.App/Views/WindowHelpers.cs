@@ -1022,6 +1022,46 @@ internal static partial class WindowHelpers
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    /// <summary>A widget wants to run a command (crew.terminal.run): the command as it will run, and its folder. True for Allow.</summary>
+    public static async Task<bool> AllowCommandAsync(XamlRoot root, string widget, Crew.Core.Widgets.WidgetCommand command)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var body = new StackPanel { Spacing = 14 };
+        body.Children.Add(new TextBlock
+        {
+            Text = "It runs in a Crew terminal, as you. Crew asks again only if the command changes.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Crew.App.Services.Theme.B(p.Text2),
+        });
+        body.Children.Add(new Border
+        {
+            Background = Crew.App.Services.Theme.B(p.Page), BorderBrush = Crew.App.Services.Theme.B(p.Border), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 9, 14, 9),
+            Child = new ScrollViewer
+            {
+                MaxHeight = 220,
+                Content = new TextBlock
+                {
+                    Text = command.Command, TextWrapping = TextWrapping.Wrap, FontSize = 12, IsTextSelectionEnabled = true,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Crew.App.Services.Theme.B(p.Text1),
+                },
+            },
+        });
+        if (!command.Folder.Equals(home, StringComparison.OrdinalIgnoreCase))
+            body.Children.Add(new TextBlock { Text = "In " + command.Folder, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Crew.App.Services.Theme.B(p.Text2) });
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = Crew.App.Services.Theme.ElementTheme,
+            Title = $"Let {widget} run this command?",
+            Content = body,
+            PrimaryButtonText = "Allow",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
     /// <summary>
     /// <see cref="ConfirmAsync"/> with a second answer (Save · Don't save · Cancel): Primary for <paramref name="yes"/>,
     /// Secondary for <paramref name="other"/>, None for <paramref name="no"/>.

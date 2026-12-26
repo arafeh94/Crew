@@ -486,11 +486,12 @@ public partial class App : Application
     }
 
     /// <summary>Shows a terminal session in its tab (or switches to it).</summary>
-    public static void OpenTerminal(TerminalSession session)
+    /// <param name="show">False: its tab is added and what's in front stays (a widget's terminal).</param>
+    public static void OpenTerminal(TerminalSession session, bool show = true)
     {
         // A linked project's run may start much later (it waited for another): Crew stays where it is, also behind another app.
-        if (_main is null || Crew.App.Views.RunsView.SlotOf(session.Id) is null) ShowMain();
-        _main!.OpenTerminalTab(session);
+        if (_main is null || (show && Crew.App.Views.RunsView.SlotOf(session.Id) is null)) ShowMain();
+        _main!.OpenTerminalTab(session, show);
     }
 
     /// <summary>Runs SQL (a .sql file's run configuration) in its results tab in the bottom panel.</summary>

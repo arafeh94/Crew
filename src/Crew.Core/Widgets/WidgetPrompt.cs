@@ -260,6 +260,22 @@ public static class WidgetPrompt
         | `crew.git.branches(repo, {fetch?})` | `{fetched, branches: [{name, sha, at, author, subject}]}`, the newest first. `fetch: true` asks the remote for news first (seconds on a big project; `fetched` is false when it couldn't, and the branches are as they were). |
         | `crew.git.log(repo, {on, missingFrom?, limit?})` | The newest commits on the branch `on`: `[{sha, parents, at, author, subject, body, applied}]`. With `missingFrom`, only those that branch doesn't have; `applied` marks one it does have under another id (a cherry-pick). At most 1000. |
 
+        ## Terminals
+
+        Runs a command on this PC in a Crew Terminal tab, as the user: to start a local server or a script the widget
+        works with. The first time, Crew shows the user the exact command and folder and asks; a yes is remembered for
+        that command in that folder. Run one only when the user clicks something, never by itself. The tab keeps the
+        output; closing it (or quitting Crew) ends the program.
+
+        | Call | What |
+        |---|---|
+        | `crew.terminal.run(command, {folder?, title?, id?, show?})` | Starts it and returns `{id, title, running, exitCode}`, or null when the user said no. `folder`: a full path (the user's folder when left out). `title`: the tab's name (the widget's when left out). `id`: one of this widget's terminals, to run it there again (what still runs in it ends first) instead of in a new tab. `show: true` goes to the tab; else the widget stays in front. |
+        | `crew.terminal.list()` | The widget's terminals still open: `[{id, title, running, exitCode}]`. Read it when the page starts: they outlive it. |
+        | `crew.terminal.show(id)` | Goes to the terminal's tab. False when it was closed. |
+
+        When a program ends or its tab is closed, a running widget gets the `terminalEnded` event `{id, exitCode}`
+        (`exitCode` null when the tab was closed).
+
         ## Reminders
 
         Notifications at a time, kept by Crew: they fire while the widget's page sleeps or its tab is closed, and one
