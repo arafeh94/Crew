@@ -95,6 +95,47 @@ public sealed class PhoneMapTests
     }
 
     [Fact]
+    public void An_answer_picked_up_after_a_restart_is_the_same_turn_once()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "crew-phone-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new GitThreadStore(folder);
+            var t = Asking() with { State = GitThreadState.Working, Next = null, Job = new GitJob("ask-1", "claude", "opus", ReadOnly: true) };
+            t = t with { Turns = [t.Turns[0]] };
+            store.Put("r", t);
+            var before = PhoneMap.Writing(t, "So f", [], T0, T0.AddSeconds(5), Safe).Key;
+            var again = Assert.Single(new GitThreadStore(folder).Interrupted("r"));
+            Assert.Equal(before, PhoneMap.WritingKey(again));
+            Assert.Equal(before, PhoneMap.Writing(again, "So far", [], T0, T0.AddSeconds(9), Safe).Key);
+            var done = again with { State = GitThreadState.Waiting, Job = null, Turns = [.. again.Turns, new(ChatTurn.Claude, "All of it. Shall I go on?", T0)], Next = ["Yes"] };
+            Assert.Null(PhoneMap.WritingKey(done));
+            Assert.Equal(before, Assert.Single(PhoneMap.Turns(done, Safe, _ => null, _ => null), r => r.Text("by") == "claude").Key);
+            Assert.Equal("Yes", PhoneMap.AnswerTo(done, "1", "0", null));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void A_permission_is_said_on_the_phone_and_answered_on_the_PC()
+    {
+        var t = Asking() with { State = GitThreadState.Working };
+        var runs = new AgentRuns();
+        Assert.Null(PhoneMap.Waits(runs));
+        runs.Apply(new RelayEvent { Agent = "a1", Name = "Rami", Title = "Tests", State = "running" }, T0);
+        runs.Apply(new RelayEvent { Agent = "a1", Task = "t1", Asks = new RelayQuestion("Bash", "Wants to run a command", @"del C:\Users\sara\x") }, T0);
+        var thread = PhoneMap.Thread(t, "p1", "shop", null, Safe, PhoneMap.Waits(runs));
+        Assert.Equal(("asks", "Rami wants to run a command. Answer it in Crew on your PC."), (thread.Text("state"), thread.Text("status")));
+        Assert.DoesNotContain("del", thread.ToText());
+        Assert.Null(PhoneMap.AnswerTo(t, "1", "0", null)); // nothing the phone sends answers it
+        Assert.Equal("done", PhoneMap.Thread(t with { State = GitThreadState.Done }, "p1", "shop", null, Safe, PhoneMap.Waits(runs)).Text("state"));
+        runs.Apply(new RelayEvent { Agent = "a1", Answered = true }, T0);
+        Assert.Null(PhoneMap.Waits(runs));
+        runs.Apply(new RelayEvent { Task = "t0", Asks = new RelayQuestion("Edit", "Wants to change a file", "a.cs") }, T0);
+        Assert.StartsWith("Claude wants to change a file.", PhoneMap.Waits(runs));
+    }
+
+    [Fact]
     public void A_pull_request_has_its_commit_and_whose_turn_it_is()
     {
         var pr = new PrDetails(new(12, "Add login", "feat/login", "dev", "https://github.com/acme/shop/pull/12", "omar", false), @"C:\work\shop", [], [],

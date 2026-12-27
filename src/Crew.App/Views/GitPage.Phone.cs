@@ -56,7 +56,7 @@ internal sealed partial class GitPage
         {
             if (Thread(repo, threadId) is not { } thread) return PhoneOutcome.Failed("This thread isn't on your PC any more.");
             if (thread.IsAgent) return PhoneOutcome.Failed("This is an agent's thread. Write in the thread that started it.");
-            if (Busy(repo, threadId)) return PhoneOutcome.Failed("Claude is still working in this thread. Wait for it, or stop it first.");
+            if (Busy(repo, threadId)) return StillBusy(threadId);
             if (thread.Link is { } id && (link = Links().FirstOrDefault(l => l.Id == id)) is null) return PhoneOutcome.Failed("This thread's projects aren't linked on your PC any more.");
         }
         var settings = model is null ? _host.Settings : GitCompare.Only(_host.Settings, model);
@@ -73,7 +73,7 @@ internal sealed partial class GitPage
             _host.GitThreads.Put(repo, fresh);
             threadId = fresh.Id;
         }
-        else if (Busy(repo, threadId)) return PhoneOutcome.Failed("Claude is still working in this thread. Wait for it, or stop it first."); // asked on the PC meanwhile
+        else if (Busy(repo, threadId)) return StillBusy(threadId); // asked on the PC meanwhile
         Log.Write("git ask: from the phone");
         Ask(text, followUp: true, into: threadId, away: new(repo, link, settings));
         return PhoneOutcome.Done(made: threadId);
@@ -82,9 +82,22 @@ internal sealed partial class GitPage
     private static CrewSettings Copy(CrewSettings s) =>
         System.Text.Json.JsonSerializer.Deserialize<CrewSettings>(System.Text.Json.JsonSerializer.Serialize(s, SettingsStore.Json), SettingsStore.Json)!;
 
-    /// <summary>The thread's Stop.</summary>
+    private PhoneOutcome StillBusy(string id) => PhoneOutcome.Failed(PhoneWaits().ContainsKey(id)
+        ? "Claude waits for a permission in this thread. Answer it in Crew on your PC, or stop it first." : "Claude is still working in this thread. Wait for it, or stop it first.");
+
+    /// <summary>An answer started or stopped waiting for a permission. On the UI thread.</summary>
+    internal static event Action? AskWaitsChanged;
+
+    /// <summary>
+    /// The threads whose answer waits for a permission, with the sentence that says so. The phone only says it: nothing here
+    /// or in the phone's requests answers one.
+    /// </summary>
+    internal Dictionary<string, string> PhoneWaits() => _asks.Select(a => (a.Key, Says: PhoneMap.Waits(a.Value.Agents))).Where(a => a.Says is not null).ToDictionary(a => a.Key, a => a.Says!);
+
+    /// <summary>The thread's Stop. One Relay went on with while Crew was closed is picked up first, so it's stopped there too.</summary>
     internal PhoneOutcome PhoneStop(string repo, string id)
     {
+        ThreadsReady(repo);
         if (Thread(repo, id) is null) return PhoneOutcome.Failed("This thread isn't on your PC any more.");
         if (!Busy(repo, id)) return PhoneOutcome.Done("Claude wasn't working any more.");
         StopThread(repo, id);

@@ -1,6 +1,7 @@
 using Crew.App.Services;
 using Crew.Core.Ai;
 using Crew.Core.Git;
+using Crew.Core.Phone;
 using Crew.Core.Settings;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
@@ -58,8 +59,9 @@ internal sealed partial class GitPage
         public AgentRuns Agents { get; } = new();
         public AgentsBlock? Block { get; set; }
         public GitSession? Session { get; set; }
-        /// <summary>The answer written so far, for a phone that looks at it.</summary>
+        /// <summary>The answer written so far, for a phone that looks at it, and the permission the phone was told of.</summary>
         public string SoFar { get; set; } = "";
+        public string? Waits { get; set; }
     }
 
     private readonly Dictionary<string, AskRun> _asks = [];
@@ -785,6 +787,11 @@ internal sealed partial class GitPage
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {
+                    if (PhoneMap.Waits(run.Agents) is var waiting && waiting != run.Waits)
+                    {
+                        run.Waits = waiting;
+                        AskWaitsChanged?.Invoke();
+                    }
                     (run.Block ??= AgentsOf(repo)).Show(run.Agents, working: true);
                     // Also once it wrote something: some say what they're about to do as the start of their answer.
                     var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };

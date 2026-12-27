@@ -97,12 +97,25 @@ public static partial class PhoneMap
         return null;
     }
 
-    public static PhoneRecord Thread(GitThread t, string projectId, string project, string? model, Func<string?, string> safe)
+    /// <summary>
+    /// The sentence for a permission that an answer, or an agent of it, waits for; null when none does. It's given on the PC
+    /// only: what it allows (a command, a file) can't be shown whole on the phone, where paths and secrets are taken out.
+    /// </summary>
+    public static string? Waits(AgentRuns runs)
     {
+        var agent = runs.Asks is null ? runs.All.FirstOrDefault(a => a.Asks is not null) : null;
+        if ((runs.Asks ?? agent?.Asks) is not { What: { Length: > 0 } what }) return null;
+        return $"{(agent is null ? "Claude" : agent.Name ?? agent.Title)} {char.ToLowerInvariant(what[0])}{what[1..]}. Answer it in Crew on your PC.";
+    }
+
+    /// <param name="waits">The permission its running answer waits for (<see cref="Waits"/>).</param>
+    public static PhoneRecord Thread(GitThread t, string projectId, string project, string? model, Func<string?, string> safe, string? waits = null)
+    {
+        if (!t.IsWorking) waits = null; // it ended meanwhile
         var last = t.Turns.LastOrDefault(x => x.Role == ChatTurn.Claude);
         return PhoneRecord.Of("thread", t.Id, ("projectId", projectId), ("project", project), ("branch", t.Branch), ("title", safe(t.Title)),
-            ("state", t.State switch { GitThreadState.Working => "working", GitThreadState.Failed or GitThreadState.Stopped => "failed", GitThreadState.Waiting when Asks(t) is not null => "asks", _ => "done" }),
-            ("status", safe(t.Status)), ("since", t.Turns.LastOrDefault(x => x.IsUser)?.At ?? t.Created), ("updated", t.Updated), ("mode", last is null ? null : last.ReadOnly ? PhoneModes.ReadOnly : PhoneModes.Auto),
+            ("state", t.State switch { GitThreadState.Working => waits is null ? "working" : "asks", GitThreadState.Failed or GitThreadState.Stopped => "failed", GitThreadState.Waiting when Asks(t) is not null => "asks", _ => "done" }),
+            ("status", safe(waits ?? t.Status)), ("since", t.Turns.LastOrDefault(x => x.IsUser)?.At ?? t.Created), ("updated", t.Updated), ("mode", last is null ? null : last.ReadOnly ? PhoneModes.ReadOnly : PhoneModes.Auto),
             ("model", t.Session is { Provider: { } p } s ? new ModelRef(p, s.Model).Id : model));
     }
 
@@ -144,6 +157,12 @@ public static partial class PhoneMap
         }
         return list;
     }
+
+    /// <summary>
+    /// The key of the turn a thread is writing; null when it writes none. It's the same after Crew was closed and the answer
+    /// is picked up again: the thread got no turn since.
+    /// </summary>
+    public static string? WritingKey(GitThread t) => t.IsWorking ? $"{t.Id}/{t.Turns.Count}" : null;
 
     /// <summary>The turn being written: sent while a phone looks at it; the finished one takes its place.</summary>
     public static PhoneRecord Writing(GitThread t, string text, IEnumerable<string> steps, DateTimeOffset since, DateTimeOffset now, Func<string?, string> safe) =>

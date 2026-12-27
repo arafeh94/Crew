@@ -172,7 +172,7 @@ internal sealed partial class PhoneWork
 
     private static Task<PhoneOutcome> AnswerAsync(PhoneCommand.AskAnswer c) => InThreadAsync(c.ThreadId, (page, repo, thread) =>
         PhoneMap.AnswerTo(thread, c.AskId, c.Option, c.Text) is { } answer ? page.PhoneAskAsync(repo, c.ThreadId, Words(answer, null), null, null)
-            : Task.FromResult(PhoneOutcome.Failed("This question was answered already.")));
+            : Task.FromResult(PhoneOutcome.Failed(page.PhoneWaits().ContainsKey(c.ThreadId) ? "This is a permission. Answer it in Crew on your PC." : "This question was answered already.")));
 
     private static async Task<PhoneOutcome> RunProjectAsync(PhoneCommand.ProjectRun c, PhonePublisher to)
     {

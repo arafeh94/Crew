@@ -19,7 +19,6 @@ internal sealed partial class PhoneWork
 
     // ---- Threads ----------------------------------------------------------------------------------------------------
 
-    private readonly ConcurrentDictionary<string, string> _writing = []; // thread id → the key of the turn being written
     private readonly ConcurrentDictionary<string, (int Files, int Added, int Removed)?> _commits = [];
     private readonly ConcurrentDictionary<string, (IReadOnlyList<string> Values, long At)> _secrets = new(StringComparer.OrdinalIgnoreCase);
 
@@ -51,7 +50,12 @@ internal sealed partial class PhoneWork
     {
         if (!S.GitUi) { to.Sync("thread", []); to.Sync("turn", []); return; }
         var repos = S.GitRepos();
-        await PhoneService.OnUi(() => { foreach (var r in repos) App.GitForPhone()?.ThreadsReady(r); return Task.FromResult(true); });
+        var waits = await PhoneService.OnUi(() =>
+        {
+            var page = App.GitForPhone();
+            foreach (var r in repos) page?.ThreadsReady(r);
+            return Task.FromResult(page?.PhoneWaits() ?? new Dictionary<string, string>());
+        });
         var all = repos.SelectMany(r => Host.GitThreads.All(r).Where(t => !t.IsAgent && t.Turns.Count > 0).Select(t => (Repo: r, Thread: t))).OrderByDescending(x => x.Thread.Updated).Take(ThreadsKept).ToList();
         var model = GitAssist.Model(S).Id;
         var threads = new List<PhoneRecord>();
@@ -60,13 +64,12 @@ internal sealed partial class PhoneWork
         {
             ct.ThrowIfCancellationRequested();
             var safe = await SafeAsync(repo);
-            threads.Add(PhoneMap.Thread(t, to.Ids.Opaque(repo), Folder(repo), model, safe));
-            if (t.State != GitThreadState.Working) _writing.TryRemove(t.Id, out _);
+            threads.Add(PhoneMap.Thread(t, to.Ids.Opaque(repo), Folder(repo), model, safe, waits.GetValueOrDefault(t.Id)));
             if (threads.Count <= ThreadsWithTurns) turns.AddRange(await TurnsAsync(repo, t, safe, ct));
         }
         to.Sync("thread", threads);
-        // The turn being written isn't in the thread yet, so it isn't "gone".
-        var writing = _writing.Values.ToHashSet();
+        // The turn being written isn't in the thread yet, so it isn't "gone": also the one from before Crew was closed.
+        var writing = all.Select(x => PhoneMap.WritingKey(x.Thread)).OfType<string>().ToHashSet();
         to.Sync("turn", turns, k => !writing.Contains(k));
         // One that was opened and isn't among the newest is already here as it was: it changes only by becoming one of them.
     }
@@ -100,10 +103,11 @@ internal sealed partial class PhoneWork
         if (FindThread(id) is not { Thread.State: GitThreadState.Working } at) return;
         if (await PhoneService.OnUi(() => Task.FromResult(App.GitForPhone()?.PhoneLive(id))) is not { } live) return;
         var record = PhoneMap.Writing(at.Thread, live.Text, live.Steps, live.Since, DateTimeOffset.Now, await SafeAsync(at.Repo));
-        _writing[id] = record.Key;
+        // Just picked up again, nothing heard yet: what the phone has of it stays.
+        if (live.Text.Length == 0 && live.Steps.Count == 0 && to.Has("turn", record.Key)) return;
         to.Put(record);
         // It ended while this was made: its last words are in the thread, which is looked at again.
-        if (Host.GitThreads.Get(at.Repo, id) is { State: not GitThreadState.Working }) { _writing.TryRemove(id, out _); PublishAgain?.Invoke(PhoneArea.Threads); }
+        if (Host.GitThreads.Get(at.Repo, id) is { State: not GitThreadState.Working }) PublishAgain?.Invoke(PhoneArea.Threads);
     }
 
     // ---- Projects ---------------------------------------------------------------------------------------------------

@@ -125,7 +125,11 @@ internal static class PhoneService
         host.SettingsReloaded -= Everything; host.GitThreads.Changed -= Threads;
         clock.Changed -= Clock; chat.Changed -= Chats; chat.ChatRead -= ChatRead; chat.MessageArrived -= Arrived; chat.ConversationChanged -= Conversation; calendar.Changed -= Meetings;
         // Only on the UI thread: the page's class makes things of the UI's when it's first used, and stays broken when that fails.
-        App.RunOnUi(() => { Views.GitPage.ProjectRunsChanged -= Runs; if (on) Views.GitPage.ProjectRunsChanged += Runs; });
+        App.RunOnUi(() =>
+        {
+            Views.GitPage.ProjectRunsChanged -= Runs; Views.GitPage.AskWaitsChanged -= Waits;
+            if (on) { Views.GitPage.ProjectRunsChanged += Runs; Views.GitPage.AskWaitsChanged += Waits; }
+        });
         if (!on) return;
         host.Polled += Polled; host.BriefChanged += Brief; host.ActionTaken += Action; host.IssueChanged += Issue; host.BoardIssueChanged += Board; host.IssueCreated += Created;
         host.SettingsReloaded += Everything; host.GitThreads.Changed += Threads;
@@ -141,6 +145,7 @@ internal static class PhoneService
     private static void Created(Crew.Core.Jira.CreatedIssue i) => Mark(PhoneArea.Board | PhoneArea.MyIssues);
     private static void Everything() => Mark(PhoneArea.All);
     private static void Threads(string repo) => Mark(PhoneArea.Threads);
+    private static void Waits() => Mark(PhoneArea.Threads);
     private static void Runs() => Mark(PhoneArea.Projects);
     private static void Clock() => Mark(PhoneArea.People);
     private static void Chats() => Mark(PhoneArea.Chats);
