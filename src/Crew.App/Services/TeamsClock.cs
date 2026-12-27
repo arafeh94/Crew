@@ -324,6 +324,18 @@ public sealed class TeamsClock
         Changed?.Invoke();
     }
 
+    private static readonly AsyncLocal<bool> NoWindow = new();
+
+    /// <summary>
+    /// Runs something the phone asked for: whatever it does, Microsoft's window never opens (nobody is at this PC to
+    /// answer it). A permission that was never given fails instead.
+    /// </summary>
+    public static async Task<T> WithoutWindowAsync<T>(Func<Task<T>> work)
+    {
+        NoWindow.Value = true; // this call and what it awaits; it ends with this method
+        return await work();
+    }
+
     /// <summary>A token without a window when Windows still has the sign-in; the window only when <paramref name="interactive"/>.</summary>
     private async Task<string> TokenAsync(string tenant, string clientId, string account, bool interactive, CancellationToken ct, string[]? scopes = null)
     {
@@ -340,7 +352,7 @@ public sealed class TeamsClock
                 : throw new MsalUiRequiredException("no_account", "No Microsoft account connected.");
             return (await silent.ExecuteAsync(ct)).AccessToken;
         }
-        catch (MsalException ex) when (interactive)
+        catch (MsalException ex) when (interactive && !NoWindow.Value)
         {
             Log.Write($"teams clock: silent sign-in failed, asking: {Describe(ex)}");
             var again = app.AcquireTokenInteractive(scopes);

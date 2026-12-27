@@ -1,6 +1,7 @@
 using Crew.App.Services;
 using Crew.Core.Ai;
 using Crew.Core.Git;
+using Crew.Core.Settings;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -55,6 +56,8 @@ internal sealed partial class GitPage
         public AgentRuns Agents { get; } = new();
         public AgentsBlock? Block { get; set; }
         public GitSession? Session { get; set; }
+        /// <summary>The answer written so far, for a phone that looks at it.</summary>
+        public string SoFar { get; set; } = "";
     }
 
     private readonly Dictionary<string, AskRun> _asks = [];
@@ -386,7 +389,7 @@ internal sealed partial class GitPage
             return;
         }
         _chatShown = chat;
-        if (_threadsChecked.Add(ChatRepo)) _host.GitThreads.Interrupted(ChatRepo);
+        ThreadsReady(ChatRepo);
         ForgetThreadRows();
         _draft = null; // the empty thread on screen was the other repo's
         var newest = ChatThreads().FirstOrDefault(t => !t.IsAgent);
@@ -632,19 +635,23 @@ internal sealed partial class GitPage
     /// Do it: the answer given read only that Claude is asked to carry out. The thread shows the short question; Claude
     /// is sent <see cref="GitAssist.CarryOut"/>, the answer whole, after the turns before it.
     /// </param>
+    /// <param name="away">
+    /// Asked from the phone, in a thread that may be another repository's than the one on screen (<paramref name="into"/> says
+    /// which): the same ask, but it leaves the screen as it is, and what's picked there isn't part of the question.
+    /// </param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null)
+        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null, AskAway? away = null)
     {
         question = question.Trim();
-        if (question.Length == 0 || _repo.Length == 0) return;
-        if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
+        if (question.Length == 0 || away is null && _repo.Length == 0) return;
+        if (_aiFolded && away is null) { FoldAssistant(false); AiFolded.Save(0); }
         // From a thread that's working, or an agent's: a new thread asks.
         if (into is null && (Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
             || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
-        var (repo, id) = (ChatRepo, into ?? _threadId);
-        var (page, link) = (_repo, ChatLink); // a commit or file picked on the page is that repository's
-        if (Thread(id) is null) return;
-        var thread = Thread(id)!;
+        var (repo, id) = (away?.Repo ?? ChatRepo, into ?? _threadId);
+        var (page, link) = away is null ? (_repo, ChatLink) : (repo, away.Link); // a commit or file picked on the page is that repository's
+        if (Thread(repo, id) is not { } thread) return;
+        CrewSettings Settings() => away?.Settings ?? _host.Settings;
         // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
         var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
             .Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
@@ -657,13 +664,13 @@ internal sealed partial class GitPage
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
         var request = carryOut is null ? AskFrom.With(question, attach) : asked;
         var run = _asks[id] = new AskRun();
-        var model = GitAssist.Model(_host.Settings);
+        var model = GitAssist.Model(Settings());
         _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
         _steps[id] = [];
         Change(repo, id, t => t with
         {
             Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
-            Branch = t.Turns.Count == 0 ? ChatBranch : t.Branch,
+            Branch = t.Turns.Count == 0 && away is null ? ChatBranch : t.Branch,
             IssueKey = t.IssueKey ?? issueKey,
             Turns = [.. t.Turns, new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now)],
             State = GitThreadState.Working,
@@ -677,14 +684,14 @@ internal sealed partial class GitPage
         try
         {
             // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
-            var state = ChatState();
-            var (commit, open) = (AskCommit, AskFile); // a chip taken off (×) leaves it out
+            var state = away is null ? ChatState() : await AwayStateAsync(repo, link, thread.Branch);
+            var (commit, open) = away is null ? (AskCommit, AskFile) : (null, null); // a chip taken off (×) leaves it out
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
-            var (sees, cursor) = (ChatSeesPage, _activeTab is { Diff: false } on && on.Repo == page && on.Path == open ? on.Cursor.Line : 0);
+            var (sees, cursor) = (away is null && ChatSeesPage, _activeTab is { Diff: false } on && on.Repo == page && on.Path == open ? on.Cursor.Line : 0);
             state = state with { OpenFile = open is null || link is null ? open : Name(page) + "/" + open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
-            var tabs = AllTabs(t => !t.Diff && t.Project is null && t.Web is null && (link is not null ? link.Has(t.Repo) : t.Repo == repo)).Select(t => link is null ? t.Path : Name(t.Repo) + "/" + t.Path).Distinct().ToList();
+            var tabs = away is not null ? [] : AllTabs(t => !t.Diff && t.Project is null && t.Web is null && (link is not null ? link.Has(t.Repo) : t.Repo == repo)).Select(t => link is null ? t.Path : Name(t.Repo) + "/" + t.Path).Distinct().ToList();
             state = state with
             {
                 OpenTabs = tabs.Count > 0 ? tabs : null,
@@ -706,7 +713,7 @@ internal sealed partial class GitPage
                 };
             }
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
-            if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, readOnly || _host.Settings.GitAskReadOnly))
+            if (commit is { } c && GitAssist.NeedsDiff(Settings(), readOnly || Settings().GitAskReadOnly))
             {
                 if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open || kept.Whole != whole)
                 {
@@ -721,6 +728,7 @@ internal sealed partial class GitPage
             void Written(string soFar) => ui.TryEnqueue(() =>
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                run.SoFar = soFar;
                 if (!run.Writing)
                 {
                     run.Writing = true;
@@ -756,11 +764,11 @@ internal sealed partial class GitPage
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
-            var answeredReadOnly = readOnly || !GitAssist.Auto(_host.Settings);
+            var answeredReadOnly = readOnly || !GitAssist.Auto(Settings());
             // Compare, read only: each model answers alone, their answers together.
             if (compare is { Count: > 0 } && answeredReadOnly)
             {
-                var settings = _host.Settings;
+                var settings = Settings();
                 var compared = await CompareAnswersAsync(compare, m => GitAssist.AskAsync(_host.Relay, state, history, asked, GitCompare.Only(settings, m), run.Stop.Token,
                     _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), null, images, null, readOnly: true));
                 run.Stop.Token.ThrowIfCancellationRequested();
@@ -779,7 +787,7 @@ internal sealed partial class GitPage
             // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
             IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
             var before = answeredReadOnly ? null : await SnapshotsAsync(repos);
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, Settings(), run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p), Thread = id }));
             run.Agents.End(DateTimeOffset.Now);
             var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
@@ -787,7 +795,7 @@ internal sealed partial class GitPage
             // A design it made: Claude sees it once, as Crew draws it, and fixes what looks wrong.
             if (before is not null && answer is not null && touched.Where(p => DesignShots.Is(p) && File.Exists(Path.Combine(repo, p))).Take(2).ToList() is { Count: > 0 } designs)
             {
-                answer = await LookAtDesignsAsync(repo, id, run, state, history, asked, answer, designs, Written, Stepped);
+                answer = await LookAtDesignsAsync(repo, id, run, state, history, asked, answer, designs, Written, Stepped, Settings());
                 if (await SnapshotsAsync(repos) is { } looked)
                 {
                     touchedIn = TouchedIn(before, looked);
@@ -832,8 +840,8 @@ internal sealed partial class GitPage
                 Session = answer is null ? t.Session : answer.Session is { } ran ? ran with { Turns = t.Turns.Count + 1 } : null,
             });
             foreach (var change in cards.Where(c => c.Role == ChangeRole)) _ = RunChangeAsync(_cards[change.Text]); // Auto: it starts at once (a compare's all together)
-            if (answer?.Open is { Count: > 0 } opens && repo == ChatRepo) OpenAll(repo, opens);
-            for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], request);
+            if (answer?.Open is { Count: > 0 } opens && repo == ChatRepo && away is null) OpenAll(repo, opens);
+            for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], request, away is null ? null : model);
         }
         catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
         {
@@ -867,7 +875,7 @@ internal sealed partial class GitPage
     /// takes the first one's place. The first answer when Crew couldn't draw them or the second ask failed.
     /// </summary>
     private async Task<GitAnswer> LookAtDesignsAsync(string repo, string id, AskRun run, GitState state, List<(bool Mine, string Text)> history, string asked,
-        GitAnswer first, List<string> designs, Action<string> written, Action<string> stepped)
+        GitAnswer first, List<string> designs, Action<string> written, Action<string> stepped, CrewSettings settings)
     {
         var folder = Path.Combine(Path.GetTempPath(), "crew-design-" + Guid.NewGuid().ToString("N")[..8]);
         try
@@ -888,7 +896,7 @@ internal sealed partial class GitPage
             }
             if (pictures.Count == 0 && broken.Count == 0) return first;
             var (again, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [.. history, (true, asked), (false, first.Text)],
-                GitAssist.LookAtDesign(asked, shows, broken), _host.Settings, run.Stop.Token, _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), written, pictures, stepped, session: first.Session));
+                GitAssist.LookAtDesign(asked, shows, broken), settings, run.Stop.Token, _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), written, pictures, stepped, session: first.Session));
             if (again is null)
             {
                 Log.Write("git ask: the look at the design failed: " + error);
