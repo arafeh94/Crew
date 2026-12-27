@@ -61,7 +61,7 @@ internal sealed class AgentBar
     /// </summary>
     public event Action? Queue;
 
-    /// <summary>Send now (Ctrl+Enter) while the agent works: the page stops it and sends this at once.</summary>
+    /// <summary>Send now (Ctrl+Enter) while the agent works: the page stops it and sends this at once. With an empty box: the next queued one.</summary>
     public event Action? SendNow;
 
     /// <summary>
@@ -104,10 +104,15 @@ internal sealed class AgentBar
             if (e.Key != VirtualKey.Enter || e.Handled || Holding?.Invoke() == true) return;
             if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down)) return;
             e.Handled = true;
-            if (HasRequest && !Working) Send?.Invoke();
-            else if (HasRequest && Queue is not null)
+            var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+            if (!HasRequest)
             {
-                if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down)) SendNow?.Invoke();
+                if (ctrl && !e.KeyStatus.WasKeyDown) SendNow?.Invoke(); // the next queued one; held down, it's still one
+            }
+            else if (!Working) Send?.Invoke();
+            else if (Queue is not null)
+            {
+                if (ctrl) SendNow?.Invoke();
                 else Queue.Invoke();
             }
         };

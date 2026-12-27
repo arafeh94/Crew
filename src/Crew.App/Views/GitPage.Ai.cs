@@ -1035,14 +1035,20 @@ internal sealed partial class GitPage
     private List<Queued> QueueOf(string repo, string id) =>
         _queued.TryGetValue(repo + "|" + id, out var list) ? list : _queued[repo + "|" + id] = [];
 
-    /// <summary>The box's Queue (Enter) or Send now (Ctrl+Enter) while Claude works: Send now goes first and stops the answer.</summary>
+    /// <summary>The box's Queue (Enter) or Send now (Ctrl+Enter) while Claude works: Send now goes first and stops the answer. With an empty box, Send now takes the next queued one.</summary>
     private void QueueAsk(bool now)
     {
         if (RunCrewCommand(_ask.Input.Text)) return;
         var text = _ask.Request().Trim();
-        if (text.Length == 0 || _repo.Length == 0) return;
+        if (_repo.Length == 0) return;
         var (repo, id) = (ChatRepo, _threadId);
         var list = QueueOf(repo, id);
+        if (text.Length == 0)
+        {
+            // Nothing typed: Ctrl+Enter sends the next message waiting (comments on lines stay held).
+            if (now && list.FirstOrDefault(q => q.Note is null) is { } next) SendNow(repo, id, next);
+            return;
+        }
         var item = new Queued(Guid.NewGuid().ToString("N"), text);
         if (now) list.Insert(0, item); else list.Add(item);
         _ask.Clear();
