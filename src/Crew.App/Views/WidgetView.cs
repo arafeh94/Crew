@@ -29,7 +29,7 @@ public sealed class WidgetView : Grid
     private static readonly HashSet<string> SkipRequestHeaders = new(StringComparer.OrdinalIgnoreCase) { "Cookie", "Host", "Accept-Encoding", "Content-Length", "Content-Type" };
     private static readonly HashSet<string> SkipResponseHeaders = new(StringComparer.OrdinalIgnoreCase) { "Content-Encoding", "Content-Length", "Transfer-Encoding", "Set-Cookie" };
 
-    private readonly WebView2 _web = new();
+    private readonly GameWebView _web = new();
     private readonly Grid _stopped;
     private bool _ready;
     private string? _themeScriptId;
@@ -386,8 +386,8 @@ public sealed class WidgetView : Grid
         SetFullScreen(false);
     }
 
-    // A page that takes the mouse (requestPointerLock: a first-person game) expects the pointer to vanish. The browser
-    // hides it in its own process, but Crew's window draws the pointer over the page, so it stayed: Crew hides it too.
+    // A page that takes the mouse (requestPointerLock: a first-person game) expects the pointer to vanish; Crew's window
+    // draws the pointer over the page, so Crew has to hide it (GameWebView).
     private const string PointerMessage = "crew-pointer:";
     private const string PointerScript = """
         if (window === window.top && window.chrome && window.chrome.webview)
@@ -399,7 +399,7 @@ public sealed class WidgetView : Grid
     {
         if (_holdsPointer == on) return;
         _holdsPointer = on;
-        ShowCursor(!on); // Windows counts these: each hide is matched by one show
+        _web.HidePointer(on);
     }
 
     /// <summary>The page is going away (reloaded, closed, crashed): the pointer and the window come back.</summary>
@@ -408,9 +408,6 @@ public sealed class WidgetView : Grid
         HoldPointer(false);
         SetFullScreen(false);
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int ShowCursor([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] bool show);
 
     public void MarkReady()
     {
