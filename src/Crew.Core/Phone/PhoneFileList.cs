@@ -16,6 +16,8 @@ public sealed record PhoneTurnFile(string Ref, string Repo, string Path, string 
 {
     public string Name => Path[(Path.LastIndexOf('/') + 1)..];
     public string Kind => PhoneFileList.KindOf(Path);
+    /// <summary>What a document is, whose kind says design (<see cref="PhoneFileList.FormatOf"/>).</summary>
+    public string? Format => PhoneFileList.FormatOf(Path);
 }
 
 /// <summary>The files a project has, to find the one that an answer names.</summary>
@@ -92,11 +94,19 @@ public static partial class PhoneFileList
     public const string Made = "made", Changed = "changed", Named = "named";
 
     private static readonly HashSet<string> Pictures = new(["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff", "svg"], StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> Binary = new(["7z", "a", "aab", "apk", "avi", "bin", "class", "db", "dll", "doc", "docx", "exe", "fig", "figma", "gz", "iso", "jar", "lib", "m4a", "mkv", "mov", "mp3", "mp4",
-        "msi", "msix", "nupkg", "o", "obj", "ogg", "otf", "pak", "pdb", "pdf", "ppt", "pptx", "psd", "pyc", "pyd", "rar", "so", "sqlite", "tar", "ttf", "wasm", "wav", "webm", "whl", "woff", "woff2", "xfig", "xls", "xlsx", "zip"], StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> Binary = new(["7z", "a", "aab", "apk", "avi", "bin", "class", "db", "dll", "doc", "exe", "fig", "figma", "gz", "iso", "jar", "lib", "m4a", "mkv", "mov", "mp3", "mp4",
+        "msi", "msix", "nupkg", "o", "obj", "ogg", "otf", "pak", "pdb", "ppt", "pptx", "psd", "pyc", "pyd", "rar", "so", "sqlite", "tar", "ttf", "wasm", "wav", "webm", "whl", "woff", "woff2", "xfig", "zip"], StringComparer.OrdinalIgnoreCase);
 
+    public const string Pdf = "pdf", Word = "word", Sheet = "sheet";
+
+    /// <summary>pdf, word or sheet: a document sent as pictures of its pages. Null for every other file.</summary>
+    public static string? FormatOf(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() switch { ".pdf" => Pdf, ".docx" => Word, ".xlsx" or ".xlsm" or ".xls" or ".ods" => Sheet, _ => null };
+
+    /// <summary>What a phone does with the file. A document is a design to it: that is what version 1.1 has pages for.</summary>
     public static string KindOf(string path)
     {
+        if (FormatOf(path) is not null) return Design;
         var ext = Path.GetExtension(path).TrimStart('.');
         return ext.ToLowerInvariant() switch { "figcraft" or "vectorcraft" => Design, "md" or "markdown" or "mdx" => Markdown, _ => Pictures.Contains(ext) ? Picture : Binary.Contains(ext) ? Other : Code };
     }
@@ -176,7 +186,7 @@ public static partial class PhoneFileList
     private const string TouchedRole = "touched";
 
     /// <summary>One file as the list says it.</summary>
-    public static JsonObject Of(PhoneTurnFile f, bool says) => PhoneRecord.Object(("ref", f.Ref), ("name", f.Name), ("folder", f.Folder), ("kind", f.Kind), ("size", f.Size), ("how", f.How),
+    public static JsonObject Of(PhoneTurnFile f, bool says) => PhoneRecord.Object(("ref", f.Ref), ("name", f.Name), ("folder", f.Folder), ("kind", f.Kind), ("format", f.Format), ("size", f.Size), ("how", f.How),
         ("added", f.Added), ("removed", f.Removed), ("diff", f.Diff),
         ("says", says ? f.Says.Select(s => (JsonNode)PhoneRecord.Object(("text", s.Said), ("line", s.Line))) : null));
 
