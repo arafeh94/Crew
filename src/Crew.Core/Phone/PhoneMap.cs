@@ -284,7 +284,7 @@ public static partial class PhoneMap
         ("lastWho", c.Last is { } l ? l.Mine ? me : l.FromName : null), ("at", c.Last?.At ?? c.Updated), ("unread", c.Unread));
 
     public static PhoneRecord Message(ChatPost m, Func<string, string> personId, IEnumerable<string> issueKeys, string? requestId) => PhoneRecord.Of("message", m.ChatId + "/" + m.Id, ("chatId", m.ChatId),
-        ("personId", personId(m.FromId)), ("who", m.FromName), ("mine", m.Mine), ("at", m.At), ("text", m.Text),
+        ("personId", personId(m.FromId)), ("who", m.FromName), ("mine", m.Mine), ("at", m.At), ("text", m.Pictures is { Count: > 0 } ? m.Text.Replace("[image]", "").Trim() : m.Text), // each picture is shown itself
         ("pictures", (m.Pictures ?? []).Select(p => (JsonNode)PhoneRecord.Object(("ref", "c-" + p.Key), ("w", p.Width > 0 ? p.Width : null), ("h", p.Height > 0 ? p.Height : null)))),
         ("files", m.Files.Select(f => (JsonNode)PhoneRecord.Object(("name", f.Name)))), ("issueKeys", issueKeys), ("requestId", requestId));
 
