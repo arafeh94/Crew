@@ -1,0 +1,8 @@
+Maskbreaker: credits
+
+The game, its six fighters, masks, moves, sounds and arena were made for Crew.
+
+Bodies, skin, eyes and hair   MakeHuman (makehumancommunity.org), CC0
+Stone, cloth, leather, metal and wood pictures, the fire pit, the rocks and the night sky   Poly Haven (polyhaven.com), CC0
+three.js   MIT licence, see vendor/three.LICENSE.txt
+Montserrat   SIL Open Font License, see assets/Montserrat-OFL.txt

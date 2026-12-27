@@ -128,7 +128,7 @@
     const had = s[a + F.broken], d = hurt(s, i, h, h.dmg, ev); s[G.stop] = Math.max(s[G.stop], h.dmg >= 60 ? 10 : 6); s[a + F.taken]++;
     say(ev, s, "hit", i, { x, y, d: h.dmg, n: s[a + F.combo], hard: h.dmg >= 60 || !!h.vy });
     if (h.vy || air || s[a + F.hp] <= 0) launch(s, a, dir * (h.vx || (air ? 140 : 180)), h.vy || (air ? 300 : 340));
-    else { go(s, a, s[a + F.broken] && !had ? ST.reel : ST.hurt); s[a + F.stun] = h.stun + (s[a + F.broken] && !had ? 30 : 0); s[a + F.vx] = dir * h.push; s[a + F.landed] = y > 11500 ? 0 : 1; if (h.pull) s[a + F.pull] = 26; }
+    else { go(s, a, s[a + F.broken] && !had ? ST.reel : ST.hurt); s[a + F.stun] = h.stun + (s[a + F.broken] && !had ? 30 : 0); s[a + F.vx] = dir * h.push; s[a + F.landed] = y > 10500 ? 0 : 1; if (h.pull) s[a + F.pull] = 26; }
     if (s[a + F.x] * dir >= WALL - 200 && !shot && !s[b + F.y]) s[b + F.x] -= dir * Math.trunc(h.push * 2);   // at the wall, the one who hits is pushed off instead
     return "hit";
   }
