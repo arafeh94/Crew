@@ -22,18 +22,22 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 | `jira` | project key | `name, types:[{id,name}]` |
 | `card` | card id | `title, why, issueKey, personId, reply` (`reply`: a ready comment) |
 | `activity` | entry id | `issueKey, title, personId, who, text, at` (newest 200) |
-| `issue` | issue key | `title, type, typeKind: bug/story/task/other, status, statusKind: todo/doing/review/blocked/done, personId, priority, due, updated, project` |
+| `issue` | issue key | `title, type, typeKind: bug/story/task/other, status, statusKind: todo/doing/review/blocked/done, personId, priority, due, updated, project, epic:{key,name}, category: new/indeterminate/done, stage, statusSince` (see Board) |
+| `board` | `board` | `views, view, team, groups, here, statuses, statusFilters, types, priorities, epics` (see Board) |
+| `boardFound` | the `k` of the `open` | `keys[], more, at` (see Board) |
 | `issueText` | issue key | `text` (Crew Markup: `Markup.cs`; `[image: name]` or `[image]` stands where a picture is), `moves:[{id,name,to,kind}], pictures:[{ref,name,w,h}]` |
 | `comment` | issue key + `/` + id | `issueKey, personId, who, at, text, pictures[]` |
 | `picture` | ref, or ref + `/full` | `mime, w, h, data` (base64). Small: JPEG, longest side 480. Full: longest side 2000 |
 | `draft` | request id | `title, text, type, project, personId, priority` |
 | `project` | project id | `name, branch, state: running/stopped/failed, since, error, canRun` |
 | `output` | project id | `lines[]` (last 200, colour codes removed), `at` |
-| `thread` | thread id | `projectId, project, branch, title, state: working/asks/done/failed, status, since, updated, mode: auto/readonly, model` (`since`: when it was last asked something; `asks` without an open `ask` in its turns: it waits for a permission, which is answered on the PC only, and `status` is the sentence that says so. `ask.stop` still works) |
+| `link` | link id | `name, projects[]` (project ids): several projects opened as one on the PC |
+| `thread` | thread id | `projectId, project, link` (link id, when it is about a linked project: `project` is then its name)`, branch, title, state: working/asks/done/failed, status, since, updated, mode: auto/readonly, model` (`since`: when it was last asked something; `asks` without an open `ask` in its turns: it waits for a permission, which is answered on the PC only, and `status` is the sentence that says so. `ask.stop` still works) |
 | `turn` | thread id + `/` + n | `threadId, n` (grows, but numbers can be missing)`, by: me/claude, text, at, steps[], seconds, changes:[{id,title,files:[{ref,name,folder,added,removed}],added,removed,undone}]` (`files` is only their number when the list doesn't fit)`, ask:{id,text,options:[{id,title,why}],answered}, done, error, files` (see Files) |
 | `files` | thread id | `files, more, at` (see Files) |
 | `file` | file ref, or ref + `/` + page | `name, folder, kind, size, changed`, and its content (see Files) |
-| `pr` | repo + `#` + number | `repo, number, title, from, into, head` (the newest commit)`, personId, who, draft, state: open/merged/closed, checks: passed/failed/running/none, conflicts, reviews:[{who,state: waiting/commented/changes/approved/again}], added, removed, updated, forMe, mine, merges[]` |
+| `pr` | repo + `#` + number | `repo, number, title, from, into, head` (the newest commit)`, personId, who, draft, state: open/merged/closed, checks: passed/failed/running/none, conflicts, reviews:[{who,state: waiting/commented/changes/approved/again}], added, removed, updated, forMe, mine, merges[], hidden, methods[], method, run` (see Pull requests) |
+| `prBoard` | `prs` | `views:[{id,name,kind,keys[],more}]` (see Pull requests) |
 | `prText` | pr key | `summary, files:[{ref,name,folder,added,removed}]` |
 | `diff` | ref (of a pull request's file or a change's) | `name, hunks:[{head,lines:[[kind,old,new,text]]}], cut` (kind ` `, `+`, `-`; `cut:true` when only the start fits) |
 | `chat` | chat id | `name, group, personIds[], last, lastWho, at, unread` |
@@ -43,7 +47,7 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 | `phone` | phone id | `name, version, seenAt, looking:{t,k}` |
 | `request` | request id | `do, args, phoneId, madeAt, until` |
 
-**What is there without asking:** pc, me, person, jira, card, activity, issue, project, thread, pr (open, plus merged in the last 7 days), chat, meeting; issueText
+**What is there without asking:** pc, me, person, jira, board, link, prBoard, card, activity, issue, project, thread, pr (open, merged in the last 7 days, and those in a view of `prBoard`), chat, meeting; issueText
 and comments of the person's own open issues; turns of the 30 threads changed last; the newest 30 messages of the 30 chats changed last.
 Everything else comes after `open`. What came after `open` leaves 7 days after it was last opened (results after 1 day); `open` brings it back.
 
@@ -72,6 +76,33 @@ that one file. A 1.0 phone ignores all of this; a phone whose PC sends no `turn.
 At every `open` the PC checks again that the file, links followed, is inside the project. `.env*`, keys, certificates and other secret files get no ref and are refused;
 secrets inside other files are hidden. `failed` is a sentence without a path: "It isn't on your PC any more.", "This file may hold secrets, so it stays on your PC.", ...
 
+## Board
+`board` is what the PC's board can show; a phone without it keeps its own simple filters.
+- `views`: `{id, name, types[], statuses[], people[], filters:{priorities[], due, epics:[{key,name}], updated}, groupBy, sort}` in the PC's order, with the values of `HomeView.cs`: people
+  `me`, `unassigned`, an account id or `group:<name>`; due `overdue/today/week/none`; updated `1/7/30/-7/-30`; groupBy `users/status/epic/none`; sort `updated/priority/status/instatus/newest`.
+  Left out = everything (of people: the whole team). `view`: the one the PC shows now, left out when its filters are none of them; only where a new phone begins.
+- `team:[personId]`, `groups:[{name, people[]}]`, `statusFilters:[{name, statuses[]}]`, `types[], priorities[], epics:[{key,name}]` (at most 500: those of the issues the phone has, and of the views).
+- `statuses:[{name, kind, category, stage}]` in workflow order (`stage`: `Workflow.Stage`). `here`: the statuses whose issues of the whole team are on the phone without asking. Of all others it
+  has only the person's own open ones, so filters that need more are asked for.
+- `issue.statusSince` is when its status *category* changed (what Jira gives, and what the PC sorts "Time in status" by). An issue opened by itself comes without `epic, category, stage, statusSince`.
+
+`open board` with `view:{types, statuses, people, filters}` searches Jira once, only then: `boardFound.keys` newest update first, `more` when the search stopped at its limit of 300, and each of these
+issues as an `issue`. The PC's board, views and settings never change.
+
+## Pull requests
+- `prBoard.views` in the order All open, Needs my review, My PRs, Drafts, Recently merged, Hidden, then the saved ones; `kind: open/review/mine/drafts/merged/hidden/saved`. `keys`: newest update first,
+  at most 500; `more` when GitHub has or may have more. Hidden ones (`pr.hidden`) are only in Hidden. Hiding is the PC's own, both ways, and never reaches GitHub.
+- `methods:[{id, name, kind: command/github, inputs:[{id, label, options[]}]}]`, of an open one: the project's merge commands, then what GitHub allows. `method` is the PC's remembered choice; a pick on the phone isn't saved there.
+  A command's words never leave the PC: `id` is opaque, `name` its title ("Command" without one). An input with `options` is one of them, the others are typed.
+- `pr.merge` with `method` (`way` is only for a phone that knows no methods) and `inputs:{id: value}`, at most 200 characters each. The PC takes only a method it offers for that pull request now. What a shell reads
+  (typed, or the pull request's own title and branch) may have letters, digits, spaces and `_ . / : + = -`, and no word that begins with `-` or `/`: anything else is refused, since these commands aren't quoted. An agent's command takes any one line.
+  A pull request that GitHub wouldn't merge now (draft, conflicts, a review missing) is refused.
+- By a command, `done` means that it started. `run:{id, name, state: running/done/failed/stopped, since, steps[], text}` tells the rest, on the phone and for one started on the PC. **Crew knows only** that the
+  command's program runs, with which code it ended, and whether GitHub shows the pull request as merged. So `running` can also be an agent that waits for an answer on the PC; `done` is "GitHub shows it merged",
+  "the command ended without an error" or "it was started in another app, where Crew can't see it", and `text` says which. `steps`: the last lines of its terminal (at most 20), once a second while a phone looks
+  (`looking`: `pr` + key). It leaves a day after it ended, or when Crew closes.
+- While one runs, another merge or a close is refused. `pr.stop` ends the command's program; what it did before stays done.
+
 ## Is the PC there?
 The phone writes its `phone` record when it comes to the screen, when `looking` changes and every 60 seconds while it is on the screen. The PC answers each one by
 writing `pc`. So the PC writes no heartbeat while nobody looks. The phone calls the PC off when `on` is false, or 20 seconds after its own
@@ -88,7 +119,7 @@ sent at most once a second, and only while a phone looks at them (`looking`: `th
 
 | do | args | until |
 |---|---|---|
-| `open` | `t, k`: issueText (with its comments), picture (`ref` or `ref/full`), prText, diff (`ref`), output (project id), turn (thread id: all its turns), message (chat id; with `before`, a time: the 30 messages before it), files (thread id), file (`ref` or `ref/page`; with `line` and `have`, see Files) | 2 min |
+| `open` | `t, k`: issueText (with its comments), picture (`ref` or `ref/full`), prText, diff (`ref`), output (project id), turn (thread id: all its turns), message (chat id; with `before`, a time: the 30 messages before it), files (thread id), file (`ref` or `ref/page`; with `line` and `have`, see Files), board (the phone's own id of its filters, at most 64 hex; with `view`, see Board) | 2 min |
 | `refresh` | | 2 min |
 | `card.done` | `id` | 60 min |
 | `issue.comment` | `key, text` (`@name` as on the PC) | 60 min |
@@ -96,11 +127,14 @@ sent at most once a second, and only while a phone looks at them (`looking`: `th
 | `issue.assign` | `key, personId` (none: unassigned) | 60 min |
 | `issue.draft` | `text, picture` (request-side JPEG in base64, longest side 1600) | 10 min |
 | `issue.create` | `title, text, type, project, personId, priority, picture` | 60 min |
-| `ask.send` | `threadId` (none: new), `projectId, text, mode, model, picture, file` (ref of the file it is about: the PC gives it to Claude as an attached file) | 10 min |
+| `ask.send` | `threadId` (none: new), `projectId` (or a link id)`, text, mode, model, picture, file` (ref of the file it is about: the PC gives it to Claude as an attached file) | 10 min |
 | `ask.answer` | `threadId, askId, option` or `text` | 60 min |
 | `ask.stop` | `threadId` | 2 min |
 | `ask.undo` | `threadId, change` | 2 min |
-| `pr.merge` | `key, way: merge/squash/rebase, head` (the commit the phone showed; another one: refused) | 1 min |
+| `pr.merge` | `key, way: merge/squash/rebase, head` (the commit the phone showed; another one: refused)`, method, inputs` (see Pull requests) | 1 min |
+| `pr.hide` | `key, hidden: true/false` | 60 min |
+| `pr.close` | `key, head` | 1 min |
+| `pr.stop` | `key, run` (its id) | 1 min |
 | `project.start`, `project.stop` | `id` (only the run that is set up on the PC; the phone never sends a command line) | 1 min |
 | `clock.in` | `place` | 30 s |
 | `clock.break`, `clock.back`, `clock.out` | | 30 s |
@@ -108,7 +142,7 @@ sent at most once a second, and only while a phone looks at them (`looking`: `th
 | `chat.read` | `chatId` | 60 min |
 | `meeting.answer` | `id, answer: accept/maybe/decline` | 60 min |
 
-`clock.*`, `pr.merge` and `project.*` are **not sent at all** while the PC is off: the button says so, and for the clock the phone offers Teams.
+`clock.*`, `pr.merge`, `pr.close`, `pr.stop` and `project.*` are **not sent at all** while the PC is off: the button says so, and for the clock the phone offers Teams.
 A `do` the PC does not know gives `failed`: "Update Crew on your PC."
 
 ## Turning it on
