@@ -12,13 +12,15 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude's agents, in its box after the model: how many may work at once, and each one's name, role and model
-/// (<see cref="AgentTeam"/>). A role, a new role and a model are picked on a page of the same popup, with a way back.
+/// Ask Claude's agents, in its box after the model: how many may work at once, and who they are
+/// (<see cref="AgentTeam"/>). A click on one opens it, in the same popup, to change its name, role or model.
 /// Everything is saved as it's changed, for every thread's next question.
 /// </summary>
 internal sealed class AgentTeamPicker
 {
-    private const double Wide = 480;
+    private const double Wide = 340;
+    /// <summary>The fewest there can be, when there are any: one alone is only a slower chat.</summary>
+    private const int Fewest = 2;
 
     private readonly AppHost _host;
     private readonly TextBlock _count = new() { FontSize = 13 };
@@ -26,18 +28,17 @@ internal sealed class AgentTeamPicker
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
     private readonly Grid _pages = new() { Width = Wide };
     private readonly StackPanel _home = new() { Spacing = 8 };
-    private readonly StackPanel _team = new() { Spacing = 6 };
-    private readonly Segments _amount = new([("", "Off"), .. Enumerable.Range(2, GitAgent.MaxAgents - 1).Select(n => ("", n.ToString(System.Globalization.CultureInfo.InvariantCulture)))], new Thickness(0));
-    private readonly List<Row> _rows = [];
-    private readonly SearchPicker _models = new("\uE943", "Search models") { GroupFilters = true, FixedWidth = Wide };
-    private readonly FrameworkElement _modelList;
+    private readonly StackPanel _people = new() { Spacing = 2 };
+    private readonly List<PersonRow> _rows = [];
+    private readonly TextBlock _amount = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Width = 32, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _fewer = ToolButton("\uE738", "Fewer agents", 11, 28), _more = ToolButton("\uE710", "More agents", 11, 28);
+    private readonly SearchPicker _roles = new("", "Search roles") { NoSearch = true, Ticks = true, FixedWidth = 300, MoreGlyph = "\uE710", MoreCloses = true };
+    private readonly SearchPicker _models = new("\uE943", "Search models") { GroupFilters = true };
+    private readonly AgentPage _agent;
     private Dictionary<string, ModelRef> _refs = [];
     private int _of;
     private ModelRef _chat = new(null, null);
     private bool _leads;
-
-    private readonly TextBlock _modelTitle = Title("");
-    private StackPanel? _modelPage;
 
     public FrameworkElement Root => _button;
 
@@ -52,31 +53,32 @@ internal sealed class AgentTeamPicker
         ((StackPanel)_button.Content).Spacing = 5;
         Named(_button, "Agents at once");
 
-        _home.Children.Add(Title("Agents at once"));
-        _home.Children.Add(_amount.Root);
-        var heads = Columns();
-        foreach (var (text, i) in new[] { "Name", "Role", "Model" }.Select((t, i) => (t, i)))
-        {
-            var head = new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(p.Text3), Margin = new Thickness(1, 0, 0, 0) };
-            Grid.SetColumn(head, i);
-            heads.Children.Add(head);
-        }
-        _team.Children.Add(heads);
-        _home.Children.Add(_team);
-        _amount.Picked += i =>
-        {
-            _host.SaveGitAskAgents(i == 0 ? 0 : i + 1);
-            Show(_chat, _leads);
-        };
+        _amount.Foreground = Theme.B(p.Text1);
+        _fewer.Click += (_, _) => Count(-1);
+        _more.Click += (_, _) => Count(1);
+        var head = new Grid { Margin = new Thickness(10, 0, 2, 0) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var stepper = new StackPanel { Orientation = Orientation.Horizontal, Children = { _fewer, _amount, _more } };
+        Grid.SetColumn(stepper, 1);
+        head.Children.Add(Title("Agents"));
+        head.Children.Add(stepper);
+        _home.Children.Add(head);
+        _home.Children.Add(new ScrollViewer { Content = _people, MaxHeight = 480, HorizontalScrollMode = ScrollMode.Disabled });
 
-        _modelList = _models.Embed(tag =>
+        _agent = new AgentPage(this);
+        _roles.More = ("New role", () => DefineRole(_of));
+        _roles.Changed += role =>
+        {
+            Team[_of].Role = role;
+            Save();
+        };
+        _models.Changed += tag =>
         {
             var member = Team[_of];
             (member.Provider, member.Model) = tag.Length > 0 && _refs.TryGetValue(tag, out var m) ? (m.Provider, m.Model) : (null, null);
             Save();
-            Home();
-            _rows[_of].Model.Focus(FocusState.Programmatic);
-        });
+        };
 
         _flyout.Content = _pages;
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
@@ -85,17 +87,26 @@ internal sealed class AgentTeamPicker
             Setters =
             {
                 new Setter(FrameworkElement.MaxWidthProperty, Wide + 40),
-                new Setter(Control.PaddingProperty, new Thickness(14)),
+                new Setter(Control.PaddingProperty, new Thickness(8, 10, 8, 8)),
                 new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
                 new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
             },
         };
         _flyout.Opening += (_, _) => Home();
-        _flyout.Closed += (_, _) => { foreach (var row in _rows) row.Rename(); }; // a name being typed
+        _flyout.Closed += (_, _) => _agent.Rename(); // a name being typed
         _button.Flyout = _flyout;
     }
 
     private List<AgentMember> Team => _host.Settings.GitAskTeam;
+
+    private int Most => Math.Clamp(_host.Settings.GitAskAgents, 0, GitAgent.MaxAgents);
+
+    private void Count(int by)
+    {
+        var next = Most + by;
+        _host.SaveGitAskAgents(next < Fewest ? by > 0 ? Fewest : 0 : Math.Min(next, GitAgent.MaxAgents));
+        Show(_chat, _leads);
+    }
 
     /// <summary>The button and the open popup as the settings are now.</summary>
     /// <param name="chat">The chat's own model: what "Same as chat" is.</param>
@@ -103,23 +114,26 @@ internal sealed class AgentTeamPicker
     public void Show(ModelRef chat, bool leads)
     {
         (_chat, _leads) = (chat, leads);
-        var most = Math.Clamp(_host.Settings.GitAskAgents, 0, GitAgent.MaxAgents);
-        _count.Text = most == 0 ? "Off" : most.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _amount.Select(most == 0 ? 0 : most - 1);
+        var most = Most;
+        _amount.Text = _count.Text = most == 0 ? "Off" : most.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _fewer.IsEnabled = most > 0;
+        _more.IsEnabled = most < GitAgent.MaxAgents;
         if (leads && Team.Count < most) _host.SaveGitAskTeam(AgentTeam.Filled(Team, most, Random.Shared));
         var shown = leads ? most : 0;
         while (_rows.Count < shown)
         {
-            var row = new Row(this, _rows.Count);
+            var index = _rows.Count;
+            var row = new PersonRow();
+            row.Root.Click += (_, _) => Open(index);
             _rows.Add(row);
-            _team.Children.Add(row.Root);
+            _people.Children.Add(row.Root);
         }
-        _team.Visibility = shown > 0 ? Visibility.Visible : Visibility.Collapsed;
         for (var i = 0; i < _rows.Count; i++)
         {
             _rows[i].Root.Visibility = i < shown ? Visibility.Visible : Visibility.Collapsed;
-            if (i < shown) _rows[i].Show();
+            if (i < shown) _rows[i].Show(Team[i]);
         }
+        if (_of < Team.Count) _agent.Show(Team[_of], AgentTeam.Role(_host.Settings, Team[_of].Role));
     }
 
     private void Save()
@@ -127,6 +141,8 @@ internal sealed class AgentTeamPicker
         _host.SaveGitAskTeam(Team);
         Show(_chat, _leads);
     }
+
+    private static string ModelOf(AgentMember m) => m.SameAsChat ? "Same as chat" : RelayAgentCli.PlainName(m.Model is { Length: > 0 } model ? model : m.Provider!);
 
     // ---- The popup's pages ----------------------------------------------------------------------------------------
 
@@ -138,92 +154,49 @@ internal sealed class AgentTeamPicker
 
     private void Home()
     {
+        _agent.Rename();
         Show(_chat, _leads);
         Page(_home);
     }
 
-    private static TextBlock Title(string text) => new() { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text1), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private void Open(int index)
+    {
+        _of = index;
+        Show(_chat, _leads);
+        Page(_agent.Root);
+    }
 
-    private static StackPanel Under(string title, Action back, FrameworkElement content) => Under(Title(title), back, content);
+    private void Back()
+    {
+        Home();
+        _rows[_of].Root.Focus(FocusState.Programmatic);
+    }
 
-    private static StackPanel Under(TextBlock title, Action back, FrameworkElement content)
+    private static TextBlock Title(string text) => new() { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text1), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+
+    /// <summary>A page's first line: the way back, its title, and a word at the right.</summary>
+    private static Grid Head(TextBlock title, Action back, TextBlock? note = null)
     {
         var arrow = ToolButton("\uE72B", "Back", 12, 28);
         arrow.Click += (_, _) => back();
-        return new StackPanel { Spacing = 8, Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(-6, -4, 0, 0), Children = { arrow, title } }, content } };
-    }
-
-    private void PickRole(int index)
-    {
-        _of = index;
-        var p = Theme.Current;
-        var member = Team[index];
-        var list = new StackPanel { Spacing = 2 };
-        Button? chosen = null;
-        foreach (var role in AgentTeam.Roles(_host.Settings))
+        var head = new Grid { ColumnSpacing = 6, Margin = new Thickness(0, 0, 12, 0) };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        Grid.SetColumn(title, 1);
+        head.Children.Add(arrow);
+        head.Children.Add(title);
+        if (note is not null)
         {
-            var on = string.Equals(role.Name, member.Role, StringComparison.OrdinalIgnoreCase);
-            var row = RoleRow(role, on);
-            row.Click += (_, _) => SetRole(index, role.Name);
-            if (on) chosen = row;
-            list.Children.Add(row);
+            Grid.SetColumn(note, 2);
+            head.Children.Add(note);
         }
-        var add = CrewButton("\uE710", "Define new", text: true);
-        add.Click += (_, _) => DefineRole(index);
-        Page(Under($"{member.Name}\u2019s role", Home, new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                new ScrollViewer { Content = list, MaxHeight = 400, HorizontalScrollMode = ScrollMode.Disabled },
-                new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 6, 0, 0), Child = add },
-            },
-        }));
-        if (chosen is not null) OnceLoaded(chosen, () => chosen.Focus(FocusState.Programmatic));
+        return head;
     }
 
-    private void SetRole(int index, string role)
+    private void PickRole(FrameworkElement at)
     {
-        Team[index].Role = role;
-        Save();
-        Home();
-        _rows[index].Role.Focus(FocusState.Programmatic);
-    }
-
-    private static Button RoleRow(AgentRole role, bool on)
-    {
-        var p = Theme.Current;
-        var line = new Grid { ColumnSpacing = 10 };
-        foreach (var w in new[] { new GridLength(104), new GridLength(1, GridUnitType.Star), GridLength.Auto, new GridLength(14) }) line.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        var tick = new FontIcon { Glyph = "\uE73E", FontSize = 12, Foreground = Theme.B(p.AccentText), Visibility = on ? Visibility.Visible : Visibility.Collapsed };
-        var column = 0;
-        foreach (var e in new FrameworkElement[]
-        {
-            new TextBlock { Text = role.Name, FontSize = 13, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = role.Line, FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = role.Edits ? "Can edit" : "Read only", FontSize = 12, Foreground = Theme.B(p.Text3) },
-            tick,
-        })
-        {
-            e.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(e, column++);
-            line.Children.Add(e);
-        }
-        var row = new Button
-        {
-            Content = line,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Height = 32,
-            MinHeight = 0,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(0),
-        };
-        var clear = Theme.B(p.Card2, 0);
-        Paint(row, on ? Theme.Soft(p.Accent) : clear, Theme.Soft(on ? p.Accent : p.Text3), Theme.Soft(on ? p.Accent : p.Text3), Theme.B(p.Text1), Theme.B(p.Text1), clear, clear);
-        Named(row, role.Name);
-        return row;
+        _agent.Rename();
+        _roles.Set([.. AgentTeam.Roles(_host.Settings).Select(r => new SearchPicker.Choice(r.Name, r.Name, Note: r.Edits ? "Can edit" : "Read only", Sub: r.Line))], Team[_of].Role);
+        _roles.OpenAt(at);
     }
 
     private void DefineRole(int index)
@@ -236,12 +209,12 @@ internal sealed class AgentTeamPicker
         Plain(name);
         Plain(about);
         var edits = false;
-        var may = new Segments([("", "Read only"), ("", "Can edit")], new Thickness(0)) { Root = { Width = 220 } };
+        var may = new Segments([("", "Read only"), ("", "Can edit")], new Thickness(0));
         may.Picked += i => edits = i == 1;
         var problem = new TextBlock { FontSize = 12, Foreground = Theme.B(p.CriticalText), Visibility = Visibility.Collapsed };
         void Say(string why) => (problem.Text, problem.Visibility) = (why, why.Length > 0 ? Visibility.Visible : Visibility.Collapsed);
         var cancel = CrewButton("", "Cancel", text: true);
-        cancel.Click += (_, _) => PickRole(index);
+        cancel.Click += (_, _) => Open(index);
         var save = CrewButton("", "Save", primary: true);
         save.Click += (_, _) =>
         {
@@ -253,29 +226,21 @@ internal sealed class AgentTeamPicker
             }
             var role = new AgentRole { Name = name.Text.Trim(), About = about.Text.Trim().ReplaceLineEndings("\n"), Edits = edits };
             _host.SaveAgentRoles([.. _host.Settings.AgentRoles, role]);
-            SetRole(index, role.Name);
+            Team[index].Role = role.Name;
+            Save();
+            Open(index);
         };
         name.TextChanged += (_, _) => Say("");
         about.TextChanged += (_, _) => Say("");
-        var foot = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 4, 0, 0) };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) foot.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        var column = 0;
-        foreach (var e in new FrameworkElement[] { may.Root, new Border(), cancel, save })
-        {
-            Grid.SetColumn(e, column++);
-            foot.Children.Add(e);
-        }
-        Page(Under("New role", () => PickRole(index), new StackPanel { Spacing = 10, Children = { Field("Name", name), Field("What it does", about), problem, foot } }));
+        var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 2, 0, 0), Children = { cancel, save } };
+        Page(new StackPanel { Spacing = 8, Children = { Head(Title("New role"), () => Open(index)), new StackPanel { Spacing = 10, Margin = new Thickness(6, 0, 6, 4), Children = { Field("Name", name), Field("What it does", about), may.Root, problem, foot } } } });
         OnceLoaded(name, () => name.Focus(FocusState.Programmatic));
     }
 
-    private async void PickModel(int index)
+    private async void PickModel(FrameworkElement at)
     {
-        _of = index;
-        var member = Team[index];
-        // One page for every agent, made once: the list can't be put on a second page.
-        var page = _modelPage ??= Under(_modelTitle, Home, _modelList);
-        _modelTitle.Text = $"{member.Name}\u2019s model";
+        _agent.Rename();
+        var (index, member) = (_of, Team[_of]);
         void Fill(IReadOnlyList<ModelChoice> all)
         {
             var models = all.Where(m => !m.IsAuto).ToList();
@@ -286,25 +251,13 @@ internal sealed class AgentTeamPicker
             choices.AddRange(models.Select(m => BuilderAgents.Model(m, _host.Settings)));
             _models.Set(choices, own?.Id ?? "");
         }
-        bool Here() => _of == index && _pages.Children.Contains(page);
-        Page(page);
-        _models.Begin();
         Fill(await BuilderAgents.ModelsAsync());
-        if (!Here()) return;
+        if (_of != index || !_pages.Children.Contains(_agent.Root)) return;
+        _models.OpenAt(at);
         // What's known shows at once; what changed meanwhile (a tool installed or gone) comes in place.
         _models.Loading(true);
-        var now = await BuilderAgents.RefreshAsync();
-        if (Here() && now is not null) Fill(now);
+        if (await BuilderAgents.RefreshAsync() is { } now && _of == index) Fill(now);
         _models.Loading(false);
-    }
-
-    // ---- One agent ------------------------------------------------------------------------------------------------
-
-    private static Grid Columns()
-    {
-        var g = new Grid { ColumnSpacing = 6 };
-        foreach (var w in new[] { new GridLength(96), new GridLength(122), new GridLength(1, GridUnitType.Star) }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        return g;
     }
 
     private static void Named(UIElement e, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e, name);
@@ -327,26 +280,100 @@ internal sealed class AgentTeamPicker
         e.Loaded += Loaded;
     }
 
-    /// <summary>An agent's line: its name to type over, its role and its model to pick. Made once, changed in place.</summary>
-    private sealed class Row
+    /// <summary>A line of the popup that is pressed: no box, a soft fill under the pointer.</summary>
+    private static Button Line(UIElement content, double height)
+    {
+        var p = Theme.Current;
+        var b = new Button
+        {
+            Content = content,
+            Height = height,
+            MinHeight = 0,
+            Padding = new Thickness(10, 0, 12, 0),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        var clear = Theme.B(p.Card2, 0);
+        Paint(b, clear, Theme.Soft(p.Text3), Theme.Soft(p.Text3), Theme.B(p.Text1), Theme.B(p.Text1), clear, clear);
+        return b;
+    }
+
+    private static TextBlock Words(double size, string colour, bool strong = false) => new()
+    {
+        FontSize = size, Foreground = Theme.B(colour), FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+
+    /// <summary>An agent in the list: its initial, its name, and what it is. Made once, changed in place.</summary>
+    private sealed class PersonRow
+    {
+        private readonly TextBlock _initial = Words(14, Theme.Current.Text1, true), _name = Words(14, Theme.Current.Text1, true), _what = Words(12.5, Theme.Current.Text2);
+
+        public Button Root { get; }
+
+        public PersonRow()
+        {
+            var p = Theme.Current;
+            (_initial.HorizontalAlignment, _initial.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
+            var face = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = Theme.Soft(p.Text3), Child = _initial };
+            var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _name, _what } };
+            var arrow = new FontIcon { Glyph = "\uE76C", FontSize = 11, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+            var line = new Grid { ColumnSpacing = 12 };
+            var column = 0;
+            foreach (var (e, w) in new (FrameworkElement, GridLength)[] { (face, GridLength.Auto), (words, new(1, GridUnitType.Star)), (arrow, GridLength.Auto) })
+            {
+                line.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+                Grid.SetColumn(e, column++);
+                line.Children.Add(e);
+            }
+            Root = Line(line, 54);
+            void Lit(bool on)
+            {
+                face.Background = Theme.Soft(on ? p.Accent : p.Text3);
+                _initial.Foreground = Theme.B(on ? p.AccentText : p.Text1);
+            }
+            Root.PointerEntered += (_, _) => Lit(true);
+            Root.PointerExited += (_, _) => Lit(false);
+            Root.PointerCanceled += (_, _) => Lit(false);
+            Root.Unloaded += (_, _) => Lit(false); // its page opened under the pointer
+        }
+
+        public void Show(AgentMember m)
+        {
+            _initial.Text = new System.Globalization.StringInfo(m.Name).SubstringByTextElements(0, 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+            _name.Text = m.Name;
+            _what.Text = $"{m.Role} \u00B7 {ModelOf(m)}";
+            Named(Root, $"{m.Name}, {_what.Text}");
+        }
+    }
+
+    /// <summary>One agent opened: its name to type over, its role and its model to pick. One page for all of them.</summary>
+    private sealed class AgentPage
     {
         private readonly AgentTeamPicker _of;
-        private readonly int _index;
-        private readonly TextBox _name = new() { FontSize = 13, MaxLength = AgentTeam.NameLength, Height = 32, MinHeight = 0, Padding = new Thickness(9, 5, 4, 4), IsSpellCheckEnabled = false };
-        private readonly TextBlock _role = new(), _model = new(), _provider = new() { FontSize = 12, Foreground = Theme.B(Theme.Current.Text3) };
+        private readonly TextBlock _title = Title(""), _may = Words(12.5, Theme.Current.Text3), _role = Words(13.5, Theme.Current.Text1, true), _does = Words(12, Theme.Current.Text2),
+            _model = Words(13.5, Theme.Current.Text1, true), _from = Words(12, Theme.Current.Text2);
+        private readonly TextBox _name = new() { FontSize = 13.5, FontWeight = FontWeights.SemiBold, MaxLength = AgentTeam.NameLength, Height = 32, MinHeight = 0, Padding = new Thickness(9, 5, 4, 4), IsSpellCheckEnabled = false, VerticalAlignment = VerticalAlignment.Center };
+        private readonly Button _pickRole, _pickModel;
+        private AgentMember? _member;
 
-        public Grid Root { get; } = Columns();
-        public Button Role { get; }
-        public Button Model { get; }
+        public StackPanel Root { get; }
 
-        public Row(AgentTeamPicker of, int index)
+        public AgentPage(AgentTeamPicker of)
         {
-            (_of, _index) = (of, index);
-            Plain(_name);
-            Role = Select(_role, null);
-            Model = Select(_model, _provider);
-            Role.Click += (_, _) => { Rename(); of.PickRole(index); };
-            Model.Click += (_, _) => { Rename(); of.PickModel(index); };
+            _of = of;
+            // Words until it's typed in: no box at rest, and its text in line with the values under it.
+            var p = Theme.Current;
+            foreach (var (state, back) in new[] { ("", Theme.B(p.Card2, 0)), ("PointerOver", Theme.Soft(p.Text3)), ("Focused", Theme.B(p.Page)) })
+            {
+                _name.Resources["TextControlBackground" + state] = back;
+                if (state != "Focused") _name.Resources["TextControlBorderBrush" + state] = Theme.B(p.Card2, 0);
+            }
+            _name.CornerRadius = new CornerRadius(6);
+            _name.Margin = new Thickness(-10, 0, 0, 0);
+            Named(_name, "Name");
+            _may.VerticalAlignment = VerticalAlignment.Center;
             _name.LostFocus += (_, _) => Rename();
             _name.KeyDown += (_, e) =>
             {
@@ -354,67 +381,58 @@ internal sealed class AgentTeamPicker
                 Rename();
                 e.Handled = true;
             };
-            Grid.SetColumn(Role, 1);
-            Grid.SetColumn(Model, 2);
-            Root.Children.Add(_name);
-            Root.Children.Add(Role);
-            Root.Children.Add(Model);
+            var name = Labelled("Name", _name, new FontIcon { Glyph = "\uE70F", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
+            name.Height = 52;
+            name.Margin = new Thickness(10, 0, 12, 0);
+            _pickRole = Line(Labelled("Role", Two(_role, _does), Chevron()), 54);
+            _pickModel = Line(Labelled("Model", Two(_model, _from), Chevron()), 54);
+            _pickRole.Click += (_, _) => of.PickRole(_pickRole);
+            _pickModel.Click += (_, _) => of.PickModel(_pickModel);
+            Root = new StackPanel { Spacing = 2, Children = { Head(_title, of.Back, _may), name, _pickRole, _pickModel } };
+        }
+
+        private static StackPanel Two(TextBlock first, TextBlock second) => new() { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { first, second } };
+
+        private static FontIcon Chevron() => new() { Glyph = "\uE70D", FontSize = 10, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+
+        private static Grid Labelled(string label, FrameworkElement value, FontIcon end)
+        {
+            var g = new Grid { ColumnSpacing = 10 };
+            foreach (var w in new[] { new GridLength(56), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            var words = Words(13, Theme.Current.Text2);
+            words.Text = label;
+            words.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(value, 1);
+            g.Children.Add(words);
+            g.Children.Add(value);
+            Grid.SetColumn(end, 2);
+            g.Children.Add(end);
+            return g;
         }
 
         /// <summary>Takes the name typed; one it can't have goes back to what it was.</summary>
         public void Rename()
         {
-            if (_index >= _of.Team.Count) return;
-            var (member, typed) = (_of.Team[_index], _name.Text.Trim());
+            if (_member is not { } member || _of.Team.IndexOf(member) is var at && at < 0) return;
+            var typed = _name.Text.Trim();
             if (typed == member.Name) return;
-            if (!AgentTeam.CanName(_of.Team, _index, typed)) { _name.Text = member.Name; return; }
+            if (!AgentTeam.CanName(_of.Team, at, typed)) { _name.Text = member.Name; return; }
             member.Name = typed;
             _of.Save();
         }
 
-        public void Show()
+        public void Show(AgentMember m, AgentRole role)
         {
-            var m = _of.Team[_index];
-            if (_name.FocusState == FocusState.Unfocused || _name.Text.Trim() == m.Name) _name.Text = m.Name;
-            _role.Text = m.Role;
-            _model.Text = m.SameAsChat ? "Same as chat" : RelayAgentCli.PlainName(m.Model is { Length: > 0 } model ? model : m.Provider!);
-            _provider.Text = m.SameAsChat ? "" : m.Provider;
-            Named(_name, $"Name of agent {_index + 1}");
-            Named(Role, $"{m.Name}: role, {m.Role}");
-            Named(Model, $"{m.Name}: model, {_model.Text}");
-        }
-
-        private static Button Select(TextBlock label, TextBlock? note)
-        {
-            var p = Theme.Current;
-            label.FontSize = 13;
-            label.TextTrimming = TextTrimming.CharacterEllipsis;
-            label.VerticalAlignment = VerticalAlignment.Center;
-            var line = new Grid { ColumnSpacing = 8 };
-            foreach (var w in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) line.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-            var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(chevron, 2);
-            line.Children.Add(label);
-            line.Children.Add(chevron);
-            if (note is not null)
-            {
-                note.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(note, 1);
-                line.Children.Add(note);
-            }
-            var b = new Button
-            {
-                Content = line,
-                Height = 32,
-                MinHeight = 0,
-                Padding = new Thickness(10, 0, 9, 0),
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            };
-            Paint(b, Theme.B(p.Page), Theme.Soft(p.Text3), Theme.Soft(p.Text3), Theme.B(p.Text1), Theme.B(p.Text1), Theme.B(p.Border), Theme.B(p.Border));
-            return b;
+            if (_member != m || _name.FocusState == FocusState.Unfocused || _name.Text.Trim() == m.Name) _name.Text = m.Name;
+            _member = m;
+            _title.Text = m.Name;
+            _may.Text = role.Edits ? "Can edit" : "Read only";
+            _role.Text = role.Name;
+            _does.Text = role.Line;
+            _model.Text = ModelOf(m);
+            _from.Text = m.SameAsChat ? RelayAgentCli.PlainName(_of._chat.Model ?? _of._chat.Provider ?? "") : m.Provider;
+            Named(_pickRole, $"Role, {role.Name}");
+            Named(_pickModel, $"Model, {_model.Text}");
         }
     }
 }
