@@ -104,7 +104,8 @@ internal sealed partial class PhoneWork
             try { await open.ReadExactlyAsync(data, ct); }
             catch (Exception ex) when (ex is IOException) { return PhoneOutcome.Failed("This file is being written now. Try again."); }
         }
-        (string, object?)[] about = [("name", f.Name), ("folder", f.Folder), ("kind", f.Kind), ("size", (long)data.Length), ("changed", changed)];
+        (string, object?)[] about = [("name", f.Name), ("folder", f.Folder), ("kind", f.Kind), ("format", f.Format), ("size", (long)data.Length), ("changed", changed)];
+        if (f.Format is not null) return await ShowDocumentAsync(c.Key, f, data, changed, page, about, to, ct);
         return f.Kind is PhoneFileList.Design or PhoneFileList.Picture ? await ShowPictureAsync(c.Key, f, data, page, about, to, ct) : await ShowTextAsync(c, f, data, changed, about, to);
     }
 

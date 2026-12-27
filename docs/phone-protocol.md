@@ -55,10 +55,12 @@ Everything else comes after `open`. What came after `open` leaves 7 days after i
 The PC sends only the **list** of files with an answer. Nothing of a file, a small picture included, is read, drawn or sent before a phone asks for
 that one file. A 1.0 phone ignores all of this; a phone whose PC sends no `turn.files` shows no files.
 
-`turn.files` comes with the finished turn (`done:true`): `[{ref, name, folder, kind, size, how, added, removed, diff, says:[{text, line}]}]`, at most 100.
+`turn.files` comes with the finished turn (`done:true`): `[{ref, name, folder, kind, format, size, how, added, removed, diff, says:[{text, line}]}]`, at most 100.
 - `ref`: opaque, `[A-Za-z0-9_-]{1,64}`, the same for the same file in the whole thread, and good only for files of that thread. The phone never sends a path.
 - `folder`: inside the project, with `/`; a linked project's begins with the repository.
-- `kind`: `design` (.figcraft, .vectorcraft), `picture`, `markdown`, `code` (every other text file) or `other` (not shown: never asked for).
+- `kind`: `design` (.figcraft, .vectorcraft, and every document that has a `format`), `picture`, `markdown`, `code` (every other text file) or `other` (not shown: never asked for).
+- `format` (since 1.2; also in `file`): what a document is, `pdf`, `word` (.docx) or `sheet` (.xlsx, .xlsm, .xls, .ods). Left out for all else. Its `kind` is `design`, so that a phone
+  that doesn't know `format` shows its pages.
 - `size`: bytes when the answer came. `how`: `made`, `changed`, or `named` (only a link: not in `files`). A change that was undone and a file that was deleted don't count.
 - `added`, `removed`: left out when unknown, also for a file without lines. `diff`: the ref for `open diff`, of the last change; left out when there is none.
 - `says` (at most 20): how the answer's `text` writes the file, exactly as it stands there: what is between backticks, a link's address or a bare path, each with its
@@ -71,6 +73,16 @@ that one file. A 1.0 phone ignores all of this; a phone whose PC sends no `turn.
 - `picture`: `mime, w, h, data` (base64), longest side at most 2000. A PNG that is small enough is sent as it is, an SVG is drawn as PNG, all others are JPEG.
 - `design`: as `picture`, with `page` (from 1) and `pages:[{name,w,h}]` (at most 200). `k` = ref is page 1. A design's page too big to read as one picture is
   followed in the list by its frames, one each (`Page / Frame`), so this list can be longer than the design's own.
+
+- A document (`format`): as `design`, one page at a time. The PC reads the whole file for the first page and keeps it for 10 minutes. `morePages:true`: it has more than the list says.
+  - `pdf`: its own pages, without names. `word`: laid out for a phone (400 x 620), so these aren't the pages that Word prints; no names.
+  - `sheet`: page n is the n-th visible sheet, with its name. A sheet too wide or too long to be read as one picture goes on in pages after those of all sheets: `Fees / D-F, rows 24-46`, each with `of`, the
+    page (from 1) of its sheet. A phone that shows `grid` hides the pages with `of`.
+  - `grid`, only with a sheet's own page and only when it has cells: `cols:[{name,w}]` (`w`: CSS pixels, as Crew on the PC has it), `rows:[{n, cells:[[at, text, look, across, down]]}]`, `rowCount, colCount` (the whole
+    sheet's; 5001 rows: that many or more), `cut:true` when rows or columns are missing. `n`: the row's number, `at`: the column's place in `cols`, from 0. Empty cells and rows are left out. `text`: with its number format, as Excel shows it, at most
+    2000 letters. `look`: empty, `r` (right), `c` (centre), `e` (an error, centre) or `f` (a formula nobody calculated yet: `text` is the formula). `across`, `down`: how many columns and rows a merged cell takes.
+    What is empty or 1 at the end of a cell is left out: `[0,"North"]`, `[1,"1,250.50","r"]`, `[0,"Title","",3]`.
+  - Refused with a sentence: locked with a password, empty, damaged, too big (a PDF over 64 MB; the others over 20 MB, or over 120 MB unpacked), and one whose text holds a secret, since a picture can't hide it.
 
 `open file` with `have` (the `changed` of the phone's copy) equal to the file's, and `line` inside the piece that was sent: `done`, and no `file` again. It counts as opened.
 At every `open` the PC checks again that the file, links followed, is inside the project. `.env*`, keys, certificates and other secret files get no ref and are refused;
