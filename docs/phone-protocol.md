@@ -29,7 +29,7 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 | `draft` | request id | `title, text, type, project, personId, priority` |
 | `project` | project id | `name, branch, state: running/stopped/failed, since, error, canRun` |
 | `output` | project id | `lines[]` (last 200, colour codes removed), `at` |
-| `thread` | thread id | `projectId, project, branch, title, state: working/asks/done/failed, status, since, updated, mode: auto/readonly, model` (`since`: when it was last asked something) |
+| `thread` | thread id | `projectId, project, branch, title, state: working/asks/done/failed, status, since, updated, mode: auto/readonly, model` (`since`: when it was last asked something; `asks` without an open `ask` in its turns: it waits for a permission, which is answered on the PC only, and `status` is the sentence that says so. `ask.stop` still works) |
 | `turn` | thread id + `/` + n | `threadId, n` (grows, but numbers can be missing)`, by: me/claude, text, at, steps[], seconds, changes:[{id,title,files,added,removed,undone}], ask:{id,text,options:[{id,title,why}],answered}, done, error` |
 | `pr` | repo + `#` + number | `repo, number, title, from, into, head` (the newest commit)`, personId, who, draft, state: open/merged/closed, checks: passed/failed/running/none, conflicts, reviews:[{who,state: waiting/commented/changes/approved/again}], added, removed, updated, forMe, mine, merges[]` |
 | `prText` | pr key | `summary, files:[{ref,name,folder,added,removed}]` |
