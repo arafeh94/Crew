@@ -67,7 +67,7 @@ internal sealed partial class PhoneWork
         {
             ct.ThrowIfCancellationRequested();
             var safe = await SafeAsync(repo, t.Link);
-            threads.Add(PhoneMap.Thread(t, to.Ids.Opaque(repo), Folder(repo), model, safe, waits.GetValueOrDefault(t.Id)));
+            threads.Add(PhoneMap.Thread(t, to.Ids.Opaque(repo), LinkOf(t.Link)?.Name ?? Folder(repo), model, safe, waits.GetValueOrDefault(t.Id), LinkOf(t.Link)?.Id));
             if (threads.Count <= ThreadsWithTurns) turns.AddRange(await TurnsAsync(repo, t, to, safe, ct));
         }
         to.Sync("thread", threads);
@@ -124,7 +124,8 @@ internal sealed partial class PhoneWork
 
     private async Task ProjectsAsync(PhonePublisher to, CancellationToken ct)
     {
-        if (!S.GitUi) { to.Sync("project", []); return; }
+        if (!S.GitUi) { to.Sync("project", []); to.Sync("link", []); return; }
+        to.Sync("link", LinkedProjects.Open(S.LinkedProjects, S.GitRepos()).Select(l => PhoneRecord.Of("link", l.Id, ("name", l.Name), ("projects", l.Repos.Select(to.Ids.Opaque)))));
         var list = new List<PhoneRecord>();
         foreach (var repo in S.GitRepos())
         {
@@ -162,7 +163,7 @@ internal sealed partial class PhoneWork
 
     // ---- Pull requests ----------------------------------------------------------------------------------------------
 
-    private readonly Dictionary<string, IReadOnlyList<PrDetails>> _lists = new(StringComparer.OrdinalIgnoreCase); // held by _listing
+    private readonly ConcurrentDictionary<string, RepoPrs> _lists = new(StringComparer.OrdinalIgnoreCase); // changed by _listing alone
     private readonly SemaphoreSlim _listing = new(1, 1);
     /// <summary>The open pull requests whose checks are read, the newest: one call to GitHub each.</summary>
     private const int WithChecks = 40;
@@ -176,18 +177,14 @@ internal sealed partial class PhoneWork
     private async Task PullsAsync(PhonePublisher to, CancellationToken ct)
     {
         var (list, all) = await ReadPullsAsync(ct);
-        foreach (var repo in list.Select(p => p.Repo).Distinct(StringComparer.OrdinalIgnoreCase)) await MergesAsync(repo, ct);
-        Publish(); // at once: the checks, a call each, come after
+        await PublishPullsAsync(list, to, all); // at once: the checks, a call each, come after
         await Parallel.ForEachAsync(list.Where(p => IsOpen(p) && !HasChecks(p)).OrderByDescending(p => p.UpdatedAt).Take(WithChecks).ToList(),
             new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (pr, stop) => await ReadChecksAsync(pr, stop));
-        Publish();
-
-        void Publish()
-        {
-            var read = list.Select(PhoneMap.RepoOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            to.Sync("pr", list.Select(PrRecord), all ? null : k => read.Contains(k.Split('#')[0]));
-        }
+        await PublishPullsAsync(list, to, all);
     }
+
+    /// <summary>Every pull request that a list of a project has, as it was read last.</summary>
+    private IEnumerable<PrDetails> AllPulls() => _lists.Values.SelectMany(l => l.Lists.Values.SelectMany(x => x)).DistinctBy(PullRequestBoard.SeenKey, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Every project's pull requests, read from GitHub now; one that can't be read keeps its last ones (All: false).</summary>
     private async Task<(IReadOnlyList<PrDetails> List, bool All)> ReadPullsAsync(CancellationToken ct)
@@ -205,18 +202,19 @@ internal sealed partial class PhoneWork
             catch (Exception ex) when (IsGh(ex)) { Log.Write("phone: gh: " + PhoneText.Error(ex.Message)); }
         var after = DateTimeOffset.UtcNow - MergedFor;
         var all = true;
-        foreach (var gone in _lists.Keys.Except(repos, StringComparer.OrdinalIgnoreCase).ToList()) _lists.Remove(gone);
+        PrFilter[] filters = [new(), new("merged", Search: $"merged:>={after:yyyy-MM-dd}"), .. PullRequestBoard.BuiltInViews.Concat(S.PrSavedFilters).Select(v => v.Filter)];
+        foreach (var gone in _lists.Keys.Except(repos, StringComparer.OrdinalIgnoreCase).ToList()) _lists.TryRemove(gone, out _);
         foreach (var repo in repos)
         {
             try
             {
-                var open = await _prs.ListAsync(repo, new PrFilter(), ct);
-                var merged = await _prs.ListAsync(repo, new PrFilter("merged", Search: $"merged:>={after:yyyy-MM-dd}"), ct);
-                _lists[repo] = [.. open, .. merged];
+                // One call: the views' lists and the methods the repository allows.
+                _lists[repo] = await _prs.ReadAsync(repo, filters, ct);
+                _merges[repo] = _lists[repo].Allowed;
             }
             catch (Exception ex) when (IsGh(ex)) { all = false; } // no GitHub there, or not reached: what was read before stays
         }
-        var list = _lists.Values.SelectMany(l => l).ToList();
+        var list = AllPulls().ToList();
         foreach (var pr in list) _repoOf[PhoneMap.RepoOf(pr)] = pr.Repo;
         return (list, all);
     }
@@ -230,13 +228,6 @@ internal sealed partial class PhoneWork
     {
         try { _checks[PhoneMap.PrKey(pr)] = (pr.HeadSha, await PrChecks.ChecksAsync(_gh, pr.Repo, pr.Pr.Number, ct)); }
         catch (Exception ex) when (IsGh(ex)) { }
-    }
-
-    private PhoneRecord PrRecord(PrDetails pr)
-    {
-        var checks = IsOpen(pr) && _checks.TryGetValue(PhoneMap.PrKey(pr), out var had) && had.Head == pr.HeadSha ? had.Checks : null;
-        var merges = _merges.GetValueOrDefault(pr.Repo);
-        return PhoneMap.Pr(pr, checks, _login, PullRequests.Methods.Select(m => m.Id).Where(m => merges?.Contains(m) == true));
     }
 
     private async Task<IReadOnlySet<string>> MergesAsync(string repo, CancellationToken ct)
@@ -270,7 +261,7 @@ internal sealed partial class PhoneWork
         var body = await _gh.RunAsync(pr.Repo, ["pr", "view", pr.Pr.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), "--json", "body", "--jq", ".body"], ct);
         var files = await PrFilesAsync(pr, ct);
         if (IsOpen(pr)) { await MergesAsync(pr.Repo, ct); await ReadChecksAsync(pr, ct); }
-        to.Open(PrRecord(pr));
+        to.Open(await PrRecordAsync(pr, to));
         to.Open(PhoneMap.PrText(PhoneMap.PrKey(pr), body.Trim(), files, f => DiffRef(to, pr, f), await SafeAsync(pr.Repo)));
         return PhoneOutcome.Done();
     }
@@ -314,13 +305,12 @@ internal sealed partial class PhoneWork
     }
 
     /// <summary>A merge as Crew makes it: the branch stays, the task moves to QA. Refused when the pull request isn't at the commit the phone showed.</summary>
-    private async Task<PhoneOutcome> MergeAsync(PhoneCommand.PrMerge c, CancellationToken ct)
+    private async Task<PhoneOutcome> MergeAsync(PhoneCommand.PrMerge c, PhonePublisher to, CancellationToken ct)
     {
         if (await FindPrAsync(c.Key, ct) is not { } pr) return PhoneOutcome.Failed("Crew can't find this pull request.");
-        if (pr.State.Equals("merged", StringComparison.OrdinalIgnoreCase)) return PhoneOutcome.Failed("It was merged already.");
-        if (!pr.State.Equals("open", StringComparison.OrdinalIgnoreCase)) return PhoneOutcome.Failed("This pull request is closed.");
-        if (!pr.HeadSha.Equals(c.Head, StringComparison.OrdinalIgnoreCase)) return PhoneOutcome.Failed("New commits came since you looked. Look at them before you merge.");
+        if (NotNow(pr, c.Head) is { } why) return PhoneOutcome.Failed(why);
         if (pr.Pr.Draft) return PhoneOutcome.Failed("This pull request is still a draft.");
+        if (c.Way.Length == 0) return await MergeByCommandAsync(c, pr, to, ct);
         if (await MergesAsync(pr.Repo, ct) is { Count: > 0 } ways && !ways.Contains(c.Way)) return PhoneOutcome.Failed("This repository doesn't allow this way to merge.");
         var said = await MergeDialog.MergeForAgentAsync(pr, c.Way, pr.HeadSha);
         if (said.StartsWith("Merged", StringComparison.Ordinal)) { PublishAgain?.Invoke(PhoneArea.Pulls); return PhoneOutcome.Done(); }

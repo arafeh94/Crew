@@ -123,6 +123,7 @@ internal static class PhoneService
         // Off first, so nothing is ever listened to twice.
         host.Polled -= Polled; host.BriefChanged -= Brief; host.ActionTaken -= Action; host.IssueChanged -= Issue; host.BoardIssueChanged -= Board; host.IssueCreated -= Created;
         host.SettingsReloaded -= Everything; host.GitThreads.Changed -= Threads;
+        MergeRuns.Changed -= Merges; MergeRuns.HiddenChanged -= Hidden;
         clock.Changed -= Clock; chat.Changed -= Chats; chat.ChatRead -= ChatRead; chat.MessageArrived -= Arrived; chat.ConversationChanged -= Conversation; calendar.Changed -= Meetings;
         // Only on the UI thread: the page's class makes things of the UI's when it's first used, and stays broken when that fails.
         App.RunOnUi(() =>
@@ -133,6 +134,7 @@ internal static class PhoneService
         if (!on) return;
         host.Polled += Polled; host.BriefChanged += Brief; host.ActionTaken += Action; host.IssueChanged += Issue; host.BoardIssueChanged += Board; host.IssueCreated += Created;
         host.SettingsReloaded += Everything; host.GitThreads.Changed += Threads;
+        MergeRuns.Changed += Merges; MergeRuns.HiddenChanged += Hidden;
         clock.Changed += Clock; chat.Changed += Chats; chat.ChatRead += ChatRead; chat.MessageArrived += Arrived; chat.ConversationChanged += Conversation; calendar.Changed += Meetings;
     }
 
@@ -147,6 +149,8 @@ internal static class PhoneService
     private static void Threads(string repo) => Mark(PhoneArea.Threads);
     private static void Waits() => Mark(PhoneArea.Threads);
     private static void Runs() => Mark(PhoneArea.Projects);
+    private static void Merges() => Mark(PhoneArea.PullsHere | PhoneArea.Pulls);
+    private static void Hidden() => Mark(PhoneArea.PullsHere);
     private static void Clock() => Mark(PhoneArea.People);
     private static void Chats() => Mark(PhoneArea.Chats);
     private static void ChatRead(string chat) => Mark(PhoneArea.Chats);

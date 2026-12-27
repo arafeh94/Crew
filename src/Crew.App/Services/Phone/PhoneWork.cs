@@ -66,6 +66,7 @@ internal sealed partial class PhoneWork : IPhoneWork
         PhoneArea.Threads => ThreadsAsync(to, ct),
         PhoneArea.Projects => ProjectsAsync(to, ct),
         PhoneArea.Pulls => PullsAsync(to, ct),
+        PhoneArea.PullsHere => PublishPullsAsync(to),
         PhoneArea.Chats => ChatsAsync(to, ct),
         PhoneArea.Meetings => MeetingsAsync(to, ct),
         PhoneArea.People => PeopleAsync(to),
@@ -76,6 +77,7 @@ internal sealed partial class PhoneWork : IPhoneWork
     {
         "thread" => LiveThreadAsync(key, to),
         "output" => LiveOutputAsync(key, to),
+        "pr" => LivePullAsync(key, to),
         _ => Task.CompletedTask,
     };
 
@@ -90,7 +92,7 @@ internal sealed partial class PhoneWork : IPhoneWork
 
     private async Task BoardAsync(PhonePublisher to, CancellationToken ct)
     {
-        if (!Host.IsConfigured) { to.Sync("issue", []); to.Sync("jira", []); return; }
+        if (!Host.IsConfigured) { to.Sync("issue", []); to.Sync("jira", []); to.Sync("board", []); return; }
         PublishIssues(to);
         var projects = new List<PhoneRecord>();
         foreach (var key in S.ProjectKeys.ToList())
@@ -103,14 +105,13 @@ internal sealed partial class PhoneWork : IPhoneWork
             catch (Exception ex) when (ex is JiraException or HttpRequestException) { projects.Add(PhoneRecord.Of("jira", key, ("name", key))); }
         }
         to.Sync("jira", projects);
+        await PublishBoardAsync(to, ct);
     }
 
     private void PublishIssues(PhonePublisher to)
     {
-        var mine = Volatile.Read(ref _mine);
         // The board's copy is the newest: edits made here are in it at once.
-        var all = Host.State.LoadBoard().Concat(mine ?? []).DistinctBy(i => i.Key, StringComparer.OrdinalIgnoreCase);
-        to.Sync("issue", all.Select(PhoneMap.Issue), mine is null ? _ => false : null);
+        to.Sync("issue", Held().Select(PhoneMap.Issue), Volatile.Read(ref _mine) is null ? _ => false : null);
     }
 
     private async Task MyIssuesAsync(PhonePublisher to, CancellationToken ct)

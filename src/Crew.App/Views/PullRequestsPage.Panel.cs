@@ -86,11 +86,8 @@ public sealed partial class PullRequestsPage
     /// <summary>Hides a PR on this PC (or brings it back): saved in Crew's settings here, never on GitHub.</summary>
     private void SetHidden(PrDetails pr, bool hide)
     {
-        var key = PullRequestBoard.SeenKey(pr);
-        MergeDialog.Remember(s => { if (hide) s.PrHidden.Add(key); else s.PrHidden.Remove(key); });
         if (_panelPr is { } open && Same(open, pr)) ClosePanel();
-        DrawSide();
-        DrawRows();
+        MergeRuns.Hide(PullRequestBoard.SeenKey(pr), hide); // the lists are drawn again when it's saved
         Toast(_root, hide ? $"#{pr.Pr.Number} hidden on this PC: it's under Hidden" : $"#{pr.Pr.Number} is back in the list");
     }
 

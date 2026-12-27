@@ -300,12 +300,7 @@ public sealed class MergeButton
         {
             foreach (var pr in prs)
             {
-                var filled = command.In(pr.Repo, MergeMethods.Fill(command.Command, pr.Pr, typed)); // runs in the pull request's project
-                filled.Title = $"{(string.IsNullOrWhiteSpace(command.Title) ? label : command.Title)} #{pr.Pr.Number}";
-                var terminal = Terminals.NewId();
-                MainWindow.OpenDocked(terminal);
-                if (CommandRunner.Run(filled, Settings, terminal) is { } error) return error;
-                MergeWatch.Start(pr, label, _merged);
+                if (MergeRuns.Start(pr, command, label, typed, _merged) is { } error) return error;
             }
             Toast(_main, $"{label} started for {string.Join(", ", prs.Select(p => "#" + p.Pr.Number))}");
             _started();

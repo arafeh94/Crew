@@ -36,7 +36,10 @@ internal sealed partial class PhoneWork
                 PhoneCommand.AskAnswer c => await AnswerAsync(c),
                 PhoneCommand.AskStop c => await InThreadAsync(c.ThreadId, (page, repo, _) => Task.FromResult(page.PhoneStop(repo, c.ThreadId))),
                 PhoneCommand.AskUndo c => await InThreadAsync(c.ThreadId, (page, repo, _) => page.PhoneUndoAsync(repo, c.ThreadId, c.Change)),
-                PhoneCommand.PrMerge c => await MergeAsync(c, ct),
+                PhoneCommand.PrMerge c => await MergeAsync(c, to, ct),
+                PhoneCommand.PrHide c => await HideAsync(c, ct),
+                PhoneCommand.PrClose c => await CloseAsync(c, ct),
+                PhoneCommand.PrStop c => await StopMergeAsync(c),
                 PhoneCommand.ProjectRun c => await RunProjectAsync(c, to),
                 PhoneCommand.Clock c => await ClockAsync(c),
                 PhoneCommand.ChatSend c => await ChatSendAsync(c, ct),
@@ -59,6 +62,7 @@ internal sealed partial class PhoneWork
         "turn" => OpenTurnsAsync(c.Key, to, ct),
         "files" => OpenFilesAsync(c.Key, to, ct),
         "file" => OpenFileAsync(c, to, ct),
+        "board" => OpenBoardAsync(c, to, ct),
         "message" => OpenMessagesAsync(c.Key, c.Before, to, ct),
         _ => Task.FromResult(PhoneOutcome.Failed(PhoneCommands.UpdateCrew)),
     };
@@ -163,8 +167,10 @@ internal sealed partial class PhoneWork
         }
         var text = Words(c.Text, c.Picture, about);
         if (c.ThreadId is { } thread) return await InThreadAsync(thread, (page, repo, _) => page.PhoneAskAsync(repo, thread, text, c.Mode, model));
-        if (RepoOf(to, c.ProjectId!) is not { } project) return PhoneOutcome.Failed("This project isn't in Crew any more.");
-        return await PhoneService.OnUi(() => App.GitForPhone() is { } page ? page.PhoneAskAsync(project, null, text, c.Mode, model) : Task.FromResult(PhoneOutcome.Failed(NoGit)));
+        // A linked project's threads are kept with its first repository.
+        var link = LinkOf(c.ProjectId);
+        if ((link?.Repos[0] ?? RepoOf(to, c.ProjectId!)) is not { } project) return PhoneOutcome.Failed("This project isn't in Crew any more.");
+        return await PhoneService.OnUi(() => App.GitForPhone() is { } page ? page.PhoneAskAsync(project, null, text, c.Mode, model, link?.Id) : Task.FromResult(PhoneOutcome.Failed(NoGit)));
     }
 
     /// <summary>

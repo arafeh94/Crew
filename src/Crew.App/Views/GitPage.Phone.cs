@@ -48,7 +48,7 @@ internal sealed partial class GitPage
     /// Sends a message to Claude in a thread (or a new one of <paramref name="repo"/>), as the box does. Returns once it's
     /// asked; the answer comes in the thread.
     /// </summary>
-    internal async Task<PhoneOutcome> PhoneAskAsync(string repo, string? threadId, string text, string? mode, ModelRef? model)
+    internal async Task<PhoneOutcome> PhoneAskAsync(string repo, string? threadId, string text, string? mode, ModelRef? model, string? linked = null)
     {
         ThreadsReady(repo);
         LinkedProject? link = null;
@@ -59,6 +59,7 @@ internal sealed partial class GitPage
             if (PhoneWaits().ContainsKey(threadId)) return PhoneOutcome.Failed("Claude waits for a permission in this thread. Answer it in Crew on your PC, or stop it first.");
             if (thread.Link is { } id && (link = Links().FirstOrDefault(l => l.Id == id)) is null) return PhoneOutcome.Failed("This thread's projects aren't linked on your PC any more.");
         }
+        else if (linked is not null && (link = Links().FirstOrDefault(l => l.Id == linked)) is null) return PhoneOutcome.Failed("These projects aren't linked on your PC any more.");
         var settings = model is null ? _host.Settings : GitCompare.Only(_host.Settings, model);
         var readOnly = mode is null ? settings.GitAskReadOnly : mode == PhoneModes.ReadOnly;
         if (!readOnly && mode is not null && !GitAssist.CanAuto(settings)) return PhoneOutcome.Failed("This model has no Auto. Choose Read only or another model.");
@@ -69,7 +70,7 @@ internal sealed partial class GitPage
         }
         if (threadId is null)
         {
-            var fresh = GitThread.New(await Task.Run(() => _git.CurrentAsync(repo, CancellationToken.None)), DateTimeOffset.Now);
+            var fresh = GitThread.New(await Task.Run(() => _git.CurrentAsync(repo, CancellationToken.None)), DateTimeOffset.Now) with { Link = link?.Id };
             _host.GitThreads.Put(repo, fresh);
             threadId = fresh.Id;
         }

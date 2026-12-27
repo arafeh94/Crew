@@ -136,7 +136,7 @@ public static partial class ClaudeLauncher
     /// project command): Claude Code named after the command, OpenCode with --prompt, Codex with it as the argument.
     /// A blank command starts the agent with no first message (an "Open with Claude" command).
     /// </summary>
-    public static string? RunCommand(string provider, string? runner, string folder, string title, string command, string? terminal = null)
+    public static string? RunCommand(string provider, string? runner, string folder, string title, string command, string? terminal = null, bool show = true)
     {
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
         if (AgentApps.Handles(provider)) return AgentApps.Open(provider, Label(provider), folder, title, command);
@@ -147,7 +147,7 @@ public static partial class ClaudeLauncher
             "codex" => blank ? [] : [command],
             _ => blank ? ["--name", title] : ["--name", title, "--", command],
         };
-        return Start(provider, runner, folder, title, args, terminal: terminal);
+        return Start(provider, runner, folder, title, args, terminal: terminal, show: show);
     }
 
     /// <summary>
@@ -159,7 +159,7 @@ public static partial class ClaudeLauncher
 
     /// <summary>Starts the agent in a Terminal tab titled <paramref name="title"/>. Returns an error, or null.</summary>
     private static string? Start(string provider, string? runner, string folder, string title, List<string> providerArgs,
-        IReadOnlyDictionary<string, string>? env = null, string? terminal = null)
+        IReadOnlyDictionary<string, string>? env = null, string? terminal = null, bool show = true)
     {
         if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
@@ -176,7 +176,7 @@ public static partial class ClaudeLauncher
             if (string.IsNullOrWhiteSpace(runner))
                 return $"{Label(provider)} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Projects.";
             if (words[0].IndexOfAny(['\\', '/']) >= 0) return $"Couldn't find the runner \"{words[0]}\". Check Settings → Projects → Runner.";
-            return ThroughPowerShell(words[0], args, folder, title, id);
+            return ThroughPowerShell(words[0], args, folder, title, id, show);
         }
         args.InsertRange(0, before);
 
@@ -194,7 +194,7 @@ public static partial class ClaudeLauncher
         }
         else foreach (var a in args) start.ArgumentList.Add(a);
         foreach (var (k, v) in env ?? new Dictionary<string, string>()) start.Environment[k] = v;
-        return Terminals.Open(title, () => start, id: id);
+        return Terminals.Open(title, () => start, id: id, show: show);
     }
 
     /// <summary>
@@ -203,7 +203,7 @@ public static partial class ClaudeLauncher
     /// loaded. The arguments go through a JSON file, not the command line. Inside, "claude" is pointed at claude.exe:
     /// npm's claude.cmd runs through cmd.exe, which would cut the prompt at its first line break.
     /// </summary>
-    private static string? ThroughPowerShell(string command, List<string> args, string folder, string title, string? terminal = null)
+    private static string? ThroughPowerShell(string command, List<string> args, string folder, string title, string? terminal = null, bool show = true)
     {
         // Written again for each run (Run again): the script deletes itself and its arguments once read.
         ProcessStartInfo Make()
@@ -237,7 +237,7 @@ public static partial class ClaudeLauncher
             foreach (var a in new[] { "-NoLogo", "-ExecutionPolicy", "Bypass", "-File", script }) start.ArgumentList.Add(a);
             return start;
         }
-        return Terminals.Open(title, Make, id: terminal) is { } error ? $"Couldn't start {command}: {error}" : null;
+        return Terminals.Open(title, Make, id: terminal, show: show) is { } error ? $"Couldn't start {command}: {error}" : null;
     }
 
     /// <summary>

@@ -21,14 +21,15 @@ public static class CommandRunner
     /// <summary>Runs it. Returns an error, or null.</summary>
     /// <param name="terminal">Its terminal's id, when picked beforehand (to open it in the bottom panel).</param>
     /// <param name="env">Variables added to a terminal command's environment (a run configuration's .env files).</param>
-    public static string? Run(ProjectCommand c, CrewSettings s, string? terminal = null, IReadOnlyDictionary<string, string>? env = null)
+    /// <param name="show">Goes to its tab (false: what the person looks at stays).</param>
+    public static string? Run(ProjectCommand c, CrewSettings s, string? terminal = null, IReadOnlyDictionary<string, string>? env = null, bool show = true)
     {
         if (!c.Runnable) return "The command is empty. Fill it in Settings → Projects → Commands.";
         if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
         var title = string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
         if (IsAgent(c.Program))
             // The runner set for the default agent applies when the command uses that same agent.
-            return ClaudeLauncher.RunCommand(c.Program, c.Program == s.AgentProvider ? s.AgentRunner : null, c.Project, title, c.Command, terminal);
+            return ClaudeLauncher.RunCommand(c.Program, c.Program == s.AgentProvider ? s.AgentRunner : null, c.Project, title, c.Command, terminal, show);
         try
         {
             var start = c.Program == "powershell"
@@ -41,7 +42,7 @@ public static class CommandRunner
                 foreach (var a in new[] { "-NoLogo", "-Command", c.Command }) start.ArgumentList.Add(a);
             else start.Arguments = "/c " + c.Command; // cmd reads the rest of the line; the tab stays when it ends
             foreach (var (k, v) in env ?? new Dictionary<string, string>()) start.Environment[k] = v;
-            return Terminals.Open(title, () => start, id: terminal) is { } error ? $"Couldn't run {title}: {error}" : null;
+            return Terminals.Open(title, () => start, id: terminal, show: show) is { } error ? $"Couldn't run {title}: {error}" : null;
         }
         catch (Exception ex) { return $"Couldn't run {title}: {ex.Message}"; }
     }

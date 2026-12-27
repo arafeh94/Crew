@@ -49,7 +49,8 @@ public static partial class PhoneMap
     public static string ProjectOf(string issueKey) => issueKey[..Math.Max(0, issueKey.LastIndexOf('-'))];
 
     public static PhoneRecord Issue(JiraIssue i) => PhoneRecord.Of("issue", i.Key, ("title", i.Summary), ("type", i.Type), ("typeKind", TypeKind(i.Type)), ("status", i.Status),
-        ("statusKind", StatusKind(i.Status, i.StatusCategory)), ("personId", i.Assignee?.AccountId), ("priority", i.Priority), ("due", Day(i.Due)), ("updated", i.Updated), ("project", ProjectOf(i.Key)));
+        ("statusKind", StatusKind(i.Status, i.StatusCategory)), ("personId", i.Assignee?.AccountId), ("priority", i.Priority), ("due", Day(i.Due)), ("updated", i.Updated), ("project", ProjectOf(i.Key)),
+        ("epic", i.EpicKey is null ? null : PhoneRecord.Object(("key", i.EpicKey), ("name", i.EpicSummary))), ("category", i.StatusCategory?.ToLowerInvariant()), ("stage", PhoneBoard.Stage(i.Status, i.StatusCategory)), ("statusSince", i.StatusCategoryChanged));
 
     public static PhoneRecord Issue(IssueDetail i) => PhoneRecord.Of("issue", i.Key, ("title", i.Summary), ("type", i.Type), ("typeKind", TypeKind(i.Type)), ("status", i.Status),
         ("statusKind", StatusKind(i.Status, i.StatusCategory)), ("personId", i.Assignee?.AccountId), ("priority", i.Priority), ("due", Day(i.Due)), ("updated", i.Updated), ("project", ProjectOf(i.Key)));
@@ -119,15 +120,16 @@ public static partial class PhoneMap
         return $"{(agent is null ? "Claude" : agent.Name ?? agent.Title)} {char.ToLowerInvariant(what[0])}{what[1..]}. Answer it in Crew on your PC.";
     }
 
+    /// <param name="link">The linked project it is about; <paramref name="project"/> is then its name.</param>
     /// <param name="waits">The permission its running answer waits for (<see cref="Waits"/>).</param>
-    public static PhoneRecord Thread(GitThread t, string projectId, string project, string? model, Func<string?, string> safe, string? waits = null)
+    public static PhoneRecord Thread(GitThread t, string projectId, string project, string? model, Func<string?, string> safe, string? waits = null, string? link = null)
     {
         if (!t.IsWorking) waits = null; // it ended meanwhile
         var last = t.Turns.LastOrDefault(x => x.Role == ChatTurn.Claude);
         return PhoneRecord.Of("thread", t.Id, ("projectId", projectId), ("project", project), ("branch", t.Branch), ("title", safe(t.Title)),
             ("state", t.State switch { GitThreadState.Working => waits is null ? "working" : "asks", GitThreadState.Failed or GitThreadState.Stopped => "failed", GitThreadState.Waiting when Asks(t) is not null => "asks", _ => "done" }),
             ("status", safe(waits ?? t.Status)), ("since", t.Turns.LastOrDefault(x => x.IsUser)?.At ?? t.Created), ("updated", t.Updated), ("mode", last is null ? null : last.ReadOnly ? PhoneModes.ReadOnly : PhoneModes.Auto),
-            ("model", t.Session is { Provider: { } p } s ? new ModelRef(p, s.Model).Id : model));
+            ("model", t.Session is { Provider: { } p } s ? new ModelRef(p, s.Model).Id : model), ("link", link));
     }
 
     /// <summary>
@@ -215,11 +217,12 @@ public static partial class PhoneMap
 
     public static string PrKey(PrDetails pr) => $"{RepoOf(pr)}#{pr.Pr.Number}";
 
-    public static PhoneRecord Pr(PrDetails pr, IReadOnlyList<PrCheck>? checks, string? me, IEnumerable<string> merges)
+    /// <param name="more">What only the PC knows of it: hidden, methods, method, run.</param>
+    public static PhoneRecord Pr(PrDetails pr, IReadOnlyList<PrCheck>? checks, string? me, IEnumerable<string> merges, params (string, object?)[] more)
     {
         bool Me(string login) => me is not null && login.Equals(me, StringComparison.OrdinalIgnoreCase);
         var state = pr.State.ToLowerInvariant() is var s and ("merged" or "closed") ? s : "open";
-        return PhoneRecord.Of("pr", PrKey(pr), ("repo", RepoOf(pr)), ("number", pr.Pr.Number), ("title", pr.Pr.Title), ("from", pr.Pr.Head), ("into", pr.Pr.Base), ("head", pr.HeadSha),
+        return PhoneRecord.Of("pr", PrKey(pr), [("repo", RepoOf(pr)), ("number", pr.Pr.Number), ("title", pr.Pr.Title), ("from", pr.Pr.Head), ("into", pr.Pr.Base), ("head", pr.HeadSha),
             ("who", pr.Pr.Author), ("draft", pr.Pr.Draft), ("state", state),
             ("checks", checks is null ? null : checks.Any(c => c.Failed) ? "failed" : checks.Any(c => c.State == PrCheck.Pending) ? "running" : checks.Any(c => c.State == PrCheck.Pass) ? "passed" : "none"),
             ("conflicts", pr.Mergeable == "CONFLICTING"),
@@ -229,7 +232,7 @@ public static partial class PhoneMap
             })))),
             ("added", pr.Additions), ("removed", pr.Deletions), ("updated", pr.UpdatedAt),
             ("forMe", pr.Reviewers.Any(r => Me(r.Login) && r.State is PrReviewState.Pending or PrReviewState.ReviewAgain)), ("mine", Me(pr.Pr.Author)),
-            ("merges", state == "open" ? merges : null));
+            ("merges", state == "open" ? merges : null), .. more]);
     }
 
     public static PhoneRecord PrText(string key, string? summary, IEnumerable<DiffFile> files, Func<DiffFile, string> reference, Func<string?, string> safe) => PhoneRecord.Of("prText", key,

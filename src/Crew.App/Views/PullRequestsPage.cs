@@ -158,8 +158,9 @@ public sealed partial class PullRequestsPage
         _root.SizeChanged += (_, e) => Fit(e.NewSize.Width);
         _clock.Tick += (_, _) => DrawSubtitle();
         _save.Tick += (_, _) => { _save.Stop(); SaveFilter(); };
-        _root.Loaded += (_, _) => _clock.Start();
-        _root.Unloaded += (_, _) => _clock.Stop();
+        _root.Loaded += (_, _) => { _clock.Start(); MergeRuns.HiddenChanged -= Hidden; MergeRuns.HiddenChanged += Hidden; Hidden(); };
+        _root.Unloaded += (_, _) => { _clock.Stop(); if (!_root.IsLoaded) MergeRuns.HiddenChanged -= Hidden; };
+        void Hidden() { if (_hiddenDrawn.SetEquals(_host.Settings.PrHidden)) return; DrawSide(); DrawRows(); } // hidden or shown again, here or on the phone
 
         DrawSide();
         DrawFilters();
@@ -807,8 +808,12 @@ public sealed partial class PullRequestsPage
         _ => 3,
     });
 
+    /// <summary>The hidden ones as the lists were drawn last.</summary>
+    private HashSet<string> _hiddenDrawn = [];
+
     private void DrawRows()
     {
+        _hiddenDrawn = [.. _host.Settings.PrHidden];
         if (_fetchedAt is null) return;
         var list = Visible();
         DrawSubtitle();

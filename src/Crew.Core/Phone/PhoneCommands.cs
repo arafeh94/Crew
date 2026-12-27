@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Crew.Core.Board;
 
 namespace Crew.Core.Phone;
 
@@ -18,8 +19,9 @@ public sealed record PhonePicture(byte[] Data)
 public abstract record PhoneCommand(string Target)
 {
     /// <param name="Line">Of a file: the line it is opened at.</param>
+    /// <param name="View">Of the board: the filters to look for.</param>
     /// <param name="Have">Of a file: when the copy that the phone has was changed.</param>
-    public sealed record Open(string Type, string Key, long? Before, int? Line = null, long? Have = null) : PhoneCommand($"open:{Type}:{Key}:{Before}");
+    public sealed record Open(string Type, string Key, long? Before, int? Line = null, long? Have = null, HomeView? View = null) : PhoneCommand($"open:{Type}:{Key}:{Before}");
     public sealed record Refresh() : PhoneCommand("refresh");
     public sealed record CardDone(string Id) : PhoneCommand("card:" + Id);
     public sealed record IssueComment(string Key, string Text) : PhoneCommand("issue:" + Key);
@@ -33,7 +35,13 @@ public abstract record PhoneCommand(string Target)
     public sealed record AskAnswer(string ThreadId, string AskId, string? Option, string? Text) : PhoneCommand("thread:" + ThreadId);
     public sealed record AskStop(string ThreadId) : PhoneCommand("stop:" + ThreadId);
     public sealed record AskUndo(string ThreadId, string Change) : PhoneCommand("thread:" + ThreadId);
-    public sealed record PrMerge(string Key, string Way, string Head) : PhoneCommand("pr:" + Key);
+    /// <param name="Way">merge, squash or rebase; empty with a method that is a command.</param>
+    /// <param name="Method">One of the methods the PC offers, by its id.</param>
+    /// <param name="Inputs">What the method asks for, by the input's id.</param>
+    public sealed record PrMerge(string Key, string Way, string Head, string? Method = null, IReadOnlyDictionary<string, string>? Inputs = null) : PhoneCommand("pr:" + Key);
+    public sealed record PrHide(string Key, bool Hidden) : PhoneCommand("pr:" + Key);
+    public sealed record PrClose(string Key, string Head) : PhoneCommand("pr:" + Key);
+    public sealed record PrStop(string Key, string Run) : PhoneCommand("pr:" + Key);
     public sealed record ProjectRun(string Id, bool Start) : PhoneCommand("project:" + Id);
     public sealed record Clock(string Do, string? Place) : PhoneCommand("clock")
     {
@@ -49,17 +57,17 @@ public static partial class PhoneCommands
 {
     public const string UpdateCrew = "Update Crew on your PC.";
     public const int MaxText = 20_000;
-    public static readonly IReadOnlySet<string> Opens = new HashSet<string> { "issueText", "picture", "prText", "diff", "output", "turn", "message", "files", "file" };
+    public static readonly IReadOnlySet<string> Opens = new HashSet<string> { "issueText", "picture", "prText", "diff", "output", "turn", "message", "files", "file", "board" };
     public static readonly IReadOnlySet<string> Modes = new HashSet<string> { PhoneModes.Auto, PhoneModes.ReadOnly };
 
     /// <summary>How long the request is good for; null for one this Crew doesn't know.</summary>
     public static TimeSpan? GoodFor(string? what) => what switch
     {
         "clock.in" or "clock.break" or "clock.back" or "clock.out" => TimeSpan.FromSeconds(30),
-        "pr.merge" or "project.start" or "project.stop" => TimeSpan.FromMinutes(1),
+        "pr.merge" or "pr.close" or "pr.stop" or "project.start" or "project.stop" => TimeSpan.FromMinutes(1),
         "open" or "refresh" or "ask.stop" or "ask.undo" => TimeSpan.FromMinutes(2),
         "issue.draft" or "ask.send" or "chat.send" => TimeSpan.FromMinutes(10),
-        "card.done" or "issue.comment" or "issue.move" or "issue.assign" or "issue.create" or "ask.answer" or "chat.read" or "meeting.answer" => TimeSpan.FromMinutes(60),
+        "card.done" or "issue.comment" or "issue.move" or "issue.assign" or "issue.create" or "ask.answer" or "chat.read" or "meeting.answer" or "pr.hide" => TimeSpan.FromMinutes(60),
         _ => null,
     };
 
@@ -91,8 +99,10 @@ public static partial class PhoneCommands
             ? new PhoneCommand.AskAnswer(a.Need("threadId", ShortId(), "thread"), a.Need("askId", AnyId(), "question"), option, words) : throw new Bad("The answer is empty."),
         "ask.stop" => new PhoneCommand.AskStop(a.Need("threadId", ShortId(), "thread")),
         "ask.undo" => new PhoneCommand.AskUndo(a.Need("threadId", ShortId(), "thread"), a.Need("change", ShortId(), "change")),
-        "pr.merge" => new PhoneCommand.PrMerge(a.Need("key", PrKey(), "pull request"),
-            a.Line("way", 10) is "merge" or "squash" or "rebase" ? a.Line("way", 10)! : throw new Bad("Choose how to merge."), a.Need("head", Commit(), "commit").ToLowerInvariant()),
+        "pr.merge" => PrMerge(a),
+        "pr.hide" => new PhoneCommand.PrHide(a.Need("key", PrKey(), "pull request"), a.Flag("hidden")),
+        "pr.close" => new PhoneCommand.PrClose(a.Need("key", PrKey(), "pull request"), a.Need("head", Commit(), "commit").ToLowerInvariant()),
+        "pr.stop" => new PhoneCommand.PrStop(a.Need("key", PrKey(), "pull request"), a.Need("run", ShortId(), "run")),
         "project.start" or "project.stop" => new PhoneCommand.ProjectRun(a.Need("id", ShortId(), "project"), what == "project.start"),
         "clock.in" => new PhoneCommand.Clock(PhoneCommand.Clock.In, a.Line("place", 100)),
         "clock.break" => new PhoneCommand.Clock(PhoneCommand.Clock.Break, null),
@@ -115,10 +125,19 @@ public static partial class PhoneCommands
             "prText" => a.Need("k", PrKey(), "pull request"),
             "output" or "turn" or "files" => a.Need("k", ShortId(), "item"),
             "file" => a.Need("k", FileRef(), "file"),
+            "board" => a.Need("k", BoardId(), "board"),
             "message" => a.Need("k", AnyId(), "chat"),
             _ => a.Need("k", RefId(), "item"),
         };
-        return new(type, key, type == "message" ? a.Time("before") : null, type == "file" ? a.Count("line", 10_000_000) : null, type == "file" ? a.Time("have") : null);
+        return new(type, key, type == "message" ? a.Time("before") : null, type == "file" ? a.Count("line", 10_000_000) : null, type == "file" ? a.Time("have") : null, type == "board" ? a.View() : null);
+    }
+
+    private static PhoneCommand.PrMerge PrMerge(Args a)
+    {
+        var method = a.May("method", ShortId(), "way to merge");
+        var way = method is "merge" or "squash" or "rebase" ? method : method is not null ? "" : a.Line("way", 10);
+        if (way is not ("merge" or "squash" or "rebase" or "")) throw new Bad("Choose how to merge.");
+        return new(a.Need("key", PrKey(), "pull request"), way, a.Need("head", Commit(), "commit").ToLowerInvariant(), method, a.Lines("inputs", 20, 200));
     }
 
     private static PhoneCommand.AskSend AskSend(string id, Args a)
@@ -180,6 +199,44 @@ public static partial class PhoneCommands
             return n is > 0 and < 253_402_300_799_000 ? n : throw new Bad("Crew couldn't read this request.");
         }
 
+        public bool Flag(string name) => o[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : throw new Bad("Crew couldn't read this request.");
+
+        /// <summary>One-line texts by their ids; null when there are none.</summary>
+        public IReadOnlyDictionary<string, string>? Lines(string name, int most, int max)
+        {
+            if (o[name] is null) return null;
+            if (o[name] is not JsonObject all || all.Count > most) throw new Bad("Crew couldn't read this request.");
+            var each = new Args(all);
+            return all.ToDictionary(p => ShortId().IsMatch(p.Key) ? p.Key : throw new Bad("Crew couldn't read this request."), p => each.Line(p.Key, max) ?? "");
+        }
+
+        /// <summary>A board's filters (docs/phone-protocol.md, Board): names of this shape, and only the choices the board has.</summary>
+        public HomeView View()
+        {
+            if (o["view"] is not JsonObject v) throw new Bad("Crew couldn't read this request.");
+            var filters = v["filters"] switch { null => new JsonObject(), JsonObject f => f, _ => throw new Bad("Crew couldn't read this request.") };
+            string? One(string name, IEnumerable<string> of) => new Args(filters).Line(name, 20) is not { } s ? null : of.Contains(s) ? s : throw new Bad(UpdateCrew);
+            var epics = filters["epics"] switch { null => new JsonArray(), JsonArray a => a, _ => throw new Bad("Crew couldn't read this request.") };
+            if (epics.Count > 100) throw new Bad("Choose fewer filters.");
+            return new()
+            {
+                Types = Names(v, "types"), Statuses = Names(v, "statuses"), People = Names(v, "people"),
+                Filters = new()
+                {
+                    Priorities = Names(filters, "priorities"), Due = One("due", ViewFilters.DueChoices.Select(c => c.Tag)), Updated = One("updated", ViewFilters.UpdatedChoices.Select(c => c.Tag)),
+                    Epics = [.. epics.Select(e => new ViewEpic(e is JsonObject x ? new Args(x).Need("key", IssueKey(), "epic") : throw new Bad("Crew couldn't read this request."), ""))],
+                },
+            };
+        }
+
+        private static List<string> Names(JsonObject of, string name)
+        {
+            if (of[name] is null) return [];
+            if (of[name] is not JsonArray list) throw new Bad("Crew couldn't read this request.");
+            if (list.Count > 100) throw new Bad("Choose fewer filters.");
+            return [.. list.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) && s.Length is > 0 and <= 200 && !s.Any(char.IsControl) ? s : throw new Bad("Crew couldn't read this request.")).Distinct()];
+        }
+
         /// <summary>A number from 1; null when there is none.</summary>
         public int? Count(string name, int max) =>
             o[name] is null ? null : new PhoneRecord("", "", o).Number(name) is { } n && n >= 1 && n <= max ? (int)n : throw new Bad("Crew couldn't read this request.");
@@ -200,6 +257,7 @@ public static partial class PhoneCommands
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}\z")] private static partial Regex ShortId();
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}(?:/full)?\z")] private static partial Regex RefId();
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}(?:/[1-9][0-9]{0,2})?\z")] private static partial Regex FileRef();
+    [GeneratedRegex(@"\A[0-9a-f]{1,64}\z")] private static partial Regex BoardId();
     /// <summary>An id of Jira's, Teams' or a model's, or a short name: letters, digits and the marks those have, no spaces at its ends.</summary>
     [GeneratedRegex(@"\A(?! )[\p{L}\p{N}_:@.|/ ()\[\]&'+-]{1,200}(?<! )\z")] private static partial Regex AnyId();
     [GeneratedRegex(@"\A[A-Za-z0-9_=+/-]{1,1000}\z")] private static partial Regex LongId();

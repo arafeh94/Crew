@@ -5,6 +5,8 @@ namespace Crew.Core.Phone;
 public enum PhoneArea
 {
     None = 0, Board = 1, Activity = 2, Cards = 4, MyIssues = 8, Threads = 16, Projects = 32, Pulls = 64, Chats = 128, Meetings = 256, People = 512,
+    /// <summary>What Crew itself knows of the pull requests (hidden, a merge that runs): nothing is read from GitHub.</summary>
+    PullsHere = 1024,
     All = 1023,
 }
 
