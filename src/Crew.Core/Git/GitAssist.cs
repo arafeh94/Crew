@@ -140,14 +140,14 @@ public static class GitAssist
     /// The next question in a session carried on: it still has how to work here, the conversation and what it read, so it
     /// gets only what's on screen now, the skills it lacks, and what it <paramref name="missed"/> (turns it didn't take part in).
     /// </summary>
-    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true, int? agents = null, bool named = false)
+    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true, int? agents = null, bool named = false, bool reads = true)
     {
         var b = new StringBuilder();
         b.AppendLine("The developer goes on in this conversation. All you were told at its start still holds. Use what you already read and found");
         b.AppendLine("out instead of looking it up again, but files may have changed since: read one again before you edit it or quote it.");
         b.AppendLine();
         b.AppendLine("On screen now:");
-        AppendScreen(b, s, question, now, reads: true, changes, knowsBrowser: session.Skills?.Contains(BrowserSkillName) == true);
+        AppendScreen(b, s, question, now, reads, changes, knowsBrowser: session.Skills?.Contains(BrowserSkillName) == true);
         Handlers.FileSkills.Append(b, s.Skills, s.OpenSkill, s.OpenSkillText, s.OpenFile, About(missed, question), given: session.Skills ?? []);
         if (missed.Count > 0)
         {
@@ -322,16 +322,16 @@ public static class GitAssist
             var named = agents > 0 && live!.Leads(m.Provider);
             var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes, agents, named)
                 : agents is not null ? Prompt(state, history, question, now, changes: changes, agents: agents, named: named) : r.Prompt;
-            // A session needs a model that looks things up itself: one that only reads is sent them each time.
-            var carried = folder is not null && mode == "auto" && session?.Carries(m, ask, now) == true;
+            // Read only too, after a stop as well: one that can't run git is still sent what's on screen each time.
+            var carried = folder is not null && session?.Carries(m, ask, now) == true;
             asked = (m, ask, carried);
             return r with
             {
-                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named) : whole,
+                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named, reads: mode == "auto") : whole,
                 Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
                 TimeLimit = folder is null ? null : RelayClient.NoLimit, // reading a big repository or waiting for agents takes its time too
-                Agents = agents, Team = named ? AgentTeam.Ask(s, agents!.Value) : null, OnEvent = live is null ? null : Happened,
+                Agents = agents, Team = named ? AgentTeam.Ask(s, agents!.Value) : null, Conversation = named ? live!.Thread : null, OnEvent = live is null ? null : Happened,
             };
         }
         // The session is known at once: a question stopped halfway is carried on, not started over.

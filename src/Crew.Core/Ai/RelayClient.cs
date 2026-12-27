@@ -141,6 +141,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
                 if (m.Provider is not null && m.Model is not null) one["model"] = m.Model;
                 return one;
             }).ToList();
+        if (r.Team is { Count: > 0 } && r.Conversation is { Length: > 0 } thread) args["conversation"] = thread; // an older Relay's agents start over
 
         var limit = r.TimeLimit ?? CallTimeout;
         var sw = Stopwatch.StartNew();

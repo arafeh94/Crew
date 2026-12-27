@@ -50,6 +50,22 @@ public class GitSessionTests
     }
 
     [Fact]
+    public async Task Read_only_goes_on_in_its_session_too()
+    {
+        var relay = new SessionRelay();
+        var s = Claude();
+        s.GitAskReadOnly = true;
+        var (first, _, _) = await GitAssist.AskAsync(relay, State, [], "why?", s, CancellationToken.None, folder: "C:/repo");
+        Assert.Equal("readonly", first!.Session!.Mode);
+        await GitAssist.AskAsync(relay, State, [(true, "why?")], "go on", s, CancellationToken.None, folder: "C:/repo", session: first.Session);
+        Assert.Equal(("s-1", "readonly"), (relay.Asked[1].Session, relay.Asked[1].Mode));
+        Assert.Contains("Local branches", relay.Asked[1].Prompt); // it may not run git: what's on screen is sent
+        s.GitAskReadOnly = false; // it was told it only reads: Auto starts its own
+        await GitAssist.AskAsync(relay, State, [(true, "why?")], "fix it", s, CancellationToken.None, folder: "C:/repo", session: first.Session);
+        Assert.Null(relay.Asked[2].Session);
+    }
+
+    [Fact]
     public void A_session_is_left_when_it_is_old_full_or_another_model_s()
     {
         var now = DateTimeOffset.Now;

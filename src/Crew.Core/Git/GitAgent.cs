@@ -67,6 +67,8 @@ public sealed record GitAskLive(Func<string?, bool> HasAgents, Action<RelayEvent
 {
     /// <summary>Whether a provider's model can lead named agents (<see cref="RelayAgents.LeadsTeam"/>).</summary>
     public Func<string?, bool> Leads { get; init; } = _ => false;
+    /// <summary>The thread it's asked in: the named agents remember its earlier questions.</summary>
+    public string? Thread { get; init; }
 }
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>

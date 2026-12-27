@@ -36,6 +36,9 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 
     /// <summary>Named agents the model leads, in place of <see cref="Agents"/> (<see cref="RelayAgents.LeadsTeam"/>).</summary>
     public IReadOnlyList<NamedAgent>? Team { get; init; }
+
+    /// <summary>With <see cref="Team"/>: the conversation this is asked in. Its agents still know what they did in its earlier questions.</summary>
+    public string? Conversation { get; init; }
 }
 
 /// <summary>A named agent of an ask.</summary>

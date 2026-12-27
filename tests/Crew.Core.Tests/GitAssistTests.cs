@@ -86,7 +86,7 @@ public class GitAssistTests
         {
             AskRequest? got = null;
             await GitAssist.AskAsync(new Heard(r => { got = r; return new AskResult("""{"answer":"ok"}""", null, "claude-work", "claude-sonnet-5-6", null, 1); }),
-                state, [], "check it", s, CancellationToken.None, folder: "C:/repo", live: new GitAskLive(_ => true) { Leads = _ => leads });
+                state, [], "check it", s, CancellationToken.None, folder: "C:/repo", live: new GitAskLive(_ => true) { Leads = _ => leads, Thread = "t1" });
             return got!;
         }
         var r = await Asked(leads: true);
@@ -97,6 +97,7 @@ public class GitAssistTests
         Assert.DoesNotContain("You can have agents", r.Prompt);
         var alone = await Asked(leads: false);
         Assert.Null(alone.Team);
+        Assert.Equal(("t1", null), (r.Conversation, alone.Conversation)); // they remember the thread
         Assert.Contains("You can have agents, at most 2 at once", alone.Prompt);
         s.GitAskAgents = 0;
         Assert.Null((await Asked(leads: true)).Team);
