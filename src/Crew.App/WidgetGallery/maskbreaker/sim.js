@@ -25,34 +25,36 @@
   // ---------- buttons
   function listen(s, i, inp) {
     const a = at(i), was = s[a + F.inp]; s[a + F.was] = was; s[a + F.inp] = inp; const down = inp & ~was, f = s[a + F.face];
-    for (const k of ["a0", "a1", "a2"]) if (s[a + F[k]] < 999) s[a + F[k]]++;
+    const still = s[G.stop] > 0 || s[G.starFor] > 0; if (!still) for (const k of ["a0", "a1", "a2"]) if (s[a + F[k]] < 999) s[a + F[k]]++;   // what is pressed while a blow holds the picture still counts after it
     const d = down & DN ? 3 : down & (f > 0 ? R : L) ? 1 : down & (f > 0 ? L : R) ? 2 : down & U ? 4 : 0;   // the last three taps: 1 ahead, 2 back, 3 down, 4 up
     if (d) { s[a + F.t2] = s[a + F.t1]; s[a + F.a2] = s[a + F.a1]; s[a + F.t1] = s[a + F.t0]; s[a + F.a1] = s[a + F.a0]; s[a + F.t0] = d; s[a + F.a0] = 0; }
-    if (down & BTN) { s[a + F.btn] = (s[a + F.bage] < 4 ? s[a + F.btn] : 0) | down & BTN; s[a + F.bage] = 0; } else if (s[a + F.bage] < 99) s[a + F.bage]++;
+    if (down & BTN) { s[a + F.btn] = (s[a + F.bage] < 4 ? s[a + F.btn] : 0) | down & BTN; s[a + F.bage] = 0; } else if (!still && s[a + F.bage] < 99) s[a + F.bage]++;
   }
   const CMD = { bf: [2, 1], db: [3, 2], df: [3, 1] }, BIT = { P, H, K, B };
   const tapped = (s, a, c) => s[a + F.t1] === c[0] && s[a + F.t0] === c[1] && s[a + F.a0] < TAP && s[a + F.a1] < TAP * 2;
   /** The special the last taps and buttons ask for, or -1. */
   function special(s, i) {
-    const a = at(i), f = fighter(s, i), b = s[a + F.btn]; if (s[a + F.bage] > 7) return -1;
+    const a = at(i), f = fighter(s, i), b = s[a + F.btn]; if (s[a + F.bage] > 9) return -1;
     if ((b & (P | K)) === (P | K) && s[a + F.power] >= POWER) return f.at.super;
     for (const m of f.specials) if (m.cmd !== "all" && b & BIT[m.btn] && tapped(s, a, CMD[m.cmd])) return m.n;
     return -1;
   }
   function start(s, i, n, ev) {
-    const a = at(i), m = fighter(s, i).moves[n]; go(s, a, ST.attack); s[a + F.mv] = n; s[a + F.hit] = 0; s[a + F.touch] = 0; s[a + F.btn] = 0; s[a + F.bage] = 99; if (!m.air) s[a + F.vx] = 0;
+    const a = at(i), m = fighter(s, i).moves[n]; go(s, a, ST.attack); s[a + F.mv] = n; s[a + F.hit] = 0; s[a + F.touch] = 0; s[a + F.btn] = 0; s[a + F.bage] = 99;
     if (m.name) s[a + F.t0] = 0;
     if (m.cmd === "all") { s[a + F.power] = 0; s[a + F.supers]++; s[G.star] = i; s[G.starFor] = 46; say(ev, s, "super", i); } else say(ev, s, "move", i, { n });
   }
   /** Which blow a button gives, standing, crouching or in the air. */
   function normal(s, i, air) {
-    const a = at(i), f = fighter(s, i), b = s[a + F.btn], inp = s[a + F.inp], ahead = inp & (s[a + F.face] > 0 ? R : L), low = inp & DN, near = Math.abs(s[at(1 - i) + F.x] - s[a + F.x]) < 6500; if (s[a + F.bage] > 6 || !(b & (P | H | K))) return -1;
+    const a = at(i), f = fighter(s, i), b = s[a + F.btn], inp = s[a + F.inp], ahead = inp & (s[a + F.face] > 0 ? R : L), low = inp & DN, near = Math.abs(s[at(1 - i) + F.x] - s[a + F.x]) < 6500; if (s[a + F.bage] > 9 || !(b & (P | H | K))) return -1;
     if (air) return b & K ? f.at.akick : f.at.apunch;
     if ((b & (P | B)) === (P | B)) return f.at.throw;
     if (low) return b & H ? f.at.upper : b & K ? f.at.sweep : f.at.cjab;
     return b & H ? (ahead ? f.at.over : f.at.heavy) : b & K ? (ahead && near ? f.at.knee : f.at.round) : f.at.jab;
   }
 
+  /** Speeds up or slows down towards v, so nobody starts or stops from one frame to the next. */
+  const glide = (s, a, v, step) => { const d = v - s[a + F.vx]; s[a + F.vx] += Math.max(-step, Math.min(step, d)); };
   // ---------- one fighter's frame
   function think(s, i, ev) {
     const a = at(i), f = fighter(s, i), o = at(1 - i), st = s[a + F.st], inp = s[a + F.inp], fwd = s[a + F.face] > 0 ? R : L, bck = fwd === R ? L : R, sf = ++s[a + F.sf], quick = f.mend && s[a + F.broken] ? 118 : 100;
@@ -60,21 +62,21 @@
     if (free(st)) {
       const side = s[o + F.x] - s[a + F.x]; if (side && Math.sign(side) !== s[a + F.face]) { s[a + F.face] = Math.sign(side); s[a + F.turned] = 8; }
       if (s[a + F.turned] > 0) s[a + F.turned]--;
-      s[a + F.vx] = 0; if (s[G.phase] !== PH.fight) return go2(s, a, ST.stand);
+      const ran = s[a + F.vx]; glide(s, a, 0, 75); if (s[G.phase] !== PH.fight) return go2(s, a, ST.stand);
       const sp = special(s, i); if (sp >= 0) return start(s, i, sp, ev); const n = normal(s, i, false); if (n >= 0) return start(s, i, n, ev);
       if (inp & B) return go2(s, a, inp & DN ? ST.crouch : ST.stand);
       if (inp & U) { go(s, a, ST.squat); s[a + F.lastdir] = inp & fwd ? 1 : inp & bck ? -1 : 0; return; }
       if (inp & DN) return go2(s, a, ST.crouch);
       if (s[a + F.t0] && s[a + F.t0] === s[a + F.t1] && s[a + F.a0] < 2 && s[a + F.a1] < 14 && s[a + F.t0] < 3) { const ahead = s[a + F.t0] === 1; s[a + F.t0] = 0; go(s, a, ahead ? ST.dash : ST.hop); say(ev, s, "dash", i); return; }
-      if (inp & fwd) { go2(s, a, ST.fwd); s[a + F.vx] = Math.trunc(s[a + F.face] * f.walk * quick / 100); return; }
-      if (inp & bck) { go2(s, a, ST.back); s[a + F.vx] = Math.trunc(-s[a + F.face] * f.back * quick / 100); return; }
+      if (inp & fwd) { go2(s, a, ST.fwd); s[a + F.vx] = ran; glide(s, a, Math.trunc(s[a + F.face] * f.walk * quick * 11 / 500), 85); return; }
+      if (inp & bck) { go2(s, a, ST.back); s[a + F.vx] = ran; glide(s, a, Math.trunc(-s[a + F.face] * f.back * quick * 23 / 1000), 85); return; }
       return go2(s, a, ST.stand);
     }
-    if (st === ST.squat) { s[a + F.vx] = 0; if (sf >= 4) { go(s, a, ST.air); s[a + F.vy] = 700; s[a + F.vx] = s[a + F.lastdir] * s[a + F.face] * 250; say(ev, s, "jump", i); } return; }
+    if (st === ST.squat) { s[a + F.vx] = 0; if (sf >= 4) { go(s, a, ST.air); s[a + F.vy] = 850; s[a + F.vx] = s[a + F.lastdir] * s[a + F.face] * 400; say(ev, s, "jump", i); } return; }
     if (st === ST.air) { const n = normal(s, i, true); if (n >= 0 && s[a + F.sf] > 3) { const vx = s[a + F.vx]; start(s, i, n, ev); s[a + F.vx] = vx; } return; }
     if (st === ST.dash || st === ST.hop) {
-      const k = st === ST.dash; s[a + F.vx] = s[a + F.face] * (k ? 1 : -1) * (sf < 12 ? Math.trunc((k ? 520 : 470) * quick / 100) : 80); if (sf < 5 && !k) s[a + F.inv] = Math.max(s[a + F.inv], 1);
-      if (k && sf > 5) { const sp = special(s, i), n = sp >= 0 ? sp : normal(s, i, false); if (n >= 0) return start(s, i, n, ev); } if (sf >= (k ? 17 : 21)) go(s, a, ST.stand); return;
+      const k = st === ST.dash; s[a + F.vx] = s[a + F.face] * (k ? 1 : -1) * Math.trunc((k ? 1400 : 1150) * (sf < 9 ? 100 : Math.max(18, 100 - (sf - 8) * 14)) / 100 * quick / 100); if (sf < 5 && !k) s[a + F.inv] = Math.max(s[a + F.inv], 1);
+      if (k && sf > 4) { const sp = special(s, i), n = sp >= 0 ? sp : normal(s, i, false); if (n >= 0) return start(s, i, n, ev); } if (sf >= (k ? 15 : 19)) go(s, a, ST.stand); return;
     }
     if (st === ST.attack) return attack(s, i, ev);
     if (st === ST.block || st === ST.hurt || st === ST.reel) { s[a + F.vx] = Math.trunc(s[a + F.vx] * 86 / 100); if (s[a + F.pull] > 0) { s[a + F.pull]--; const gap = Math.abs(s[o + F.x] - s[a + F.x]); s[a + F.vx] = gap > 6200 ? s[a + F.face] * 1100 : 0; } if (--s[a + F.stun] <= 0) { s[a + F.stun] = 0; s[a + F.pull] = 0; if (st !== ST.block) s[a + F.combo] = s[a + F.cdmg] = 0; go(s, a, s[a + F.inp] & DN ? ST.crouch : ST.stand); } return; }
@@ -90,13 +92,17 @@
   function go2(s, a, st) { if (s[a + F.st] !== st) go(s, a, st); }
   function attack(s, i, ev) {
     const a = at(i), f = fighter(s, i), m = f.moves[s[a + F.mv]], sf = s[a + F.sf], face = s[a + F.face], o = at(1 - i);
-    if (!m.air) { s[a + F.vx] = 0; for (const [p, q, v] of m.go) if (sf >= p && sf < q) { const gap = Math.abs(s[o + F.x] - s[a + F.x]); s[a + F.vx] = face * (gap < 5300 ? 0 : v); } }
+    if (!m.air) { let want = 0; for (const [p, q, v] of m.go) if (sf >= p && sf < q && Math.abs(s[o + F.x] - s[a + F.x]) >= 5300) want = face * v; glide(s, a, want, 70); }
     if (m.inv && sf >= m.inv[0] && sf < m.inv[1]) s[a + F.inv] = Math.max(s[a + F.inv], 1);
     if (m.leap && sf === m.leap[0]) { s[a + F.vy] = m.leap[2]; s[a + F.y] = 1; } if (m.leap && s[a + F.y] > 0) s[a + F.vx] = face * m.leap[1];
     if (m.tele && sf === m.tele) { const side = s[o + F.face], x = s[o + F.x] - Math.sign(s[o + F.x] - s[a + F.x] || side) * -5600; say(ev, s, "vanish", i, { x: s[a + F.x] }); s[a + F.x] = Math.max(-WALL, Math.min(WALL, x)); if (Math.abs(s[a + F.x] - s[o + F.x]) < 4800) s[a + F.x] = s[o + F.x] + Math.sign(s[a + F.x] - s[o + F.x] || 1) * -5600; s[a + F.face] = Math.sign(s[o + F.x] - s[a + F.x]) || 1; s[a + F.first] = 90; say(ev, s, "appear", i); }
     if (m.heal && sf === m.heal[0] && !s[a + F.broken]) { s[a + F.mask] = Math.min(f.maskMax, s[a + F.mask] + m.heal[1]); say(ev, s, "heal", i); }
     if (m.shot && sf === m.shot.at) shoot(s, i, m.shot.kind, ev);
-    // a blow that landed can go straight into the next one, or into a special
+    // a blow that landed can go straight into the next one, or into a special; after the uppercut, up jumps after them
+    if (s[a + F.touch] && s[G.phase] === PH.fight) {
+      if (m.id === "upper" && s[a + F.inp] & U && s[o + F.st] === ST.fall) { go(s, a, ST.air); s[a + F.y] = 1; s[a + F.vy] = 780; s[a + F.vx] = face * 230; say(ev, s, "jump", i); return; }
+      if (m.air && s[a + F.bage] < 14) for (const k of ["H", "K", "P"]) if (m.next[k] != null && s[a + F.btn] & BIT[k]) { const vx = s[a + F.vx]; start(s, i, m.next[k], ev); s[a + F.vx] = vx; s[a + F.vy] = Math.max(s[a + F.vy], 160); return; }
+    }
     if (s[a + F.touch] && !m.name && !m.air && s[G.phase] === PH.fight) { const sp = special(s, i); if (sp >= 0) return start(s, i, sp, ev); if (s[a + F.bage] < 14) for (const k of ["H", "K", "P"]) if (m.next[k] != null && s[a + F.btn] & BIT[k]) return start(s, i, m.next[k], ev); }
     if (m.air ? false : sf >= m.all && s[a + F.y] <= 0) go(s, a, m.crouch && s[a + F.inp] & DN ? ST.crouch : ST.stand);
   }
@@ -110,7 +116,7 @@
     s[a + F.combo]++; s[a + F.cdmg] += d; s[a + F.hp] = Math.max(0, s[a + F.hp] - d); s[a + F.power] = Math.min(POWER, s[a + F.power] + (d >> 1)); s[b + F.power] = Math.min(POWER, s[b + F.power] + (s[b + F.mv] === att.at.super ? 0 : d - (d >> 2))); if (s[a + F.cdmg] > s[b + F.best]) s[b + F.best] = s[a + F.cdmg]; if (h.bleed) s[a + F.bleed] = Math.max(s[a + F.bleed], h.bleed);
     chip(s, i, s[b + F.first] > 0 ? h.mask * 3 : h.mask, ev); s[b + F.first] = 0; return d;
   }
-  function chip(s, i, n, ev) { const a = at(i); if (s[a + F.broken] || n <= 0) return; s[a + F.mask] -= n; if (s[a + F.mask] <= 0) { s[a + F.mask] = 0; s[a + F.broken] = 1; s[G.stop] = Math.max(s[G.stop], 26); s[G.slow] = 40; say(ev, s, "break", i); } }
+  function chip(s, i, n, ev) { const a = at(i); if (s[a + F.broken] || n <= 0) return; s[a + F.mask] -= n; if (s[a + F.mask] <= 0) { s[a + F.mask] = 0; s[a + F.broken] = 1; s[G.stop] = Math.max(s[G.stop], 10); s[G.slow] = 44; say(ev, s, "break", i); } }
   /** A blow reaches fighter i. x, y: where. Returns what became of it: hit, block, parry, soak or miss. */
   function land(s, i, h, x, y, ev, shot) {
     const a = at(i), b = at(1 - i), f = fighter(s, i), st = s[a + F.st], sf = s[a + F.sf], inp = s[a + F.inp], m = st === ST.attack ? f.moves[s[a + F.mv]] : null, dir = shot || s[b + F.face], air = s[a + F.y] > 0;
@@ -120,12 +126,12 @@
     const low = inp & DN, holds = inp & B && (free(st) || st === ST.block) && !air, right = h.lv === D.LOW ? low : h.lv === D.OVER ? !low : true;
     if (holds && right) {
       go(s, a, ST.block); s[a + F.stun] = h.bstun; s[a + F.landed] = low ? 1 : 0; s[a + F.vx] = dir * Math.trunc(h.push * 8 / 10); s[a + F.hp] = Math.max(1, s[a + F.hp] - (h.dmg >> 4)); s[a + F.power] = Math.min(POWER, s[a + F.power] + 12); s[a + F.blocks]++; if (f.id === "tamba" && s[a + F.heat] < 3) s[a + F.heat]++;
-      chip(s, i, h.mask * 2 / 5 | 0, ev); s[G.stop] = Math.max(s[G.stop], 5); say(ev, s, "block", i, { x, y, d: h.dmg }); return "block";
+      chip(s, i, h.mask * 2 / 5 | 0, ev); s[G.stop] = Math.max(s[G.stop], 2); say(ev, s, "block", i, { x, y, d: h.dmg }); return "block";
     }
     const armoured = m && m.armor && sf >= m.armor[0] && sf < m.armor[1] || f.tough && !s[a + F.broken] && m && h.dmg < 40 && !air;
     if (armoured && !h.pull) { const d = h.dmg >> 1; s[a + F.hp] = Math.max(1, s[a + F.hp] - d); chip(s, i, h.mask, ev); s[G.stop] = Math.max(s[G.stop], 6); say(ev, s, "soak", i, { x, y, d }); return "soak"; }
     if (st === ST.fall && ++s[a + F.juggle] > 5) return "miss";
-    const had = s[a + F.broken], d = hurt(s, i, h, h.dmg, ev); s[G.stop] = Math.max(s[G.stop], h.dmg >= 60 ? 10 : 6); s[a + F.taken]++;
+    const had = s[a + F.broken], d = hurt(s, i, h, h.dmg, ev); s[G.stop] = Math.max(s[G.stop], h.dmg >= 90 ? 8 : h.dmg >= 60 ? 6 : 3); s[a + F.taken]++;
     say(ev, s, "hit", i, { x, y, d: h.dmg, n: s[a + F.combo], hard: h.dmg >= 60 || !!h.vy });
     if (h.vy || air || s[a + F.hp] <= 0) launch(s, a, dir * (h.vx || (air ? 140 : 180)), h.vy || (air ? 300 : 340));
     else { go(s, a, s[a + F.broken] && !had ? ST.reel : ST.hurt); s[a + F.stun] = h.stun + (s[a + F.broken] && !had ? 30 : 0); s[a + F.vx] = dir * h.push; s[a + F.landed] = y > 10500 ? 0 : 1; if (h.pull) s[a + F.pull] = 26; }

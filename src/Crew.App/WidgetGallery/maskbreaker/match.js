@@ -13,7 +13,7 @@
     const far = o.seats.map(p => p.kind === "far"), live = far.some(Boolean), mine = far.findIndex(x => !x), watch = far.every(Boolean), delay = live && !watch ? DELAY : 0, on = o.on || (() => {}), send = o.send || (() => {});
     const s = Sim.create({ a: o.seats[0].f, b: o.seats[1].f, need: o.need }), bots = o.seats.map((p, i) => p.kind === "bot" ? Bot.create(i, p.level, o.random) : null);
     const M = { s, seats: o.seats, mine: watch ? -1 : mine, watch, live, over: false, paused: false, waiting: 0, g: o.g || 0, rolled: 0, back: 0, last: o.now };
-    const inputs = [[0], [0]], known = [0, 0], ring = Array.from({ length: RING }, () => new Int32Array(s.length)), told = new Map(), sums = new Map(), asked = [0, 0]; let next = o.now + MS, ahead = 0, theirs = 0, dirty = 0;
+    const inputs = [[0], [0]], known = [0, 0], ring = Array.from({ length: RING }, () => new Int32Array(s.length)), told = new Map(), sums = new Map(), asked = [0, 0]; let span = MS, next = o.now + MS, ahead = 0, theirs = 0, dirty = 0;
     for (let i = 0; i < 2; i++) if (!far[i]) for (let n = 1; n <= delay; n++) { inputs[i][n] = 0; known[i] = n; }
     const keep = () => ring[s[0] % RING].set(s), at = (i, n) => n <= known[i] ? inputs[i][n] : inputs[i][known[i]] || 0, sure = () => Math.min(known[0], known[1]);
     keep();
@@ -32,12 +32,15 @@
         M.waiting = 0; for (let i = 0; i < 2; i++) if (!far[i]) { inputs[i][f + delay] = (bots[i] ? bots[i](s) : o.seats[i].input()) & 255; known[i] = f + delay; }
         play(false); if (live && !watch) { const n = known[mine]; send({ t: "in", g: M.g, n, s: inputs[mine].slice(Math.max(1, n - SENT + 1), n + 1), v: Math.max(-999, Math.min(999, f - known[1 - mine])) }); }
         const lead = watch ? (sure() - s[0] > 6 ? -3 : 0) : live ? (ahead = f - known[1 - mine], ahead - theirs) : 0;                 // the PC that runs ahead slows a little
-        next += MS * (s[Sim.G.slow] > 0 && !s[Sim.G.stop] ? 2 : 1) * (lead > 2 ? 1.12 : lead < -2 ? .94 : 1);
+        span = MS * (s[Sim.G.slow] > 0 && !s[Sim.G.stop] ? 2 : 1) * (lead > 2 ? 1.12 : lead < -2 ? .94 : 1); next += span;
       }
       M.last = now; check(); const sureNow = live ? Math.min(sure(), s[0]) : s[0];
       if (s[Sim.G.phase] === Sim.PH.over && (!live || sureNow >= s[0] || ring[Math.max(0, sureNow) % RING][Sim.G.phase] === Sim.PH.over)) { M.over = true; on("over", s[Sim.G.won]); }
       for (let i = 0; i < 2; i++) if (far[i] && asked[i] && now - asked[i] > 250) { asked[i] = now; send({ t: "need", g: M.g, p: i, n: known[i] + 1 }); }
     };
+    /** For drawing between two frames: the one before, and how far the clock is from it to this one (0 to 1). Screens draw more often than 60 times a second. */
+    M.before = () => { const p = ring[(s[0] + RING - 1) % RING]; return s[0] && p[0] === s[0] - 1 ? p : s; };
+    M.part = now => M.paused || M.over ? 1 : Math.min(1, Math.max(0, 1 - (next - now) / span));
     /** Buttons of the player in seat i, up to frame n. */
     function fill(i, n, list) {
       const first = n - list.length + 1; if (n <= known[i]) return; if (first > known[i] + 1) { if (!asked[i]) { asked[i] = M.last || 1; send({ t: "need", g: M.g, p: i, n: known[i] + 1 }); } return; }

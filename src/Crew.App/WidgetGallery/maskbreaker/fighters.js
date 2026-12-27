@@ -12,17 +12,17 @@
   function basics(s, d, r) {
     const D = n => Math.round(n * d / 100), g = n => n + r;
     return [
-      move("jab", 19 + s, hit(5 + (s >> 1), 3, D(26), g(7200), 11000, 15500, { lv: HIGH, stun: 15, push: 200, mask: 8 }), { next: { P: "cross", H: "heavy" } }),
-      move("cross", 22 + s, hit(6 + (s >> 1), 3, D(32), g(7600), 10500, 15500, { stun: 17, push: 220, mask: 12 }), { go: [[2, 8, 180]], next: { H: "hook", K: "round" } }),
-      move("hook", 34 + s, hit(9 + s, 4, D(56), g(7400), 10000, 16000, { stun: 24, push: 420, mask: 40 }), { go: [[3, 10, 200]] }),
-      move("heavy", 36 + s, hit(12 + s, 4, D(72), g(8600), 10500, 16000, { stun: 22, bstun: 15, push: 460, mask: 58 }), { go: [[4, 13, 260]] }),
-      move("round", 36 + s, hit(11 + s, 5, D(66), g(9400), 7000, 15000, { stun: 21, bstun: 14, push: 480, mask: 40 }), { go: [[4, 12, 140]] }),
-      move("knee", 26 + s, hit(8, 4, D(44), g(5600), 6000, 12000, { stun: 20, push: 180, mask: 14 }), { go: [[2, 10, 260]], next: { H: "hook" } }),
-      move("cjab", 18 + s, hit(5, 3, D(22), g(6800), 5000, 9000, { stun: 14, push: 180, mask: 4 }), { crouch: 1, next: { K: "sweep", H: "upper" } }),
-      move("upper", 42 + s, hit(8 + (s >> 1), 6, D(96), g(6400), 7000, 21000, { vx: 110, vy: 640, stun: 30, mask: 80, push: 380 }), { crouch: 1 }),
-      move("sweep", 34 + s, hit(9 + (s >> 1), 4, D(50), g(9200), 0, 4000, { lv: LOW, vx: 90, vy: 230, mask: 0, push: 300 }), { crouch: 1 }),
-      move("over", 38 + s, hit(19 + (s >> 1), 4, D(64), g(7800), 6000, 17500, { lv: OVER, stun: 26, push: 300, mask: 64 }), { go: [[6, 18, 180]] }),
-      move("apunch", 40, hit(5, 12, D(48), g(6200), -3000, 10000, { lv: OVER, stun: 20, mask: 26 }), { air: 1 }),
+      move("jab", 17 + s, hit(5 + (s >> 1), 3, D(26), g(7200), 11000, 15500, { lv: HIGH, stun: 15, push: 200, mask: 8 }), { next: { P: "cross", H: "heavy", K: "round" } }),
+      move("cross", 20 + s, hit(6 + (s >> 1), 3, D(32), g(7600), 10500, 15500, { stun: 17, push: 220, mask: 12 }), { go: [[2, 8, 180]], next: { P: "hook", H: "upper", K: "round" } }),
+      move("hook", 30 + s, hit(9 + s, 4, D(56), g(7400), 10000, 16000, { stun: 24, push: 420, mask: 40 }), { go: [[3, 10, 200]], next: { K: "round" } }),
+      move("heavy", 32 + s, hit(12 + s, 4, D(72), g(8600), 10500, 16000, { stun: 22, bstun: 15, push: 460, mask: 58 }), { go: [[4, 13, 260]] }),
+      move("round", 32 + s, hit(11 + s, 5, D(66), g(9400), 7000, 15000, { stun: 21, bstun: 14, push: 480, mask: 40 }), { go: [[4, 12, 140]] }),
+      move("knee", 24 + s, hit(8, 4, D(44), g(5600), 6000, 12000, { stun: 20, push: 180, mask: 14 }), { go: [[2, 10, 260]], next: { P: "hook", H: "upper" } }),
+      move("cjab", 17 + s, hit(5, 3, D(22), g(6800), 5000, 9000, { stun: 14, push: 180, mask: 4 }), { crouch: 1, next: { K: "sweep", H: "upper" } }),
+      move("upper", 38 + s, hit(8 + (s >> 1), 6, D(96), g(6400), 7000, 21000, { vx: 120, vy: 780, stun: 30, mask: 80, push: 380 }), { crouch: 1 }),
+      move("sweep", 31 + s, hit(9 + (s >> 1), 4, D(50), g(9200), 0, 4000, { lv: LOW, vx: 90, vy: 230, mask: 0, push: 300 }), { crouch: 1 }),
+      move("over", 34 + s, hit(19 + (s >> 1), 4, D(64), g(7800), 6000, 17500, { lv: OVER, stun: 26, push: 300, mask: 64 }), { go: [[6, 18, 180]] }),
+      move("apunch", 40, hit(5, 12, D(48), g(6200), -3000, 10000, { lv: OVER, stun: 20, mask: 26 }), { air: 1, next: { P: "akick", K: "akick", H: "akick" } }),
       move("akick", 40, hit(7, 14, D(60), g(7600), -4000, 8000, { lv: OVER, stun: 22, push: 380, mask: 30 }), { air: 1 }),
       move("throw", 30, hit(5, 3, D(110), g(5200), 3000, 16000, { lv: GRAB, vx: 260, vy: 380, mask: 30, held: 26 })),
     ];

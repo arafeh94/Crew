@@ -21,9 +21,6 @@ internal static class UiTest
     private static Window? _window;
     private static string _page = "";
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int ShowCursor(bool show);
-
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
@@ -100,11 +97,10 @@ internal static class UiTest
         }
         if (what == "said") return _page;
         if (what == "cloak") { var yes = 1; return DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(_window), 13, ref yes, 4) + ""; } // invisible and out of the way, also in full screen
-        if (what == "state") // the window's kind and size, and how often the pointer is shown (below 0: hidden)
+        if (what == "state") // the window's kind and size, and whether a widget on screen has the pointer hidden
         {
-            ShowCursor(true);
             var at0 = _window!.AppWindow;
-            return $"{at0.Presenter.Kind} {(at0.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State} {at0.Position.X},{at0.Position.Y} {at0.Size.Width}x{at0.Size.Height} pointer {ShowCursor(false)}";
+            return $"{at0.Presenter.Kind} {(at0.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State} {at0.Position.X},{at0.Position.Y} {at0.Size.Width}x{at0.Size.Height} pointer {(All().OfType<Views.GameWebView>().Any(w => w.ActualWidth > 0 && w.PointerHidden) ? "hidden" : "shown")}";
         }
         if (what == "path") { Environment.SetEnvironmentVariable("PATH", Text(body, "text") + ";" + Environment.GetEnvironmentVariable("PATH")); return "ok"; } // a stand-in gh first
         if (what == "size")
