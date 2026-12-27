@@ -97,7 +97,7 @@ public static class GitAssist
 
     /// <param name="reads">The model runs git in the repo's folder: it's told where to look, not sent what's there.</param>
     /// <param name="changes">Auto: it may answer with a change to make (a plan), which starts at once.</param>
-    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false, bool changes = true, int? agents = null)
+    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false, bool changes = true, int? agents = null, bool named = false)
     {
         var b = new StringBuilder();
         b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
@@ -128,7 +128,7 @@ public static class GitAssist
             b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
             foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes, agents, s.Linked is not null, first: history.Count == 0);
+        AppendQuestion(b, question, changes, agents, named, s.Linked is not null, first: history.Count == 0);
         return b.ToString();
     }
 
@@ -140,7 +140,7 @@ public static class GitAssist
     /// The next question in a session carried on: it still has how to work here, the conversation and what it read, so it
     /// gets only what's on screen now, the skills it lacks, and what it <paramref name="missed"/> (turns it didn't take part in).
     /// </summary>
-    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true, int? agents = null)
+    public static string FollowUp(GitState s, GitSession session, IReadOnlyList<(bool Mine, string Text)> missed, string question, DateTimeOffset now, bool changes = true, int? agents = null, bool named = false)
     {
         var b = new StringBuilder();
         b.AppendLine("The developer goes on in this conversation. All you were told at its start still holds. Use what you already read and found");
@@ -155,7 +155,7 @@ public static class GitAssist
             b.AppendLine("Since your last answer:");
             foreach (var (mine, text) in missed.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "Crew: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes, agents, s.Linked is not null, first: false);
+        AppendQuestion(b, question, changes, agents, named, s.Linked is not null, first: false);
         return b.ToString();
     }
 
@@ -169,11 +169,11 @@ public static class GitAssist
         return [.. (carried?.Skills ?? []).Concat(added).Concat(s.Browser is { Count: > 0 } ? [BrowserSkillName] : []).Distinct()];
     }
 
-    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool linked, bool first)
+    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool named, bool linked, bool first)
     {
         b.AppendLine();
         // With each question, not only a session's first: the limit may have changed since.
-        if (agents is { } most) b.AppendLine(GitAgent.AgentsGuide(most, handOff: changes && !linked)).AppendLine();
+        if (agents is { } most) b.AppendLine(GitAgent.AgentsGuide(most, handOff: changes && !linked, named)).AppendLine();
         b.AppendLine("Question: " + question.Trim());
         b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for a part that is a commit of its own." : ".")
             + (first ? " Add \"title\" after it: what this conversation is about in 3 to 6 plain words (Limits missing on the app server), never a value, key or password from it." : "")
@@ -319,18 +319,19 @@ public static class GitAssist
             var ask = mode == "auto" && !changes && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
             var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
             int? agents = live is not null && folder is not null && !m.IsAuto && live.HasAgents(m.Provider) ? Math.Clamp(s.GitAskAgents, 0, GitAgent.MaxAgents) : null;
-            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes, agents)
-                : agents is not null ? Prompt(state, history, question, now, changes: changes, agents: agents) : r.Prompt;
+            var named = agents > 0 && live!.Leads(m.Provider);
+            var whole = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes, agents, named)
+                : agents is not null ? Prompt(state, history, question, now, changes: changes, agents: agents, named: named) : r.Prompt;
             // A session needs a model that looks things up itself: one that only reads is sent them each time.
             var carried = folder is not null && mode == "auto" && session?.Carries(m, ask, now) == true;
             asked = (m, ask, carried);
             return r with
             {
-                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents) : whole,
+                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named) : whole,
                 Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
                 TimeLimit = ask == "auto" && changes ? RelayClient.WorkTimeout : null,
-                Agents = agents, OnEvent = live is null ? null : Happened,
+                Agents = agents, Team = named ? AgentTeam.Ask(s, agents!.Value) : null, OnEvent = live is null ? null : Happened,
             };
         }
         // The session is known at once: a question stopped halfway is carried on, not started over.

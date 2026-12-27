@@ -63,7 +63,11 @@ public sealed record GitSession(string Id, string Provider, string? Model, strin
 /// <param name="HasAgents">Whether a provider can have agents (<see cref="RelayAgents.HasAgents"/>).</param>
 /// <param name="Happened">What the model says before it goes on, and news of its agents.</param>
 /// <param name="Began">The session it runs in, as soon as it's known.</param>
-public sealed record GitAskLive(Func<string?, bool> HasAgents, Action<RelayEvent>? Happened = null, Action<GitSession>? Began = null);
+public sealed record GitAskLive(Func<string?, bool> HasAgents, Action<RelayEvent>? Happened = null, Action<GitSession>? Began = null)
+{
+    /// <summary>Whether a provider's model can lead named agents (<see cref="RelayAgents.LeadsTeam"/>).</summary>
+    public Func<string?, bool> Leads { get; init; } = _ => false;
+}
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
@@ -156,7 +160,20 @@ public static partial class GitAgent
     /// </summary>
     /// <param name="most">How many at once; 0: none.</param>
     /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
-    public static string AgentsGuide(int most, bool handOff) => most <= 0 ? "Work alone: no agents, whatever you were told before." : $$"""
+    /// <param name="named">They are the user's own named agents, given their parts through Relay.</param>
+    public static string AgentsGuide(int most, bool handOff, bool named = false) => most <= 0 ? "Work alone: no agents, whatever you were told before." : (named ? $$"""
+        You lead {{most}} agents, named in Relay's note, each with a role and a model the developer picked. Decide before
+        your first tool call:
+        - The question is about one thing (one file, one commit, one branch's state, one error, one small change): work
+          alone. "Does the Dockerfile need an update?" is one thing: read it and what it depends on yourself, at once.
+        - Anything wider (check the app or a branch for issues, review a feature or a change set, look through several
+          modules or repositories, a change and its tests), or the developer asks for agents or names one: use them. Split
+          it into parts and give each to the agent whose role fits, all in one `assign` call, before you read much
+          yourself. What needs another's result (testing or reviewing a change) goes in a later `assign`.
+        You needn't use them all. One that only reads can't edit. `assign` waits and returns what they report: put it
+        together yourself, say who found what where it matters, and don't do their part again. If one failed or was
+        stopped, say what isn't done. No two may edit the same files at the same time, nor files you edit.
+        """ : $$"""
         You can have agents, at most {{most}} at once. Decide before your first tool call:
         - The question is about one thing (one file, one commit, one branch's state, one error, one small change): work
           alone. "Does the Dockerfile need an update?" is one thing: read it and what it depends on yourself, at once.
@@ -169,7 +186,7 @@ public static partial class GitAgent
         yourself; don't do their part again. Tell each all it needs, since it doesn't see this conversation, and what to
         report, briefly; name its part in under 40 characters, as its description or role, or else as the first line of
         what you tell it. No two may edit the same files, or files you edit.
-        """ + (!handOff ? "" : $$"""
+        """) + (!handOff ? "" : $$"""
 
         A part that should be a commit of its own, apart from what's in their working tree, can go to a coding agent on its
         own copy of the branch as last committed instead: "agents" in your reply, [{"title", "task"}], at most {{most}}. It starts

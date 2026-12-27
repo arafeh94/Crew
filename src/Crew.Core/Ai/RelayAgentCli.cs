@@ -28,6 +28,9 @@ public sealed record RelayAgentCli(string Provider, string? Model, string Cli, I
         return shortName != model || Regex.IsMatch(model, "^(opus|sonnet|haiku|fable)$") ? char.ToUpperInvariant(shortName[0]) + shortName[1..] : model;
     }
 
+    /// <summary><see cref="ModelName"/> without the maker before it: "opencode/deepseek-v4.1-flash-free" is the model's own name alone.</summary>
+    public static string PlainName(string model) => ModelName(model) is var name && name.LastIndexOf('/') is >= 0 and var slash ? name[(slash + 1)..] : name;
+
     /// <summary>
     /// Who answered, as an answer's header says it: "Claude" and its model ("Opus 5.5") for a Claude model or provider;
     /// another model by its own name, alone. Nobody named (Relay didn't say): Claude.
@@ -112,13 +115,21 @@ public static partial class RelayAgents
     /// The provider can have agents, and a cap on them: its file, or the one it extends, has an [agents] section. An
     /// installed Relay that knows none has no such section in its files either.
     /// </summary>
-    public static bool HasAgents(string? provider, Func<string, string?>? read = null)
+    public static bool HasAgents(string? provider, Func<string, string?>? read = null) => Agents(provider, null, read);
+
+    /// <summary>
+    /// The provider's model can lead named agents, each on a model of its own (<see cref="AskRequest.Team"/>): its
+    /// [agents] section, or that of the one it extends, says how it reaches Relay's tools.
+    /// </summary>
+    public static bool LeadsTeam(string? provider, Func<string, string?>? read = null) => Agents(provider, "team", read);
+
+    private static bool Agents(string? provider, string? with, Func<string, string?>? read)
     {
         read ??= ReadFile;
         for (var depth = 0; depth <= 4 && provider is { Length: > 0 } && read(provider) is { } text; depth++)
         {
             var file = Parse(text);
-            if (file.ContainsKey("agents")) return true;
+            if (file.TryGetValue("agents", out var agents) && (with is null || agents.ContainsKey(with))) return true;
             provider = file.GetValueOrDefault("")?.GetValueOrDefault("extends") is { } parent ? Unquote(parent) : null;
         }
         return false;

@@ -22,8 +22,8 @@ internal sealed partial class GitPage
 
     /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
     private readonly SearchPicker _mode = new("", "") { NoSearch = true };
-    /// <summary>How many agents it may have at once, in the ask box after the model (<see cref="CrewSettings.GitAskAgents"/>); hidden when the model's provider has none.</summary>
-    private readonly SearchPicker _agentLimit = new("", "") { NoSearch = true, Ticks = true, Quiet = true, GroupInLabel = false, FixedWidth = 228, Named = "Agents at once", Drawn = AgentsBlock.Mark(Theme.Current.AccentText) };
+    /// <summary>Its agents, in the ask box after the model: how many at once, their names, roles and models; hidden when the model's provider has none.</summary>
+    private AgentTeamPicker? _team;
     private readonly TextBlock _modelName = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 };
 
     /// <summary>
@@ -156,8 +156,8 @@ internal sealed partial class GitPage
         _ask.SendNow += () => QueueAsk(now: true);
         _ask.AddTool((FrameworkElement)_mode.Root);
         _ask.AddTool(ModelButton(), shrinks: true);
-        _ask.AddTool((FrameworkElement)_agentLimit.Root);
-        _agentLimit.Changed += tag => _host.SaveGitAskAgents(int.Parse(tag, System.Globalization.CultureInfo.InvariantCulture));
+        _team = new AgentTeamPicker(_host);
+        _ask.AddTool(_team.Root);
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => s.Handle != "btw" && RunCrewCommand("/" + s.Handle)); // btw goes in the box, for its question
         _ask.Holding = () => mentioning() || commanding();
@@ -352,21 +352,17 @@ internal sealed partial class GitPage
         // The pick's icon on the button: Auto's lightning in the accent, Read only's eye.
         var autoOn = _mode.Selected == AutoTag;
         _mode.ShowGlyph(autoOn ? "\uE945" : "\uE890", autoOn ? Theme.B(P.AccentText) : null);
-        _modelName.Text = RelayAgentCli.ModelName(model.Model ?? model.Provider ?? "") is var name && name.LastIndexOf('/') is >= 0 and var slash ? name[(slash + 1)..] : name; // "opencode/deepseek-v4.1-flash-free": the model's own name
-        ShowAgentLimit(model);
+        _modelName.Text = RelayAgentCli.PlainName(model.Model ?? model.Provider ?? "");
+        ShowTeam(model);
         ShowBox();
         ShowDoIts(); // another model may have no Auto, or have one now
     }
 
-    private void ShowAgentLimit(ModelRef model)
+    private void ShowTeam(ModelRef model)
     {
-        const string group = "Agents at once";
-        var most = Math.Clamp(_host.Settings.GitAskAgents, 0, GitAgent.MaxAgents);
-        var amounts = new List<int> { 0, 2, 3, 5, GitAgent.MaxAgents };
-        if (!amounts.Contains(most)) { amounts.Add(most); amounts.Sort(); } // set by hand in the settings
-        _agentLimit.Set([.. amounts.Select(n => new SearchPicker.Choice(n.ToString(System.Globalization.CultureInfo.InvariantCulture), n == 0 ? "Off" : n.ToString(System.Globalization.CultureInfo.InvariantCulture), group,
-            n switch { 0 => "One model works alone", 3 => "Default", GitAgent.MaxAgents => "Uses your limit faster", _ => null }))], most.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        ((FrameworkElement)_agentLimit.Root).Visibility = RelayAgents.HasAgents(model.Provider) ? Visibility.Visible : Visibility.Collapsed;
+        if (_team is null) return;
+        _team.Show(model, RelayAgents.LeadsTeam(model.Provider));
+        _team.Root.Visibility = RelayAgents.HasAgents(model.Provider) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Claude's mark in the accent (the header, the empty thread, a follow-up).</summary>
@@ -782,7 +778,7 @@ internal sealed partial class GitPage
             IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
             var before = answeredReadOnly ? null : await SnapshotsAsync(repos);
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began)));
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p) }));
             run.Agents.End(DateTimeOffset.Now);
             var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
             var touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();

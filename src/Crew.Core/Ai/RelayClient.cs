@@ -131,6 +131,14 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.OnText is not null || r.OnStep is not null || r.OnEvent is not null) args["stream"] = true; // else Relay sends nothing before the answer
         if (r.OnEvent is not null) args["events"] = true;
         if (r.Agents is { } agents) args["agents"] = agents; // an older Relay runs it without
+        if (r.Team is { Count: > 0 } team)
+            args["team"] = team.Select(m =>
+            {
+                var one = new Dictionary<string, object?> { ["name"] = m.Name, ["role"] = m.Role, ["about"] = m.About, ["mode"] = m.Mode };
+                if (m.Provider is not null) one["provider"] = m.Provider;
+                if (m.Provider is not null && m.Model is not null) one["model"] = m.Model;
+                return one;
+            }).ToList();
 
         var limit = r.TimeLimit is { } l && l > TimeSpan.Zero ? (l < WorkTimeout ? l : WorkTimeout) : CallTimeout;
         var sw = Stopwatch.StartNew();

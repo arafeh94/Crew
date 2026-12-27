@@ -50,7 +50,7 @@ public class StreamedTextTests
         s.Add(0, "\u001d{\"session\":\"abc\"}");
         s.Add(0, "\u001d{\"said\":\"Splitting this up\"}");
         s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"running\",\"title\":\"Read the login form\"}");
-        s.Add(0, "\u001d{\"agent\":\"t2\",\"state\":\"running\",\"title\":\"Check the tests\"}");
+        s.Add(0, "\u001d{\"agent\":\"t2\",\"state\":\"running\",\"title\":\"Check the tests\",\"name\":\"Omar\",\"role\":\"Tester\",\"provider\":\"codex\",\"model\":null,\"stop\":\"t2\"}");
         s.Add(0, "\u001d{\"agent\":\"t1\",\"step\":\"Reading a.ts\"}");
         s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"done\",\"report\":null,\"ms\":3000,\"tokens\":70}");
         s.Add(0, "\u001d{\"agent\":\"t1\",\"report\":\"It posts to /login\"}");
@@ -71,6 +71,8 @@ public class StreamedTextTests
         var back = AgentRuns.From(kept);
         Assert.Equal(TimeSpan.FromSeconds(5), back.Took(at));
         Assert.Equal(("done", "It posts to /login", "Reading a.ts"), (back.All[0].State, back.All[0].Report, back.All[0].Steps[0]));
+        Assert.Equal(("Omar", "Tester", "codex"), (back.All[1].Name, back.All[1].Role, back.All[1].Model));
+        Assert.Null(back.All[0].Name);
         Assert.Null(new AgentRuns().Kept(at));
     }
 

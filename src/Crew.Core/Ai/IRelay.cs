@@ -33,7 +33,16 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 {
     /// <summary>A side question about this session of the provider: answered from a copy of it, even while it works.</summary>
     public string? SideOf { get; init; }
+
+    /// <summary>Named agents the model leads, in place of <see cref="Agents"/> (<see cref="RelayAgents.LeadsTeam"/>).</summary>
+    public IReadOnlyList<NamedAgent>? Team { get; init; }
 }
+
+/// <summary>A named agent of an ask.</summary>
+/// <param name="About">What its role does, for its prompt.</param>
+/// <param name="Provider">Null: the ask's own provider and model.</param>
+/// <param name="Mode">readonly or auto; never more than the ask's.</param>
+public sealed record NamedAgent(string Name, string Role, string About, string? Provider, string? Model, string Mode);
 
 /// <summary>
 /// Something that happened while an ask runs, beside its text and steps (Relay's events; from a background thread). One of:
@@ -45,7 +54,13 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 /// <param name="Report">What it reported back (may follow its end).</param>
 /// <param name="CanStop">With its start: it can be stopped on its own (<see cref="IRelay.StopAgentAsync"/>).</param>
 public sealed record RelayEvent(string? Session = null, string? Said = null, string? Agent = null, string? State = null, string? Title = null,
-    string? Step = null, string? Report = null, long Ms = 0, long Tokens = 0, bool CanStop = false);
+    string? Step = null, string? Report = null, long Ms = 0, long Tokens = 0, bool CanStop = false)
+{
+    /// <summary>With the start of a named agent: who it is and the model it runs on.</summary>
+    public string? Name { get; init; }
+    public string? Role { get; init; }
+    public string? Model { get; init; }
+}
 
 /// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache (billed far below the rest).</param>
 /// <param name="Calls">How many times the model was called: each sends the conversation so far again. 0: Relay didn't say.</param>

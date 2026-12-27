@@ -124,6 +124,7 @@ internal sealed class AgentsBlock
         private readonly AgentRun _agent;
         private readonly Grid _mark = new() { Width = 14, Height = 18, VerticalAlignment = VerticalAlignment.Top };
         private readonly TextBlock _title, _time, _step;
+        private readonly TextBlock? _role, _model;
         private readonly StackPanel _detail = new() { Spacing = 4, Margin = new Thickness(22, 6, 0, 4), Visibility = Visibility.Collapsed };
         private readonly StackPanel _steps = new() { Spacing = 4 };
         private readonly StackPanel _report = new() { Spacing = 6, Visibility = Visibility.Collapsed };
@@ -138,23 +139,38 @@ internal sealed class AgentsBlock
         {
             var p = Theme.Current;
             _agent = agent;
-            _title = new TextBlock { Text = agent.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
+            _title = new TextBlock { Text = agent.Name ?? agent.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
             _time = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), Margin = new Thickness(0, 1, 0, 0) };
             _step = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(22, 1, 0, 0) };
             var line = new Grid { ColumnSpacing = 8 };
             foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) line.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-            Grid.SetColumn(_title, 1);
-            Grid.SetColumn(_time, 2);
+            // A named one: "Maya Researcher", and the model it runs on before its time; its part is on the line under it.
+            FrameworkElement who = _title, when = _time;
+            if (agent.Name is not null)
+            {
+                _role = new TextBlock { Text = agent.Role ?? "", FontSize = 13, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis };
+                _model = new TextBlock { Text = RelayAgentCli.PlainName(agent.Model ?? ""), FontSize = 12, Foreground = Theme.B(p.Text3), MaxWidth = 170, TextTrimming = TextTrimming.CharacterEllipsis };
+                var both = new Grid { ColumnSpacing = 7 };
+                both.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                both.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Grid.SetColumn(_role, 1);
+                both.Children.Add(_title);
+                both.Children.Add(_role);
+                who = both;
+                when = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _model, _time } };
+            }
+            Grid.SetColumn(who, 1);
+            Grid.SetColumn(when, 2);
             line.Children.Add(_mark);
-            line.Children.Add(_title);
-            line.Children.Add(_time);
+            line.Children.Add(who);
+            line.Children.Add(when);
             _report.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 4, 0, 2) });
             _report.Children.Add(new TextBlock { Text = "Reported back", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text3) });
             _report.Children.Add(_said);
             _detail.Children.Add(_steps);
             _detail.Children.Add(_report);
             var head = WindowHelpers.Pressable(new Border { Background = Theme.B(p.Card2, 0), CornerRadius = new CornerRadius(6), Child = new StackPanel { Children = { line, _step } } }, Toggle);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(head, "Agent: " + agent.Title);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(head, "Agent: " + (agent.Name is null ? agent.Title : $"{agent.Name}, {agent.Role}: {agent.Title}"));
             head.Margin = new Thickness(0, 2, 0, 2);
             var top = new Grid();
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -162,7 +178,7 @@ internal sealed class AgentsBlock
             top.Children.Add(head);
             if (stop is not null && agent is { CanStop: true, IsRunning: true })
             {
-                _stop = WindowHelpers.ToolButton(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 9, Height = 9, RadiusX = 1.5, RadiusY = 1.5, Fill = Theme.B(p.Text1) }, "Stop: " + agent.Title, 24);
+                _stop = WindowHelpers.ToolButton(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 9, Height = 9, RadiusX = 1.5, RadiusY = 1.5, Fill = Theme.B(p.Text1) }, "Stop: " + (agent.Name ?? agent.Title), 24);
                 _stop.Background = Theme.B(p.Card2);
                 _stop.BorderBrush = Theme.B(p.Border);
                 _stop.BorderThickness = new Thickness(1);
@@ -204,7 +220,7 @@ internal sealed class AgentsBlock
                     _ => new FontIcon { Glyph = "\uE711", FontSize = 11, Foreground = Theme.B(p.CriticalText) },
                 });
                 if (_stop is not null) _stop.Visibility = _agent.IsRunning ? Visibility.Visible : Visibility.Collapsed;
-                _title.FontWeight = _agent.IsRunning ? FontWeights.SemiBold : FontWeights.Normal;
+                _title.FontWeight = _agent.IsRunning || _agent.Name is not null ? FontWeights.SemiBold : FontWeights.Normal;
                 _title.Foreground = Theme.B(_state is "done" or "stopped" ? p.Text2 : p.Text1);
             }
             _detail.Visibility = _open ? Visibility.Visible : Visibility.Collapsed;
@@ -233,6 +249,7 @@ internal sealed class AgentsBlock
             var on = _agent.IsRunning && _agent.Steps.Count > 0 && !_open ? new WorkStep(_agent.Steps[^1], default).Title : "";
             var under = quiet is { } q ? $"No progress for {(int)q.TotalMinutes} min" + (on.Length > 0 ? " \u00B7 " + on : "")
                 : failed && !_open ? FirstLine(_agent.Report) : on;
+            if (_agent.Name is not null) under = under.Length > 0 && under != _agent.Title ? $"{_agent.Title} \u00B7 {under}" : _agent.Title;
             if (_step.Text != under) _step.Text = under;
             _step.Foreground = Theme.B(failed ? p.CriticalText : quiet is not null ? p.WarningText : p.Text3);
             _step.Visibility = under.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

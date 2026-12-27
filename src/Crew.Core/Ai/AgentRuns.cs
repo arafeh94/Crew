@@ -5,6 +5,10 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
 {
     public string Id { get; } = id;
     public string Title { get; } = title;
+    /// <summary>A named agent's name, role and model (<see cref="NamedAgent"/>); null for one of the CLI's own.</summary>
+    public string? Name { get; internal init; }
+    public string? Role { get; internal init; }
+    public string? Model { get; internal init; }
     public DateTimeOffset Started { get; } = started;
     public List<string> Steps { get; } = [];
     /// <summary>running, done, failed or stopped.</summary>
@@ -32,7 +36,8 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
 /// <summary>An agent as an answer keeps it.</summary>
 /// <param name="After">Seconds after the first agent it started.</param>
 /// <param name="Seconds">How long it took.</param>
-public sealed record AgentWork(string Title, string State, double After, double Seconds, IReadOnlyList<string> Steps, string? Report);
+public sealed record AgentWork(string Title, string State, double After, double Seconds, IReadOnlyList<string> Steps, string? Report,
+    string? Name = null, string? Role = null, string? Model = null);
 
 /// <summary>The agents of one ask, in the order they started, kept up with Relay's events.</summary>
 public sealed class AgentRuns
@@ -50,7 +55,7 @@ public sealed class AgentRuns
         if (agent is null)
         {
             if (e.State != "running") return false; // of one never seen starting
-            _all.Add(new AgentRun(id, e.Title is { Length: > 0 } title ? title : "Agent", now) { CanStop = e.CanStop });
+            _all.Add(new AgentRun(id, e.Title is { Length: > 0 } title ? title : "Agent", now) { CanStop = e.CanStop, Name = e.Name, Role = e.Role, Model = e.Model });
             return true;
         }
         agent.Moved = now;
@@ -74,7 +79,7 @@ public sealed class AgentRuns
     /// <summary>What the answer keeps of them; null when there were none.</summary>
     public IReadOnlyList<AgentWork>? Kept(DateTimeOffset now) => _all.Count == 0 ? null
         : [.. _all.Select(a => new AgentWork(a.Title, a.State, (a.Started - _all[0].Started).TotalSeconds, (a.Took ?? now - a.Started).TotalSeconds,
-            [.. a.Steps.TakeLast(KeptSteps)], a.Report))];
+            [.. a.Steps.TakeLast(KeptSteps)], a.Report, a.Name, a.Role, a.Model))];
 
     /// <summary>The agents of an answer, back from what it kept.</summary>
     public static AgentRuns From(IReadOnlyList<AgentWork> kept)
@@ -83,7 +88,7 @@ public sealed class AgentRuns
         foreach (var (k, i) in kept.Select((k, i) => (k, i)))
         {
             var agent = new AgentRun(i.ToString(System.Globalization.CultureInfo.InvariantCulture), k.Title, DateTimeOffset.UnixEpoch.AddSeconds(k.After))
-                { State = k.State, Report = k.Report, Took = TimeSpan.FromSeconds(k.Seconds) };
+                { State = k.State, Report = k.Report, Took = TimeSpan.FromSeconds(k.Seconds), Name = k.Name, Role = k.Role, Model = k.Model };
             agent.Steps.AddRange(k.Steps);
             runs._all.Add(agent);
         }

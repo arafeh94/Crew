@@ -55,7 +55,13 @@ public sealed partial class WorkStep
             "Using" => (WorkStepKind.Tool, "Use"),
             _ => (WorkStepKind.Tool, verb),
         };
-        Title = why.Length > 0 ? why : (plain + " " + on).Trim();
+        Title = why.Length > 0 ? why : on switch
+        {
+            "relay: assign" => "Give the agents their parts",
+            "relay: message" => "Send a message",
+            "relay: inbox" => "Read the messages",
+            _ => (plain + " " + on).Trim(),
+        };
     }
 
     /// <summary>The next one started, or the answer did.</summary>
