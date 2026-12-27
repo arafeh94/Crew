@@ -27,9 +27,13 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private McpClient? _client;
 
-    public async Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct)
+    public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) => ModelsAsync(false, ct);
+
+    public Task<IReadOnlyList<RelayProviderModels>> RefreshModelsAsync(CancellationToken ct) => ModelsAsync(true, ct);
+
+    private async Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(bool refresh, CancellationToken ct)
     {
-        var (text, isError) = await CallAsync("models", new Dictionary<string, object?>(), ct);
+        var (text, isError) = await CallAsync("models", refresh ? new() { ["refresh"] = true } : new Dictionary<string, object?>(), ct);
         if (isError) throw new InvalidOperationException(text);
         return ParseModels(text);
     }

@@ -82,6 +82,10 @@ public interface IRelayTasks
 public interface IRelay
 {
     Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct);
+
+    /// <summary>The models as they are now: Relay looks for tools installed meanwhile and asks each for its models again.</summary>
+    Task<IReadOnlyList<RelayProviderModels>> RefreshModelsAsync(CancellationToken ct) => ModelsAsync(ct);
+
     Task<AskResult> AskAsync(AskRequest r, CancellationToken ct);
 
     /// <summary>

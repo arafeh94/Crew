@@ -6,7 +6,7 @@ namespace Crew.Core.Ai;
 public record SlashCommand(string Name, string Description, bool Crew);
 
 /// <summary>
-/// The "/" commands Ask Claude offers (design S1): Crew's own (/new, /clear, /threads, /btw), then Claude's skills, read
+/// The "/" commands Ask Claude offers (design S1): Crew's own (/new, /clear, /threads, /model, /btw), then Claude's skills, read
 /// from SKILL.md files: the repo's .claude/skills, the skills of the Claude profile the Relay provider runs with
 /// (its CLAUDE_CONFIG_DIR, else ~/.claude), and Claude Code's built-in review skills.
 /// </summary>
@@ -17,6 +17,7 @@ public static partial class ClaudeSkills
         new("new", "Start a new thread", true),
         new("clear", "Start a new thread", true),
         new("threads", "Show or hide the conversations", true),
+        new("model", "Pick the model, from a fresh list", true),
         new("btw", "Ask on the side, while Claude works", true),
     ];
 

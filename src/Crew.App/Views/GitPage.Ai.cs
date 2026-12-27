@@ -286,6 +286,9 @@ internal sealed partial class GitPage
         ShowAskContext();
     }
 
+    /// <summary>Opens the model list over the box and refreshes it (the model's button, "/model").</summary>
+    private Action _openModels = () => { };
+
     private Button ModelButton()
     {
         var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 9, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
@@ -300,10 +303,10 @@ internal sealed partial class GitPage
         button.Content = words;
         button.Padding = new Thickness(8, 4, 8, 4);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Model");
-        button.Click += async (_, _) =>
+        void Fill(IReadOnlyList<ModelChoice> all)
         {
             var s = _host.Settings;
-            var models = (await BuilderAgents.ModelsAsync()).Where(m => !m.IsAuto).ToList();
+            var models = all.Where(m => !m.IsAuto).ToList();
             _modelRefs = models.ToDictionary(m => new ModelRef(m.Provider, m.Model).Id, m => new ModelRef(m.Provider, m.Model));
             var saved = s.JobModel(AiJob.Git);
             var first = s.EffectiveChain().FirstOrDefault();
@@ -311,8 +314,17 @@ internal sealed partial class GitPage
             if (saved is not null && !_modelRefs.ContainsKey(saved.Id)) { choices.Add(new(saved.Id, saved.Model ?? saved.Id, saved.Provider, null)); _modelRefs[saved.Id] = saved; }
             choices.AddRange(models.Select(m => BuilderAgents.Model(m, s)));
             _modelPicker.Set(choices, saved?.Id ?? "");
+        }
+        _openModels = async () =>
+        {
+            Fill(await BuilderAgents.ModelsAsync());
             _modelPicker.OpenAt(button);
+            // What's known shows at once; what changed meanwhile (a tool installed or gone) comes in place.
+            _modelPicker.Loading(true);
+            if (await BuilderAgents.RefreshAsync() is { } now) Fill(now);
+            _modelPicker.Loading(false);
         };
+        button.Click += (_, _) => _openModels();
         _modelPicker.Changed += tag =>
         {
             var picked = tag.Length > 0 && _modelRefs.TryGetValue(tag, out var m) ? m : null;
@@ -1475,14 +1487,15 @@ internal sealed partial class GitPage
 
     private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> SlashCommands(string partial) =>
         ClaudeSkills.Matching(SlashAll(), partial).Select(c => new Crew.Core.Issues.MentionSuggestion(c.Name, c.Description, c.Crew,
-            Glyph: c.Crew ? (c.Name switch { "threads" => "\uE700", "btw" => "\uE8BD", _ => "\uE710" }) : "\uE945")).ToList();
+            Glyph: c.Crew ? (c.Name switch { "threads" => "\uE700", "btw" => "\uE8BD", "model" => "\uE943", _ => "\uE710" }) : "\uE945")).ToList();
 
-    /// <summary>Runs one of Crew's own commands typed or picked ("/new", "/clear", "/threads"); false for anything else.</summary>
+    /// <summary>Runs one of Crew's own commands typed or picked ("/new", "/clear", "/threads", "/model"); false for anything else.</summary>
     private bool RunCrewCommand(string text)
     {
         if (ClaudeSkills.Typed(text, ClaudeSkills.CrewCommands) is not { } typed) return false;
         if (typed.Command.Name == "btw") { AskAside(typed.Args); return true; }
         _ask.Clear();
+        if (typed.Command.Name == "model") { _openModels(); return true; }
         if (typed.Command.Name == "threads") NextSide();
         else NewThread();
         return true;
