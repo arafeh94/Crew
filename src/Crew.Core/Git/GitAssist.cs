@@ -100,11 +100,7 @@ public static class GitAssist
     public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false, bool changes = true, int? agents = null, bool named = false)
     {
         var b = new StringBuilder();
-        b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
-        b.AppendLine("Be short and concrete: name branches, commits (short hash) and files. Light markdown is fine (**bold**, `code`, \"- \" lists), no headings.");
-        b.AppendLine("For git actions, say which button does it: Pull, Pull all branches (skips a branch that would conflict), Push,");
-        b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
-        b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
+        b.AppendLine(GitAgent.OpeningGuide);
         b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
         b.AppendLine(GitAgent.OwnSetupGuide);
         if (changes) b.AppendLine(GitAgent.RunGuide);

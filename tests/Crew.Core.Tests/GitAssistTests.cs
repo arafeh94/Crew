@@ -71,6 +71,31 @@ public class GitAssistTests
         Assert.DoesNotContain("You can have agents", without.Prompt);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void It_works_alone_unless_agents_are_asked_for_or_the_work_is_too_big(bool named)
+    {
+        var told = GitAgent.AgentsGuide(3, handOff: false, named);
+        Assert.Contains("Work alone unless", told);
+        Assert.Contains("The developer asks for agents, or names one.", told);
+        Assert.Contains("alone from what you know", told); // what it read before a stop isn't handed to one that starts over
+        Assert.Contains("you already know (files, lines, findings)", told);
+        Assert.StartsWith("Work alone: no agents", GitAgent.AgentsGuide(0, handOff: true, named));
+    }
+
+    [Fact]
+    public void An_answer_takes_the_form_the_question_needs()
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var prompt = GitAssist.Prompt(state, [], "check the added routes", DateTimeOffset.Now, reads: true);
+        Assert.StartsWith("You work for a developer in Crew", prompt);
+        Assert.Contains("a table when several things share the same facts", prompt);
+        Assert.DoesNotContain("no headings", prompt);
+        Assert.Contains("Pull all branches", prompt); // still names Crew's buttons
+        Assert.Contains("say what you couldn't check and why", prompt);
+    }
+
     [Fact]
     public async Task Its_named_agents_go_with_the_question_where_the_model_can_lead_them()
     {
