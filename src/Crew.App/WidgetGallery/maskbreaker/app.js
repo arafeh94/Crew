@@ -113,7 +113,7 @@
   let was = 0, slow = 0, count = 0, busy = false;
   function frame(now) {
     requestAnimationFrame(frame); if (!view || document.hidden) { was = now; return; } const gap = now - was, dt = Math.min(.05, gap / 1000); was = now; const s = M && M.ready ? M.s : null; if (s) { M.pump(performance.now()); if (!M) return; hud(M.s, now); }
-    try { view.draw(M && M.paused ? 0 : dt, screen === "hud" || !M ? (screen === "hud" ? s : null) : null, { mode: screen === "choose" ? "choose" : "room", still: calm.matches }); } catch (e) { if (!busy) { busy = true; console.error(e); toast("Something went wrong while drawing.", true); } }
+    try { view.draw(M && M.paused ? 0 : dt, screen === "hud" || !M ? (screen === "hud" ? s : null) : null, { mode: screen === "choose" ? "choose" : "room", still: calm.matches, was: s && M.before(), part: s ? M.part(performance.now()) : 1 }); } catch (e) { if (!busy) { busy = true; console.error(e); toast("Something went wrong while drawing.", true); } }
     if (s && gap < 200) { slow += gap; if (++count === 150) { if (slow / count > 20.5 && !view.ease() && !light) tired = true; slow = count = 0; } }     // too slow for this PC: a little less detail
   }
   /** Draws from now on with less detail, on a new canvas. */
