@@ -88,7 +88,7 @@ public static class Gallery
     }
 }
 
-/// <summary>A widget's meta.json: {name, icon, description, color, version, type}, each optional.</summary>
+/// <summary>A widget's meta.json: {name, icon, description, color, version, type, assets}, each optional.</summary>
 internal static class Meta
 {
     /// <summary>The colour roles a gallery card can use: theme colours, so the card follows the chosen theme.</summary>
@@ -117,6 +117,23 @@ internal static class Meta
             return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("preinstalled", out var v) && v.ValueKind == JsonValueKind.True;
         }
         catch (JsonException) { return false; }
+    }
+
+    /// <summary>
+    /// The meta's "assets": {url, sha256, size}, the pack its assets\ folder is downloaded from; null without one. A
+    /// field that's missing or wrong stays empty: the widget still needs a pack, and getting it says what's wrong.
+    /// </summary>
+    public static AssetPack? Assets(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("assets", out var a) || a.ValueKind != JsonValueKind.Object) return null;
+            string Str(string n) => a.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            return new AssetPack(Str("url"), Str("sha256"), a.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var size) ? size : 0);
+        }
+        catch (JsonException) { return null; }
     }
 
     /// <summary>The meta's "version": digits with up to three dots (1.2, 2.0.1), else null.</summary>

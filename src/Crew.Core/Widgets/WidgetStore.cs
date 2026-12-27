@@ -19,10 +19,11 @@ public record WidgetFolder(string Id, string Name, string Path);
 /// </param>
 /// <param name="Commands">The commands the user let it run in a terminal (crew.terminal), as <see cref="WidgetCommand.Key"/>.
 /// Kept here, where its page can't write; a pack doesn't carry them.</param>
+/// <param name="AssetsHash">The fingerprint of the assets\ folder its <see cref="AssetPack"/> unpacked to, or null without one.</param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
     IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true, bool Paused = false,
     string? GalleryHash = null, IReadOnlyList<WidgetButton>? Buttons = null, string? Color = null,
-    IReadOnlyList<string>? Commands = null);
+    IReadOnlyList<string>? Commands = null, string? AssetsHash = null);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -133,17 +134,14 @@ public sealed partial class WidgetStore(string root)
         if (!(info.Commands ?? []).Contains(command.Key, StringComparer.Ordinal)) Put(info with { Commands = [.. info.Commands ?? [], command.Key] });
     }
 
-    /// <summary>A ready-made widget (a gallery folder) copied in as saved round 1, with no agent session yet.</summary>
+    /// <summary>
+    /// A ready-made widget (a gallery folder) copied in as saved round 1, with no agent session yet. One that declares
+    /// assets is prepared first (<see cref="WidgetInstaller"/>).
+    /// </summary>
     public WidgetInfo Install(string galleryDir)
     {
-        var info = Create();
-        CopyDir(galleryDir, CurrentDir(info.Id));
-        var meta = Path.Combine(galleryDir, "meta.json");
-        var (name, icon, _) = Meta.Read(meta);
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Color = Meta.Color(meta), Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
-        Snapshot(info.Id);
-        Save(info.Id);
-        return Get(info.Id);
+        using var staged = Stage(galleryDir);
+        return Install(staged);
     }
 
     private static string Slug(string galleryDir) => Path.GetFileName(Path.TrimEndingDirectorySeparator(galleryDir));
@@ -179,15 +177,8 @@ public sealed partial class WidgetStore(string root)
     /// </summary>
     public WidgetInfo Reinstall(string id, string galleryDir)
     {
-        ClearDir(CurrentDir(id));
-        CopyDir(galleryDir, CurrentDir(id));
-        var info = Get(id);
-        var meta = Path.Combine(galleryDir, "meta.json");
-        var (name, icon, _) = Meta.Read(meta);
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Color = Meta.Color(meta) ?? info.Color, Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
-        Snapshot(id);
-        Save(id);
-        return Get(id);
+        using var staged = Stage(galleryDir);
+        return Reinstall(id, staged);
     }
 
     /// <summary>
@@ -195,9 +186,11 @@ public sealed partial class WidgetStore(string root)
     /// files, but an installed widget is its own copy). Only widgets nobody changed: their saved files still match the
     /// gallery copy they were installed from. One installed before Crew kept that fingerprint counts as unchanged while
     /// it is still its install round (saved version 1); edits by an agent or by hand stay. Run before the widgets load.
-    /// The ids updated.
+    /// The ids updated. Never waits for the network: one whose asset pack has to be downloaded keeps its old copy and
+    /// joins <paramref name="waiting"/>.
     /// </summary>
-    public IReadOnlyList<string> UpdateFromGallery(IReadOnlyList<GalleryItem> items)
+    /// <param name="packs">The packs already downloaded.</param>
+    public IReadOnlyList<string> UpdateFromGallery(IReadOnlyList<GalleryItem> items, AssetPacks? packs = null, ICollection<(string Id, GalleryItem Item)>? waiting = null)
     {
         var updated = new List<string>();
         if (!Directory.Exists(root)) return updated;
@@ -220,19 +213,12 @@ public sealed partial class WidgetStore(string root)
             var shipped = Fingerprint(item.Dir);
             var mine = Fingerprint(savedDir);
             if (mine == shipped) { if (info.GalleryHash != shipped) Put(info with { GalleryHash = shipped }); continue; }
-            var untouched = info.GalleryHash is { } h ? h == mine : saved == 1;
-            if (!untouched) continue;
-            // The name and icon the gallery shipped before (the saved files are that copy): still those, they follow
-            // the new gallery's (a new icon reaches everyone); changed by the owner (renamed), theirs stay.
-            var (wasName, wasIcon, _) = Meta.Read(Path.Combine(savedDir, "meta.json"));
-            DropAbove(id, saved); // an unsaved round left over is dropped at start anyway
-            Put(info with { Round = saved });
-            var done = Reinstall(id, item.Dir);
-            Put(done with
-            {
-                Name = info.Name == wasName ? done.Name : info.Name,
-                Icon = info.Icon == wasIcon ? done.Icon : info.Icon,
-            });
+            if (!Untouched(info, saved, savedDir, mine)) continue;
+            StagedWidget? staged;
+            try { staged = StageOffline(id, item.Dir, packs); }
+            catch (InvalidDataException) { staged = null; } // a pack that doesn't unpack: the others still update
+            if (staged is null) { waiting?.Add((id, item)); continue; }
+            using (staged) Replace(info, staged);
             updated.Add(id);
         }
         return updated;
@@ -244,9 +230,10 @@ public sealed partial class WidgetStore(string root)
     /// <summary>
     /// Gallery widgets marked "preinstalled" (meta.json), installed by themselves the first time a Crew has them, once:
     /// one the user removes stays removed (<see cref="PreinstalledFile"/> keeps the ones put in), and one already
-    /// installed isn't added twice. Run before the widgets load. The ids installed.
+    /// installed isn't added twice. Run before the widgets load. The ids installed. One whose asset pack isn't in
+    /// <paramref name="packs"/> joins <paramref name="waiting"/> and isn't put in yet.
     /// </summary>
-    public IReadOnlyList<string> InstallPreinstalled(IReadOnlyList<GalleryItem> items)
+    public IReadOnlyList<string> InstallPreinstalled(IReadOnlyList<GalleryItem> items, AssetPacks? packs = null, ICollection<GalleryItem>? waiting = null)
     {
         var path = Path.Combine(root, PreinstalledFile);
         var seeded = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -259,7 +246,12 @@ public sealed partial class WidgetStore(string root)
         var changed = false;
         foreach (var item in items.Where(i => i.Preinstalled && !seeded.Contains(i.Slug)))
         {
-            if (Installed(item) is null) installed.Add(Install(item.Dir).Id);
+            if (Installed(item) is null)
+            {
+                using var staged = StageOffline(null, item.Dir, packs);
+                if (staged is null) { waiting?.Add(item); continue; }
+                installed.Add(Install(staged).Id);
+            }
             seeded.Add(item.Slug);
             changed = true;
         }
@@ -286,12 +278,19 @@ public sealed partial class WidgetStore(string root)
     public string? InstalledVersion(WidgetInfo info) =>
         info.SavedVersion is { } saved ? Meta.Version(Path.Combine(VersionDir(info.Id, saved), "meta.json")) : null;
 
-    /// <summary>A folder's files and their bytes, as one SHA-256 (hex): equal folders, equal fingerprints.</summary>
-    public static string Fingerprint(string dir)
+    /// <summary>
+    /// A widget folder's files and their bytes, as one SHA-256 (hex): equal folders, equal fingerprints. One whose
+    /// meta.json declares an <see cref="AssetPack"/> leaves its top assets\ folder out: the pack's SHA-256 is in
+    /// meta.json, so the gallery's copy (no assets) and the installed one (with them) still match.
+    /// </summary>
+    public static string Fingerprint(string dir) => Hash(dir, Meta.Assets(Path.Combine(dir, "meta.json")) is not null);
+
+    private static string Hash(string dir, bool skipAssets)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
                      .Select(f => (Full: f, Rel: Path.GetRelativePath(dir, f).Replace(Path.DirectorySeparatorChar, '/')))
+                     .Where(f => !skipAssets || !f.Rel.StartsWith(AssetsFolder + "/", StringComparison.OrdinalIgnoreCase))
                      .OrderBy(f => f.Rel, StringComparer.Ordinal))
         {
             sha.AppendData(System.Text.Encoding.UTF8.GetBytes(file.Rel + "\n"));
