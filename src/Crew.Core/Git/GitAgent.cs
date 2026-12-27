@@ -168,8 +168,8 @@ public static partial class GitAgent
           alone. "Does the Dockerfile need an update?" is one thing: read it and what it depends on yourself, at once.
         - Anything wider (check the app or a branch for issues, review a feature or a change set, look through several
           modules or repositories, a change and its tests), or the developer asks for agents or names one: use them. Split
-          it into parts and give each to the agent whose role fits, all in one `assign` call, before you read much
-          yourself. What needs another's result (testing or reviewing a change) goes in a later `assign`.
+          it into parts and give each to the agent whose role fits (a {{AgentTeam.Anything}} takes any part), all in one
+          `assign` call, before you read much yourself. What needs another's result (testing or reviewing a change) goes in a later `assign`.
         You needn't use them all. One that only reads can't edit. `assign` waits and returns what they report: put it
         together yourself, say who found what where it matters, and don't do their part again. If one failed or was
         stopped, say what isn't done. No two may edit the same files at the same time, nor files you edit.

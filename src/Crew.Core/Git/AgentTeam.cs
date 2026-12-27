@@ -35,9 +35,13 @@ public sealed class AgentRole
 /// </summary>
 public static class AgentTeam
 {
+    /// <summary>The role that takes any part: what a new agent is, until the user gives it another.</summary>
+    public const string Anything = "Generalist";
+
     /// <summary>The well-known roles, always in the list, before the ones the user defined.</summary>
     public static readonly IReadOnlyList<AgentRole> WellKnown =
     [
+        new() { Name = Anything, Brief = "Takes any part", Edits = true, About = "You take whatever part you are given: find out, plan, write, test, review or fix. Do what the part asks and no more, in the style of the code around it, and check your work before you report." },
         new() { Name = "Researcher", Brief = "Reads and explains", About = "You find things out: read the code, its history and its docs, and explain how it works and why, with the files and lines that show it." },
         new() { Name = "Architect", Brief = "Plans how to build it", About = "You plan how something should be built so it fits the code that is there: the files to change, the order, the risks, and the simplest design that does the job." },
         new() { Name = "Developer", Brief = "Writes and changes code", Edits = true, About = "You write and change code: the smallest change that does the job, in the style of the code around it, and you check that it builds." },
@@ -49,9 +53,6 @@ public static class AgentTeam
         new() { Name = "DevOps", Brief = "Builds, deploys and logs", Edits = true, About = "You look after builds, containers, pipelines, deployment settings and logs. Never deploy, or change a running system, unless your part says so." },
         new() { Name = "Writer", Brief = "Docs and release notes", Edits = true, About = "You write docs, release notes and comments in short plain words, and check each statement against the code." },
     ];
-
-    /// <summary>What new agents are, in this order: different from each other.</summary>
-    private static readonly string[] Order = ["Researcher", "Developer", "Tester", "Reviewer", "Architect", "Debugger", "Security", "Writer"];
 
     private static readonly string[] Names =
     [
@@ -67,15 +68,14 @@ public static class AgentTeam
     public static AgentRole Role(CrewSettings s, string name) =>
         Roles(s).FirstOrDefault(r => Same(r.Name, name)) ?? new AgentRole { Name = name };
 
-    /// <summary>The agents, with new ones after them until there are <paramref name="count"/>: a name nobody has, the next role nobody has.</summary>
+    /// <summary>The agents, with new ones after them until there are <paramref name="count"/>: a name nobody has, and the role that takes any part.</summary>
     public static List<AgentMember> Filled(IReadOnlyList<AgentMember> team, int count, Random random)
     {
         var all = team.ToList();
         while (all.Count < count)
         {
             var free = Names.Where(n => all.All(a => !Same(a.Name, n))).ToList();
-            var role = Order.FirstOrDefault(r => all.All(a => !Same(a.Role, r))) ?? Order[all.Count % Order.Length];
-            all.Add(new AgentMember { Name = free[random.Next(free.Count)], Role = role });
+            all.Add(new AgentMember { Name = free[random.Next(free.Count)], Role = Anything });
         }
         return all;
     }

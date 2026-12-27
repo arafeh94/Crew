@@ -103,13 +103,16 @@ public class GitAssistTests
     }
 
     [Fact]
-    public void New_agents_have_their_own_names_and_different_roles()
+    public void New_agents_have_their_own_names_and_take_any_part()
     {
         AgentMember[] mine = [new() { Name = "Maya", Role = "Tester" }];
         var team = AgentTeam.Filled(mine, GitAgent.MaxAgents, new Random(1));
         Assert.Equal(GitAgent.MaxAgents, team.Count);
         Assert.Same(mine[0], team[0]);
-        Assert.Equal(["Tester", "Researcher", "Developer", "Reviewer"], team.Take(4).Select(m => m.Role));
+        Assert.Equal("Tester", team[0].Role); // the user's own pick stays
+        Assert.All(team.Skip(1), m => Assert.Equal(AgentTeam.Anything, m.Role));
+        Assert.Equal(AgentTeam.Anything, AgentTeam.WellKnown[0].Name);
+        Assert.True(AgentTeam.WellKnown[0].Edits);
         Assert.Equal(team.Count, team.Select(m => m.Name).Distinct().Count());
         Assert.All(team, m => Assert.True(m.SameAsChat && AgentTeam.CanName(team, team.IndexOf(m), m.Name)));
         Assert.Equal(team, AgentTeam.Filled(team, 3, new Random(1))); // fewer at once keeps the rest
