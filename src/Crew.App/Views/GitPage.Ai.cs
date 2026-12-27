@@ -1067,7 +1067,8 @@ internal sealed partial class GitPage
     // ---- Queued messages (design Q3-Q4) ------------------------------------------------------------------------------
 
     /// <summary>A message waiting in a thread; one with a <paramref name="Note"/> is a comment on lines, held until sent.</summary>
-    private sealed record Queued(string Id, string Text, LineComment? Note = null);
+    /// <param name="Phone">From the phone: how it asks, and where to say that it went (or why it didn't).</param>
+    private sealed record Queued(string Id, string Text, LineComment? Note = null, (AskAway Away, TaskCompletionSource<PhoneOutcome> Went)? Phone = null);
 
     /// <summary>Messages typed while Claude worked, by repo|thread, sent in order once it's done.</summary>
     private readonly Dictionary<string, List<Queued>> _queued = [];
@@ -1135,11 +1136,22 @@ internal sealed partial class GitPage
     /// <summary>The thread is done: its next queued message is asked there (once, on the page's next turn).</summary>
     private void SendQueued(string repo, string id)
     {
-        if (repo != ChatRepo || Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list)) return;
+        if (Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list)) return;
         // Comments on lines are held: they go with Send, not by themselves.
-        if (list.FirstOrDefault(q => q.Note is null) is not { } next) return;
+        if (list.FirstOrDefault(q => q.Note is null) is not { } next || repo != ChatRepo && next.Phone is null) return;
         list.Remove(next);
         ShowQueue();
+        if (next.Phone is { } phone)
+        {
+            _root.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (Thread(repo, id) is null) { phone.Went.TrySetResult(PhoneOutcome.Failed(PhoneNoThread)); return; }
+                if (Busy(repo, id)) { list.Insert(0, next); ShowQueue(); return; } // something else was asked meanwhile: after that
+                Ask(next.Text, followUp: true, into: id, away: phone.Away);
+                phone.Went.TrySetResult(PhoneOutcome.Done(made: id));
+            });
+            return;
+        }
         _root.DispatcherQueue.TryEnqueue(() => Ask(next.Text, followUp: true, into: id));
     }
 
@@ -1180,7 +1192,7 @@ internal sealed partial class GitPage
         now.Click += (_, _) => SendNow(repo, id, item);
         var drop = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 11 }, "Remove from the queue");
         drop.Width = drop.Height = 28;
-        drop.Click += (_, _) => { QueueOf(repo, id).Remove(item); ShowQueue(); };
+        drop.Click += (_, _) => { Taken(item); QueueOf(repo, id).Remove(item); ShowQueue(); };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Opacity = 0, Children = { now, drop } };
         var row = new Grid { ColumnSpacing = 8, MinHeight = 32, Padding = new Thickness(10, 2, 4, 2), CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card2, 0) };
         foreach (var w in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto })
@@ -1188,6 +1200,7 @@ internal sealed partial class GitPage
         var edit = Pressable(new Border { Background = Theme.B(p.Card2, 0), Child = words }, () =>
         {
             // Back in the box to change it; what was typed there stays after it.
+            Taken(item);
             QueueOf(repo, id).Remove(item);
             var back = item.Note is { } held ? LineComments.Prompt([held]) : item.Text; // a comment keeps its file, lines and code
             _ask.Input.Text = _ask.Input.Text.Trim().Length == 0 ? back : back + "\n" + _ask.Input.Text;
@@ -1201,6 +1214,9 @@ internal sealed partial class GitPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, (item.Note is null ? "Queued: " : "Comment to send: ") + shown);
         return row;
     }
+
+    /// <summary>A queued message won't go as it is: the phone hears it.</summary>
+    private static void Taken(Queued item) => item.Phone?.Went.TrySetResult(PhoneOutcome.Failed("It was taken out of the queue on your PC."));
 
     /// <summary>A small text button in the accent, for a row's own action.</summary>
     private static Button SmallLink(string words)

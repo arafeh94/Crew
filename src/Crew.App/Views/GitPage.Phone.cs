@@ -54,9 +54,9 @@ internal sealed partial class GitPage
         LinkedProject? link = null;
         if (threadId is not null)
         {
-            if (Thread(repo, threadId) is not { } thread) return PhoneOutcome.Failed("This thread isn't on your PC any more.");
+            if (Thread(repo, threadId) is not { } thread) return PhoneOutcome.Failed(PhoneNoThread);
             if (thread.IsAgent) return PhoneOutcome.Failed("This is an agent's thread. Write in the thread that started it.");
-            if (Busy(repo, threadId)) return StillBusy(threadId);
+            if (PhoneWaits().ContainsKey(threadId)) return PhoneOutcome.Failed("Claude waits for a permission in this thread. Answer it in Crew on your PC, or stop it first.");
             if (thread.Link is { } id && (link = Links().FirstOrDefault(l => l.Id == id)) is null) return PhoneOutcome.Failed("This thread's projects aren't linked on your PC any more.");
         }
         var settings = model is null ? _host.Settings : GitCompare.Only(_host.Settings, model);
@@ -73,7 +73,15 @@ internal sealed partial class GitPage
             _host.GitThreads.Put(repo, fresh);
             threadId = fresh.Id;
         }
-        else if (Busy(repo, threadId)) return StillBusy(threadId); // asked on the PC meanwhile
+        else if (Busy(repo, threadId))
+        {
+            // As the box does while Claude works: it's Next in the thread, and goes when the answer is done.
+            var went = new TaskCompletionSource<PhoneOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            QueueOf(repo, threadId).Add(new(Guid.NewGuid().ToString("N"), text, Phone: (new(repo, link, settings), went)));
+            ShowQueue();
+            Log.Write("git ask: from the phone, next in its thread");
+            return PhoneOutcome.Waits("Next, when Claude is done.", went.Task);
+        }
         Log.Write("git ask: from the phone");
         Ask(text, followUp: true, into: threadId, away: new(repo, link, settings));
         return PhoneOutcome.Done(made: threadId);
@@ -82,8 +90,7 @@ internal sealed partial class GitPage
     private static CrewSettings Copy(CrewSettings s) =>
         System.Text.Json.JsonSerializer.Deserialize<CrewSettings>(System.Text.Json.JsonSerializer.Serialize(s, SettingsStore.Json), SettingsStore.Json)!;
 
-    private PhoneOutcome StillBusy(string id) => PhoneOutcome.Failed(PhoneWaits().ContainsKey(id)
-        ? "Claude waits for a permission in this thread. Answer it in Crew on your PC, or stop it first." : "Claude is still working in this thread. Wait for it, or stop it first.");
+    private const string PhoneNoThread = "This thread isn't on your PC any more.";
 
     /// <summary>An answer started or stopped waiting for a permission. On the UI thread.</summary>
     internal static event Action? AskWaitsChanged;
@@ -98,7 +105,7 @@ internal sealed partial class GitPage
     internal PhoneOutcome PhoneStop(string repo, string id)
     {
         ThreadsReady(repo);
-        if (Thread(repo, id) is null) return PhoneOutcome.Failed("This thread isn't on your PC any more.");
+        if (Thread(repo, id) is null) return PhoneOutcome.Failed(PhoneNoThread);
         if (!Busy(repo, id)) return PhoneOutcome.Done("Claude wasn't working any more.");
         StopThread(repo, id);
         return PhoneOutcome.Done();

@@ -15,6 +15,10 @@ public sealed record PhoneOutcome(string State, string? Text = null, string? Ref
     public static PhoneOutcome Failed(string text) => new(PhoneResultState.Failed, text);
     /// <summary>It may have happened: <paramref name="text"/> says what to check.</summary>
     public static PhoneOutcome Unsure(string text) => new(PhoneResultState.Unsure, text);
+    /// <summary>It's in hand and ends with <paramref name="end"/>, maybe much later: other requests about the same thing don't wait for it.</summary>
+    public static PhoneOutcome Waits(string text, Task<PhoneOutcome> end) => new(PhoneResultState.Working, text) { End = end };
+
+    [System.Text.Json.Serialization.JsonIgnore] public Task<PhoneOutcome>? End { get; init; }
 }
 
 /// <summary>
@@ -209,6 +213,12 @@ public sealed class PhoneRequests
             if (await Task.WhenAny(work, Task.Delay(SaysWorkingAfter, _time, stop.Token)) != work && !stop.IsCancellationRequested)
                 _result(e.Id, new(PhoneResultState.Working), _time.GetUtcNow());
             outcome = await work;
+            if (outcome.End is { } end)
+            {
+                _result(e.Id, outcome, _time.GetUtcNow());
+                _ = EndLaterAsync(e, end);
+                return;
+            }
         }
         catch (Exception ex)
         {
@@ -218,6 +228,18 @@ public sealed class PhoneRequests
             outcome = ex is OperationCanceledException or HttpRequestException or TimeoutException && Changes(e.Do) ? PhoneOutcome.Unsure(ToCheck(e.Do))
                 : PhoneOutcome.Failed(ex is OperationCanceledException or HttpRequestException or TimeoutException ? "Your PC couldn't reach it. Try again." : PhoneText.Error(null));
         }
+        Finish(e, outcome);
+    }
+
+    private async Task EndLaterAsync(PhoneJournal.Entry e, Task<PhoneOutcome> end)
+    {
+        try { Finish(e, await end.WaitAsync(_stop.Token)); }
+        catch (OperationCanceledException) { } // Crew closes: "begun" on the disk, so unsure next time
+        catch (Exception ex) { _log($"phone: {e.Do}: {ex.GetType().Name}"); End(e, PhoneOutcome.Unsure(ToCheck(e.Do))); }
+    }
+
+    private void Finish(PhoneJournal.Entry e, PhoneOutcome outcome)
+    {
         End(e, outcome with { Text = outcome.Text is { Length: > 0 } t ? PhoneText.Error(t) : null });
         _log($"phone: {e.Do}: {outcome.State}");
     }

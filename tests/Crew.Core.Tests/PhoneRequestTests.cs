@@ -54,6 +54,35 @@ public sealed class PhoneRequestTests : IDisposable
     }
 
     [Fact]
+    public async Task One_that_waits_its_turn_says_so_and_nothing_waits_for_it()
+    {
+        var end = new TaskCompletionSource<PhoneOutcome>();
+        _act = (c, _) => Task.FromResult(c is PhoneCommand.AskSend { Text: "Next" } ? PhoneOutcome.Waits("Next, when Claude is done.", end.Task) : PhoneOutcome.Done());
+        var r = Runner();
+        r.Receive("r_a", Request("r_1", "ask.send", """{"threadId":"t1","text":"Next"}"""));
+        await r.Idle();
+        Assert.Equal((PhoneResultState.Working, "Next, when Claude is done."), (_results[^1].Outcome.State, _results[^1].Outcome.Text));
+        Assert.Empty(_deleted);
+        r.Receive("r_b", Request("r_2", "ask.undo", """{"threadId":"t1","change":"c1"}"""));
+        await r.Idle();
+        Assert.Equal("r_2", _results[^1].Id);
+        _time.Advance(TimeSpan.FromHours(1)); // however long the answer takes
+        end.SetResult(PhoneOutcome.Done(made: "t1"));
+        for (var i = 0; i < 200 && _deleted.Count < 2; i++) await Task.Delay(5);
+        Assert.Equal(("r_1", PhoneOutcome.Done(made: "t1")), _results[^1]);
+
+        // Crew closes while one waits: nobody knows, and it isn't sent again.
+        end = new();
+        r.Receive("r_c", Request("r_3", "ask.send", """{"threadId":"t1","text":"Next"}""", _time.GetUtcNow().AddMinutes(1)));
+        await r.Idle();
+        r.Stop();
+        r = Runner();
+        r.Recover();
+        Assert.Equal(("r_3", PhoneResultState.Unsure), (_results[^1].Id, _results[^1].Outcome.State));
+        Assert.Equal(3, _done.Count);
+    }
+
+    [Fact]
     public async Task Crew_stopping_in_the_middle_says_unsure_and_never_does_it_twice()
     {
         var started = new TaskCompletionSource();
