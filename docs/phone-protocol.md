@@ -30,10 +30,10 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 | `project` | project id | `name, branch, state: running/stopped/failed, since, error, canRun` |
 | `output` | project id | `lines[]` (last 200, colour codes removed), `at` |
 | `thread` | thread id | `projectId, project, branch, title, state: working/asks/done/failed, status, since, updated, mode: auto/readonly, model` (`since`: when it was last asked something; `asks` without an open `ask` in its turns: it waits for a permission, which is answered on the PC only, and `status` is the sentence that says so. `ask.stop` still works) |
-| `turn` | thread id + `/` + n | `threadId, n` (grows, but numbers can be missing)`, by: me/claude, text, at, steps[], seconds, changes:[{id,title,files,added,removed,undone}], ask:{id,text,options:[{id,title,why}],answered}, done, error` |
+| `turn` | thread id + `/` + n | `threadId, n` (grows, but numbers can be missing)`, by: me/claude, text, at, steps[], seconds, changes:[{id,title,files:[{ref,name,folder,added,removed}],added,removed,undone}]` (`files` is only their number when the list doesn't fit)`, ask:{id,text,options:[{id,title,why}],answered}, done, error` |
 | `pr` | repo + `#` + number | `repo, number, title, from, into, head` (the newest commit)`, personId, who, draft, state: open/merged/closed, checks: passed/failed/running/none, conflicts, reviews:[{who,state: waiting/commented/changes/approved/again}], added, removed, updated, forMe, mine, merges[]` |
 | `prText` | pr key | `summary, files:[{ref,name,folder,added,removed}]` |
-| `diff` | ref | `name, hunks:[{head,lines:[[kind,old,new,text]]}], cut` (kind ` `, `+`, `-`; `cut:true` when only the start fits) |
+| `diff` | ref (of a pull request's file or a change's) | `name, hunks:[{head,lines:[[kind,old,new,text]]}], cut` (kind ` `, `+`, `-`; `cut:true` when only the start fits) |
 | `chat` | chat id | `name, group, personIds[], last, lastWho, at, unread` |
 | `message` | chat id + `/` + id | `chatId, personId, who, mine, at, text, pictures[], files:[{name}], issueKeys[], requestId` |
 | `meeting` | event id | `title, from, to, allDay, by, people, place, text, join, answer: none/accepted/maybe/declined/organizer, cancelled` (7 days back, 30 ahead) |
@@ -56,6 +56,7 @@ sent at most once a second, and only while a phone looks at them (`looking`: `th
 2. The PC checks `until` against its own clock (late: `result.state = late`), then writes the request id to its **own disk before doing anything**.
    An id that is already on disk is never done again. If Crew stopped in the middle, the result is `unsure` with a text that says what to check.
 3. It writes `result` (`working` when it takes over 2 seconds, then `done` or `failed` with a sentence for the person), then deletes the request.
+   `ask.send` in a thread that works is not refused: it is next in that thread, `working` with a text that says so, and `done` once Claude got it. Other requests go on meanwhile.
 4. The changed records follow by themselves. The phone may show the change at once and takes it back when the result is not `done`.
 
 | do | args | until |
