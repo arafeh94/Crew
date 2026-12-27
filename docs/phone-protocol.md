@@ -15,7 +15,7 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 
 | t | k | d |
 |---|---|---|
-| `pc` | PC id | `name, version, seenAt, on` (`on:false` is written when Crew closes) |
+| `pc` | PC id | `name, version, since, seenAt, on` (`on:false` is written when Crew closes) |
 | `me` | `me` | `personId, name, email, places[], place, clock:{state,since,place}, clockReady` |
 | `person` | person id | `name, state: in/break/out, since, place, canChat` |
 | `jira` | project key | `name, types:[{id,name}]` |
