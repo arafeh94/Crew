@@ -132,6 +132,21 @@ internal static class ChatPictures
         return null;
     }
 
+    /// <summary>A PNG as it is, with its see-through parts, when it is one and small enough; null: make it smaller (<see cref="SmallAsync"/>).</summary>
+    public static async Task<(byte[] Data, int Width, int Height)?> AsPngAsync(byte[] picture, int side, int most)
+    {
+        if (picture.Length > most || !picture.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G'])) return null;
+        try
+        {
+            using var source = new InMemoryRandomAccessStream();
+            await source.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(picture));
+            source.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(source);
+            return Math.Max(decoder.PixelWidth, decoder.PixelHeight) <= side ? (picture, (int)decoder.PixelWidth, (int)decoder.PixelHeight) : null;
+        }
+        catch (Exception ex) { Log.Write("phone: a picture can't be read: " + ex.GetType().Name); return null; }
+    }
+
     private static async Task<OutgoingPicture> OneAsync(UploadFile file, int most)
     {
         using var source = new InMemoryRandomAccessStream();

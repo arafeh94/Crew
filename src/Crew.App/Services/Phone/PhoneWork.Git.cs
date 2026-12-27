@@ -24,9 +24,10 @@ internal sealed partial class PhoneWork
     private readonly ConcurrentDictionary<string, (IReadOnlyList<string> Values, long At)> _secrets = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>What hides a project's secrets and this PC's paths in a text. Its .env files, also those its settings don't name, are read again after a minute.</summary>
-    private async Task<Func<string?, string>> SafeAsync(string repo)
+    private async Task<Func<string?, string>> SafeAsync(string repo, string? link = null)
     {
         var values = await SecretsAsync(repo);
+        foreach (var other in LinkOf(link)?.Repos.Where(r => r != repo) ?? []) values = [.. values.Union(await SecretsAsync(other))];
         return text => PhoneText.Safe(text, values, repo);
     }
 
@@ -65,7 +66,7 @@ internal sealed partial class PhoneWork
         foreach (var (repo, t) in all)
         {
             ct.ThrowIfCancellationRequested();
-            var safe = await SafeAsync(repo);
+            var safe = await SafeAsync(repo, t.Link);
             threads.Add(PhoneMap.Thread(t, to.Ids.Opaque(repo), Folder(repo), model, safe, waits.GetValueOrDefault(t.Id)));
             if (threads.Count <= ThreadsWithTurns) turns.AddRange(await TurnsAsync(repo, t, to, safe, ct));
         }
@@ -78,23 +79,29 @@ internal sealed partial class PhoneWork
 
     private async Task<IReadOnlyList<PhoneRecord>> TurnsAsync(string repo, GitThread t, PhonePublisher to, Func<string?, string> safe, CancellationToken ct)
     {
+        var from = await FilesFromAsync(repo, t, to, safe, ct);
+        return PhoneMap.Turns(t, safe, from.Commit, from.Child, i => TurnFiles(t, i, from));
+    }
+
+    /// <summary>Reads the thread's commits, so that <see cref="_commits"/> has their files.</summary>
+    private async Task ReadCommitsAsync(string repo, GitThread t, PhonePublisher to, CancellationToken ct)
+    {
         GitThread? Child(string id) => Host.GitThreads.Get(repo, id);
         var hashes = Commits(t.Turns.Concat(t.Turns.Where(x => x.Role == "agent").SelectMany(x => Child(x.Text)?.Turns ?? [])));
         foreach (var hash in hashes.Where(h => !_commits.ContainsKey(repo + "|" + h)).ToList())
         {
             try
             {
-                _commits[repo + "|" + hash] = [.. (await _git.FilesAsync(repo, hash, ct)).Select(f => new PhoneFile(CommitRef(to, repo, hash, f), f.Path, f.Added, f.Removed))];
+                _commits[repo + "|" + hash] = [.. (await _git.FilesAsync(repo, hash, ct)).Select(f => new PhoneFile(CommitRef(to, repo, hash, f), f.Path, f.Added, f.Removed, f.Status))];
             }
             catch (Exception ex) when (ex is GitException or InvalidOperationException) { _commits[repo + "|" + hash] = null; }
         }
-        return PhoneMap.Turns(t, safe, h => _commits.GetValueOrDefault(repo + "|" + h), Child);
     }
 
     private async Task<PhoneOutcome> OpenTurnsAsync(string id, PhonePublisher to, CancellationToken ct)
     {
         if (FindThread(id) is not { } at) return PhoneOutcome.Failed("This thread isn't on your PC any more.");
-        foreach (var turn in await TurnsAsync(at.Repo, at.Thread, to, await SafeAsync(at.Repo), ct)) to.Open(turn);
+        foreach (var turn in await TurnsAsync(at.Repo, at.Thread, to, await SafeAsync(at.Repo, at.Thread.Link), ct)) to.Open(turn);
         return PhoneOutcome.Done();
     }
 
@@ -102,7 +109,7 @@ internal sealed partial class PhoneWork
     {
         if (FindThread(id) is not { Thread.State: GitThreadState.Working } at) return;
         if (await PhoneService.OnUi(() => Task.FromResult(App.GitForPhone()?.PhoneLive(id))) is not { } live) return;
-        var record = PhoneMap.Writing(at.Thread, live.Text, live.Steps, live.Since, DateTimeOffset.Now, await SafeAsync(at.Repo));
+        var record = PhoneMap.Writing(at.Thread, live.Text, live.Steps, live.Since, DateTimeOffset.Now, await SafeAsync(at.Repo, at.Thread.Link));
         // Just picked up again, nothing heard yet: what the phone has of it stays.
         if (live.Text.Length == 0 && live.Steps.Count == 0 && to.Has("turn", record.Key)) return;
         to.Put(record);

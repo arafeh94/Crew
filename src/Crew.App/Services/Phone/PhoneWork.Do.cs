@@ -57,6 +57,8 @@ internal sealed partial class PhoneWork
         "diff" => OpenDiffAsync(c.Key, to, ct),
         "output" => OpenOutputAsync(c.Key, to),
         "turn" => OpenTurnsAsync(c.Key, to, ct),
+        "files" => OpenFilesAsync(c.Key, to, ct),
+        "file" => OpenFileAsync(c, to, ct),
         "message" => OpenMessagesAsync(c.Key, c.Before, to, ct),
         _ => Task.FromResult(PhoneOutcome.Failed(PhoneCommands.UpdateCrew)),
     };
@@ -142,7 +144,7 @@ internal sealed partial class PhoneWork
         return await PhoneService.OnUi(() => App.GitForPhone() is { } page ? work(page, at.Repo, at.Thread) : Task.FromResult(PhoneOutcome.Failed(NoGit)));
     }
 
-    private static async Task<PhoneOutcome> AskAsync(PhoneCommand.AskSend c, PhonePublisher to)
+    private async Task<PhoneOutcome> AskAsync(PhoneCommand.AskSend c, PhonePublisher to)
     {
         ModelRef? model = null;
         if (c.Model is { } id)
@@ -150,7 +152,16 @@ internal sealed partial class PhoneWork
             model = (await BuilderAgents.ModelsAsync()).Where(m => !m.IsAuto && !m.Decision).Select(m => new ModelRef(m.Provider, m.Model)).FirstOrDefault(m => m.Id == id);
             if (model is null && GitAssist.Model(S).Id != id) return PhoneOutcome.Failed("This model isn't on your PC any more. Choose another one.");
         }
-        var text = Words(c.Text, c.Picture);
+        string? about = null;
+        if (c.File is { } file)
+        {
+            if (await FindFileAsync(file, to, CancellationToken.None) is not { } at || c.ThreadId is { } its && at.Thread.Id != its) return PhoneOutcome.Failed(PhoneFileAccess.Gone);
+            var (open, error) = PhoneFileAccess.Open(at.File.Repo, at.File.Path);
+            if (open is null) return PhoneOutcome.Failed(error!);
+            open.Dispose();
+            about = RepoFileOps.Full(at.File.Repo, at.File.Path);
+        }
+        var text = Words(c.Text, c.Picture, about);
         if (c.ThreadId is { } thread) return await InThreadAsync(thread, (page, repo, _) => page.PhoneAskAsync(repo, thread, text, c.Mode, model));
         if (RepoOf(to, c.ProjectId!) is not { } project) return PhoneOutcome.Failed("This project isn't in Crew any more.");
         return await PhoneService.OnUi(() => App.GitForPhone() is { } page ? page.PhoneAskAsync(project, null, text, c.Mode, model) : Task.FromResult(PhoneOutcome.Failed(NoGit)));
@@ -160,17 +171,18 @@ internal sealed partial class PhoneWork
     /// The message as the box sends it: with a picture, its list of attached files. Such a list in the phone's own words is
     /// only words, so a phone can't have a file of this PC read by naming it.
     /// </summary>
-    private static string Words(string text, PhonePicture? picture)
+    /// <param name="about">The project's file the message is about: found and checked on this PC.</param>
+    private static string Words(string text, PhonePicture? picture, string? about = null)
     {
         text = text.Replace(AgentAttachments.Heading, "Attached files:", StringComparison.OrdinalIgnoreCase);
-        if (picture is null) return text;
+        if (picture is null) return about is null ? text : text + "\n\n" + AgentAttachments.Heading + "\n- " + about;
         var folder = Path.Combine(Paths.LocalState, "phone", "pictures");
         Directory.CreateDirectory(folder);
         foreach (var old in new DirectoryInfo(folder).EnumerateFiles("*.jpg").Where(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-30)).ToList())
             try { old.Delete(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".jpg");
         File.WriteAllBytes(path, picture.Data);
-        return (text.Length > 0 ? text : "Look at the attached picture.") + "\n\n" + AgentAttachments.Heading + "\n- " + path;
+        return (text.Length > 0 ? text : "Look at the attached picture.") + "\n\n" + AgentAttachments.Heading + "\n- " + path + (about is null ? "" : "\n- " + about);
     }
 
     private static Task<PhoneOutcome> AnswerAsync(PhoneCommand.AskAnswer c) => InThreadAsync(c.ThreadId, (page, repo, thread) =>

@@ -2082,30 +2082,76 @@
       H().onTheme(() => { readColors(); if (model) { cache.clear(); redraw(); renderInspect(); if (player) player.refresh(); } });
     }
 
+    async function openUnseen(bytes) {
+      model = await opts.load(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)), null);
+      clearImages();
+      await loadFonts();
+    }
+
+    const PAD = 24;
+    const boundsOf = (ids) => {
+      const b = D.unionBounds(ids.map((id) => D.drawnBounds(model, id)));
+      return b && b[2] > 0 && b[3] > 0 ? b : null;
+    };
+    const scaleOf = (b, side) => Math.min(2, side / (Math.max(b[2], b[3]) + 2 * PAD));
+
+    /** These layers of a page on a canvas of their own, its longest side at most `side`; null when they show nothing. */
+    async function paint(ids, p, side) {
+      const b = boundsOf(ids);
+      if (!b) return null;
+      const s = scaleOf(b, side);
+      for (const id of ids) await imagesReady(id);
+      const c = doc.createElement("canvas");
+      c.width = Math.max(1, Math.round((b[2] + 2 * PAD) * s));
+      c.height = Math.max(1, Math.round((b[3] + 2 * PAD) * s));
+      c.scale = s;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = p.background ? D.rgba(p.background) : "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      for (const id of ids) renderer.draw(ctx, model, id, [s, 0, 0, s, (PAD - b[0]) * s, (PAD - b[1]) * s], [0, 0, c.width, c.height], null);
+      return c;
+    }
+
+    /**
+     * One page of a design as a PNG, for Crew on the phone, with the list of them all: each page that shows something, and
+     * after one too big to read as a whole, its frames one by one. n: which of the list, from 1.
+     */
+    async function onePage(bytes, n, side, most) {
+      await openUnseen(bytes);
+      const list = [];
+      for (const p of model.pages) {
+        const ids = p.children.filter((id) => (model.nodes.get(id) || {}).visible);
+        const b = boundsOf(ids);
+        if (!b) continue;
+        list.push({ name: p.name || "Page", ids, p, b });
+        if (scaleOf(b, side) >= 0.6 || ids.length < 2) continue;
+        for (const id of ids) {
+          const one = boundsOf([id]);
+          if (one && Math.min(one[2], one[3]) >= 64) list.push({ name: `${p.name || "Page"} / ${model.nodes.get(id).name || "Frame"}`, ids: [id], p, b: one }); // the screens, not their labels
+        }
+      }
+      if (!list.length) throw new Error("The design is empty: no page has a visible layer.");
+      list.length = Math.min(list.length, most);
+      const at = list[n - 1];
+      const pages = list.map((x) => ({ name: x.name, w: Math.round(x.b[2]), h: Math.round(x.b[3]) }));
+      if (!at) return { pages };
+      const c = await paint(at.ids, at.p, side);
+      return { pages, data: c.toDataURL("image/png") };
+    }
+    self.CrewDesignPage = onePage;
+
     /**
      * What a design looks like, for Crew to show the agent that made it: PNGs as data URLs. Each page whole; one so big
      * that it would be too small to read also frame by frame. bytes: the file, as base64. Nothing shows on this page.
      */
     async function pictures(bytes, side, most) {
-      model = await opts.load(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)), null);
-      clearImages();
-      await loadFonts();
+      await openUnseen(bytes);
       const out = [];
       const shoot = async (name, ids, p) => {
-        const b = D.unionBounds(ids.map((id) => D.drawnBounds(model, id)));
-        if (!b || b[2] <= 0 || b[3] <= 0) return 1;
-        const pad = 24, w = b[2] + 2 * pad, h = b[3] + 2 * pad;
-        const s = Math.min(2, side / Math.max(w, h));
-        for (const id of ids) await imagesReady(id);
-        const c = doc.createElement("canvas");
-        c.width = Math.max(1, Math.round(w * s));
-        c.height = Math.max(1, Math.round(h * s));
-        const ctx = c.getContext("2d");
-        ctx.fillStyle = p.background ? D.rgba(p.background) : "#ffffff";
-        ctx.fillRect(0, 0, c.width, c.height);
-        for (const id of ids) renderer.draw(ctx, model, id, [s, 0, 0, s, (pad - b[0]) * s, (pad - b[1]) * s], [0, 0, c.width, c.height], null);
+        const c = await paint(ids, p, side);
+        if (!c) return 1;
         out.push({ name, data: c.toDataURL("image/png") });
-        return s;
+        return c.scale;
       };
       for (const p of model.pages) {
         const ids = p.children.filter((id) => (model.nodes.get(id) || {}).visible);
