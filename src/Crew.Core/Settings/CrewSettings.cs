@@ -352,6 +352,9 @@ public class CrewSettings
     /// <summary>How many agents Ask Claude may have at once for parts of its work; 0: it works alone.</summary>
     public int GitAskAgents { get; set; } = 3;
 
+    /// <summary>Ask Claude gives its agents a part of every question; else only for big work, or when they're asked for.</summary>
+    public bool GitAskAgentsAlways { get; set; }
+
     /// <summary>Those agents: their names, roles and models (<see cref="Git.AgentTeam"/>). More than work now are kept for when they do.</summary>
     public List<Git.AgentMember> GitAskTeam { get; set; } = [];
 

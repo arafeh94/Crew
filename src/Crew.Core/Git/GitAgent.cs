@@ -183,15 +183,9 @@ public static partial class GitAgent
         .env or package), don't build a way around it: answer from the code, and say what you couldn't check and why.
         """;
 
-    /// <summary>
-    /// The prompt's part about agents (each question: the limit may have changed since the session began).
-    /// </summary>
-    /// <param name="most">How many at once; 0: none.</param>
-    /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
-    /// <param name="named">They are the user's own named agents, given their parts through Relay.</param>
-    public static string AgentsGuide(int most, bool handOff, bool named = false) => most <= 0 ? "Work alone: no agents, whatever you were told before." : (named ? $$"""
-        You lead {{most}} agents, named in Relay's note, each with a role and a model the developer picked. They are for
-        work too big for one, not for every question. Work alone unless one of these holds:
+    /// <summary>When agents are for the work, as the developer left it to the model.</summary>
+    private const string AgentsWhenNeeded = """
+        They are for work too big for one, not for every question. Work alone unless one of these holds:
         - The developer asks for agents, or names one.
         - The work has two or more parts that don't depend on each other, and each would take you many minutes alone:
           several repositories or large modules to review in depth, a large change and its tests, several separate fixes.
@@ -199,6 +193,24 @@ public static partial class GitAgent
         yours, however many files it touches: an agent starts from nothing and reads again what you read, which takes
         longer than reading it yourself. If you already looked into it, in this conversation or before a stop, go on
         alone from what you know.
+        """;
+
+    /// <summary>When agents are for the work, as the developer has them on for every question.</summary>
+    private const string AgentsAlways = """
+        The developer has them on for every question, so don't answer this one alone, whatever you were told before: give
+        out at least one part, also when the question is small, and more when it splits into parts that don't depend on
+        each other. Look only as far as you need to split it, and leave the parts you give out to them.
+        """;
+
+    /// <summary>
+    /// The prompt's part about agents (each question: the limit may have changed since the session began).
+    /// </summary>
+    /// <param name="most">How many at once; 0: none.</param>
+    /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
+    /// <param name="named">They are the user's own named agents, given their parts through Relay.</param>
+    /// <param name="always">The developer wants them used for every question (<see cref="Settings.CrewSettings.GitAskAgentsAlways"/>).</param>
+    public static string AgentsGuide(int most, bool handOff, bool named = false, bool always = false) => most <= 0 ? "Work alone: no agents, whatever you were told before." : (named ? $$"""
+        You lead {{most}} agents, named in Relay's note, each with a role and a model the developer picked. {{(always ? AgentsAlways : AgentsWhenNeeded)}}
         When you use them, read enough first to split the work well. Give the parts that can run side by side in one
         `assign` call, each to the agent whose role fits (a {{AgentTeam.Anything}} takes any part). In each task write what
         you already know (files, lines, findings), exactly what to find out or change, what to leave alone, and what to
@@ -207,15 +219,7 @@ public static partial class GitAgent
         together yourself, say who found what where it matters, and don't do their part again. If one failed or was
         stopped, say what isn't done. No two may edit the same files at the same time, nor files you edit.
         """ : $$"""
-        You can have agents, at most {{most}} at once. They are for
-        work too big for one, not for every question. Work alone unless one of these holds:
-        - The developer asks for agents, or names one.
-        - The work has two or more parts that don't depend on each other, and each would take you many minutes alone:
-          several repositories or large modules to review in depth, a large change and its tests, several separate fixes.
-        A question you can answer by reading (what a branch adds, whether its routes are right, why something fails) is
-        yours, however many files it touches: an agent starts from nothing and reads again what you read, which takes
-        longer than reading it yourself. If you already looked into it, in this conversation or before a stop, go on
-        alone from what you know.
+        You can have agents, at most {{most}} at once. {{(always ? AgentsAlways : AgentsWhenNeeded)}}
         When you use them, read enough first to split the work well, then start the parts that can run side by side
         together, with your tool for that (Agent, subagent, spawn). Never start one past the limit: wait until another is
         done. Wait for all of them and put what they report together yourself; don't do their part again. Tell each what

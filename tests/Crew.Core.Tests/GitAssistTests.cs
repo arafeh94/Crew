@@ -82,6 +82,27 @@ public class GitAssistTests
         Assert.Contains("alone from what you know", told); // what it read before a stop isn't handed to one that starts over
         Assert.Contains("you already know (files, lines, findings)", told);
         Assert.StartsWith("Work alone: no agents", GitAgent.AgentsGuide(0, handOff: true, named));
+
+        var always = GitAgent.AgentsGuide(3, handOff: false, named, always: true);
+        Assert.Contains("don't answer this one alone", always);
+        Assert.DoesNotContain("Work alone unless", always);
+        Assert.StartsWith("Work alone: no agents", GitAgent.AgentsGuide(0, handOff: true, named, always: true)); // Off wins
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Agents_on_for_every_question_are_said_in_a_new_session_and_in_one_carried_on(bool carried)
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var s = new Crew.Core.Settings.CrewSettings { GitAskAgentsAlways = true };
+        s.SetJobModel(AiJob.Git, new ModelRef("claude-work", "claude-sonnet-5-6"));
+        var session = carried ? new GitSession("s1", "claude-work", "claude-sonnet-5-6", "auto", DateTimeOffset.Now, 1000) : null;
+        AskRequest? got = null;
+        await GitAssist.AskAsync(new Heard(r => { got = r; return new AskResult("""{"answer":"ok"}""", null, "claude-work", "claude-sonnet-5-6", null, 1); }),
+            state, [], "check it", s, CancellationToken.None, folder: "C:/repo", session: session, live: new GitAskLive(_ => true) { Leads = _ => true });
+        Assert.Equal(carried ? "s1" : null, got!.Session);
+        Assert.Contains("don't answer this one alone", got.Prompt);
     }
 
     [Fact]

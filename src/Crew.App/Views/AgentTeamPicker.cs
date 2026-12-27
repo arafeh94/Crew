@@ -12,7 +12,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude's agents, in its box after the model: how many may work at once, and who they are
+/// Ask Claude's agents, in its box after the model: when it uses them, how many may work at once, and who they are
 /// (<see cref="AgentTeam"/>). A click on one opens it, in the same popup, to change its name, role or model.
 /// Everything is saved as it's changed, for every thread's next question.
 /// </summary>
@@ -28,6 +28,9 @@ internal sealed class AgentTeamPicker
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
     private readonly Grid _pages = new() { Width = Wide };
     private readonly StackPanel _home = new() { Spacing = 8 };
+    private readonly Segments _when = new([("", "Off"), ("", "When needed"), ("", "Always")], new Thickness(2, 0, 2, 0));
+    private readonly TextBlock _says = Words(12.5, Theme.Current.Text2);
+    private readonly Grid _atOnce = new() { Margin = new Thickness(10, 4, 2, 0) };
     private readonly StackPanel _people = new() { Spacing = 2 };
     private readonly List<PersonRow> _rows = [];
     private readonly TextBlock _amount = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Width = 32, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -37,6 +40,11 @@ internal sealed class AgentTeamPicker
     private readonly AgentPage _agent;
     private Dictionary<string, ModelRef> _refs = [];
     private int _of;
+    /// <summary>How many there were before Off, for when they're back.</summary>
+    private int _before = 3;
+    /// <summary>The button's fill: tinted while every question uses them, so it's seen in a narrow box too.</summary>
+    private readonly SolidColorBrush _fill = Theme.B(Theme.Current.Card2, 0);
+    private bool _narrow;
     private ModelRef _chat = new(null, null);
     private bool _leads;
 
@@ -48,22 +56,27 @@ internal sealed class AgentTeamPicker
         var p = Theme.Current;
         _button = PickerButton(AgentsBlock.Mark(p.AccentText), _count);
         var clear = Theme.B(p.Card2, 0);
-        Paint(_button, clear, Theme.Soft(p.Text3), Theme.Soft(p.Text3), Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
+        Paint(_button, _fill, Theme.Soft(p.Text3), Theme.Soft(p.Text3), Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
         _button.Padding = new Thickness(7, 0, 7, 0);
         ((StackPanel)_button.Content).Spacing = 5;
-        Named(_button, "Agents at once");
 
         _amount.Foreground = Theme.B(p.Text1);
         _fewer.Click += (_, _) => Count(-1);
         _more.Click += (_, _) => Count(1);
-        var head = new Grid { Margin = new Thickness(10, 0, 2, 0) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _when.Picked += i => Save(i == 0 ? 0 : Most == 0 ? _before : Most, i == 2);
+        _atOnce.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _atOnce.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var stepper = new StackPanel { Orientation = Orientation.Horizontal, Children = { _fewer, _amount, _more } };
         Grid.SetColumn(stepper, 1);
-        head.Children.Add(Title("Agents"));
-        head.Children.Add(stepper);
-        _home.Children.Add(head);
+        _atOnce.Children.Add(new TextBlock { Text = "At once", FontSize = 13, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center });
+        _atOnce.Children.Add(stepper);
+        var title = Title("Agents");
+        title.Margin = new Thickness(10, 2, 0, 0);
+        _says.Margin = new Thickness(10, 0, 10, 0);
+        _home.Children.Add(title);
+        _home.Children.Add(_when.Root);
+        _home.Children.Add(_says);
+        _home.Children.Add(_atOnce);
         _home.Children.Add(new ScrollViewer { Content = _people, MaxHeight = 480, HorizontalScrollMode = ScrollMode.Disabled });
 
         _agent = new AgentPage(this);
@@ -93,6 +106,7 @@ internal sealed class AgentTeamPicker
             },
         };
         _flyout.Opening += (_, _) => Home();
+        _flyout.Opened += (_, _) => _when.Focus(); // on what's picked: Enter then changes nothing
         _flyout.Closed += (_, _) => _agent.Rename(); // a name being typed
         _button.Flyout = _flyout;
     }
@@ -101,10 +115,20 @@ internal sealed class AgentTeamPicker
 
     private int Most => Math.Clamp(_host.Settings.GitAskAgents, 0, GitAgent.MaxAgents);
 
-    private void Count(int by)
+    /// <summary>A narrow box: the button leaves out "Always", so the model's name beside it has room.</summary>
+    public void Narrow(bool narrow)
     {
-        var next = Most + by;
-        _host.SaveGitAskAgents(next < Fewest ? by > 0 ? Fewest : 0 : Math.Min(next, GitAgent.MaxAgents));
+        if (_narrow == narrow) return;
+        _narrow = narrow;
+        Show(_chat, _leads);
+    }
+
+    private void Count(int by) => Save(Math.Clamp(Most + by, Fewest, GitAgent.MaxAgents), _host.Settings.GitAskAgentsAlways);
+
+    private void Save(int most, bool always)
+    {
+        if (most == 0) _before = Math.Max(Most, Fewest);
+        _host.SaveGitAskAgents(most, always);
         Show(_chat, _leads);
     }
 
@@ -115,8 +139,15 @@ internal sealed class AgentTeamPicker
     {
         (_chat, _leads) = (chat, leads);
         var most = Most;
-        _amount.Text = _count.Text = most == 0 ? "Off" : most.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _fewer.IsEnabled = most > 0;
+        var always = most > 0 && _host.Settings.GitAskAgentsAlways;
+        _amount.Text = most.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _count.Text = most == 0 ? "Off" : always && !_narrow ? _amount.Text + " · Always" : _amount.Text;
+        _fill.Color = (always ? Theme.Soft(Theme.Current.AccentText) : Theme.B(Theme.Current.Card2, 0)).Color;
+        Named(_button, most == 0 ? "Agents, off" : always ? $"Agents, {most}, always" : $"Agents, {most}");
+        _when.Select(most == 0 ? 0 : always ? 2 : 1);
+        _says.Text = most == 0 ? "Claude works alone." : always ? "Every question is shared out. Takes longer." : "For big work, or when you ask for them.";
+        _atOnce.Visibility = most > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _fewer.IsEnabled = most > Fewest;
         _more.IsEnabled = most < GitAgent.MaxAgents;
         if (leads && Team.Count < most) _host.SaveGitAskTeam(AgentTeam.Filled(Team, most, Random.Shared));
         var shown = leads ? most : 0;
