@@ -1,0 +1,35 @@
+/* A document on a page as wide as a phone: a paper's own colours, as in Crew's Word viewer, whatever the theme. */
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:#1f1f1f;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#paper{font-family:Aptos,Calibri,"Segoe UI",sans-serif}
+
+.word{width:360px;font-size:15px;line-height:1.45;overflow-wrap:break-word}
+.word>:first-child{margin-top:0}
+.word h1,.word h2,.word h3,.word h4,.word h5,.word h6{color:#0f2f57;line-height:1.25;margin:1.1em 0 .45em;font-weight:600;break-after:avoid}
+.word h1{font-size:24px}.word h2{font-size:20px}.word h3{font-size:17px}.word h4,.word h5,.word h6{font-size:15px}
+.word p{margin:0 0 .7em;orphans:2;widows:2}
+.word p,.word li,.word td,.word th,.word h1,.word h2,.word h3,.word h4{unicode-bidi:plaintext;text-align:start}
+.word a{color:#0b57d0}
+.word img{max-width:100%;max-height:540px;height:auto;object-fit:contain;break-inside:avoid}
+.word .gone{display:inline-block;padding:10px 14px;border:1px solid #c9c9c9;border-radius:4px;color:#5c5c5c;font-size:13px}
+.word table{border-collapse:collapse;margin:0 0 1em;max-width:100%;font-size:13.5px}
+.word tr{break-inside:avoid}
+.word td,.word th{border:1px solid #c9c9c9;padding:4px 6px;vertical-align:top}
+.word th{background:#f2f2f2}
+.word table p{margin:0}
+.word ul,.word ol{margin:0 0 .7em;padding-left:1.6em}
+.word blockquote{margin:0 0 .7em;padding-left:1em;border-left:3px solid #c9c9c9;color:#444}
+.word sup,.word sub{line-height:0}
+
+.part{overflow:hidden;break-after:page;break-inside:avoid;background:#fff}
+.part:last-child{break-after:auto}
+.part table{border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13px;line-height:18px}
+.part td,.part th{padding:3px 2px;white-space:nowrap;height:26px;padding:3px 7px;border-right:1px solid #d9d9d9;border-bottom:1px solid #d9d9d9;vertical-align:bottom;overflow:hidden}
+.part td>div{white-space:pre-wrap;overflow-wrap:anywhere;max-height:252px;overflow:hidden;unicode-bidi:plaintext;text-align:start}
+.part th{padding:3px 2px;white-space:nowrap;background:#f0f0f0;color:#5c5c5c;font-weight:400;font-size:12px;text-align:center;vertical-align:middle}
+.part thead th{height:24px;font-weight:600}
+.part .r>div{text-align:right;font-variant-numeric:tabular-nums}
+.part .c>div{text-align:center}
+.part .f>div{color:#5c5c5c;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+.part .e>div{color:#b3261e}
+.part p{margin:0;padding:8px;color:#5c5c5c;font-size:13px;line-height:20px;text-align:center}
