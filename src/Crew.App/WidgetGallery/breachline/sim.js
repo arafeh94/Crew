@@ -11,8 +11,8 @@
     shrike: { name: "Shrike", kind: "heavy", slot: 2, price: 650, note: "Slow, hits hard", dmg: 54, rate: 2.7, mag: 8, extra: 32, load: 2, spread: .007, move: .04, kick: .034, far: 34, speed: .98, semi: true },
     swift: { name: "Swift", kind: "smg", slot: 1, price: 1250, note: "Fast on the move", dmg: 23, rate: 13.2, mag: 28, extra: 112, load: 2, spread: .014, move: .016, kick: .009, far: 18, speed: .99 },
     bittern: { name: "Bittern", kind: "shot", slot: 1, price: 1700, note: "Doorways", dmg: 15, pellets: 9, rate: 1.25, mag: 6, extra: 30, load: 2.8, spread: .055, move: .012, kick: .05, far: 9, speed: .95, semi: true },
-    kestrel: { name: "Kestrel", kind: "rifle", slot: 1, price: 2800, note: "All-round", dmg: 33, rate: 10.4, mag: 30, extra: 90, load: 2.3, spread: .0045, move: .05, kick: .0125, far: 55, speed: .92 },
-    heron: { name: "Heron", kind: "long", slot: 1, price: 4600, note: "Scoped, one shot", dmg: 112, rate: .75, mag: 5, extra: 20, load: 3.2, spread: .05, zoomSpread: .0006, move: .09, kick: .06, far: 200, speed: .84, semi: true, zoom: true },
+    kestrel: { name: "Kestrel", kind: "rifle", slot: 1, price: 2800, note: "All-round, red dot", dmg: 33, rate: 10.4, mag: 30, extra: 90, load: 2.3, spread: .0045, zoomSpread: .0016, dot: 1, move: .05, kick: .0125, far: 55, speed: .92 },
+    heron: { name: "Heron", kind: "long", slot: 1, price: 4600, note: "Scoped, one shot", dmg: 112, rate: .75, mag: 5, extra: 20, load: 3.2, spread: .05, zoomSpread: .0006, move: .09, kick: .06, far: 200, speed: .84, semi: true, zoom: 2 },
   };
   const GEAR = { vest: { name: "Vest", kind: "vest", price: 700, note: "Body armour" }, smoke: { name: "Smoke", kind: "smoke", price: 300, note: "Blocks sight", max: 1 }, flare: { name: "Flare", kind: "flash", price: 250, note: "Blinds briefly", max: 2 }, ember: { name: "Ember", kind: "burn", price: 450, note: "Burning ground", max: 1 } };
   const THROW = ["smoke", "flare", "ember"];
@@ -125,7 +125,7 @@
     if (s.ammo <= 0) { p.cool = .25; if (s.left > 0) startLoad(g, p); else say(g, "click", { who: p.id }); return; }
     s.ammo--; p.cool = 1 / G.rate; const sp = Math.hypot(p.vx, p.vz) / RUN, spread = (p.zoom && G.zoomSpread !== undefined ? G.zoomSpread : G.spread) * (1 - .35 * p.low) + G.move * Math.max(0, sp - .3) + (p.floor ? 0 : .09) + (G.pellets ? 0 : p.heat * .0022);
     const ends = []; for (let i = 0; i < (G.pellets || 1); i++) { const a = g.rnd() * 6.283, r = Math.sqrt(g.rnd()) * spread, [dx, dy, dz] = aim(p.yaw + p.punchX + Math.cos(a) * r, clamp(p.pitch + p.punch + Math.sin(a) * r, -1.55, 1.55)); ends.push(bullet(g, p, dx, dy, dz, G)); }
-    p.punch += G.kick * (p.heat < 8 ? 1 : .35); p.punchX += G.kick * .55 * Math.sin(p.heat * .72 + 1) * (p.heat > 4 ? 1 : .3); p.heat = Math.min(16, p.heat + 1); if (G.zoom) p.zoom = false;
+    p.punch += G.kick * (p.heat < 8 ? 1 : .35) * (p.zoom && G.dot ? .75 : 1); p.punchX += G.kick * .55 * Math.sin(p.heat * .72 + 1) * (p.heat > 4 ? 1 : .3); p.heat = Math.min(16, p.heat + 1); if (G.zoom) p.zoom = false;
     noise(g, p.x, p.z, p.team, G.quiet ? 14 : 45); say(g, "shot", { who: p.id, gun: s.id, ends });
   }
   const startLoad = (g, p) => { const s = gun(p), G = GUNS[s.id]; if (p.load > 0 || s.ammo >= G.mag || s.left <= 0) return; p.load = G.load; p.zoom = false; say(g, "load", { who: p.id, gun: s.id }); };
@@ -137,7 +137,7 @@
     const want = inp.crouch ? 1 : 0; if (want > p.low) p.low = Math.min(1, p.low + dt * 6); else if (want < p.low && !hit(w, p.x, p.y + .01, p.z, Math.min(TALL, tall(p) + dt * 5))) p.low = Math.max(0, p.low - dt * 6);
     let f = clamp(inp.f || 0, -1, 1), s = clamp(inp.s || 0, -1, 1); const l = Math.hypot(f, s); if (l > 1) { f /= l; s /= l; } if (frozen || busy) f = s = 0;
     const wet = g.map.flood && Maps.inside(g.map.flood, p.x / w.S, p.z / w.S) && p.y < g.twist.water - .3;
-    const top = RUN * G.speed * (inp.walk ? .5 : 1) * (1 - .55 * p.low) * (p.zoom ? .5 : 1) * (wet ? .4 : 1), sn = Math.sin(p.yaw), cs = Math.cos(p.yaw), tx = (-sn * f + cs * s) * top, tz = (-cs * f - sn * s) * top, k = Math.min(1, dt * (p.floor ? 11 : 1.8));
+    const top = RUN * G.speed * (inp.walk ? .5 : 1) * (1 - .55 * p.low) * (p.zoom ? G.dot ? .7 : .5 : 1) * (wet ? .4 : 1), sn = Math.sin(p.yaw), cs = Math.cos(p.yaw), tx = (-sn * f + cs * s) * top, tz = (-cs * f - sn * s) * top, k = Math.min(1, dt * (p.floor ? 11 : 1.8));
     p.vx += (tx - p.vx) * k; p.vz += (tz - p.vz) * k; if (inp.jump && p.floor && !frozen && !busy && !p.jumped) { p.vy = JUMP; p.floor = false; p.jumped = true; } if (!inp.jump) p.jumped = false;
     slide(w, p, dt); if (p.landed > 6.5) hurt(g, p, (p.landed - 6.5) * 11, null, "fall"); p.landed = 0;
     if (wet) hurt(g, p, 14 * dt, null, "water");
@@ -145,7 +145,7 @@
     // hands
     p.cool -= dt; p.swap = Math.max(0, p.swap - dt); p.blind = Math.max(0, p.blind - dt); p.heat = Math.max(0, p.heat - dt * 7); p.punch *= Math.exp(-dt * 6); p.punchX *= Math.exp(-dt * 6);
     if (inp.slot && inp.slot !== p.slot && p.guns[inp.slot]) { p.slot = inp.slot; p.swap = .45; p.load = 0; p.zoom = false; p.heat = 0; p.pick = null; }
-    if (inp.pick && (p.gear[inp.pick] || 0) > 0) { p.pick = inp.pick; p.zoom = false; p.load = 0; } if (inp.zoom !== undefined) p.zoom = !!(G.zoom && inp.zoom && p.load <= 0 && p.cool <= .6 && !p.pick);
+    if (inp.pick && (p.gear[inp.pick] || 0) > 0) { p.pick = inp.pick; p.zoom = false; p.load = 0; } if (inp.zoom !== undefined) p.zoom = inp.zoom && p.load <= 0 && p.cool <= .6 && !p.pick ? Math.min(+inp.zoom, G.zoom || G.dot || 0) : 0;   // 1 or 2: how near a scope looks; a red dot has one
     if (p.load > 0) { p.load -= dt; if (p.load <= 0) { const q = gun(p), n = Math.min(GUNS[q.id].mag - q.ammo, q.left); q.ammo += n; q.left -= n; } }
     if (inp.reload && !p.pick) startLoad(g, p); if (!inp.fire) p.held = false; else if (!frozen && !busy) { if (p.pick) { if (!p.held && p.swap <= 0) { p.held = true; toss(g, p, p.pick); } } else shoot(g, p, inp); }
     use(g, p, inp, dt);
