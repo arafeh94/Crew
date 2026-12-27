@@ -109,6 +109,17 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Widget versions:** a change to a gallery widget's files bumps the `version` in its `meta.json` (1.0 → 1.1; 2.0
   for a big change). Each widget shows it beside its name, and the gallery card shows it. When Crew starts, an
   installed widget nobody changed takes the new gallery files by itself; one with edits shows **Update** on its card.
+- **Games' assets are not in git.** The pictures, models and fonts of Greenhollow, Lanternfall, Tidekeep and Maskbreaker
+  (`src/Crew.App/WidgetGallery/<game>/assets/`) are one zip per game on the owner's server, ocivm0; the game's
+  `meta.json` names it (`assets`: address, sha256, size), and Crew downloads it when the game is installed. They are
+  git-ignored and never packaged with Crew. On a fresh clone, run `python build/widget-assets.py pull` to get them (the
+  tests that need them are skipped until then). After changing a game's assets: bump its `version`, run `python
+  build/widget-assets.py pack <game>`, then `push <game>` (needs ssh access to the server, so the owner does it), and
+  commit `meta.json`. Push before the commit reaches `main`, or installing the game fails. A pack on the server never
+  changes and is never deleted while an installed Crew may still ask for it: other assets make a new name. The address
+  is public, so nothing private goes into `assets/`. Licence and credit texts stay in git too, beside the game's code.
+  Another widget's files belong in git as before; one with large assets can use the same way (an `assets/` folder, then
+  `pack`).
 - **File handlers:** the Git tab's Files opens files with viewers (Markdown, PDF, Word, images …) and colours code
   with language packs, both from the Marketplace. Each is a folder in `src/Crew.App/HandlerGallery/<slug>/`: `meta.json`
   (name, version, `type` viewer or language, the extensions and file names it takes) with `index.html` for a viewer

@@ -42,16 +42,21 @@ public sealed partial class MainWindow
         };
         Hook(() => host.ButtonsChanged += CardButtonsChanged, () => host.ButtonsChanged -= CardButtonsChanged);
         // A new Crew carries new gallery files: widgets installed from the gallery that nobody changed take them now.
+        // One whose assets have to be downloaded first keeps its old copy for now (WidgetUpdates, below).
+        WidgetUpdates.Clean();
+        var gallery = WidgetUpdates.Gallery();
+        var updates = new List<(string Id, GalleryItem Item)>();
+        var preinstalled = new List<GalleryItem>();
         try
         {
-            var updated = host.Store.UpdateFromGallery(Crew.Core.Widgets.Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery")));
+            var updated = host.Store.UpdateFromGallery(gallery, WidgetUpdates.Packs, updates);
             if (updated.Count > 0) Log.Write($"widgets: updated from the gallery: {string.Join(", ", updated)}");
         }
         catch (Exception ex) { Log.Write($"widgets: update from the gallery: {ex.Message}"); }
         // Gallery widgets marked preinstalled: put in once, the first start that has them (one removed stays removed).
         try
         {
-            var added = host.Store.InstallPreinstalled(Crew.Core.Widgets.Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery")));
+            var added = host.Store.InstallPreinstalled(gallery, WidgetUpdates.Packs, preinstalled);
             if (added.Count > 0) Log.Write($"widgets: preinstalled: {string.Join(", ", added)}");
         }
         catch (Exception ex) { Log.Write($"widgets: preinstall: {ex.Message}"); }
@@ -61,6 +66,7 @@ public sealed partial class MainWindow
         foreach (var id in _widgetPins.Pinned) AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select: false);
         foreach (var info in saved.Where(i => !_widgetPins.IsPinned(i.Id)))
             AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
+        WidgetUpdates.Start(updates, preinstalled);
     }
 
     /// <summary>Pinned in the sidebar: installed (saved) and among the pins. One being built isn't until it's saved.</summary>
@@ -117,6 +123,12 @@ public sealed partial class MainWindow
         page.Reinstalled();
         if (select) OpenWidget(id);
     }
+
+    /// <summary>The user has this widget open, or had it since it loaded: not one to change under them.</summary>
+    public bool WidgetInUse(string id) => _widgetPages.Values.FirstOrDefault(p => p.Id == id) is { InUse: true };
+
+    /// <summary>A background update replaced its files: its page loads them if it's running, nothing comes to the front.</summary>
+    public void WidgetUpdated(string id) => _widgetPages.Values.FirstOrDefault(p => p.Id == id)?.Updated();
 
     public void SelectWidget(string id) => OpenWidget(id);
 

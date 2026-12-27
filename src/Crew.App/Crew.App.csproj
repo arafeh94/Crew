@@ -32,7 +32,8 @@
     <Content Include="Assets\**\*" />
     <Content Include="Widget\Templates\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Public\**\*" />
-    <Content Include="WidgetGallery\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Without the games' assets/: Crew downloads those from ocivm0 when a game is installed (build\widget-assets.py). -->
+    <Content Include="WidgetGallery\**\*" Exclude="WidgetGallery\*\assets\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Marketplace's file handlers (viewers and language packs for the Git tab's Files), installed from here. -->
     <Content Include="HandlerGallery\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Diff tab's line view (Monaco), served at https://diff.crew/: the page and its bundle, not its sources. -->

@@ -126,31 +126,114 @@ internal static class GalleryCards
         Raise(item.Slug);
     }
 
-    private static void Raise(string slug)
+    internal static void Raise(string slug)
     {
         _changes++;
         Changed?.Invoke(slug);
     }
 
-    /// <summary>Installs a gallery widget (a pinned tab, brought to the front when <paramref name="select"/>). Its id.</summary>
-    internal static string Install(GalleryItem item, bool select)
+    // ---- Installs under way: one per widget, whichever view it was started from; every view's button shows it ----
+
+    private sealed class Work
     {
-        if (IsHandler(item)) { InstallHandler(item); return ""; }
-        var id = WidgetHost.Instance.Store.Install(item.Dir).Id;
-        App.ShowInstalledWidget(id, select);
-        Raise(item.Slug);
-        return id;
+        public string? Label;
     }
 
-    /// <summary>Puts the gallery's copy over the installed one (Update, Reinstall): its id, or null if it's gone.</summary>
-    internal static string? Reinstall(GalleryItem item, bool select)
+    private static readonly Dictionary<string, Work> _work = [];
+    private static event Action<string>? WorkChanged;
+
+    /// <summary>The widget is being installed or updated: its buttons wait.</summary>
+    internal static bool Busy(GalleryItem item) => _work.ContainsKey(item.Slug);
+
+    /// <summary>What the button says meanwhile ("Downloading 45%"), or null to keep its own label.</summary>
+    internal static string? WorkLabel(GalleryItem item) => _work.GetValueOrDefault(item.Slug)?.Label;
+
+    /// <summary>Runs <paramref name="show"/> when <paramref name="element"/> comes on screen and, while it's there, at each step of the widget's install.</summary>
+    internal static void FollowWork(FrameworkElement element, GalleryItem item, Action show)
     {
-        if (IsHandler(item)) { InstallHandler(item); return ""; }
+        void On(string slug) { if (slug == item.Slug) show(); }
+        element.Loaded += (_, _) =>
+        {
+            WorkChanged -= On;
+            WorkChanged += On;
+            show();
+        };
+        element.Unloaded += (_, _) => WorkChanged -= On;
+    }
+
+    private static void Step(GalleryItem item, Work work, string? label)
+    {
+        if (!ReferenceEquals(_work.GetValueOrDefault(item.Slug), work) || work.Label == label) return; // a late report of one that ended
+        work.Label = label;
+        WorkChanged?.Invoke(item.Slug);
+    }
+
+    /// <summary>A download's percent, said on the UI thread.</summary>
+    private sealed class Percent(Action<int> say) : IProgress<int>
+    {
+        public void Report(int value) => App.RunOnUi(() => say(value));
+    }
+
+    /// <summary>
+    /// Install, Update and Reinstall, from any view: gets the widget ready (its assets downloaded), puts it in and, while
+    /// <paramref name="page"/> (what the click was on, not something an install redraws) is still there, calls
+    /// <paramref name="installed"/> with its id ("" for a file handler). A failure is a toast, and changes nothing.
+    /// </summary>
+    /// <param name="select">Brings the widget's tab to the front, if the user is still on the page.</param>
+    internal static async void Get(GalleryItem item, FrameworkElement page, bool select, Action<string> installed)
+    {
+        try
+        {
+            if (IsHandler(item))
+            {
+                InstallHandler(item);
+                installed("");
+                return;
+            }
+            if (Busy(item)) return;
+            var work = _work[item.Slug] = new Work();
+            WorkChanged?.Invoke(item.Slug);
+            string? id;
+            try { id = await PutInAsync(item, work, page, select); }
+            finally
+            {
+                _work.Remove(item.Slug);
+                WorkChanged?.Invoke(item.Slug);
+            }
+            var here = page.IsLoaded; // before the views follow
+            Raise(item.Slug);
+            WidgetUpdates.Prune();
+            if (id is not null && here) installed(id);
+        }
+        catch (AssetPackException ex)
+        {
+            Log.Write($"widgets: {item.Slug}: download: {ex.Message} ({ex.InnerException?.Message})");
+            App.Toast($"Couldn't download {item.Name}: {ex.Message}.", error: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"widgets: {item.Slug}: install: {ex}");
+            App.Toast($"Couldn't install {item.Name}: {ex.Message}", error: true);
+        }
+    }
+
+    /// <summary>The widget's id once it's in, or null when the one to replace was removed meanwhile.</summary>
+    private static async Task<string?> PutInAsync(GalleryItem item, Work work, FrameworkElement page, bool select)
+    {
         var store = WidgetHost.Instance.Store;
-        if (store.Installed(item) is not { } had) { Raise(item.Slug); return null; }
-        var id = store.Reinstall(had.Id, item.Dir).Id;
-        App.ReloadWidget(id, select);
-        Raise(item.Slug);
+        var had = store.Installed(item);
+        var downloaded = false;
+        using var staged = await WidgetUpdates.Installer.PrepareAsync(item, had, new Percent(n =>
+        {
+            downloaded = true;
+            Step(item, work, n < 100 ? $"Downloading {n}%" : "Installing");
+        }));
+        if (had is not null && store.Find(had.Id) is null) return null;
+        var id = had is null ? store.Install(staged).Id : store.Reinstall(had.Id, staged).Id;
+        // A download can take minutes: Crew comes to the front only for someone still waiting on the page.
+        if (downloaded && !(page.IsLoaded && CrewInFront)) App.AddWidget(id, select: false);
+        else if (had is null) App.ShowInstalledWidget(id, select);
+        else App.ReloadWidget(id, select);
         return id;
     }
 
@@ -166,6 +249,7 @@ internal static class GalleryCards
         if (WidgetHost.Instance.Store.Installed(item) is not { } had) { Raise(item.Slug); return false; }
         if (!await App.UninstallWidgetAsync(had.Id, at)) return false;
         Raise(item.Slug);
+        WidgetUpdates.Prune();
         return true;
     }
 
@@ -273,14 +357,22 @@ internal static class GalleryCards
         WidgetInfo? installed = null;
         var has = false;
         var newer = false;
-        var managing = false;
+        var hovering = false;
         void Show()
         {
+            var label = WorkLabel(item);
             var plain = has && !newer;
+            var managing = hovering || label is not null;
             install.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             update.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
             done.Visibility = plain && !managing ? Visibility.Visible : Visibility.Collapsed;
             manage.Visibility = plain && managing ? Visibility.Visible : Visibility.Collapsed;
+            // Being installed: the button it was started with stays, saying how far it is.
+            var busy = Busy(item);
+            install.IsEnabled = update.IsEnabled = reinstall.IsEnabled = remove.IsEnabled = !busy;
+            Relabel(install, "\uE896", label ?? "Install");
+            Relabel(update, "\uE895", label ?? "Update");
+            Relabel(reinstall, "\uE72C", label ?? "Reinstall");
         }
         void Refresh()
         {
@@ -298,22 +390,17 @@ internal static class GalleryCards
             // Hover, not PointerEntered/Exited: those bubble up from Reinstall and Remove, so moving between them
             // "left" the row and swapped ✓ Installed back under the pointer (it flashed).
             Hover(row,
-                () => { row.Background = Theme.B(p.Card2, 0x80); managing = true; Show(); },
-                () => { row.Background = clear; managing = false; Show(); });
-            done.Click += (_, _) => { managing = true; Show(); reinstall.Focus(FocusState.Keyboard); };
+                () => { row.Background = Theme.B(p.Card2, 0x80); hovering = true; Show(); },
+                () => { row.Background = clear; hovering = false; Show(); });
+            done.Click += (_, _) => { hovering = true; Show(); reinstall.Focus(FocusState.Keyboard); };
         }
         // Each action refreshes this row, and every other view of the widget, through Raise.
-        install.Click += (_, _) => installedNow(Install(item, !onboarding));
-        void Again()
-        {
-            if (Reinstall(item, !onboarding) is { } id) installedNow(id);
-        }
-        update.Click += (_, _) => Again();
-        reinstall.Click += (_, _) => Again();
+        FollowWork(row, item, Show);
+        foreach (var b in new[] { install, update, reinstall }) b.Click += (_, _) => Get(item, row, !onboarding, installedNow);
         remove.Click += async (_, _) =>
         {
             if (!await RemoveAsync(item, remove)) return;
-            managing = false;
+            hovering = false;
             Show();
             changed();
         };

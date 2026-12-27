@@ -27,3 +27,6 @@ build/crew.thumbprint
 
 ## The diff view's build tools (its bundle in DiffView/dist is committed)
 src/Crew.App/DiffView/src/node_modules/
+
+## The gallery games' assets: on ocivm0, not in git (python build/widget-assets.py pull)
+src/Crew.App/WidgetGallery/*/assets/
