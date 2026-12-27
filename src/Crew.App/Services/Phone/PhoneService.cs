@@ -31,7 +31,7 @@ internal static class PhoneService
             {
                 if (_hub is not null) return _hub;
                 _work = new PhoneWork();
-                _hub = new PhoneHub(_work, () => new MyAppsPhoneCloud(Path.Combine(Folder, "account")), Ids, Folder, TimeProvider.System, Log.Write);
+                _hub = new PhoneHub(_work, Cloud, Ids, Folder, TimeProvider.System, Log.Write);
                 _work.PublishAgain = _hub.Mark;
                 _hub.NewPhone += Toasts.ShowPhone;
                 _hub.Changed += () => { Follow(); Changed?.Invoke(); };
@@ -39,6 +39,13 @@ internal static class PhoneService
             }
         }
     }
+
+    private static IPhoneCloud Cloud() =>
+#if CREW_TEST
+        new TestPhoneCloud(Path.Combine(Folder, "account"));
+#else
+        new MyAppsPhoneCloud(Path.Combine(Folder, "account"));
+#endif
 
     /// <summary>At Crew's start: goes on only when it was on.</summary>
     public static void Start()
@@ -115,11 +122,13 @@ internal static class PhoneService
         var (clock, chat, calendar) = (TeamsClock.Instance, TeamsChat.Instance, TeamsCalendar.Instance);
         // Off first, so nothing is ever listened to twice.
         host.Polled -= Polled; host.BriefChanged -= Brief; host.ActionTaken -= Action; host.IssueChanged -= Issue; host.BoardIssueChanged -= Board; host.IssueCreated -= Created;
-        host.SettingsReloaded -= Everything; host.GitThreads.Changed -= Threads; Views.GitPage.ProjectRunsChanged -= Runs;
+        host.SettingsReloaded -= Everything; host.GitThreads.Changed -= Threads;
         clock.Changed -= Clock; chat.Changed -= Chats; chat.ChatRead -= ChatRead; chat.MessageArrived -= Arrived; chat.ConversationChanged -= Conversation; calendar.Changed -= Meetings;
+        // Only on the UI thread: the page's class makes things of the UI's when it's first used, and stays broken when that fails.
+        App.RunOnUi(() => { Views.GitPage.ProjectRunsChanged -= Runs; if (on) Views.GitPage.ProjectRunsChanged += Runs; });
         if (!on) return;
         host.Polled += Polled; host.BriefChanged += Brief; host.ActionTaken += Action; host.IssueChanged += Issue; host.BoardIssueChanged += Board; host.IssueCreated += Created;
-        host.SettingsReloaded += Everything; host.GitThreads.Changed += Threads; Views.GitPage.ProjectRunsChanged += Runs;
+        host.SettingsReloaded += Everything; host.GitThreads.Changed += Threads;
         clock.Changed += Clock; chat.Changed += Chats; chat.ChatRead += ChatRead; chat.MessageArrived += Arrived; chat.ConversationChanged += Conversation; calendar.Changed += Meetings;
     }
 

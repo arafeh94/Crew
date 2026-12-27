@@ -38,7 +38,19 @@ internal sealed class MyAppsPhoneCloud : IPhoneCloud
     public bool HasMyApps => _cloud.HasMyApps;
 
     public void Start() => _cloud.Start();
-    public void Save(IReadOnlyList<PhoneChange> changes) => _cloud.Save(changes.Select(c => new CloudChange { Id = c.Id, Text = c.Text }));
+    public void Save(IReadOnlyList<PhoneChange> changes)
+    {
+        try { _cloud.Save(changes.Select(One)); }
+        catch (ArgumentException) // the server's limit went down since they were trimmed: the ones that still fit
+        {
+            foreach (var c in changes)
+                try { _cloud.Save([One(c)]); }
+                catch (ArgumentException) { Log.Write("phone: an item is too big for My Apps"); }
+        }
+
+        static CloudChange One(PhoneChange c) => new() { Id = c.Id, Text = c.Text };
+    }
+
     public void ReceiveEverything() => _cloud.ReceiveEverything();
     public Task SignInAsync(CancellationToken ct) => HasMyApps ? _cloud.SignIn(ct) : throw new NoMyAppsException();
     public Task SignOutAsync() => _cloud.SignOut();

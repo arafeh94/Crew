@@ -81,6 +81,7 @@ public partial class App : Application
         // The test copy: its window and nothing else (no accounts, polling, chats, notifications or updates).
         _main = new MainWindow();
         UiTest.Start(_main);
+        PhoneService.Start(); // its account there is a folder (TestPhoneCloud), and only once turned on
 #else
         LaunchAll(ui);
 #endif

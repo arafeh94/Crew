@@ -20,16 +20,18 @@ public sealed partial class SettingsPage
         var get = CrewButton("", "Get My Apps");
         var pill = Ok("Signed in");
         var said = new TextBlock();
-        var account = SRow("Not signed in", "Optional. Your phone and this PC share your records through your own My Apps account.", pill, signOut, get, signIn);
+        var account = SRow("Not signed in", "Optional. Your phone and this PC share records through your own My Apps account.", pill, signOut, get, signIn);
         account.Under(Result(said));
 
         var on = new ToggleSwitch();
         var phone = SRow("Crew on the phone", "Shows your work on your phone, and does here what you ask there. Off: nothing is sent.", Switch(on, "Crew on the phone"));
         var use = CrewButton("", "Use this PC");
-        var pc = SRow("This PC", "", use);
+        var pc = SRow("This PC", "Serves the phone.", use);
         var open = CrewButton("", "Open");
         var devices = SRow("Devices", "Sign a phone out in your account in My Apps.", open);
 
+        var more = Group(phone.Root, pc.Root, devices.Root);
+        var head = Label("Phone");
         var showing = false;
         var busy = false;
         void Show()
@@ -42,14 +44,14 @@ public sealed partial class SettingsPage
             pill.Visibility = signOut.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
             signIn.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
             if (signedIn) get.Visibility = Visibility.Collapsed;
-            phone.Root.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+            head.Visibility = more.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
             pc.Root.Visibility = devices.Root.Visibility = state is PhoneState.Serving or PhoneState.OtherServes ? Visibility.Visible : Visibility.Collapsed;
             showing = true;
             on.IsOn = state is PhoneState.Serving or PhoneState.OtherServes;
             showing = false;
             use.Visibility = state == PhoneState.OtherServes ? Visibility.Visible : Visibility.Collapsed;
             pc.Help.Text = state == PhoneState.OtherServes ? $"{PhoneService.Hub.Other} serves the phone now."
-                : !has ? "" : PhoneService.Hub.Status switch
+                : !has ? "Serves the phone." : PhoneService.Hub.Status switch
                 {
                     PhoneCloudStatus.Offline => "Serves the phone, but My Apps can't be reached now.",
                     PhoneCloudStatus.Full => "Your My Apps storage is full, so the phone isn't up to date.",
@@ -86,7 +88,7 @@ public sealed partial class SettingsPage
 
         get.Visibility = Visibility.Collapsed;
         Show();
-        var page = Page(Label("Account"), Group(account.Root), Group(phone.Root, pc.Root, devices.Root));
+        var page = Page(Label("Account"), Group(account.Root), head, more);
         void Changed() => App.RunOnUi(() => { if (!busy) Show(); });
         page.Loaded += (_, _) => { PhoneService.Changed -= Changed; PhoneService.Changed += Changed; Show(); };
         page.Unloaded += (_, _) => PhoneService.Changed -= Changed;

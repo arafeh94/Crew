@@ -44,7 +44,7 @@ internal sealed partial class PhoneWork
             ("places", TeamsClock.Configured ? ClockPlace.All : null), ("place", TeamsClock.Configured ? clock.Place : null),
             ("clock", !ready ? null : PhoneRecord.Object(("state", PhoneMap.Clock(card is null ? ClockState.Out : card.OnBreak ? ClockState.Break : ClockState.In)),
                 ("since", card is null ? null : card.OnBreak ? card.BreakSince ?? card.ClockedInAt : card.ClockedInAt), ("place", card?.Place))),
-            ("clockReady", ready), ("models", models.Select(m => (JsonNode)PhoneRecord.Object(("id", new ModelRef(m.Provider, m.Model).Id), ("name", m.Label)))),
+            ("clockReady", ready), ("models", models.Select(m => (JsonNode)PhoneRecord.Object(("id", new ModelRef(m.Provider, m.Model).Id), ("name", $"{m.Model} · {m.Provider}")))),
             ("model", GitAssist.Model(S).Id), ("mode", GitAssist.Auto(S) ? PhoneModes.Auto : PhoneModes.ReadOnly))]);
     }
 
