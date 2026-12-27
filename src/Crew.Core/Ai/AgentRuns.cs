@@ -10,6 +10,12 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
     public string? Role { get; internal init; }
     public string? Model { get; internal init; }
     public DateTimeOffset Started { get; } = started;
+    /// <summary>The Relay task it works as, and the turns of it that are its part (0: up to now).</summary>
+    public string? Task { get; internal set; }
+    public long Turn { get; internal set; }
+    public long LastTurn { get; internal set; }
+    /// <summary>The permission it waits for.</summary>
+    public RelayQuestion? Asks { get; internal set; }
     public List<string> Steps { get; } = [];
     /// <summary>Steps that come again after a lost connection, still to pass over.</summary>
     internal int Known { get; set; }
@@ -32,14 +38,15 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
     /// How long a running agent has done nothing new, once that's long enough to say (<see cref="QuietAfter"/>); else null.
     /// Only of one that can be stopped: the other CLIs don't tell each step as it happens, so silence says nothing.
     /// </summary>
-    public TimeSpan? Quiet(DateTimeOffset now) => IsRunning && CanStop && now - Moved >= QuietAfter ? now - Moved : null;
+    public TimeSpan? Quiet(DateTimeOffset now) => IsRunning && CanStop && Asks is null && now - Moved >= QuietAfter ? now - Moved : null;
 }
 
 /// <summary>An agent as an answer keeps it.</summary>
 /// <param name="After">Seconds after the first agent it started.</param>
 /// <param name="Seconds">How long it took.</param>
 public sealed record AgentWork(string Title, string State, double After, double Seconds, IReadOnlyList<string> Steps, string? Report,
-    string? Name = null, string? Role = null, string? Model = null);
+    string? Name = null, string? Role = null, string? Model = null,
+    string? Task = null, long Turn = 0, long LastTurn = 0);
 
 /// <summary>The agents of one ask, in the order they started, kept up with Relay's events.</summary>
 public sealed class AgentRuns
@@ -52,7 +59,12 @@ public sealed class AgentRuns
     /// <summary>Takes in an event; false when it says nothing new about an agent.</summary>
     public bool Apply(RelayEvent e, DateTimeOffset now)
     {
-        if (e.Agent is not { Length: > 0 } id) return false;
+        if (e.Agent is not { Length: > 0 } id)
+        {
+            if (e.Asks is null && !e.Answered) return false;
+            (Asks, Task) = (e.Asks, e.Task);
+            return true;
+        }
         var agent = _all.Find(a => a.Id == id);
         if (agent is null)
         {
@@ -67,14 +79,26 @@ public sealed class AgentRuns
             if (agent.Known > 0) agent.Known--;
             else agent.Steps.Add(step);
         }
+        if (e.Task is { Length: > 0 } task) agent.Task = task;
+        if (e.Turn > 0) agent.Turn = e.Turn;
+        if (e.LastTurn > 0) agent.LastTurn = e.LastTurn;
+        if (e.Asks is not null || e.Answered) agent.Asks = e.Asks;
         if (e.Report is { Length: > 0 } report) agent.Report = report;
         if (e.State is { Length: > 0 } state && state != agent.State)
         {
             agent.State = state;
+            if (!agent.IsRunning) agent.Asks = null;
             if (!agent.IsRunning) agent.Took = e.Ms > 0 ? TimeSpan.FromMilliseconds(e.Ms) : now - agent.Started;
         }
         return true;
     }
+
+    /// <summary>The permission the asked model itself waits for, and its task.</summary>
+    public RelayQuestion? Asks { get; private set; }
+    public string? Task { get; private set; }
+
+    /// <summary>Who waits for a permission; null: nobody. "" is the asked model itself.</summary>
+    public string? Waits => Asks is not null ? "" : _all.Find(a => a.Asks is not null) is { } a ? a.Name ?? a.Title : null;
 
     private bool _again;
 
@@ -95,7 +119,7 @@ public sealed class AgentRuns
     /// <summary>What the answer keeps of them; null when there were none.</summary>
     public IReadOnlyList<AgentWork>? Kept(DateTimeOffset now) => _all.Count == 0 ? null
         : [.. _all.Select(a => new AgentWork(a.Title, a.State, (a.Started - _all[0].Started).TotalSeconds, (a.Took ?? now - a.Started).TotalSeconds,
-            [.. a.Steps.TakeLast(KeptSteps)], a.Report, a.Name, a.Role, a.Model))];
+            [.. a.Steps.TakeLast(KeptSteps)], a.Report, a.Name, a.Role, a.Model, a.Task, a.Turn, a.LastTurn))];
 
     /// <summary>The agents of an answer, back from what it kept.</summary>
     public static AgentRuns From(IReadOnlyList<AgentWork> kept)
@@ -104,7 +128,7 @@ public sealed class AgentRuns
         foreach (var (k, i) in kept.Select((k, i) => (k, i)))
         {
             var agent = new AgentRun(i.ToString(System.Globalization.CultureInfo.InvariantCulture), k.Title, DateTimeOffset.UnixEpoch.AddSeconds(k.After))
-                { State = k.State, Report = k.Report, Took = TimeSpan.FromSeconds(k.Seconds), Name = k.Name, Role = k.Role, Model = k.Model };
+                { State = k.State, Report = k.Report, Took = TimeSpan.FromSeconds(k.Seconds), Name = k.Name, Role = k.Role, Model = k.Model, Task = k.Task, Turn = k.Turn, LastTurn = k.LastTurn };
             agent.Steps.AddRange(k.Steps);
             runs._all.Add(agent);
         }
@@ -114,6 +138,7 @@ public sealed class AgentRuns
     /// <summary>The ask ended: none still runs (stopped with it).</summary>
     public void End(DateTimeOffset now)
     {
-        foreach (var a in _all.Where(a => a.IsRunning)) (a.State, a.Took) = ("stopped", now - a.Started);
+        foreach (var a in _all.Where(a => a.IsRunning)) (a.State, a.Took, a.Asks) = ("stopped", now - a.Started, null);
+        Asks = null;
     }
 }

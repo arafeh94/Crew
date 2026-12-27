@@ -58,8 +58,10 @@ public sealed class StreamedText(Action<string> onText, Action<string>? onStep =
             string? Str(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
             long Num(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
             var happened = new RelayEvent(Str("session"), Str("said"), Str("agent"), Str("state"), Str("title"), Str("step"), Str("report"), Num("ms"), Num("tokens"), Str("stop") is not null)
-                { Name = Str("name"), Role = Str("role"), Model = Str("model") ?? Str("provider"), Job = Str("job") };
-            return happened is { Session: null, Said: null, Agent: null, Job: null } ? null : happened;
+                { Name = Str("name"), Role = Str("role"), Model = Str("model") ?? Str("provider"), Job = Str("job"),
+                    Task = Str("task"), Turn = Num("turn"), LastTurn = Num("last"), Answered = e.TryGetProperty("question", out var q) && q.ValueKind == JsonValueKind.Null,
+                    Asks = q.ValueKind == JsonValueKind.Object && q.TryGetProperty("tool", out var tool) ? RelayQuestion.Of(tool.GetString() ?? "", q.TryGetProperty("input", out var input) ? input : default) : null };
+            return happened is { Session: null, Said: null, Agent: null, Job: null, Task: null } ? null : happened;
         }
         catch (JsonException) { return null; }
     }

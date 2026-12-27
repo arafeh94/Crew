@@ -32,7 +32,7 @@ public sealed partial class WorkStep
         (Text, Started) = (text, started);
         var cut = text.IndexOf(Why);
         var (why, what) = cut < 0 ? ("", text) : (text[..cut].Trim(), text[(cut + 1)..]);
-        what = IntoFolder().Replace(InShell().Replace(what.Trim(), "Running $2"), "Running ");
+        what = IntoFolder().Replace(InShell().Replace(OwnCopy().Replace(what.Trim(), ""), "Running $2"), "Running ");
         var space = what.IndexOf(' ');
         var (verb, on) = space < 0 ? (what, "") : (what[..space], what[(space + 1)..].Trim());
         if (verb == "Running" && on.Length > 0)
@@ -76,6 +76,10 @@ public sealed partial class WorkStep
         [.. kept.Select(k => new WorkStep(k.Text, DateTimeOffset.UnixEpoch) { Took = TimeSpan.FromSeconds(k.Seconds) })];
 
     /// <summary>Going to its folder first isn't what a command is about: "Running cd "C:/\u2026" && git log" is git log.</summary>
+    /// <summary>An agent's own copy of the folder (Relay's worktrees): its files are named as in the folder.</summary>
+    [GeneratedRegex(@"[^\s""']*[/\\]worktrees[/\\]ask-[\w-]+[/\\]")]
+    private static partial Regex OwnCopy();
+
     [GeneratedRegex(@"^Running (cd|Set-Location) (""[^""]*""|'[^']*'|\S+)\s*(&&|;|\n)\s*(?=\S)")]
     private static partial Regex IntoFolder();
 

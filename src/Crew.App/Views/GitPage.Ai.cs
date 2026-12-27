@@ -488,6 +488,7 @@ internal sealed partial class GitPage
             : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
         conv.UnderAnswer = turn => DoItButton(repo, id, turn);
+        conv.NewAgents = () => AgentsOf(repo);
         return _convs[key] = conv;
     }
 
@@ -776,9 +777,12 @@ internal sealed partial class GitPage
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {
-                    (run.Block ??= new AgentsBlock(agent => _host.Relay.StopAgentAsync(agent, CancellationToken.None))).Show(run.Agents, working: true);
+                    (run.Block ??= AgentsOf(repo)).Show(run.Agents, working: true);
                     // Also once it wrote something: some say what they're about to do as the start of their answer.
                     var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };
+                    if (run.Agents.Waits is { } who) (label, detail) = (who.Length > 0 ? who : "Claude", "is waiting for you");
+                    if (e.Asks is not null && !WindowHelpers.CrewInFront && Thread(repo, id) is { } waits)
+                        Toasts.ShowThread(repo, id, $"{label} is waiting for you: {waits.Title}", e.Asks.What, true);
                     _activity[id] = _activity[id] with { Label = label, Detail = detail };
                 }
                 else if (e.Said is null) return;
@@ -1191,6 +1195,8 @@ internal sealed partial class GitPage
         Paint(b, Theme.B(p.Accent, 0), Theme.Soft(p.Accent), Theme.B(p.Accent, 0x44), Theme.B(p.AccentText), Theme.B(p.AccentText), Theme.B(p.Accent, 0), Theme.B(p.Accent, 0));
         return b;
     }
+
+    private AgentsBlock AgentsOf(string repo) => new(_host.Relay, (who, changes, file) => _ = ShowAgentFileAsync(repo, who, changes, file));
 
     /// <summary>The status line and Stop for the thread on screen: what it's on while anything runs for it.</summary>
     private void ShowWorking()

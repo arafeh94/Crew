@@ -144,6 +144,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Team is { Count: > 0 } && r.Conversation is { Length: > 0 } thread) args["conversation"] = thread; // an older Relay's agents start over
 
         if (r is { OwnCopies: true, Team.Count: > 0 }) args["isolate"] = true;
+        if (r.Questions) args["questions"] = true;
         var own = r.Lasts ? Guid.NewGuid().ToString("N")[..16] : null;
         if (own is not null) args["job"] = own; // sent twice, it's still one ask
 
@@ -223,6 +224,40 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     {
         try { return !(await CallAsync("stop_agent", new Dictionary<string, object?> { ["agent"] = agent }, ct, limit: TimeSpan.FromSeconds(20))).IsError; }
         catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return false; }
+    }
+
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30);
+
+    public async Task<bool> RespondAsync(string task, string answer, CancellationToken ct) =>
+        await TryAsync("respond", new() { ["task_id"] = task, ["answer"] = answer }, ct) is not null;
+
+    public async Task<bool> ReadLogAsync(string task, AgentLog log, CancellationToken ct)
+    {
+        while (true)
+        {
+            if (await TryAsync("task_log", new() { ["task_id"] = task, ["since"] = log.Next, ["stream"] = "work" }, ct) is not { } text) return false;
+            var piece = ParseTaskLog(text, log.Next);
+            log.Add(piece.Text, piece.Next);
+            if (!piece.More) return true;
+        }
+    }
+
+    public async Task<AgentChanges?> AgentChangesAsync(string task, long firstTurn, long lastTurn, CancellationToken ct)
+    {
+        var args = new Dictionary<string, object?> { ["task_id"] = task, ["files"] = true, ["from_turn"] = Math.Max(1, firstTurn) };
+        if (lastTurn > 0) args["to_turn"] = lastTurn;
+        return await TryAsync("task_changes", args, ct) is { } text ? AgentChanges.Parse(text) : null;
+    }
+
+    /// <summary>A quick call; null when it was refused or Relay is away.</summary>
+    private async Task<string?> TryAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        try
+        {
+            var (text, isError) = await CallAsync(tool, args, ct, limit: Soon);
+            return isError ? null : text;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return null; }
     }
 
     public async Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct)
