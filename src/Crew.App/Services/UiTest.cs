@@ -17,7 +17,7 @@ namespace Crew.App.Services;
 /// </summary>
 internal static class UiTest
 {
-    private const string Address = "http://127.0.0.1:4893/";
+    private static readonly string Address = $"http://127.0.0.1:{JointTest.Port}/";
     private static Window? _window;
     private static string _page = "";
 

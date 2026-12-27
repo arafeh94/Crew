@@ -42,7 +42,7 @@ internal static class PhoneService
 
     private static IPhoneCloud Cloud() =>
 #if CREW_TEST
-        new TestPhoneCloud(Path.Combine(Folder, "account"));
+        (IPhoneCloud?)JointTest.Cloud(Path.Combine(Folder, "account")) ?? new TestPhoneCloud(Path.Combine(Folder, "account"));
 #else
         new MyAppsPhoneCloud(Path.Combine(Folder, "account"));
 #endif

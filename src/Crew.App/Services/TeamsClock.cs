@@ -339,6 +339,9 @@ public sealed class TeamsClock
     /// <summary>A token without a window when Windows still has the sign-in; the window only when <paramref name="interactive"/>.</summary>
     private async Task<string> TokenAsync(string tenant, string clientId, string account, bool interactive, CancellationToken ct, string[]? scopes = null)
     {
+#if CREW_TEST
+        if (JointTest.On) return "test"; // a stand-in on this PC answers
+#endif
         scopes ??= Scopes;
         var app = await AppAsync(tenant, clientId);
         var accounts = await app.GetAccountsAsync();

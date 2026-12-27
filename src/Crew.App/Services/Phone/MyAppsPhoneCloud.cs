@@ -15,10 +15,21 @@ internal sealed class MyAppsPhoneCloud : IPhoneCloud
     private readonly Cloud _cloud;
     private readonly string _folder;
 
-    public MyAppsPhoneCloud(string folder)
+    public MyAppsPhoneCloud(string folder) : this(Options(folder)) { }
+
+    private static CloudOptions Options(string folder) =>
+        new() { Package = "com.arafeh.crew", Folder = folder, Log = ex => Log.Write("phone: My Apps: " + ex.GetType().Name + ": " + PhoneText.Error(ex.Message)) };
+
+#if CREW_TEST
+    /// <summary>The joint test's (JointTest): only the test copy can have another server.</summary>
+    public MyAppsPhoneCloud(string folder, Action<CloudOptions> set) : this(With(Options(folder), set)) { }
+    private static CloudOptions With(CloudOptions o, Action<CloudOptions> set) { set(o); return o; }
+#endif
+
+    private MyAppsPhoneCloud(CloudOptions options)
     {
-        _folder = folder;
-        _cloud = new(new CloudOptions { Package = "com.arafeh.crew", Folder = folder, Log = ex => Log.Write("phone: My Apps: " + ex.GetType().Name + ": " + PhoneText.Error(ex.Message)) });
+        _folder = options.Folder;
+        _cloud = new(options);
         _cloud.Changed += list => Changed?.Invoke([.. list.Select(c => new PhoneChange(c.Id, c.Text))]);
         _cloud.SendEverything += () => SendEverything?.Invoke();
         _cloud.SignedOut += () => SignedOut?.Invoke();

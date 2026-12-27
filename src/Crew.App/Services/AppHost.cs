@@ -31,12 +31,20 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     private readonly HttpClient _jeffHttp = new() { Timeout = Timeout.InfiniteTimeSpan }; // each Jeff call sets its own limit
     private IRelay _relay = new MissingKeyRelay();
 
+    private static ISecretStore NewSecrets()
+    {
+#if CREW_TEST
+        if (JointTest.Secrets() is { } keys) return keys;
+#endif
+        return new VaultSecretStore();
+    }
+
     private AppHost()
     {
         SettingsStore = new SettingsStore(Paths.Settings);
         Settings = SettingsStore.Load();
         State = StateStore.OpenFile(Paths.Db);
-        Secrets = new VaultSecretStore();
+        Secrets = NewSecrets();
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
         AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log"), keepDays: Settings.AiLogDays); // every AI call, for the AI log page
         ReloadSettings();
