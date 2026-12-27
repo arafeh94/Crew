@@ -23,14 +23,16 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 | `card` | card id | `title, why, issueKey, personId, reply` (`reply`: a ready comment) |
 | `activity` | entry id | `issueKey, title, personId, who, text, at` (newest 200) |
 | `issue` | issue key | `title, type, typeKind: bug/story/task/other, status, statusKind: todo/doing/review/blocked/done, personId, priority, due, updated, project` |
-| `issueText` | issue key | `text` (Markdown; `[image: name]` or `[image]` stands where a picture is), `moves:[{id,name,to,kind}], pictures:[{ref,name,w,h}]` |
+| `issueText` | issue key | `text` (Crew Markup: `Markup.cs`; `[image: name]` or `[image]` stands where a picture is), `moves:[{id,name,to,kind}], pictures:[{ref,name,w,h}]` |
 | `comment` | issue key + `/` + id | `issueKey, personId, who, at, text, pictures[]` |
 | `picture` | ref, or ref + `/full` | `mime, w, h, data` (base64). Small: JPEG, longest side 480. Full: longest side 2000 |
 | `draft` | request id | `title, text, type, project, personId, priority` |
 | `project` | project id | `name, branch, state: running/stopped/failed, since, error, canRun` |
 | `output` | project id | `lines[]` (last 200, colour codes removed), `at` |
 | `thread` | thread id | `projectId, project, branch, title, state: working/asks/done/failed, status, since, updated, mode: auto/readonly, model` (`since`: when it was last asked something; `asks` without an open `ask` in its turns: it waits for a permission, which is answered on the PC only, and `status` is the sentence that says so. `ask.stop` still works) |
-| `turn` | thread id + `/` + n | `threadId, n` (grows, but numbers can be missing)`, by: me/claude, text, at, steps[], seconds, changes:[{id,title,files:[{ref,name,folder,added,removed}],added,removed,undone}]` (`files` is only their number when the list doesn't fit)`, ask:{id,text,options:[{id,title,why}],answered}, done, error` |
+| `turn` | thread id + `/` + n | `threadId, n` (grows, but numbers can be missing)`, by: me/claude, text, at, steps[], seconds, changes:[{id,title,files:[{ref,name,folder,added,removed}],added,removed,undone}]` (`files` is only their number when the list doesn't fit)`, ask:{id,text,options:[{id,title,why}],answered}, done, error, files` (see Files) |
+| `files` | thread id | `files, more, at` (see Files) |
+| `file` | file ref, or ref + `/` + page | `name, folder, kind, size, changed`, and its content (see Files) |
 | `pr` | repo + `#` + number | `repo, number, title, from, into, head` (the newest commit)`, personId, who, draft, state: open/merged/closed, checks: passed/failed/running/none, conflicts, reviews:[{who,state: waiting/commented/changes/approved/again}], added, removed, updated, forMe, mine, merges[]` |
 | `prText` | pr key | `summary, files:[{ref,name,folder,added,removed}]` |
 | `diff` | ref (of a pull request's file or a change's) | `name, hunks:[{head,lines:[[kind,old,new,text]]}], cut` (kind ` `, `+`, `-`; `cut:true` when only the start fits) |
@@ -44,6 +46,31 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 **What is there without asking:** pc, me, person, jira, card, activity, issue, project, thread, pr (open, plus merged in the last 7 days), chat, meeting; issueText
 and comments of the person's own open issues; turns of the 30 threads changed last; the newest 30 messages of the 30 chats changed last.
 Everything else comes after `open`. What came after `open` leaves 7 days after it was last opened (results after 1 day); `open` brings it back.
+
+## Files
+The PC sends only the **list** of files with an answer. Nothing of a file, a small picture included, is read, drawn or sent before a phone asks for
+that one file. A 1.0 phone ignores all of this; a phone whose PC sends no `turn.files` shows no files.
+
+`turn.files` comes with the finished turn (`done:true`): `[{ref, name, folder, kind, size, how, added, removed, diff, says:[{text, line}]}]`, at most 100.
+- `ref`: opaque, `[A-Za-z0-9_-]{1,64}`, the same for the same file in the whole thread, and good only for files of that thread. The phone never sends a path.
+- `folder`: inside the project, with `/`; a linked project's begins with the repository.
+- `kind`: `design` (.figcraft, .vectorcraft), `picture`, `markdown`, `code` (every other text file) or `other` (not shown: never asked for).
+- `size`: bytes when the answer came. `how`: `made`, `changed`, or `named` (only a link: not in `files`). A change that was undone and a file that was deleted don't count.
+- `added`, `removed`: left out when unknown, also for a file without lines. `diff`: the ref for `open diff`, of the last change; left out when there is none.
+- `says` (at most 20): how the answer's `text` writes the file, exactly as it stands there: what is between backticks, a link's address or a bare path, each with its
+  `:12`, `:12-20` or `#L12`; `line` is that first line. Two files never have the same text: a name that fits several files isn't sent, unless its folder settles it.
+
+`files`: the same without `says`, each file made or changed in the thread once, the newest first, at most 500; `more` is true when some were left out.
+
+`file` by kind (`changed`: when the file was last written, on the PC's clock):
+- `code`, `markdown`: `text`, whole up to 1 MB. Of a longer one (or one that doesn't fit an item) the whole lines around the asked `line`, or from the start: `from` = its first line's number (1 when left out), `cut:true`.
+- `picture`: `mime, w, h, data` (base64), longest side at most 2000. A PNG that is small enough is sent as it is, an SVG is drawn as PNG, all others are JPEG.
+- `design`: as `picture`, with `page` (from 1) and `pages:[{name,w,h}]` (at most 200). `k` = ref is page 1. A design's page too big to read as one picture is
+  followed in the list by its frames, one each (`Page / Frame`), so this list can be longer than the design's own.
+
+`open file` with `have` (the `changed` of the phone's copy) equal to the file's, and `line` inside the piece that was sent: `done`, and no `file` again. It counts as opened.
+At every `open` the PC checks again that the file, links followed, is inside the project. `.env*`, keys, certificates and other secret files get no ref and are refused;
+secrets inside other files are hidden. `failed` is a sentence without a path: "It isn't on your PC any more.", "This file may hold secrets, so it stays on your PC.", ...
 
 ## Is the PC there?
 The phone writes its `phone` record when it comes to the screen, when `looking` changes and every 60 seconds while it is on the screen. The PC answers each one by
@@ -61,7 +88,7 @@ sent at most once a second, and only while a phone looks at them (`looking`: `th
 
 | do | args | until |
 |---|---|---|
-| `open` | `t, k`: issueText (with its comments), picture (`ref` or `ref/full`), prText, diff (`ref`), output (project id), turn (thread id: all its turns), message (chat id; with `before`, a time: the 30 messages before it) | 2 min |
+| `open` | `t, k`: issueText (with its comments), picture (`ref` or `ref/full`), prText, diff (`ref`), output (project id), turn (thread id: all its turns), message (chat id; with `before`, a time: the 30 messages before it), files (thread id), file (`ref` or `ref/page`; with `line` and `have`, see Files) | 2 min |
 | `refresh` | | 2 min |
 | `card.done` | `id` | 60 min |
 | `issue.comment` | `key, text` (`@name` as on the PC) | 60 min |
@@ -69,7 +96,7 @@ sent at most once a second, and only while a phone looks at them (`looking`: `th
 | `issue.assign` | `key, personId` (none: unassigned) | 60 min |
 | `issue.draft` | `text, picture` (request-side JPEG in base64, longest side 1600) | 10 min |
 | `issue.create` | `title, text, type, project, personId, priority, picture` | 60 min |
-| `ask.send` | `threadId` (none: new), `projectId, text, mode, model, picture` | 10 min |
+| `ask.send` | `threadId` (none: new), `projectId, text, mode, model, picture, file` (ref of the file it is about: the PC gives it to Claude as an attached file) | 10 min |
 | `ask.answer` | `threadId, askId, option` or `text` | 60 min |
 | `ask.stop` | `threadId` | 2 min |
 | `ask.undo` | `threadId, change` | 2 min |
