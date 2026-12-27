@@ -23,7 +23,7 @@ internal sealed partial class PhoneWork
     private readonly ConcurrentDictionary<string, IReadOnlyList<PhoneFile>?> _commits = [];
     private readonly ConcurrentDictionary<string, (IReadOnlyList<string> Values, long At)> _secrets = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>What hides a project's secrets and this PC's paths in a text. Its .env files are read again after a minute.</summary>
+    /// <summary>What hides a project's secrets and this PC's paths in a text. Its .env files, also those its settings don't name, are read again after a minute.</summary>
     private async Task<Func<string?, string>> SafeAsync(string repo)
     {
         var values = await SecretsAsync(repo);
@@ -34,6 +34,7 @@ internal sealed partial class PhoneWork
     {
         if (_secrets.TryGetValue(repo, out var had) && Environment.TickCount64 - had.At < 60_000) return had.Values;
         var values = await PhoneService.OnUi(() => Task.FromResult(App.GitForPhone()?.PhoneSecrets(repo) ?? []));
+        values = [.. values.Union(await Task.Run(() => PhoneSecrets.Of(repo)))];
         _secrets[repo] = (values, Environment.TickCount64);
         return values;
     }
