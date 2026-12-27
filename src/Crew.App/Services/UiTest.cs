@@ -19,6 +19,14 @@ internal static class UiTest
 {
     private const string Address = "http://127.0.0.1:4893/";
     private static Window? _window;
+    private static string _page = "";
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int ShowCursor(bool show);
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
     private const int ExStyle = -20;
     private const nint NoActivate = 0x08000000;
 
@@ -73,6 +81,30 @@ internal static class UiTest
         {
             if (Text(body, "text") == "find") Views.AskKey.PressFind();
             return Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(_window!.Content.XamlRoot) is FrameworkElement f ? $"{f.GetType().Name} | {NameOf(f)}" : "nothing";
+        }
+        if (what == "page") // runs the text in the widget on screen, as if the user had clicked; "said" gives what it answered
+        {
+            var web = All().OfType<WebView2>().First(w => w.ActualWidth > 0 && w.CoreWebView2 is not null && w.CoreWebView2.Source.Contains(".widget.crew"));
+            _page = "waiting";
+            _ = Ask(web);
+            return "ok";
+            async Task Ask(WebView2 w)
+            {
+                try
+                {
+                    await w.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", "{\"enabled\":true}");
+                    _page = await w.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new { expression = Text(body, "text"), userGesture = true, awaitPromise = true, returnByValue = true }));
+                }
+                catch (Exception ex) { _page = "failed: " + ex.Message; }
+            }
+        }
+        if (what == "said") return _page;
+        if (what == "cloak") { var yes = 1; return DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(_window), 13, ref yes, 4) + ""; } // invisible and out of the way, also in full screen
+        if (what == "state") // the window's kind and size, and how often the pointer is shown (below 0: hidden)
+        {
+            ShowCursor(true);
+            var at0 = _window!.AppWindow;
+            return $"{at0.Presenter.Kind} {(at0.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State} {at0.Position.X},{at0.Position.Y} {at0.Size.Width}x{at0.Size.Height} pointer {ShowCursor(false)}";
         }
         if (what == "path") { Environment.SetEnvironmentVariable("PATH", Text(body, "text") + ";" + Environment.GetEnvironmentVariable("PATH")); return "ok"; } // a stand-in gh first
         if (what == "size")

@@ -32,6 +32,9 @@ public sealed class WidgetHost
     /// <summary>The context snapshot: set by the main window, which knows the board, the side panel and the window.</summary>
     public Func<WidgetContext>? Snapshot { get; set; }
 
+    /// <summary>A widget's page went into full screen or came out of it (<see cref="WidgetView.IsFullScreen"/>).</summary>
+    public Action<WidgetView>? FullScreenChanged { get; set; }
+
     /// <summary>Shows an issue in Home's side panel: set by the main window.</summary>
     public Action<string>? FocusIssue { get; set; }
 

@@ -172,8 +172,11 @@ public sealed class WidgetView : Grid
         MapFolders();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script);
         if (Gone()) return;
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(PointerScript);
+        if (Gone()) return;
         await SetThemeScriptAsync();
         if (Gone()) return;
+        core.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(core.ContainsFullScreenElement);
         // Downloads (a file card in Jira Chat, an export): Crew's own, never WebView2's Downloads popup, which is a
         // separate window drawn over Crew with a black frame. The file goes to Downloads as usual, then opens in its
         // app, with a toast; a failed one says why.
@@ -211,6 +214,11 @@ public sealed class WidgetView : Grid
             string message;
             try { message = e.TryGetWebMessageAsString(); }
             catch (ArgumentException) { return; }
+            if (message.StartsWith(PointerMessage, StringComparison.Ordinal))
+            {
+                HoldPointer(message.EndsWith('1'));
+                return;
+            }
             Post(await WidgetHost.Instance.DispatchAsync(this, message));
         };
         core.NavigationStarting += async (_, e) =>
@@ -218,6 +226,7 @@ public sealed class WidgetView : Grid
             if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var to) && to.Host == Host)
             {
                 WidgetHost.Instance.StopKvWatches(this); // the page that listened is going away
+                LetGo();
                 return;
             }
             e.Cancel = true;
@@ -244,6 +253,7 @@ public sealed class WidgetView : Grid
         core.ProcessFailed += (_, e) =>
         {
             Log.Write($"widget {Id}: process failed: {e.ProcessFailedKind}");
+            LetGo();
             _stopped.Visibility = Visibility.Visible;
             MarkReady();
         };
@@ -357,6 +367,51 @@ public sealed class WidgetView : Grid
         }
     }
 
+    /// <summary>The page has an element in full screen (requestFullscreen): the window gives it the whole screen.</summary>
+    public bool IsFullScreen { get; private set; }
+
+    private void SetFullScreen(bool on)
+    {
+        if (IsFullScreen == on) return;
+        IsFullScreen = on;
+        WidgetHost.Instance.FullScreenChanged?.Invoke(this);
+    }
+
+    /// <summary>Its tab is being left: the page comes out of full screen.</summary>
+    public async Task LeaveFullScreenAsync()
+    {
+        if (!IsFullScreen || _web.CoreWebView2 is not { } core) return;
+        try { await core.ExecuteScriptAsync("document.fullscreenElement && document.exitFullscreen()"); }
+        catch (Exception ex) { Log.Write($"widget {Id}: leave full screen: {ex.Message}"); }
+        SetFullScreen(false);
+    }
+
+    // A page that takes the mouse (requestPointerLock: a first-person game) expects the pointer to vanish. The browser
+    // hides it in its own process, but Crew's window draws the pointer over the page, so it stayed: Crew hides it too.
+    private const string PointerMessage = "crew-pointer:";
+    private const string PointerScript = """
+        if (window === window.top && window.chrome && window.chrome.webview)
+          document.addEventListener('pointerlockchange', () => window.chrome.webview.postMessage('crew-pointer:' + (document.pointerLockElement ? 1 : 0)));
+        """;
+    private bool _holdsPointer;
+
+    private void HoldPointer(bool on)
+    {
+        if (_holdsPointer == on) return;
+        _holdsPointer = on;
+        ShowCursor(!on); // Windows counts these: each hide is matched by one show
+    }
+
+    /// <summary>The page is going away (reloaded, closed, crashed): the pointer and the window come back.</summary>
+    private void LetGo()
+    {
+        HoldPointer(false);
+        SetFullScreen(false);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int ShowCursor([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] bool show);
+
     public void MarkReady()
     {
         if (_ready) return;
@@ -378,6 +433,7 @@ public sealed class WidgetView : Grid
     public async Task ShutdownAsync(bool clearData)
     {
         _shutdown = true; // a load still under way stops at its next step
+        LetGo();
         WidgetHost.Instance.Unregister(this);
         if (_web.CoreWebView2 is null && clearData && !_navigated)
         {
