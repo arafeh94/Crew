@@ -84,7 +84,7 @@ secrets inside other files are hidden. `failed` is a sentence without a path: "I
 - `team:[personId]`, `groups:[{name, people[]}]`, `statusFilters:[{name, statuses[]}]`, `types[], priorities[], epics:[{key,name}]` (at most 500: those of the issues the phone has, and of the views).
 - `statuses:[{name, kind, category, stage}]` in workflow order (`stage`: `Workflow.Stage`). `here`: the statuses whose issues of the whole team are on the phone without asking. Of all others it
   has only the person's own open ones, so filters that need more are asked for.
-- `issue.statusSince` is when its status *category* changed (what Jira gives, and what the PC sorts "Time in status" by). An issue opened by itself comes without `epic, category, stage, statusSince`.
+- `issue.statusSince` is when its status *category* changed (what Jira gives, and what the PC sorts "Time in status" by).
 
 `open board` with `view:{types, statuses, people, filters}` searches Jira once, only then: `boardFound.keys` newest update first, `more` when the search stopped at its limit of 300, and each of these
 issues as an `issue`. The PC's board, views and settings never change.

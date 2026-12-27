@@ -43,7 +43,9 @@ public sealed partial class MainWindow
     private static readonly HashSet<string> DockedTerminals = [];
 
     /// <summary>The terminal about to open under <paramref name="id"/> opens in the bottom panel (e.g. Auto resolve's).</summary>
-    public static void OpenDocked(string id) => DockedTerminals.Add(id);
+    /// <param name="quiet">Nobody at this PC asked for it: when it's the panel's only tab, just the panel's strip shows.</param>
+    public static void OpenDocked(string id, bool quiet = false) { DockedTerminals.Add(id); if (quiet) QuietTerminals.Add(id); }
+    private static readonly HashSet<string> QuietTerminals = [];
     private static bool _dockFolded;
     private long _dockOpenedAt;
 
@@ -305,7 +307,7 @@ public sealed partial class MainWindow
         _docked[t] = proxy;
         t.Visibility = Visibility.Collapsed;
         if (_tabPages.TryGetValue(t, out var page)) MovePage(page, _dockPages);
-        if (TerminalId(t) is { } id) DockedTerminals.Add(id);
+        if (TerminalId(t) is { } id) { DockedTerminals.Add(id); if (QuietTerminals.Remove(id) && _docked.Count == 1) _dockFolded = true; }
         _dock.TabItems.Insert(Math.Clamp(at ?? _dock.TabItems.Count, 0, _dock.TabItems.Count), proxy);
         UpdateDock();
         if (show || _dock.SelectedItem is null) _dock.SelectedItem = proxy; // the panel never shows no page

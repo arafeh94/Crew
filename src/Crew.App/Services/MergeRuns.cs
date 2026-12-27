@@ -45,7 +45,7 @@ internal static class MergeRuns
         var name = string.IsNullOrWhiteSpace(command.Title) ? label : command.Title;
         filled.Title = $"{name} #{pr.Pr.Number}";
         var terminal = Terminals.NewId();
-        MainWindow.OpenDocked(terminal);
+        MainWindow.OpenDocked(terminal, quiet: !show);
         if (CommandRunner.Run(filled, AppHost.Instance.Settings, terminal, show: show) is { } error) return error;
         // The command's own text isn't its name here: that goes to the phone.
         var run = new MergeRun(terminal, string.IsNullOrWhiteSpace(command.Title) ? "Command" : command.Title.Trim(), DateTimeOffset.Now, AgentApps.Handles(command.Program));

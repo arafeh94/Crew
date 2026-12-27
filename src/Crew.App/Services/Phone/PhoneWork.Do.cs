@@ -38,7 +38,7 @@ internal sealed partial class PhoneWork
                 PhoneCommand.AskUndo c => await InThreadAsync(c.ThreadId, (page, repo, _) => page.PhoneUndoAsync(repo, c.ThreadId, c.Change)),
                 PhoneCommand.PrMerge c => await MergeAsync(c, to, ct),
                 PhoneCommand.PrHide c => await HideAsync(c, ct),
-                PhoneCommand.PrClose c => await CloseAsync(c, ct),
+                PhoneCommand.PrClose c => await CloseAsync(c, to, ct),
                 PhoneCommand.PrStop c => await StopMergeAsync(c),
                 PhoneCommand.ProjectRun c => await RunProjectAsync(c, to),
                 PhoneCommand.Clock c => await ClockAsync(c),

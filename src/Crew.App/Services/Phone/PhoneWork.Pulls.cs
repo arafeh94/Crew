@@ -62,7 +62,7 @@ internal sealed partial class PhoneWork
             : end.Code == 0 ? ("done", "The command ended. GitHub doesn't show the pull request as merged yet.")
             : ("failed", $"The command ended with code {end.Code}.");
         var safe = await SafeAsync(pr.Repo);
-        var steps = MergeRuns.Shown(run).Split('\n').Select(l => safe(l.Trim())).Where(l => l.Any(char.IsLetterOrDigit)).TakeLast(20).Select(l => l.Length <= 300 ? l : l[..299] + "…");
+        var steps = MergeRuns.Shown(run).Split('\n').Select(l => safe(l.Trim())).Where(l => l.Any(char.IsLetterOrDigit) && !(l == "[stopped]" || l.StartsWith("[exited with code ", StringComparison.Ordinal))).TakeLast(20).Select(l => l.Length <= 300 ? l : l[..299] + "…");
         return PhoneRecord.Object(("id", run.Id), ("name", run.Name), ("state", state), ("since", run.Since), ("steps", steps), ("text", text));
     }
 
@@ -88,12 +88,11 @@ internal sealed partial class PhoneWork
         var cut = c.Key.LastIndexOf('#');
         if (!_repoOf.ContainsKey(c.Key[..cut])) await ReadPullsAsync(ct);
         if (AllPulls().FirstOrDefault(p => PhoneMap.PrKey(p).Equals(c.Key, StringComparison.OrdinalIgnoreCase)) is not { } pr) return PhoneOutcome.Failed("Crew can't find this pull request.");
-        await PhoneService.OnUi(() => { MergeRuns.Hide(PullRequestBoard.SeenKey(pr), c.Hidden); return Task.FromResult(true); });
-        PublishAgain?.Invoke(PhoneArea.PullsHere);
+        await PhoneService.OnUi(() => { MergeRuns.Hide(PullRequestBoard.SeenKey(pr), c.Hidden); return Task.FromResult(true); }); // the phone hears of it as of one hidden here
         return PhoneOutcome.Done();
     }
 
-    private async Task<PhoneOutcome> CloseAsync(PhoneCommand.PrClose c, CancellationToken ct)
+    private async Task<PhoneOutcome> CloseAsync(PhoneCommand.PrClose c, PhonePublisher to, CancellationToken ct)
     {
         if (await FindPrAsync(c.Key, ct) is not { } pr) return PhoneOutcome.Failed("Crew can't find this pull request.");
         if (NotNow(pr, c.Head) is { } why) return PhoneOutcome.Failed(why);
@@ -103,6 +102,7 @@ internal sealed partial class PhoneWork
             try { if (await _prs.DetailsAsync(pr.Repo, pr.Pr.Number, ct) is { } now && IsOpen(now)) return PhoneOutcome.Failed(PhoneText.Error(ex.Message)); }
             catch (Exception again) when (IsGh(again)) { return PhoneOutcome.Unsure("Crew can't tell if it was closed. Look at the pull request first."); }
         }
+        to.Open(await PrRecordAsync(pr with { State = "CLOSED" }, to)); // it's in no list any more, but the phone still shows it
         PublishAgain?.Invoke(PhoneArea.Pulls);
         return PhoneOutcome.Done();
     }

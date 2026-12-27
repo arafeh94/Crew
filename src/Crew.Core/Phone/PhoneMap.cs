@@ -53,7 +53,8 @@ public static partial class PhoneMap
         ("epic", i.EpicKey is null ? null : PhoneRecord.Object(("key", i.EpicKey), ("name", i.EpicSummary))), ("category", i.StatusCategory?.ToLowerInvariant()), ("stage", PhoneBoard.Stage(i.Status, i.StatusCategory)), ("statusSince", i.StatusCategoryChanged));
 
     public static PhoneRecord Issue(IssueDetail i) => PhoneRecord.Of("issue", i.Key, ("title", i.Summary), ("type", i.Type), ("typeKind", TypeKind(i.Type)), ("status", i.Status),
-        ("statusKind", StatusKind(i.Status, i.StatusCategory)), ("personId", i.Assignee?.AccountId), ("priority", i.Priority), ("due", Day(i.Due)), ("updated", i.Updated), ("project", ProjectOf(i.Key)));
+        ("statusKind", StatusKind(i.Status, i.StatusCategory)), ("personId", i.Assignee?.AccountId), ("priority", i.Priority), ("due", Day(i.Due)), ("updated", i.Updated), ("project", ProjectOf(i.Key)),
+        ("epic", "Epic".Equals(i.Parent?.Type, StringComparison.OrdinalIgnoreCase) ? PhoneRecord.Object(("key", i.Parent!.Key), ("name", i.Parent.Summary)) : null), ("category", i.StatusCategory?.ToLowerInvariant()), ("stage", PhoneBoard.Stage(i.Status, i.StatusCategory)), ("statusSince", i.StatusCategoryChanged));
 
     /// <summary>The issue's words, its moves and its pictures, and a record for each comment.</summary>
     public static (PhoneRecord Text, IReadOnlyList<PhoneRecord> Comments) IssueText(IssueDetail i, IEnumerable<Transition> moves, Func<JiraUser, string> name)
