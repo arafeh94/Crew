@@ -164,18 +164,21 @@ internal static class Meta
         catch (JsonException) { return null; }
     }
 
-    public static (string? Name, string? Icon, string? Description) Read(string path)
+    /// <summary>The meta's name, icon (the folder's icon.svg when it has one Crew can draw, <see cref="WidgetDrawing"/>, else its glyph) and description.</summary>
+    /// <param name="drawing">False: the glyph only (file handlers, whose icons also stand in lists of glyphs).</param>
+    public static (string? Name, string? Icon, string? Description) Read(string path, bool drawing = true)
     {
-        if (!File.Exists(path)) return (null, null, null);
+        var drawn = drawing && Path.GetDirectoryName(path) is { } dir ? WidgetDrawing.Read(dir) : null;
+        if (!File.Exists(path)) return (null, drawn, null);
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             string? Str(string n) => doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(n, out var v)
                 && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
             var name = Str("name");
-            return (name is { Length: > 24 } ? name[..24] : name, Str("icon"), Str("description"));
+            return (name is { Length: > 24 } ? name[..24] : name, drawn ?? Str("icon"), Str("description"));
         }
-        catch (JsonException) { return (null, null, null); }
+        catch (JsonException) { return (null, drawn, null); }
     }
 }
 

@@ -285,7 +285,7 @@ public sealed partial class MainWindow
             Header = _terminals.TryGetValue(t, out var term)
                 ? new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { title, FixButton(term.Session) } }
                 : title,
-            IconSource = t.IconSource,
+            IconSource = WidgetIcon.Copy(t.IconSource),
             IsClosable = t.IsClosable,
             Tag = t,
             KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden,
@@ -293,7 +293,8 @@ public sealed partial class MainWindow
         // Its title and icon follow the tab's (an issue's summary arrives, a terminal finishes).
         _dockWatch[t] = (
             t.RegisterPropertyChangedCallback(TabViewItem.HeaderProperty, (_, _) => title.Text = TabText(t)),
-            t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => proxy.IconSource = t.IconSource));
+            t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => proxy.IconSource = WidgetIcon.Copy(t.IconSource)));
+        WidgetIcon.Follow(proxy);
         proxy.ContextFlyout = new MenuFlyout { Items = { MenuItem("Move back to tabs", "\uE740", () => UndockTab(t)) } };
         proxy.Tapped += (_, _) => // the shown tab clicked while minimized
         {

@@ -190,6 +190,7 @@ public sealed partial class MainWindow
     private static UIElement SideIcon(TabViewItem t) => t.IconSource switch
     {
         FontIconSource f => new FontIcon { Glyph = f.Glyph, FontFamily = f.FontFamily, FontSize = 16 },
+        { } s when WidgetIcon.DrawingOf(s) is { } drawing => new WidgetIcon { Icon = drawing, IconSize = 16, Foreground = Theme.B(Theme.Current.Text1) },
         SymbolIconSource s => new SymbolIcon { Symbol = s.Symbol },
         { } other => new IconSourceElement { IconSource = other },
         null => new FontIcon { Glyph = "\uE718", FontSize = 16 },

@@ -43,7 +43,7 @@ public sealed partial class WidgetStore
             throw new InvalidOperationException($"{info.Name} isn't saved yet: save it, then pack it.");
         var from = VersionDir(id, saved);
 
-        // meta.json keeps what the widget's own says (description, version, colour) and gets its name and icon.
+        // meta.json keeps what the widget's own says (description, version, colour) and gets its name and glyph.
         var meta = new JsonObject();
         var own = Path.Combine(from, "meta.json");
         if (File.Exists(own))
@@ -52,7 +52,7 @@ public sealed partial class WidgetStore
             catch (JsonException) { }
         }
         meta["name"] = info.Name;
-        meta["icon"] = info.Icon;
+        if (!WidgetDrawing.Is(info.Icon)) meta["icon"] = info.Icon; // a drawn one is its icon.svg, packed with the files
 
         var temp = zipPath + ".part";
         if (File.Exists(temp)) File.Delete(temp);
