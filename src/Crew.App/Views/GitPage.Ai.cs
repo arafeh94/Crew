@@ -66,6 +66,12 @@ internal sealed partial class GitPage
 
     private readonly Dictionary<string, AskRun> _asks = [];
 
+    /// <summary>
+    /// Who writes a thread's answer, by the thread's id. A theme change builds the page again, and the new one picks the
+    /// answer up: the page before it, still waiting for the same one, then leaves it alone.
+    /// </summary>
+    private static readonly Dictionary<string, AskRun> Writers = [];
+
     /// <summary>What each working thread is on, for the status line: label, detail, since when, by which model.</summary>
     private readonly Dictionary<string, (string Label, string Detail, DateTimeOffset Since, string? By)> _activity = [];
 
@@ -422,6 +428,7 @@ internal sealed partial class GitPage
         _chatShown = chat;
         // Questions Relay went on with while Crew was closed are picked up; other work that was left says it stopped.
         var goOn = _threadsChecked.Add(ChatRepo) ? _host.GitThreads.Interrupted(ChatRepo) : [];
+        if (ChatLink is { } project) GatherThreads(project);
         ForgetThreadRows();
         _draft = null; // the empty thread on screen was the other repo's
         var newest = ChatThreads().FirstOrDefault(t => !t.IsAgent);
@@ -684,8 +691,11 @@ internal sealed partial class GitPage
         if (into is null && (Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
             || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
         var (repo, id) = (away?.Repo ?? ChatRepo, into ?? _threadId);
-        var (page, link) = away is null ? (_repo, ChatLink) : (repo, away.Link); // a commit or file picked on the page is that repository's
         if (Thread(repo, id) is not { } thread) return;
+        // The project the thread is about, whatever the chip or the page says by now (a queued message, one picked up again).
+        var link = away is not null ? away.Link : thread.Link is { } its ? Links().FirstOrDefault(l => l.Id == its) : null;
+        var page = away is null ? _repo : repo; // a commit or file picked on the page is that repository's
+        var onScreen = away is null && link?.Id == ChatLink?.Id;
         if (follow is not null) (thread, readOnly) = (thread with { Turns = [.. thread.Turns.Take(thread.Turns.Count - 1)] }, follow.ReadOnly);
         // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
         var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
@@ -698,7 +708,9 @@ internal sealed partial class GitPage
         if (fromBox) (attach, _attached) = (attach ?? _attached, null);
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
         var request = carryOut is null ? AskFrom.With(question, attach) : asked;
-        var run = _asks[id] = new AskRun();
+        var run = Writers[id] = _asks[id] = new AskRun();
+        bool Mine() => _asks.TryGetValue(id, out var now) && ReferenceEquals(now, run) && ReferenceEquals(Writers.GetValueOrDefault(id), run);
+        Dictionary<string, WorkSnapshot>? before = null;
         var settings = away?.Settings ?? _host.Settings;
         var model = follow is null ? GitAssist.Model(settings) : new ModelRef(follow.Provider, follow.Model);
         if (follow is not null) settings = GitCompare.Only(settings, model);
@@ -722,14 +734,14 @@ internal sealed partial class GitPage
         try
         {
             // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
-            var state = away is null ? ChatState() : await AwayStateAsync(repo, link, thread.Branch);
-            var (commit, open) = away is null ? (AskCommit, AskFile) : (null, null); // a chip taken off (×) leaves it out
+            var state = onScreen ? ChatState() : await AwayStateAsync(repo, link, thread.Branch);
+            var (commit, open) = onScreen ? (AskCommit, AskFile) : (null, null); // a chip taken off (×) leaves it out
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
-            var (sees, cursor) = (away is null && ChatSeesPage, _activeTab is { Diff: false } on && on.Repo == page && on.Path == open ? on.Cursor.Line : 0);
+            var (sees, cursor) = (onScreen && ChatSeesPage, _activeTab is { Diff: false } on && on.Repo == page && on.Path == open ? on.Cursor.Line : 0);
             state = state with { OpenFile = open is null || link is null ? open : Name(page) + "/" + open, WholeCommit = whole && commit is not null, Context = attach?.Text }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
-            var tabs = away is not null ? [] : AllTabs(t => !t.Diff && t.Project is null && t.Web is null && (link is not null ? link.Has(t.Repo) : t.Repo == repo)).Select(t => link is null ? t.Path : Name(t.Repo) + "/" + t.Path).Distinct().ToList();
+            var tabs = !onScreen ? [] : AllTabs(t => !t.Diff && t.Project is null && t.Web is null && (link is not null ? link.Has(t.Repo) : t.Repo == repo)).Select(t => link is null ? t.Path : Name(t.Repo) + "/" + t.Path).Distinct().ToList();
             state = state with
             {
                 OpenTabs = tabs.Count > 0 ? tabs : null,
@@ -763,9 +775,15 @@ internal sealed partial class GitPage
                 state = state with { CommitDiff = kept.Text };
             }
             var images = AgentAttachments.ForModel(AgentAttachments.Paths(question)).Where(AgentAttachments.IsImage).ToList();
+            // Relay went away in the middle of it: the thread says so until it's heard from again.
+            void Back()
+            {
+                if (_activity.TryGetValue(id, out var a) && a is { Label: "Waiting", Detail: "for Relay" }) _activity[id] = a with { Label = run.Writing ? "Writing" : "Thinking", Detail = run.Writing ? "the answer" : "" };
+            }
             void Written(string soFar) => ui.TryEnqueue(() =>
             {
-                if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                if (!Mine()) return;
+                Back();
                 run.SoFar = soFar;
                 if (!run.Writing)
                 {
@@ -778,13 +796,17 @@ internal sealed partial class GitPage
             });
             void Happened(RelayEvent e) => ui.TryEnqueue(() =>
             {
-                if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                if (!Mine()) return;
                 if (e.Again)
                 {
                     run.Agents.Again();
                     run.Known = _steps.GetValueOrDefault(id)?.Count ?? 0;
+                    _activity[id] = _activity[id] with { Label = "Waiting", Detail = "for Relay" };
+                    if (id == _threadId && repo == ChatRepo) ShowWorking();
                     return;
                 }
+                Back();
+                if (e.Job is not null && id == _threadId && repo == ChatRepo) ShowWorking();
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {
@@ -797,22 +819,32 @@ internal sealed partial class GitPage
                     // Also once it wrote something: some say what they're about to do as the start of their answer.
                     var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };
                     if (run.Agents.Waits is { } who) (label, detail) = (who.Length > 0 ? who : "Claude", "is waiting for you");
-                    if (e.Asks is not null && !WindowHelpers.CrewInFront && Thread(repo, id) is { } waits)
-                        Toasts.ShowThread(repo, id, $"{label} is waiting for you: {waits.Title}", e.Asks.What, true);
+                    if (e.Asks is { } question) _ = SayWaitsAsync(question, label);
                     _activity[id] = _activity[id] with { Label = label, Detail = detail };
                 }
                 else if (e.Said is null) return;
                 if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Working(run.Said, run.Block?.Root);
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
+            // A moment later: after a restart the whole answer is told again, with questions that were answered long ago.
+            async Task SayWaitsAsync(RelayQuestion question, string who)
+            {
+                await Task.Delay(1500);
+                if (!Mine() || !ReferenceEquals(run.Agents.Asks, question) && run.Agents.All.All(a => !ReferenceEquals(a.Asks, question))) return;
+                if (!WindowHelpers.CrewInFront && Thread(repo, id) is { } waits) Toasts.ShowThread(repo, id, $"{who} is waiting for you: {waits.Title}", question.What, true);
+            }
             void Began(GitSession session) => ui.TryEnqueue(() => run.Session = session);
             void Lasts(GitJob job) => ui.TryEnqueue(() =>
             {
-                if (_asks.TryGetValue(id, out var now) && ReferenceEquals(now, run)) Change(repo, id, t => t with { Job = job });
+                if (!Mine()) return;
+                var kept = before?.ToDictionary(b => b.Key, b => b.Value.Lines());
+                if (kept?.Sum(k => k.Value.Count) > 2000) kept = null; // saved with every change of the thread
+                Change(repo, id, t => t with { Job = job with { Before = kept } });
             });
             void Stepped(string step) => ui.TryEnqueue(() =>
             {
-                if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
+                if (!Mine() || !_steps.TryGetValue(id, out var steps)) return;
+                Back();
                 if (step.StartsWith("Starting an agent", StringComparison.Ordinal)) return; // it has its own row
                 if (run.Known > 0) { run.Known--; return; } // told again
                 var at = DateTimeOffset.Now;
@@ -842,9 +874,12 @@ internal sealed partial class GitPage
             }
             // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
             IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
-            var before = answeredReadOnly || follow is not null ? null : await SnapshotsAsync(repos);
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, settings, run.Stop.Token, _host.Health, repo,
+            before = answeredReadOnly ? null : follow is null ? await SnapshotsAsync(repos)
+                : follow.Before is { } was && repos.All(was.ContainsKey) ? repos.ToDictionary(r => r, r => WorkSnapshot.From(was[r]), StringComparer.OrdinalIgnoreCase) : null;
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, settings, run.Stop.Token,
+                follow is null ? _host.Health : null, repo, // one picked up is answered already, or soon: a model that rests isn't asked anything
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p), Thread = id, Lasts = Lasts, Follow = follow }));
+            if (!Mine()) return;
             run.Agents.End(DateTimeOffset.Now);
             var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
             var touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();
@@ -865,12 +900,13 @@ internal sealed partial class GitPage
                 if (_link is not null) _ = ReadOtherFilesAsync();
             }
             run.Stop.Token.ThrowIfCancellationRequested();
+            if (!Mine()) return;
             _asks.Remove(id);
             var did = WorkStep.Keep(_steps.GetValueOrDefault(id), DateTimeOffset.Now);
             _steps.Remove(id);
             var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly) { Usage = answer.Usage, Fallback = answer.Fallback }
                 : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
-            turn = turn with { Agents = run.Agents.Kept(DateTimeOffset.Now), Steps = did };
+            turn = turn with { Agents = run.Agents.Kept(DateTimeOffset.Now), Steps = did, Touched = link is null && touched.Count > 0 ? touched : null };
             var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan && compare is { Count: > 0 }) cards.AddRange(CompareCards(repo, id, plan, request, compare)); // a card a model
             else if (answer?.Plan is { } single)
@@ -901,6 +937,7 @@ internal sealed partial class GitPage
         }
         catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
         {
+            if (!ReferenceEquals(Writers.GetValueOrDefault(id), run)) return;
             _asks.Remove(id);
             run.Agents.End(DateTimeOffset.Now);
             // The next question goes on in the session it was stopped in: what it had read isn't read again.
@@ -915,6 +952,7 @@ internal sealed partial class GitPage
         catch (Exception ex)
         {
             Log.Error("git ask", ex);
+            if (!ReferenceEquals(Writers.GetValueOrDefault(id), run)) return;
             _asks.Remove(id);
             Change(repo, id, t => t with { Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: First(ex.Message))], State = GitThreadState.Failed, Status = "Couldn't answer" });
         }
@@ -922,8 +960,12 @@ internal sealed partial class GitPage
         {
             if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
             if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
-            if (Thread(repo, id)?.Job is not null) Change(repo, id, t => t with { Job = null });
-            Settle(repo, id);
+            if (ReferenceEquals(Writers.GetValueOrDefault(id), run))
+            {
+                Writers.Remove(id);
+                if (Thread(repo, id)?.Job is not null) Change(repo, id, t => t with { Job = null });
+                Settle(repo, id);
+            }
         }
     }
 
@@ -1061,6 +1103,7 @@ internal sealed partial class GitPage
             if (thread.IsWorking) Change(repo, id, t => t with { State = GitThreadState.Done, Status = t.Status is "Working" or "Waiting for agents" or "Thinking" ? "Done" : t.Status });
             TodoSettled(repo, id);
             SendQueued(repo, id);
+            if (thread.Link is { } its && !Busy(repo, id) && Links().FirstOrDefault(l => l.Id == its) is { } project && project.Repos[0] != repo) GatherThreads(project);
         }
         if (repo == ChatRepo && id == _threadId) ShowWorking();
     }

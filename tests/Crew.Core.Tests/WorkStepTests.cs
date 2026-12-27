@@ -25,6 +25,10 @@ public class WorkStepTests
     [InlineData("Running \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'npm test'", "Run npm test")]
     [InlineData("Running bash -lc \"git status\"", "Run git status")]
     [InlineData("Running python bash.py -c x", "Run python bash.py -c x")]
+    [InlineData("Running \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'git status'", "Run git status")]
+    [InlineData("Running /usr/bin/bash -c 'git status'", "Run git status")]
+    [InlineData("Running docker exec web bash -c \"rm -rf /data\"", "Run docker exec web bash -c \"rm -rf /data\"")]
+    [InlineData("Running wsl bash -lc 'ls'", "Run wsl bash -lc 'ls'")]
     [InlineData("Using relay: assign", "Give the agents their parts")]
     public void A_step_names_the_command_not_the_shell_around_it(string told, string title) => Assert.Equal(title, new WorkStep(told, T0).Title);
 

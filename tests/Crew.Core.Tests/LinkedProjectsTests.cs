@@ -15,6 +15,14 @@ public class LinkedProjectsTests : IDisposable
     private string[] All => [Back, Front, Mods];
     private static CancellationToken None => CancellationToken.None;
 
+    [Theory]
+    [InlineData(@"C:\Users\me\code\api", @"C:\Users\me\code\web", @"C:\Users\me\code")]
+    [InlineData(@"C:\Users\me\code\api", @"C:\Users\me\work\web", null)] // only the user's own folder
+    [InlineData(@"C:\code\api", @"C:\code-web\web", null)]
+    [InlineData(@"C:\code\api", @"D:\code\web", null)]
+    public void One_terminal_for_all_starts_in_the_folder_they_share(string a, string b, string? shared) =>
+        Assert.Equal(shared, new LinkedProject { Repos = [a, b] }.SharedFolder(@"C:\Users\me"));
+
     public LinkedProjectsTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()

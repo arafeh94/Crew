@@ -82,7 +82,7 @@ public sealed class AgentRuns
         if (e.Task is { Length: > 0 } task) agent.Task = task;
         if (e.Turn > 0) agent.Turn = e.Turn;
         if (e.LastTurn > 0) agent.LastTurn = e.LastTurn;
-        if (e.Asks is not null || e.Answered) agent.Asks = e.Asks;
+        if (e.Asks is not null || e.Answered) agent.Asks = agent.IsRunning ? e.Asks : null;
         if (e.Report is { Length: > 0 } report) agent.Report = report;
         if (e.State is { Length: > 0 } state && state != agent.State)
         {
@@ -138,7 +138,11 @@ public sealed class AgentRuns
     /// <summary>The ask ended: none still runs (stopped with it).</summary>
     public void End(DateTimeOffset now)
     {
-        foreach (var a in _all.Where(a => a.IsRunning)) (a.State, a.Took, a.Asks) = ("stopped", now - a.Started, null);
+        foreach (var a in _all.Where(a => a.IsRunning))
+        {
+            (a.State, a.Took, a.Asks) = ("stopped", now - a.Started, null);
+            if (a.LastTurn == 0) a.LastTurn = a.Turn; // what the next question has it do isn't this answer's
+        }
         Asks = null;
     }
 }

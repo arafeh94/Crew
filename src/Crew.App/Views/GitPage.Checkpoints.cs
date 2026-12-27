@@ -27,12 +27,13 @@ internal sealed partial class GitPage
 
     private async Task BackToAsync(GitChangeCard card)
     {
-        if (card.Commit is not { } to || card.Repo != _repo || !_cardThread.TryGetValue(card.Id, out var at)) return;
+        if (card.Commit is not { } to || !_cardThread.TryGetValue(card.Id, out var at)) return;
         var landed = LandedIn(at.Repo, at.Id);
         var later = landed.Skip(landed.IndexOf(card) + 1).Where(c => c.Plan.From == card.Plan.From).ToList();
         if (later.Count == 0) return;
         var n = later.Count == 1 ? "1 later change" : $"{later.Count} later changes";
         if (!await InlineConfirm.AtAsync(card.Root, $"Take back {n}?", "Go back", items: [.. later.Select(c => c.Commit!.Subject)], glyph: "\uE81C")) return;
+        if (!await OnRepoAsync(card.Repo)) return;
         card.Busy(true);
         try
         {

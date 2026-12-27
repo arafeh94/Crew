@@ -149,6 +149,40 @@ public class GitAgentReplyTests
     }
 
     [Fact]
+    public void A_place_to_open_without_a_line_keeps_the_answer() =>
+        Assert.Equal("a.cs", Assert.Single(GitAgent.Parse(Json("""{"answer":"Here","open":[{"path":"a.cs","line":null}]}"""), "dev", [])!.Open!).Path);
+
+    [Fact]
+    public void A_linked_projects_threads_follow_its_first_repository()
+    {
+        var folder = Directory.CreateTempSubdirectory("crew-gather").FullName;
+        var store = new GitThreadStore(folder);
+        var at = DateTimeOffset.UnixEpoch;
+        GitThread Of(string id, string? link, string state = GitThreadState.Done) => GitThread.New("main", at) with { Id = id, Link = link, State = state };
+        store.Put("api", Of("mine", "L"));
+        store.Put("api", Of("child", null) with { ParentId = "mine" });
+        store.Put("api", Of("busy", "L", GitThreadState.Working));
+        store.Put("api", Of("own", null));
+        store.Put("web", Of("new", "L"));
+        Assert.Equal(["child", "mine"], store.Gather("L", ["api", "web"], "web").Select(t => t.Id).Order());
+        var again = new GitThreadStore(folder); // as saved
+        Assert.Equal(["child", "mine", "new"], again.All("web").Select(t => t.Id).Order());
+        Assert.Equal(["busy", "own"], again.All("api").Select(t => t.Id).Order());
+    }
+
+    [Fact]
+    public void A_working_tree_kept_with_a_job_still_says_what_changed()
+    {
+        var repo = Directory.CreateTempSubdirectory("crew-snap").FullName;
+        File.WriteAllText(Path.Combine(repo, "a|b.txt".Replace('|', '_')), "1");
+        WorkChange[] now = [new("a_b.txt", "M"), new("gone.txt", "D")];
+        var before = WorkSnapshot.From(WorkSnapshot.Of(repo, now).Lines());
+        Assert.Empty(WorkSnapshot.Changed(before, WorkSnapshot.Of(repo, now)));
+        File.WriteAllText(Path.Combine(repo, "a_b.txt"), "123");
+        Assert.Equal(["a_b.txt"], WorkSnapshot.Changed(before, WorkSnapshot.Of(repo, now)));
+    }
+
+    [Fact]
     public void An_answer_that_only_starts_agents_counts_and_none_without_a_branch()
     {
         var r = Json("""{"answer":"","agents":[{"title":"Tests","task":"Write tests"}]}""");

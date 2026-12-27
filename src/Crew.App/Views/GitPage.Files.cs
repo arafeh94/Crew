@@ -954,8 +954,26 @@ internal sealed partial class GitPage
         if (_repo.Length == 0) return;
         if (_link is not { } link) { OpenTerminalAt(_repo, console: true); return; }
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+        menu.Items.Add(MenuItem(link.Name, "\uE71B", () => OpenLinkConsole(link)));
         foreach (var repo in link.Repos) menu.Items.Add(MenuItem(Name(repo), "\uE756", () => OpenTerminalAt(repo, console: true, repo)));
         menu.ShowAt(_console is { Visibility: Visibility.Visible } button ? button : _dirHead);
+    }
+
+    /// <summary>
+    /// One terminal for all of a linked project's repositories: in the folder they are all in, with the tools of each.
+    /// When they share none, in the first one's, and the others' folders by name ($env:shop_web).
+    /// </summary>
+    private void OpenLinkConsole(LinkedProject link)
+    {
+        var env = ProjectRuns.SharedEnv(link.Repos.Select(r => (r, (Crew.Core.Projects.ProjectSettings?)ProjectOf(r))), Exists, Crew.Core.Runs.EnvFile.Process());
+        var folder = link.SharedFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        if (folder is null)
+            foreach (var repo in link.Repos) env[System.Text.RegularExpressions.Regex.Replace(Name(repo), @"\W", "_")] = repo;
+        var p = Terminals.DefaultProfiles()[0];
+        var id = Terminals.NewId();
+        MainWindow.OpenDocked(id);
+        if (Terminals.OpenProfile(new Crew.Core.Settings.TerminalProfile { Name = link.Name, Command = p.Command, Folder = folder ?? link.Repos[0], CrewTools = p.CrewTools }, id: id, env: env) is { } why)
+            Toast(_root, why, error: true);
     }
 
     /// <summary>

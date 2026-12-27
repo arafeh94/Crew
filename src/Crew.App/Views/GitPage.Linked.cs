@@ -97,6 +97,7 @@ internal sealed partial class GitPage
         else if (!_link.Has(_repo)) _ = OpenRepoLoggedAsync(_link.Repos[0]);
         else SwitchTabsTo(_repo); // a repository joined or left: its tabs too
         ShowLink();
+        ResetAssistant(); // its first repository may be another now, and the chat with it
     }
 
     /// <summary>The other repositories fetched once when the project opens, so their counts are current (the shown one fetches itself).</summary>
@@ -667,6 +668,12 @@ internal sealed partial class GitPage
         if (answer == ContentDialogResult.Primary)
         {
             draft.Name = name.Text.Trim();
+            // Its chat is kept with the first one: that stays first, also when it was unticked and ticked again.
+            if (edit is not null && draft.Repos.FirstOrDefault(r => r.Equals(edit.Repos[0], StringComparison.OrdinalIgnoreCase)) is { } home)
+            {
+                draft.Repos.Remove(home);
+                draft.Repos.Insert(0, home);
+            }
             var at = _host.Settings.LinkedProjects.FindIndex(l => l.Id == draft.Id);
             saved.Insert(at < 0 ? saved.Count : at, draft);
             foreach (var (repo, command) in commands.Where(c => c.Value.Length > 0 && draft.Has(c.Key)))

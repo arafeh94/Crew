@@ -91,6 +91,13 @@ public sealed class PhoneFileTests : IDisposable
     }
 
     [Fact]
+    public void An_answer_that_changed_files_without_a_commit_has_them_too()
+    {
+        var t = Thread(new(ChatTurn.User, "do it", T0), new ChatTurn(ChatTurn.Claude, "Done.", T0) { Touched = ["src/price.js"] });
+        Assert.Equal([("src/price.js", "changed")], PhoneFileList.OfTurn(t, 1, Source(Index("src/price.js"))).Select(f => (f.Path, f.How)));
+    }
+
+    [Fact]
     public void Two_files_are_never_given_the_same_words()
     {
         var index = new PhoneFileIndex([(Web, "shop_web", ["src/app.js"]), (Tools, "shop_tools", ["src/app.js"])]);

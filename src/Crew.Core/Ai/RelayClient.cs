@@ -83,13 +83,14 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     public async Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
     {
         var a = await AskLoggedAsync(r, ct);
-        return r is { Session: not null, FreshPrompt: { } whole } && SessionGone(a)
+        return r is { Session: not null, FreshPrompt: { } whole, Follow: null } && SessionGone(a)
             ? await AskLoggedAsync(r with { Session = null, FreshPrompt = null, Prompt = whole }, ct)
             : a;
     }
 
     /// <summary>The model was never asked, because the session to carry on isn't there ("No conversation found with session ID").</summary>
     public static bool SessionGone(AskResult a) => a is { Error: { } why, TokensIn: 0, TokensOut: 0 }
+        && !why.StartsWith("relay restarted", StringComparison.OrdinalIgnoreCase) // it was asked, and may have changed files: not again
         && (why.Contains("conversation found", StringComparison.OrdinalIgnoreCase) || why.Contains("session", StringComparison.OrdinalIgnoreCase)
             || why.Contains("[resume]", StringComparison.Ordinal));
 
@@ -185,8 +186,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         }
     }
 
-    /// <summary>How long an ask that lasts waits for a Relay that went away (restarted, updated).</summary>
-    public TimeSpan ComesBack { get; init; } = TimeSpan.FromMinutes(3);
+    /// <summary>How long an ask that lasts waits for a Relay that is there but turns Crew away. One that isn't there is waited for until Stop: it goes on with the ask when it's back.</summary>
+    private static readonly TimeSpan TurnedAway = TimeSpan.FromMinutes(3);
 
     /// <summary>Makes the call, and again whenever the connection was lost, as long as <paramref name="lasts"/> says Relay still has the ask.</summary>
     private async Task<(string Text, bool IsError)> PickUpAsync(Func<Task<(string, bool)>> call, Func<bool> lasts, Action again, CancellationToken ct)
@@ -199,26 +200,63 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             catch (Exception ex) when (lasts() && !ct.IsCancellationRequested && ex is HttpRequestException or McpException or IOException or OperationCanceledException or ObjectDisposedException)
             {
                 if (lost.Elapsed - began > TimeSpan.FromSeconds(30)) lost.Restart(); // it was connected until now
-                if (lost.Elapsed > ComesBack) throw;
+                if (ex is HttpRequestException { StatusCode: not null } && lost.Elapsed > TurnedAway) throw;
                 await ResetAsync();
-                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                await Task.Delay(TimeSpan.FromSeconds(lost.Elapsed < TimeSpan.FromMinutes(1) ? 1 : 5), ct);
                 again();
             }
         }
     }
 
+    /// <summary>Asks stopped while Relay was away, kept here until it was told, also after Crew restarts; null: only in memory.</summary>
+    public string? StopsFile { get; init; }
+
+    private readonly HashSet<string> _stops = [];
+    private volatile bool _closed;
+
+    /// <summary>Goes on telling Relay to end the asks that were stopped before Crew closed.</summary>
+    public void ResumeStops()
+    {
+        if (StopsFile is null) return;
+        try { foreach (var id in File.Exists(StopsFile) ? File.ReadAllLines(StopsFile) : []) if (id.Length > 0) _ = EndJobAsync(id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void KeepStop(string id, bool on)
+    {
+        lock (_stops)
+        {
+            if (!(on ? _stops.Add(id) : _stops.Remove(id)) || StopsFile is null) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(StopsFile)!);
+                File.WriteAllLines(StopsFile, _stops);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Ends an ask that lasts, however long Relay is away: it would go on with it when it's back.</summary>
     private async Task EndJobAsync(string id)
     {
-        for (var i = 0; i < 3; i++)
+        KeepStop(id, true);
+        var refused = 0;
+        var since = Stopwatch.StartNew();
+        while (!_closed && since.Elapsed < TimeSpan.FromDays(1))
         {
             try
             {
-                if (!(await CallAsync("cancel", new Dictionary<string, object?> { ["task_id"] = id }, CancellationToken.None, limit: TimeSpan.FromSeconds(30))).IsError) return;
+                if (!(await CallAsync("cancel", new Dictionary<string, object?> { ["task_id"] = id }, CancellationToken.None, limit: TimeSpan.FromSeconds(30))).IsError) break;
+                if (++refused == 10) break; // Relay doesn't know it: it never started
             }
-            catch (Exception ex) when (ex is HttpRequestException or McpException or IOException or OperationCanceledException or ObjectDisposedException) { }
-            await Task.Delay(TimeSpan.FromSeconds(1)); // stopped as it was being started
+            catch (Exception ex) when (ex is HttpRequestException or McpException or IOException or OperationCanceledException or ObjectDisposedException) { await ResetIfIdleAsync(); }
+            await Task.Delay(TimeSpan.FromSeconds(since.Elapsed < TimeSpan.FromMinutes(1) ? 1 : 5)); // or stopped as it was being started
         }
+        if (!_closed) KeepStop(id, false); // closed: the connection after this one goes on from the file
     }
+
+    /// <summary>A lost connection is dropped, unless other calls use it.</summary>
+    private Task ResetIfIdleAsync() => Volatile.Read(ref _calls) == 0 ? ResetAsync() : Task.CompletedTask;
 
     public async Task<bool> StopAgentAsync(string agent, CancellationToken ct)
     {
@@ -425,7 +463,11 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (c != null) { try { await c.DisposeAsync(); } catch { /* already broken */ } }
     }
 
-    public ValueTask DisposeAsync() => new(ResetAsync());
+    public ValueTask DisposeAsync()
+    {
+        _closed = true;
+        return new(ResetAsync());
+    }
 
     public static IReadOnlyList<RelayProviderModels> ParseModels(string json)
     {

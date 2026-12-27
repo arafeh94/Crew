@@ -1635,7 +1635,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         }
         else
 #endif
-        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools };
+        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools, StopsFile = Path.Combine(Paths.LocalState, "relay-stops.txt") };
+        (_relay as RelayClient)?.ResumeStops();
         Health = new ModelHealth(State, (title, body, model) =>
         {
             State.AddNotification(title, body, model, DateTimeOffset.UtcNow);

@@ -136,6 +136,20 @@ public static class ProjectRuns
         return env;
     }
 
+    /// <summary>
+    /// The environment for one terminal over several projects: the tools of each on PATH, the first venv active. Not their
+    /// variables: two projects' .env files use the same names (PORT, DATABASE_URL).
+    /// </summary>
+    public static Dictionary<string, string> SharedEnv(IEnumerable<(string Repo, ProjectSettings? Settings)> projects, Func<string, bool> exists, IReadOnlyDictionary<string, string>? outer)
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var tools = projects.Where(p => p.Settings?.ActivateTools ?? true).Select(p => Tools(p.Repo, p.Settings, exists)).ToList();
+        if (tools.Select(t => t.Item1).FirstOrDefault(v => v is not null) is { } venv) env["VIRTUAL_ENV"] = venv;
+        var first = tools.SelectMany(t => t.Item2).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (first.Count > 0) env["PATH"] = string.Join(';', first.Append(outer is not null && EnvFile.Known(outer).TryGetValue("PATH", out var p) ? p : "").Where(x => x.Length > 0));
+        return env;
+    }
+
     /// <summary>The package manager for a node project's scripts: the one picked, else the guess (<see cref="NodeProject.GuessManager"/>).</summary>
     public static string Manager(string repo, ProjectSettings? s, Func<string, bool> exists, string? packageJson) =>
         s?.PackageManager is { Length: > 0 } picked && NodeProject.Managers.Contains(picked) ? picked : NodeProject.GuessManager(repo, exists, packageJson);

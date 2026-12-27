@@ -137,6 +137,41 @@ public class RelayStreamTests
     }
 
     [Fact]
+    public async Task A_stop_while_Relay_is_away_is_told_when_it_is_back()
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("crew-stops").FullName, "stops.txt");
+        Uri address;
+        using (var gone = new StreamingRelay { Hangs = true })
+        {
+            address = gone.Address;
+            await using var client = new RelayClient(address, "key") { StopsFile = file };
+            using var stop = new CancellationTokenSource();
+            var known = new TaskCompletionSource();
+            var asked = client.AskAsync(Lasting(e => { if (e.Job is not null) known.TrySetResult(); }), stop.Token);
+            await known.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            gone.Dispose();
+            await Task.Delay(1500);
+            Assert.False(asked.IsCompleted); // it waits for Relay
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+            for (var i = 0; i < 100 && !File.Exists(file); i++) await Task.Delay(50);
+        } // Crew closes too
+        var id = Assert.Single(File.ReadAllLines(file));
+        using var back = new StreamingRelay(address);
+        await using var next = new RelayClient(address, "key") { StopsFile = file };
+        next.ResumeStops();
+        for (var i = 0; i < 200 && File.ReadAllText(file).Length > 0; i++) await Task.Delay(50);
+        Assert.Contains("cancel " + id, back.Calls);
+        Assert.Empty(File.ReadAllText(file));
+    }
+
+    [Theory]
+    [InlineData("No conversation found with session ID: 1", true)]
+    [InlineData("relay restarted and the agent is gone; continue_task resumes it if it has a session", false)]
+    public void Only_a_question_that_was_never_asked_is_asked_again(string error, bool again) =>
+        Assert.Equal(again, RelayClient.SessionGone(new AskResult(null, null, "claude", "opus", error, 5, 0, 0)));
+
+    [Fact]
     public async Task One_asked_before_Crew_closed_is_followed_not_asked_again()
     {
         using var relay = new StreamingRelay();
@@ -163,12 +198,16 @@ public class RelayStreamTests
         public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
         public TaskCompletionSource Asked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public StreamingRelay()
+        public StreamingRelay(Uri? at = null)
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
+            var port = at?.Port ?? 0;
+            if (port == 0)
+            {
+                var probe = new TcpListener(IPAddress.Loopback, 0);
+                probe.Start();
+                port = ((IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+            }
             Address = new Uri($"http://127.0.0.1:{port}/mcp");
             _http.Prefixes.Add($"http://127.0.0.1:{port}/");
             _http.Start();
@@ -210,6 +249,8 @@ public class RelayStreamTests
                         }
                         if (Hangs && tool == "ask")
                         {
+                            if (about.TryGetProperty("job", out var its))
+                                await SendAsync(ctx, false, [new { jsonrpc = "2.0", method = "notifications/progress", @params = new { progressToken = p.GetProperty("_meta").GetProperty("progressToken"), progress = 1.0, message = "\u001d{\"job\": \"ask-" + its.GetString() + "\"}" } }]);
                             await SendAsync(ctx, false, [new { jsonrpc = "2.0", method = "notifications/message", @params = new { level = "info", data = "on it" } }]);
                             Asked.TrySetResult();
                             return;

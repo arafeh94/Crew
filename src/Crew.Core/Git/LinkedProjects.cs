@@ -34,6 +34,18 @@ public sealed class LinkedProject
     [System.Text.Json.Serialization.JsonIgnore]
     public string Tag => LinkedProjects.Prefix + Id;
 
+    /// <summary>
+    /// The folder a terminal for all of them starts in: the one they're all in. Null when that says nothing (a drive,
+    /// the user's own folder) or there is none.
+    /// </summary>
+    public string? SharedFolder(string userFolder)
+    {
+        static string Clean(string p) => p.Replace('/', '\\').TrimEnd('\\');
+        var shared = Repos.Count == 0 ? null : Path.GetDirectoryName(Clean(Repos[0]));
+        while (shared is not null && !Repos.All(r => Clean(r).StartsWith(Clean(shared) + "\\", StringComparison.OrdinalIgnoreCase))) shared = Path.GetDirectoryName(shared);
+        return shared is null || Path.GetDirectoryName(shared) is null || (Clean(userFolder) + "\\").StartsWith(Clean(shared) + "\\", StringComparison.OrdinalIgnoreCase) ? null : shared;
+    }
+
     public bool Has(string repo) => Repos.Contains(repo, StringComparer.OrdinalIgnoreCase);
 }
 

@@ -138,7 +138,7 @@ internal sealed partial class GitPage
     private void SendComments(string repo, string id, IReadOnlyList<Queued> items)
     {
         var notes = items.Where(q => q.Note is not null).ToList();
-        if (notes.Count == 0 || repo != _repo) return;
+        if (notes.Count == 0 || repo != ChatRepo) return;
         var list = QueueOf(repo, id);
         foreach (var q in notes) list.Remove(q);
         var text = LineComments.Prompt(notes.Select(q => q.Note!).ToList());

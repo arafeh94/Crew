@@ -162,6 +162,7 @@ public static partial class PhoneFileList
             foreach (var f in from.Commit(c.Hash) ?? [])
                 if (f.Status.StartsWith('D')) files.RemoveAll(x => x.Repo == from.Repo && x.Path == f.Path);
                 else Add(from.Repo, f.Path, f.Status.StartsWith('A') ? Made : Changed, f.Added + f.Removed > 0 ? f.Added : null, f.Added + f.Removed > 0 ? f.Removed : null, f.Ref);
+        foreach (var path in t.Turns[i].Touched ?? []) if (from.Size(from.Repo, path) is not null) Add(from.Repo, path.Replace('\\', '/'), Changed, null, null, null);
         // A linked project's answer: "folder|path|path…", one a repository.
         foreach (var bits in PhoneMap.After(t, i).Where(x => x.Role == TouchedRole).SelectMany(x => x.Plan ?? []).Select(l => l.Split('|')))
             foreach (var path in bits.Skip(1)) if (from.Size(bits[0], path) is not null) Add(bits[0], path.Replace('\\', '/'), Changed, null, null, null);

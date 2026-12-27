@@ -77,7 +77,11 @@ public sealed record GitAskLive(Func<string?, bool> HasAgents, Action<RelayEvent
 
 /// <summary>A question Relay goes on with when Crew closes.</summary>
 /// <param name="Id">Relay's id for it (<see cref="RelayEvent.Job"/>).</param>
-public sealed record GitJob(string Id, string Provider, string? Model, bool ReadOnly);
+public sealed record GitJob(string Id, string Provider, string? Model, bool ReadOnly)
+{
+    /// <summary>Each repository's working tree before it was asked (<see cref="WorkSnapshot.Lines"/>), so what it changed is still known after a restart.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Before { get; init; }
+}
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
@@ -395,7 +399,7 @@ public static partial class GitAgent
         {
             var (path, line) = o.ValueKind switch
             {
-                JsonValueKind.Object => (DiffReview.S(o, "path").Trim(), o.TryGetProperty("line", out var l) && l.TryGetInt32(out var n) ? n : 0),
+                JsonValueKind.Object => (DiffReview.S(o, "path").Trim(), o.TryGetProperty("line", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var n) ? n : 0),
                 JsonValueKind.String => (o.GetString()!.Trim(), 0),
                 _ => ("", 0),
             };

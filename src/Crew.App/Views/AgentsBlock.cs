@@ -213,6 +213,8 @@ internal sealed class AgentsBlock
         private AgentChanges? _changes;
         private DateTimeOffset _read;
         private bool _reading, _onChanges, _readAll;
+        /// <summary>Reads after its end that didn't get all: Relay may be away for a moment.</summary>
+        private int _tries;
         private int _count = -1;
 
         public Border Root { get; }
@@ -290,6 +292,7 @@ internal sealed class AgentsBlock
             if (!_open && !HasDetail) return; // nothing to show: its CLI doesn't say what it did
             _open = !_open;
             _read = default;
+            _tries = 0;
             Root.Background = _open ? Theme.B(Theme.Current.Card) : null;
             Show();
         }
@@ -392,11 +395,17 @@ internal sealed class AgentsBlock
                 var had = await Task.Run(() => _relay.ReadLogAsync(task, log, CancellationToken.None));
                 ShowLog(had);
                 var changes = await Task.Run(() => _relay.AgentChangesAsync(task, _agent.Turn, _agent.LastTurn, CancellationToken.None));
-                if (changes is not null || over) ShowFiles(changes);
-                _readAll = over;
+                _readAll = over && (had && changes is not null || ++_tries >= 3);
+                if (changes is not null || _readAll) ShowFiles(changes);
             }
             catch (Exception ex) { Log.Error("agent's log", ex); }
             finally { (_reading, _read) = (false, DateTimeOffset.Now); }
+            if (over && !_readAll && _open)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2.1));
+                _ = ReadAsync();
+                return;
+            }
             if (over || _agent.IsRunning) return;
             _read = default; // it ended meanwhile
             _ = ReadAsync();

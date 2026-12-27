@@ -154,6 +154,33 @@ public sealed class GitThreadStore(string folder)
     }
 
     /// <summary>
+    /// A linked project's threads are kept with its first repository's: those left with another of <paramref name="repos"/>
+    /// (which was first before) move to <paramref name="home"/>, their agents with them. One that works stays until it's done.
+    /// </summary>
+    public IReadOnlyList<GitThread> Gather(string link, IEnumerable<string> repos, string home)
+    {
+        var moved = new List<GitThread>();
+        lock (_gate)
+        {
+            var to = Load(home);
+            foreach (var repo in repos.Where(r => !r.Equals(home, StringComparison.OrdinalIgnoreCase)))
+            {
+                var from = Load(repo);
+                var go = from.Where(t => !t.IsAgent && t.Link == link && !t.IsWorking && !from.Any(c => c.ParentId == t.Id && c.IsWorking)).Select(t => t.Id).ToHashSet();
+                if (go.Count == 0) continue;
+                var its = from.Where(t => go.Contains(t.ParentId ?? t.Id)).ToList();
+                to.AddRange(its.Where(t => to.All(x => x.Id != t.Id)));
+                Trim(to);
+                Save(home, to); // there first: a crash in between leaves them twice, not nowhere
+                from.RemoveAll(its.Contains);
+                Save(repo, from);
+                moved.AddRange(its);
+            }
+        }
+        return moved;
+    }
+
+    /// <summary>
     /// Threads left working when Crew closed: nothing runs them now, so they say they stopped. Run once when a repo's
     /// threads are first shown. Those Relay went on with (<see cref="GitThread.Job"/>) are given back, to pick up.
     /// </summary>

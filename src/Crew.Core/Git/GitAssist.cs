@@ -171,7 +171,7 @@ public static class GitAssist
         // With each question, not only a session's first: the limit may have changed since.
         if (agents is { } most) b.AppendLine(GitAgent.AgentsGuide(most, handOff: changes && !linked, named, always)).AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for a part that is a commit of its own." : ".")
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (!changes ? "." : ", adding \"run\" only for a command that keeps running" + (!linked && agents > 0 ? ", and \"agents\" only for a part that is a commit of its own." : "."))
             + (first ? " Add \"title\" after it: what this conversation is about in 3 to 6 plain words (Limits missing on the app server), never a value, key or password from it." : "")
             + " \"answer\" comes first and holds only your words, never this JSON again.");
     }
@@ -297,7 +297,7 @@ public static class GitAssist
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null,
         Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null, bool readOnly = false,
         GitSession? session = null, IReadOnlyList<(bool Mine, string Text)>? missed = null,
-        GitAskLive? live = null)
+        GitAskLive? live = null, TimeSpan? limit = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
@@ -326,7 +326,7 @@ public static class GitAssist
                 Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named, reads: mode == "auto", s.GitAskAgentsAlways) : whole,
                 Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
-                TimeLimit = folder is null ? null : RelayClient.NoLimit, // reading a big repository or waiting for agents takes its time too
+                TimeLimit = limit ?? (folder is null ? null : RelayClient.NoLimit), // reading a big repository or waiting for agents takes its time too
                 Agents = agents, Team = named ? AgentTeam.Ask(s, agents!.Value) : null, Conversation = named ? live!.Thread : null, OnEvent = live is null ? null : Happened,
                 OwnCopies = named && changes, Questions = named, Lasts = live?.Lasts is not null && live.Follow is null && folder is not null, Follow = live?.Follow?.Id,
             };
@@ -337,6 +337,7 @@ public static class GitAssist
             if (e.Job is { } job)
             {
                 if (live!.Follow is null && asked.Model is { Provider: { } by } m) live.Lasts?.Invoke(new GitJob(job, by, m.Model, reading));
+                live.Happened?.Invoke(e); // Relay has it: also after it was away
             }
             else if (e.Session is { Length: > 0 } id && folder is not null && asked is { Model.Provider: { } provider, Mode: { } ran })
                 live!.Began?.Invoke(new GitSession(id, provider, asked.Model.Model, ran, DateTimeOffset.Now, Math.Max(1, asked.Carried ? session!.Context : 0),

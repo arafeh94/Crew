@@ -174,7 +174,7 @@ internal sealed partial class GitPage
             ShowWhole(_wholeDiff, DiffPage.WholeFile);
             _diff.SetWhole(DiffPage.WholeFile);
         };
-        _explain.Click += (_, _) => { if (_selCommit is { } c) Ask(GitAssist.ExplainPrompt(c), whole: true); };
+        _explain.Click += (_, _) => { if (_selCommit is { } c) { ChatToPage(); Ask(GitAssist.ExplainPrompt(c), whole: true); } };
 
         var col = new Grid();
         // The graph over the commit, 1 : 1.3 until the line between is dragged (then its share, at any window size).
@@ -712,7 +712,7 @@ internal sealed partial class GitPage
             var question = $"Write a pull request from {branch} into {target}{(all is { Count: > 1 } ? ", one text for the same work in several repositories" : "")}. Its commits: " + commits +
                 ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
             var state = State();
-            var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], question, _host.Settings, CancellationToken.None, _host.Health, repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
+            var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], question, _host.Settings, CancellationToken.None, _host.Health, repo, limit: Crew.Core.Ai.RelayClient.CallTimeout, readsGit: p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
             if (answer is null) failed = error ?? "no answer";
             else
             {

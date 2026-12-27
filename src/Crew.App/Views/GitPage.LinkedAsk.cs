@@ -40,8 +40,36 @@ internal sealed partial class GitPage
     {
         var all = _host.GitThreads.All(ChatRepo);
         var link = ChatLink?.Id;
-        var shown = all.Where(t => !t.IsAgent && t.Link == link).Select(t => t.Id).ToHashSet();
+        // Those of a project that was unlinked show with the repository they are kept with.
+        var links = link is null ? Links().Select(l => l.Id).ToHashSet() : [];
+        var shown = all.Where(t => !t.IsAgent && (t.Link == link || link is null && !links.Contains(t.Link!))).Select(t => t.Id).ToHashSet();
         return all.Where(t => shown.Contains(t.ParentId ?? t.Id)).ToList();
+    }
+
+    /// <summary>The project's threads kept with a repository that was its first one before come to today's (<see cref="GitThreadStore.Gather"/>).</summary>
+    private void GatherThreads(LinkedProject link)
+    {
+        var (home, repos) = (link.Repos[0], _host.Settings.GitRepos());
+        foreach (var repo in repos.Where(r => !r.Equals(home, StringComparison.OrdinalIgnoreCase) && _host.GitThreads.All(r).Any(t => t.Link == link.Id && t.IsWorking)).ToList()) ThreadsReady(repo);
+        var moved = _host.GitThreads.Gather(link.Id, repos, home);
+        if (moved.Count == 0) return;
+        Log.Write($"git ask: {moved.Count} thread(s) of {link.Name} moved to {Name(home)}");
+        if (ChatRepo == home) foreach (var t in moved.Where(t => !t.IsAgent)) ThreadChanged(t);
+    }
+
+    /// <summary>The page on <paramref name="repo"/>, for a button of the chat that works on it; false when it can't go there.</summary>
+    private async Task<bool> OnRepoAsync(string repo)
+    {
+        if (repo == _repo) return true;
+        if (_link?.Has(repo) != true) return false;
+        await OpenRepoLoggedAsync(repo);
+        return repo == _repo;
+    }
+
+    /// <summary>What's picked on the page is asked about where the chat sees it: in a linked project it may be on another repository.</summary>
+    private void ChatToPage()
+    {
+        if (!ChatSeesPage) ScopeChat(_repo);
     }
 
     /// <summary>In a linked project: the chat goes to one repository's own threads, for work that's only that one's (its pull request, its failed run).</summary>

@@ -53,7 +53,7 @@ internal sealed partial class PhoneWork
     private IReadOnlyList<PhoneTurnFile> TurnFiles(GitThread t, int i, PhoneFileSource from)
     {
         var key = $"{t.Id}/{i}";
-        var of = string.Join('\n', PhoneMap.ChangesOf(t, i, from.Child).Select(c => c.Hash + c.Undone).Concat(PhoneMap.After(t, i).Where(x => x.Role == "touched").SelectMany(x => x.Plan ?? [])).Prepend(t.Link + "|" + t.Turns[i].Text));
+        var of = string.Join('\n', PhoneMap.ChangesOf(t, i, from.Child).Select(c => c.Hash + c.Undone).Concat(PhoneMap.After(t, i).Where(x => x.Role == "touched").SelectMany(x => x.Plan ?? [])).Concat(t.Turns[i].Touched ?? []).Prepend(t.Link + "|" + t.Turns[i].Text));
         if (_turnFiles.TryGetValue(key, out var had) && had.Of == of) return had.Files;
         var files = PhoneFileList.OfTurn(t, i, from);
         _turnFiles[key] = (of, files);

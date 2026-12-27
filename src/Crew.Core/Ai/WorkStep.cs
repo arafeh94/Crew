@@ -83,8 +83,8 @@ public sealed partial class WorkStep
     [GeneratedRegex(@"^Running (cd|Set-Location) (""[^""]*""|'[^']*'|\S+)\s*(&&|;|\n)\s*(?=\S)")]
     private static partial Regex IntoFolder();
 
-    /// <summary>Codex runs each command through a shell: "Running "C:\\...\\powershell.exe" -Command 'npm test'" is npm test.</summary>
-    [GeneratedRegex(@"^Running ""?[^""\r\n]*?(?:powershell|pwsh|bash)(?:\.exe)?""?(?: -NoProfile)? (?:-Command|-lc|-c) (['""]?)(.+)\1$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    /// <summary>Codex runs each command through a shell: "Running "C:\\...\\powershell.exe" -Command 'npm test'" is npm test. Not one inside another program ("docker exec web bash -c ..."): where it runs matters.</summary>
+    [GeneratedRegex(@"^Running (?:""(?:[^""\r\n]*[\\/])?(?:powershell|pwsh|bash)(?:\.exe)?""|(?:[^\s""]*[\\/])?(?:powershell|pwsh|bash)(?:\.exe)?)(?: -NoProfile)? (?:-Command|-lc|-c) (['""]?)(.+)\1$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex InShell();
 
     [GeneratedRegex(@"^(git (-C \S+ )?(grep|ls-files)|grep|rg|find|ls|dir|Select-String|Get-ChildItem)\b")]

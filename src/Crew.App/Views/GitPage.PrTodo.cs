@@ -366,7 +366,7 @@ internal sealed partial class GitPage
         {
             var state = State();
             var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], PrTodo.ReplyQuestion(row), _host.Settings,
-                CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q)));
+                CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q), limit: RelayClient.CallTimeout)); // no Stop here
             if (answer is null) Toast(_root, $"Claude couldn't draft the reply: {error ?? "no answer"}", error: true);
             else draft = answer.Text.Trim();
         }

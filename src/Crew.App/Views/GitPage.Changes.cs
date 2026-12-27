@@ -469,7 +469,7 @@ internal sealed partial class GitPage
     /// <summary>Review: the commit in its branch's graph, with its first file's diff open (Ask Claude steps back beside it).</summary>
     private async Task ReviewAsync(GitChangeCard card)
     {
-        if (card.Commit is not { } c || card.Repo != _repo) return;
+        if (card.Commit is not { } c || !await OnRepoAsync(card.Repo)) return;
         if (_aiWide) WidenAssistant(false);
         CloseAll();
         _selBranch = card.Plan.From;
@@ -486,7 +486,7 @@ internal sealed partial class GitPage
     /// <summary>Undo: a new commit takes this one back.</summary>
     private async Task UndoChangeAsync(GitChangeCard card)
     {
-        if (card.Commit is not { } c || card.Repo != _repo) return;
+        if (card.Commit is not { } c || !await OnRepoAsync(card.Repo)) return;
         card.Busy(true);
         try
         {

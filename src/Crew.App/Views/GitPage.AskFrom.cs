@@ -33,6 +33,7 @@ internal sealed partial class GitPage
     private void SelectionAsked(MonacoDiffView.SelectionAsk s, string? path)
     {
         if (_repo.Length == 0 || path is null) return;
+        ChatToPage();
         var attached = AskFrom.Selection(path, s.From, s.To, s.Text, s.Language);
         if (s.Action == AskFrom.Ask)
         {
@@ -68,6 +69,7 @@ internal sealed partial class GitPage
             return;
         }
         if (repo != _repo) return;
+        ChatToPage();
         Ask(AskFrom.WhyQuestion(c, path, line), readOnly: true, attach: AskFrom.Commit(c, message, path, line));
     }
 

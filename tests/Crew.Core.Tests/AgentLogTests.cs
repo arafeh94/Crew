@@ -34,6 +34,19 @@ public class AgentLogTests
     }
 
     [Fact]
+    public void A_stopped_agent_waits_for_nothing_and_keeps_only_its_own_turns()
+    {
+        var runs = new AgentRuns();
+        void Hear(string json) => runs.Apply(StreamedText.Event(json)!, DateTimeOffset.UnixEpoch);
+        Hear("""{"agent":"a","state":"running","title":"Tests"}""");
+        Hear("""{"agent":"a","task":"t1","turn":2}""");
+        runs.End(DateTimeOffset.UnixEpoch);
+        Assert.Equal((2L, 2L), (runs.All[0].Turn, runs.All[0].LastTurn));
+        Hear("""{"agent":"a","task":"t1","question":{"tool":"Bash","input":{"command":"npm install"}}}"""); // told late
+        Assert.Null(runs.Waits);
+    }
+
+    [Fact]
     public void An_agent_waits_until_its_question_is_answered()
     {
         var runs = new AgentRuns();

@@ -29,6 +29,9 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IRead
     /// <summary>What the model did for an answer, step by step; null when it did nothing, or the answer is older than this.</summary>
     public IReadOnlyList<KeptStep>? Steps { get; init; }
 
+    /// <summary>The files an answer of Ask Claude changed in its one repository, repo-relative; null: none, or a linked project's (a turn of their own).</summary>
+    public IReadOnlyList<string>? Touched { get; init; }
+
     public const string User = "user", Claude = "claude", Build = "build";
 
     public bool IsUser => Role == User;

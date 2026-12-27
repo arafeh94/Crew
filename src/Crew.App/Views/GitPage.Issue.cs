@@ -208,10 +208,12 @@ internal sealed partial class GitPage
 
     // ---- The steps -----------------------------------------------------------------------------------------------------
 
-    private void RunStep(IssueStep step, FrameworkElement at)
+    private async void RunStep(IssueStep step, FrameworkElement at)
     {
         if (_issueShown is not { } s || s.Repo != ChatRepo || Thread(s.Repo, s.Id) is not { } thread) return;
         if (thread.IsWorking || Busy(s.Repo, s.Id)) { Toast(_root, "Claude is still working on this thread."); return; }
+        // A branch and a pull request are made on the page: on the thread's repository, not another of its project.
+        if (step is IssueStep.Build or IssueStep.Pr && (!await OnRepoAsync(s.Repo) || _threadId != s.Id)) return;
         var done = IssueFlow.Done(thread, ChangeRole);
         switch (step)
         {
@@ -435,7 +437,7 @@ internal sealed partial class GitPage
             var commits = LandedIn(repo, id).Select(c => $"{c.Commit!.Short} {c.Commit.Subject}").ToList();
             var state = State();
             var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, IssueFlow.ReportQuestion(key, prLine, commits), _host.Settings,
-                CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q)));
+                CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q), limit: RelayClient.CallTimeout)); // no Stop here
             if (answer is null) Toast(_root, $"Claude couldn't write the {(key is null ? "summary" : "comment for " + key)}: {error ?? "no answer"}", error: true);
             else _reports[slot] = answer.Text.Trim();
         }
