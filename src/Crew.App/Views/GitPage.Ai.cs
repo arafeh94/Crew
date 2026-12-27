@@ -100,8 +100,9 @@ internal sealed partial class GitPage
         _title.Foreground = Theme.B(p.Text1);
         _modelName.Foreground = Theme.B(p.Text3);
 
-        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10) };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+        // The fold button sits where the strip has its arrow: a double click lands on both.
+        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 4, 10) };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Show conversations");
         _listButton.Click += (_, _) => NextSide();
@@ -140,7 +141,7 @@ internal sealed partial class GitPage
         // Across the middle too (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
-        var fold = FoldButton(toLeft: false, "Fold Ask Claude", () => { FoldAssistant(true); AiFolded.Save(1); });
+        var fold = FoldButton(toLeft: false, "Fold Ask Claude", ToggleAssistant);
         var column = 0;
         foreach (var e in new FrameworkElement[] { lead, words, _agentChip, ShareButton(), _newThread, wide, fold })
         {
@@ -212,9 +213,34 @@ internal sealed partial class GitPage
         _aiPanel = whole;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
+        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), ToggleAssistant);
         PlaceSide();
-        return new Grid { Children = { whole, _aiStrip } };
+        var holder = new Grid { Children = { whole, _aiStrip } };
+        // A double click on the strip's mark: its second press comes down on the panel, which opened under it.
+        holder.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            var at = e.GetCurrentPoint(null).Position;
+            if (!fold.IsPointerOver && !_aiFolded && JustToggled && Math.Abs(at.X - _pressedAt.X) < 6 && Math.Abs(at.Y - _pressedAt.Y) < 6) ToggleAssistant();
+            _pressedAt = at;
+        }), handledEventsToo: true);
+        return holder;
+    }
+
+    private long _toggledAt = -10_000;
+    private Windows.Foundation.Point _pressedAt;
+    private bool JustToggled => Environment.TickCount64 - _toggledAt <= new Windows.UI.ViewManagement.UISettings().DoubleClickTime;
+
+    /// <summary>
+    /// The button on the panel's edge: a click folds it, however wide it was, or opens it at its kept width; a double
+    /// click opens it across the middle. The first click acts at once, so a click never waits to see if another follows.
+    /// </summary>
+    private void ToggleAssistant()
+    {
+        var twice = JustToggled;
+        _toggledAt = twice ? -10_000 : Environment.TickCount64;
+        FoldAssistant(!twice && !_aiFolded);
+        if (twice) WidenAssistant(true);
+        AiFolded.Save(_aiFolded ? 1 : 0);
     }
 
     /// <summary>A side panel folded (Ask Claude, the branches): an arrow and the panel's icon, and either opens it again.</summary>
