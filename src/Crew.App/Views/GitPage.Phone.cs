@@ -29,6 +29,18 @@ internal sealed partial class GitPage
             Ask(t.Turns[^1].Text, into: t.Id, away: new(repo, Links().FirstOrDefault(l => l.Id == t.Link), _host.Settings), follow: t.Job);
     }
 
+    /// <summary>Once after Crew starts: also the questions of repositories that aren't open are picked up, so each says when it's done.</summary>
+    private async Task PickUpElsewhereAsync()
+    {
+        if (_pickedUp) return;
+        _pickedUp = true;
+        var repos = _host.Settings.GitRepos();
+        var left = await Task.Run(() => repos.Where(r => _host.GitThreads.All(r).Any(t => t is { IsWorking: true, Job: not null })).ToList());
+        foreach (var repo in left) ThreadsReady(repo);
+    }
+
+    private static bool _pickedUp;
+
     /// <summary>What Claude is told of repositories that aren't on screen: read now.</summary>
     private Task<GitState> AwayStateAsync(string repo, LinkedProject? link, string branch) => Task.Run(async () =>
     {

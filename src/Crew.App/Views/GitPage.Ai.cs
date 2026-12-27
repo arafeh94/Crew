@@ -437,6 +437,7 @@ internal sealed partial class GitPage
         ShowAskContext();
         LoadChatFiles();
         foreach (var t in goOn) Ask(t.Turns[^1].Text, into: t.Id, follow: t.Job);
+        _ = PickUpElsewhereAsync();
     }
 
     private readonly HashSet<string> _threadsChecked = new(StringComparer.OrdinalIgnoreCase);
