@@ -47,7 +47,10 @@ public class ClaudeSkillsTests
         var all = ClaudeSkills.All([]);
         Assert.Equal(("clear", ""), ClaudeSkills.Typed(" /clear ", all) is { } c ? (c.Command.Name, c.Args) : default);
         var r = ClaudeSkills.Typed("/code-review focus on the router", all)!.Value;
-        Assert.Equal("Use the code-review skill (the Skill tool) on the branch on screen. focus on the router", ClaudeSkills.Request(r.Command, r.Args));
+        var request = ClaudeSkills.Request(r.Command, r.Args);
+        Assert.StartsWith("Use the code-review skill (the Skill tool) on the branch on screen. focus on the router", request);
+        Assert.Contains(Crew.Core.Git.ReviewMethod.Steps, request); // for a provider or a mode without the skill
+        Assert.Equal("Use the simplify skill (the Skill tool) on the branch on screen.", ClaudeSkills.Request(all.First(c => c.Name == "simplify"), ""));
         Assert.Null(ClaudeSkills.Typed("/unknown thing", all));
         Assert.Null(ClaudeSkills.Typed("what does /clear do", all));
     }

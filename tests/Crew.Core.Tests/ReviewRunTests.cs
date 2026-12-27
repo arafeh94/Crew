@@ -89,6 +89,42 @@ public class ReviewRunTests
         Assert.Single(done.Local);
     }
 
+    private static AskResult Whole(string path, int line) =>
+        new("{\"comments\":[{\"path\":\"" + path + "\",\"line\":" + line + ",\"severity\":\"bug\",\"text\":\"The caller still sends the old name.\",\"fix\":\"Rename it.\",\"checked\":\"app/api.py:11\"}]}", null, "codex", "gpt", null, 10);
+    private static AskResult Nothing => new("""{"comments":[]}""", null, "codex", "gpt", null, 10);
+
+    [Fact] public async Task The_whole_change_is_looked_at_after_its_files()
+    {
+        var relay = new FakeRelay();
+        foreach (var r in new[] { Nothing, Nothing, Whole("app/api.py", 11), Verdict }) relay.Results.Enqueue(r);
+        var gh = new FakeGh();
+        var (runner, _) = Runner(relay, gh);
+        var done = await runner.RunAsync(new ReviewJob("K-1", null, [File("app/models.py"), File("app/api.py")], new Dictionary<string, int> { [Backend.RepoPath] = 7 }), 1, CancellationToken.None);
+        Assert.Equal((ReviewState.Done, 2, 1, 1, false), (done.State, done.Done, done.Comments, done.CommentedFiles, done.FilesOnly));
+        Assert.Contains("### app/models.py", relay.Requests[2].Prompt);
+        Assert.Contains("### app/api.py", relay.Requests[2].Prompt);
+        Assert.Contains(gh.Calls, c => c[0] == "api" && c.Contains("path=app/api.py"));
+    }
+
+    [Fact] public async Task When_the_look_at_the_whole_change_fails_the_review_says_so()
+    {
+        var relay = new FakeRelay();
+        foreach (var r in new[] { Nothing, Nothing, new AskResult("not json", null, "codex", "gpt", null, 10) }) relay.Results.Enqueue(r);
+        var (runner, _) = Runner(relay, new FakeGh());
+        var done = await runner.RunAsync(new ReviewJob("K-1", null, [File("app/models.py"), File("app/api.py")], new Dictionary<string, int>()), 1, CancellationToken.None);
+        Assert.Equal(ReviewState.Done, done.State);
+        Assert.True(done.FilesOnly);
+        Assert.Contains("the check across files didn't finish", ReviewNotice.For(done).Body);
+    }
+
+    [Fact] public void The_whole_change_keeps_only_new_comments_on_its_own_files()
+    {
+        var said = new[] { new ReviewComment("schools_backend", "app/api.py", 11, "bug", "x") };
+        DiffReview.Raw Raw(string path) => new(11, "bug", "Breaks.", "Fix it.", "app/api.py:11", path);
+        var kept = DiffReview.KeepWhole([Raw("app/api.py"), Raw("app\\models.py"), Raw("elsewhere.py")], [(File("app/api.py"), Rows()), (File("app/models.py"), Rows())], said);
+        Assert.Equal("app/models.py", Assert.Single(kept).Path);
+    }
+
     [Fact] public async Task Every_file_failing_fails_the_review()
     {
         var relay = new FakeRelay();

@@ -44,6 +44,8 @@ public class ClaudeTaskTests
         Assert.Contains("http://127.0.0.1:4792/api/issues/INSTRUCT-1107/comments", s);
         Assert.Contains("ask me: \"Post a summary of this review as a comment on INSTRUCT-1107 in Jira?\"", s);
         Assert.Contains("post a summary, not the full review", s);
+        Assert.Contains("if you have a code-review skill", s);
+        Assert.Contains("Try to prove each finding wrong", s); // an agent without the skill
         Assert.DoesNotContain("127.0.0.1", ClaudeTask.ReviewSystemPrompt("INSTRUCT-1107", 843, "h", "dev"));
         var tagged = ClaudeTask.ReviewSystemPrompt("INSTRUCT-1107", 843, "h", "dev", 4792, "@fouad");
         Assert.Contains("@fouad **Review of PR #843**", tagged);

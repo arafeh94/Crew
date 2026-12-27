@@ -148,6 +148,9 @@ public static partial class ClaudeTask
         - Read the project's own instructions first if present: CLAUDE.md, AGENTS.md, README, CONTRIBUTING.
         - The change is `git diff origin/{{baseBranch}}...HEAD` (and `gh pr view {{pr}}` for its description and checks).
           Read every changed file in full, not only the diff, and the code that calls it.
+        - For the problems: if you have a code-review skill, run it on this pull request at high effort (never ultra,
+          and without posting comments or applying fixes) and use what it finds. If you don't, review it this way:
+        {{Git.ReviewMethod.Steps.ReplaceLineEndings("\n  ").Insert(0, "  ")}}
         - Open the task's downloaded images: designs and screenshots are requirements too.
         - Run the tests or build that cover the change if the project makes that easy; say what you ran.
 

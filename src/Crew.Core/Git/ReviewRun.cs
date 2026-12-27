@@ -29,6 +29,9 @@ public sealed record ReviewProgress(string Key, int Pid, DateTimeOffset Started,
     /// <summary>From the job: the pull requests reviewed, repo folder → number (a notification's click opens the first).</summary>
     public IReadOnlyDictionary<string, int>? Prs { get; init; }
 
+    /// <summary>The look at the whole change didn't finish: only the files were read, one by one.</summary>
+    public bool FilesOnly { get; init; }
+
     public bool Running => State == ReviewState.Running;
 }
 
@@ -100,7 +103,7 @@ public sealed class ReviewStore(string folder)
 }
 
 /// <summary>
-/// Runs a review: each file to Claude through Relay (several at once), its comments posted on the repo's pull request
+/// Runs a review: each file to Claude through Relay (several at once), then each repo's whole change; the comments posted on the repo's pull request
 /// (one thread each, skipping a line where Claude already has an open one), the rest kept in Crew, then the verdict
 /// posted on each pull request. Progress is saved after every file.
 /// </summary>
@@ -145,6 +148,26 @@ public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken,
         if (git is not null)
             foreach (var (range, i) in job.Files.Select(f => f.Range).DistinctBy(r => (r.RepoPath, r.Ref)).Select((r, i) => (r, i)))
                 code[(range.RepoPath, range.Ref)] = await ReviewCode.SnapshotAsync(git, range, Path.Combine(codeRoot, i.ToString()), ct, log);
+
+        // Its comments on the repo's pull request, else in Crew.
+        async Task<(List<LocalComment> Local, int Refused)> PostAsync(string repo, IReadOnlyList<ReviewComment> found)
+        {
+            var local = new List<LocalComment>();
+            var refused = 0;
+            foreach (var c in found)
+            {
+                if (open.Contains((repo.ToUpperInvariant(), c.Path, c.Line))) continue;
+                if (!heads.TryGetValue(repo, out var pr)) { local.Add(new(repo, c)); continue; }
+                try { await gh.PostAsync(repo, pr.Number, pr.Head, c, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    refused++;
+                    local.Add(new(repo, c));
+                    Log($"post on #{pr.Number} {c.Path}:{c.Line}: {ex.Message}");
+                }
+            }
+            return (local, refused);
+        }
         try
         {
             var said = new List<ReviewComment>();
@@ -163,19 +186,7 @@ public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken,
                         code.GetValueOrDefault((f.Range.RepoPath, f.Range.Ref)));
                     if (error is not null) { failed = true; lastError = error; Log($"{f.Path}: {error}"); }
                     comments = found;
-                    var repo = f.Range.RepoPath;
-                    foreach (var c in found)
-                    {
-                        if (open.Contains((repo.ToUpperInvariant(), c.Path, c.Line))) continue;
-                        if (!heads.TryGetValue(repo, out var pr)) { local.Add(new(repo, c)); continue; }
-                        try { await gh.PostAsync(repo, pr.Number, pr.Head, c, ct); }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            refused++;
-                            local.Add(new(repo, c));
-                            Log($"post on #{pr.Number} {c.Path}:{c.Line}: {ex.Message}");
-                        }
-                    }
+                    (local, refused) = await PostAsync(f.Range.RepoPath, found);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { failed = true; lastError = ex.Message; Log($"{f.Path}: {ex.Message}"); }
                 finally
@@ -198,6 +209,36 @@ public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken,
             {
                 Update(x => x with { State = ReviewState.Failed, Error = lastError ?? "no file could be read" });
                 return p;
+            }
+
+            // What only shows across files. One file with no project to look in has nothing more to show.
+            foreach (var change in job.Files.GroupBy(f => (f.Range.RepoPath, f.Range.Ref)))
+            {
+                var folder = code.GetValueOrDefault(change.Key);
+                if (folder is null && change.Count() < 2) continue;
+                try
+                {
+                    var files = new List<(DiffFile, IReadOnlyList<DiffRow>)>();
+                    foreach (var f in change) files.Add((f, await rows(f, ct)));
+                    var before = said.Where(c => c.Repo == change.First().Range.Repo).ToList();
+                    var (found, error) = await DiffReview.ReviewWholeAsync(relay, job.Key, job.Task, files, before, settings, ct, health, folder);
+                    if (error is not null) throw new InvalidOperationException(error);
+                    var (local, refused) = await PostAsync(change.Key.RepoPath, found);
+                    var newFiles = found.Select(c => c.Path).Distinct().Count(path => before.All(c => c.Path != path));
+                    said.AddRange(found);
+                    Update(x => x with
+                    {
+                        Comments = x.Comments + found.Count,
+                        CommentedFiles = x.CommentedFiles + newFiles,
+                        Local = [.. x.Local, .. local],
+                        Refused = x.Refused + refused,
+                    });
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log($"the whole change of {change.First().Range.Repo}: {ex.Message}");
+                    Update(x => x with { FilesOnly = true });
+                }
             }
             var verdict = await DiffReview.VerdictAsync(relay, job.Key, said, job.Files.Count - p.Failed, settings, ct, health);
             foreach (var (repo, pr) in heads)

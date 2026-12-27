@@ -26,6 +26,7 @@ public static partial class ReviewNotice
         var count = p.Comments == 0 ? "No comments added" : $"{S(p.Comments, "comment")} added on {S(p.CommentedFiles, "file")}";
         if (p.Failed > 0) count += $"; {S(p.Failed, "file")} couldn't be read";
         if (p.Refused > 0) count += $"; GitHub didn't take {p.Refused}, kept in Crew";
+        if (p.FilesOnly) count += "; the check across files didn't finish";
         return (Finished + what, Assessment(p.Verdict) is { } a ? a + "\n" + count : count, Target(p));
     }
 

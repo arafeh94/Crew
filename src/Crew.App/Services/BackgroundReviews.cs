@@ -133,6 +133,7 @@ public static class BackgroundReviews
         var text = p.Comments == 0 ? "Claude found nothing worth raising" : $"Claude left {S(p.Comments, "comment")} on {S(p.CommentedFiles, "file")}";
         if (p.Failed > 0) text += $"; {S(p.Failed, "file")} couldn't be read";
         if (p.Refused > 0) text += $"; GitHub didn't take {p.Refused}, kept in Crew";
+        if (p.FilesOnly) text += "; the check across files didn't finish";
         return text;
     }
 

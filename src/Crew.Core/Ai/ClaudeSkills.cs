@@ -87,7 +87,12 @@ public static partial class ClaudeSkills
 
     /// <summary>What Claude is asked for a skill: to use it (its Skill tool), on what's on screen, with what was typed after it.</summary>
     public static string Request(SlashCommand skill, string args) =>
-        $"Use the {skill.Name} skill (the Skill tool) on the branch on screen." + (args.Length > 0 ? " " + args : "");
+        $"Use the {skill.Name} skill (the Skill tool) on the branch on screen." + (args.Length > 0 ? " " + args : "")
+        // Other providers don't have it, nor does Claude in Read only: the same review, by Crew's own steps.
+        + (skill.Name.Equals("code-review", StringComparison.OrdinalIgnoreCase)
+            ? "\n\nIf you have no Skill tool or no such skill, don't say so: review the branch's changes against its base branch, and what isn't committed, yourself, without changing anything:\n"
+                + Git.ReviewMethod.Steps + "\nReport what you kept, most serious first, each with file:line, what goes wrong and the fix."
+            : "");
 
     [GeneratedRegex(@"\A\s*---\r?\n(.*?)\r?\n---", RegexOptions.Singleline)]
     private static partial Regex FrontMatter();
