@@ -70,6 +70,19 @@ public class GitThreadsTests : IDisposable
     }
 
     [Fact]
+    public void One_Relay_went_on_with_is_given_back_still_working()
+    {
+        var store = new GitThreadStore(_dir);
+        var job = new GitJob("ask-1", "claude", "opus", ReadOnly: true);
+        store.Put("r", Thread("w", T0, state: GitThreadState.Working) with { Job = job, Turns = [new ChatTurn(ChatTurn.User, "go", T0)] });
+        store.Put("r", Thread("answered", T0, state: GitThreadState.Working) with { Job = job, Turns = [new ChatTurn(ChatTurn.Claude, "done", T0)] }); // its change was running
+        var again = new GitThreadStore(_dir);
+        Assert.Equal(job, Assert.Single(again.Interrupted("r")).Job);
+        Assert.Equal(GitThreadState.Working, again.Get("r", "w")!.State);
+        Assert.Equal((GitThreadState.Stopped, null), (again.Get("r", "answered")!.State, again.Get("r", "answered")!.Job));
+    }
+
+    [Fact]
     public void Past_the_limit_the_oldest_finished_threads_go_with_their_agents()
     {
         var store = new GitThreadStore(_dir);

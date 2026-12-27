@@ -52,6 +52,8 @@ internal sealed partial class GitPage
         public bool Writing { get; set; }
         /// <summary>What it said last before it went on working, the agents that help it, and the session it runs in.</summary>
         public string? Said { get; set; }
+        /// <summary>Steps told again after a lost connection, still to pass over.</summary>
+        public int Known { get; set; }
         public AgentRuns Agents { get; } = new();
         public AgentsBlock? Block { get; set; }
         public GitSession? Session { get; set; }
@@ -412,7 +414,8 @@ internal sealed partial class GitPage
             return;
         }
         _chatShown = chat;
-        if (_threadsChecked.Add(ChatRepo)) _host.GitThreads.Interrupted(ChatRepo);
+        // Questions Relay went on with while Crew was closed are picked up; other work that was left says it stopped.
+        var goOn = _threadsChecked.Add(ChatRepo) ? _host.GitThreads.Interrupted(ChatRepo) : [];
         ForgetThreadRows();
         _draft = null; // the empty thread on screen was the other repo's
         var newest = ChatThreads().FirstOrDefault(t => !t.IsAgent);
@@ -420,6 +423,7 @@ internal sealed partial class GitPage
         else NewThread();
         ShowAskContext();
         LoadChatFiles();
+        foreach (var t in goOn) Ask(t.Turns[^1].Text, into: t.Id, follow: t.Job);
     }
 
     private readonly HashSet<string> _threadsChecked = new(StringComparer.OrdinalIgnoreCase);
@@ -658,12 +662,13 @@ internal sealed partial class GitPage
     /// Do it: the answer given read only that Claude is asked to carry out. The thread shows the short question; Claude
     /// is sent <see cref="GitAssist.CarryOut"/>, the answer whole, after the turns before it.
     /// </param>
+    /// <param name="follow">Asks nothing: the last question of <paramref name="into"/>, which Relay went on with while Crew was closed.</param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null)
+        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null, GitJob? follow = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
-        if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
+        if (_aiFolded && follow is null) { FoldAssistant(false); AiFolded.Save(0); }
         // From a thread that's working, or an agent's: a new thread asks.
         if (into is null && (Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
             || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
@@ -671,6 +676,7 @@ internal sealed partial class GitPage
         var (page, link) = (_repo, ChatLink); // a commit or file picked on the page is that repository's
         if (Thread(id) is null) return;
         var thread = Thread(id)!;
+        if (follow is not null) (thread, readOnly) = (thread with { Turns = [.. thread.Turns.Take(thread.Turns.Count - 1)] }, follow.ReadOnly);
         // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
         var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
             .Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
@@ -683,10 +689,11 @@ internal sealed partial class GitPage
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
         var request = carryOut is null ? AskFrom.With(question, attach) : asked;
         var run = _asks[id] = new AskRun();
-        var model = GitAssist.Model(_host.Settings);
-        _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
+        var model = follow is null ? GitAssist.Model(_host.Settings) : new ModelRef(follow.Provider, follow.Model);
+        var settings = follow is null ? _host.Settings : GitCompare.Only(_host.Settings, model);
+        _activity[id] = ("Thinking", "", follow is null ? DateTimeOffset.Now : Thread(id)!.Turns[^1].At, model.Model ?? model.Provider);
         _steps[id] = [];
-        Change(repo, id, t => t with
+        if (follow is null) Change(repo, id, t => t with
         {
             Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
             Branch = t.Turns.Count == 0 ? ChatBranch : t.Branch,
@@ -695,6 +702,7 @@ internal sealed partial class GitPage
             State = GitThreadState.Working,
             Status = "Thinking",
             Next = null,
+            Job = null,
         });
         if (fromBox) _ask.Clear();
         if (fromBox && attach is not null) ShowAskContext(); // its chip goes
@@ -759,6 +767,12 @@ internal sealed partial class GitPage
             void Happened(RelayEvent e) => ui.TryEnqueue(() =>
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                if (e.Again)
+                {
+                    run.Agents.Again();
+                    run.Known = _steps.GetValueOrDefault(id)?.Count ?? 0;
+                    return;
+                }
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {
@@ -772,21 +786,25 @@ internal sealed partial class GitPage
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             void Began(GitSession session) => ui.TryEnqueue(() => run.Session = session);
+            void Lasts(GitJob job) => ui.TryEnqueue(() =>
+            {
+                if (_asks.TryGetValue(id, out var now) && ReferenceEquals(now, run)) Change(repo, id, t => t with { Job = job });
+            });
             void Stepped(string step) => ui.TryEnqueue(() =>
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
                 if (step.StartsWith("Starting an agent", StringComparison.Ordinal)) return; // it has its own row
+                if (run.Known > 0) { run.Known--; return; } // told again
                 var at = DateTimeOffset.Now;
                 if (steps.Count > 0) steps[^1].End(at);
                 steps.Add(new WorkStep(step, at));
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
-            var answeredReadOnly = readOnly || !GitAssist.Auto(_host.Settings);
+            var answeredReadOnly = follow?.ReadOnly ?? (readOnly || !GitAssist.Auto(_host.Settings));
             // Compare, read only: each model answers alone, their answers together.
             if (compare is { Count: > 0 } && answeredReadOnly)
             {
-                var settings = _host.Settings;
                 var compared = await CompareAnswersAsync(compare, m => GitAssist.AskAsync(_host.Relay, state, history, asked, GitCompare.Only(settings, m), run.Stop.Token,
                     _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), null, images, null, readOnly: true));
                 run.Stop.Token.ThrowIfCancellationRequested();
@@ -804,9 +822,9 @@ internal sealed partial class GitPage
             }
             // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
             IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
-            var before = answeredReadOnly ? null : await SnapshotsAsync(repos);
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p), Thread = id }));
+            var before = answeredReadOnly || follow is not null ? null : await SnapshotsAsync(repos);
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, settings, run.Stop.Token, _host.Health, repo,
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p), Thread = id, Lasts = Lasts, Follow = follow }));
             run.Agents.End(DateTimeOffset.Now);
             var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
             var touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();
@@ -884,6 +902,7 @@ internal sealed partial class GitPage
         {
             if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
             if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
+            if (Thread(repo, id)?.Job is not null) Change(repo, id, t => t with { Job = null });
             Settle(repo, id);
         }
     }

@@ -332,12 +332,17 @@ public static class GitAssist
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
                 TimeLimit = folder is null ? null : RelayClient.NoLimit, // reading a big repository or waiting for agents takes its time too
                 Agents = agents, Team = named ? AgentTeam.Ask(s, agents!.Value) : null, Conversation = named ? live!.Thread : null, OnEvent = live is null ? null : Happened,
+                OwnCopies = named && changes, Lasts = live?.Lasts is not null && live.Follow is null && folder is not null, Follow = live?.Follow?.Id,
             };
         }
         // The session is known at once: a question stopped halfway is carried on, not started over.
         void Happened(RelayEvent e)
         {
-            if (e.Session is { Length: > 0 } id && folder is not null && asked is { Model.Provider: { } provider, Mode: { } ran })
+            if (e.Job is { } job)
+            {
+                if (live!.Follow is null && asked.Model is { Provider: { } by } m) live.Lasts?.Invoke(new GitJob(job, by, m.Model, reading));
+            }
+            else if (e.Session is { Length: > 0 } id && folder is not null && asked is { Model.Provider: { } provider, Mode: { } ran })
                 live!.Began?.Invoke(new GitSession(id, provider, asked.Model.Model, ran, DateTimeOffset.Now, Math.Max(1, asked.Carried ? session!.Context : 0),
                     SkillsGiven(state, history, question, asked.Carried ? session : null)));
             else live!.Happened?.Invoke(e);

@@ -69,7 +69,15 @@ public sealed record GitAskLive(Func<string?, bool> HasAgents, Action<RelayEvent
     public Func<string?, bool> Leads { get; init; } = _ => false;
     /// <summary>The thread it's asked in: the named agents remember its earlier questions.</summary>
     public string? Thread { get; init; }
+    /// <summary>The ask goes on without Crew (<see cref="AskRequest.Lasts"/>): what to pick it up with, as soon as it's known.</summary>
+    public Action<GitJob>? Lasts { get; init; }
+    /// <summary>Asks nothing: this one, asked before Crew closed, is picked up again.</summary>
+    public GitJob? Follow { get; init; }
 }
+
+/// <summary>A question Relay goes on with when Crew closes.</summary>
+/// <param name="Id">Relay's id for it (<see cref="RelayEvent.Job"/>).</param>
+public sealed record GitJob(string Id, string Provider, string? Model, bool ReadOnly);
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);

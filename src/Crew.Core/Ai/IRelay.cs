@@ -39,6 +39,18 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 
     /// <summary>With <see cref="Team"/>: the conversation this is asked in. Its agents still know what they did in its earlier questions.</summary>
     public string? Conversation { get; init; }
+
+    /// <summary>With <see cref="Team"/>: agents that edit each work in a copy of the folder, and Relay merges what they changed.</summary>
+    public bool OwnCopies { get; init; }
+
+    /// <summary>
+    /// Relay goes on with it when this call, Relay or Crew ends, until it's stopped: <see cref="RelayEvent.Job"/> gives the
+    /// id it goes by. A lost connection is picked up again by itself. An older Relay runs it as any ask.
+    /// </summary>
+    public bool Lasts { get; init; }
+
+    /// <summary>Asks nothing: waits for this one, asked with <see cref="Lasts"/>, and hears all of it from its start.</summary>
+    public string? Follow { get; init; }
 }
 
 /// <summary>A named agent of an ask.</summary>
@@ -63,6 +75,11 @@ public sealed record RelayEvent(string? Session = null, string? Said = null, str
     public string? Name { get; init; }
     public string? Role { get; init; }
     public string? Model { get; init; }
+
+    /// <summary>The ask's own id (<see cref="AskRequest.Lasts"/>).</summary>
+    public string? Job { get; init; }
+    /// <summary>The connection was lost and is back: all that happened so far comes again, from the start.</summary>
+    public bool Again { get; init; }
 }
 
 /// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache (billed far below the rest).</param>
