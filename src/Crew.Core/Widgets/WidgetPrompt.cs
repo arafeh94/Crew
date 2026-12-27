@@ -18,6 +18,8 @@ public static class WidgetPrompt
         - Call crew.ready() once the first view has drawn: Crew shows a loading animation until then.
         - Write meta.json in this folder: {"name": "<short name, at most 24 characters>", "icon": "<one Segoe Fluent
           Icons glyph, e.g. \uE916>"}. It names the widget's tab.
+        - Design the widget's icon: icon.svg in this folder, as "The icon" in ../WIDGET.md says. Every widget has one, drawn
+          for it.
         - Don't ask questions: make sensible choices and build it. Reply with one or two short sentences saying what
           you built or changed, in plain words for the user.
         """;
@@ -100,7 +102,8 @@ public static class WidgetPrompt
         return lines.Count == 0 ? "(nothing yet)" : string.Join("\n", lines);
     }
 
-    public static string Edit(string request) => "Change the widget in this folder: " + request.Trim();
+    public static string Edit(string request) => "Change the widget in this folder: " + request.Trim()
+        + "\n(If it has no icon.svg yet, or the change makes it about something else, draw one as \"The icon\" in ../WIDGET.md says.)";
 
     public static string Fresh(string request) =>
         "The widget in this folder was built earlier. " + Preamble + "\nChange it: " + request.Trim();
@@ -174,6 +177,30 @@ public static class WidgetPrompt
         | `crew.download(id, name)` | Saves a Jira attachment in Downloads and opens it; resolves `{path, name}`. While it runs, `downloadProgress` events `{id, received, total}` come (total null if unknown). Use it for files to download (big ones too): it shows progress, a `data:` URL doesn't. |
         | `crew.jiraProjects()` | The Jira projects ("spaces") Crew is set up with, in Settings order: `[{key, name}]`. `name` is the key when Jira can't be read. |
         | `crew.reportBug({project, summary, description, labels?, files?})` | Opens Crew's New issue panel with this bug filled in (type Bug, unassigned) and brings Crew to the front; the user can edit the title, description and assignee, then presses Create. Nothing is created without that click. Resolves `{key, url}` once the issue is created, or `null` when the user cancels or starts another issue. `project`: a key from `crew.jiraProjects()`, else it rejects. `summary`: required, at most 120 characters. `description`: plain text; blank lines split paragraphs, "- " lines are bullets, a block fenced with ``` (e.g. ```json) stays a code block. `labels`: Jira labels, strings without spaces. `files`: `[{name, type, data}]`, data base64, at most 25 MB each: attached to the issue (images shown in the description, other files linked). One report per widget at a time: a second call while one is open rejects. |
+
+        ## The icon
+
+        `icon.svg` beside index.html is the widget's icon in Crew: on its tab, in the launcher and in Settings, from 16 to
+        60 pixels, in the widget's own colour, light or dark. Draw one picture of what this widget is about, one a user
+        would tell apart from other widgets' at 16 pixels: the thing itself (a lantern, a chess knight, a cloud over log
+        lines), not a general sign (a gear, a star, a grid, a lightning bolt), and no words.
+
+        - `viewBox="0 0 24 24"`, the picture between 2.5 and 21.5 and centred, using most of that room.
+        - Line art: `fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"`
+          on the `<svg>`. At most one or two small parts solid (`fill="currentColor" stroke="none"`).
+        - Few shapes, and 2 units or more between lines: closer ones run together when small.
+        - One colour, which Crew picks: no other colours, gradients or opacity.
+        - Only `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon` and `g`, with their attributes. Crew
+          refuses a file with `transform`, `style`, `class`, `text`, `defs`, `use` or `image`, and shows meta.json's glyph.
+
+        A sticky note, for example:
+
+        ```svg
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5.5 3.5h13a2 2 0 0 1 2 2V14L14 20.5H5.5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/>
+          <path d="M20.5 14H16a2 2 0 0 0-2 2v4.5M7.5 8.3h9M7.5 12.3h4.5"/>
+        </svg>
+        ```
 
         ## Buttons
 

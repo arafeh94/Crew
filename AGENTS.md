@@ -109,6 +109,9 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Widget versions:** a change to a gallery widget's files bumps the `version` in its `meta.json` (1.0 → 1.1; 2.0
   for a big change). Each widget shows it beside its name, and the gallery card shows it. When Crew starts, an
   installed widget nobody changed takes the new gallery files by itself; one with edits shows **Update** on its card.
+- **Widget icons:** every widget has its own `icon.svg` (24 × 24, line art, one colour) beside `meta.json`, drawn for it;
+  the rules are "The icon" in `WidgetPrompt.Reference()`, which the widget builder follows too. `WidgetDrawing` reads it,
+  `WidgetIcon` draws it everywhere in the app. `meta.json`'s glyph is only the fallback.
 - **Games' assets are not in git.** The pictures, models and fonts of Greenhollow, Lanternfall, Tidekeep and Maskbreaker
   (`src/Crew.App/WidgetGallery/<game>/assets/`) are one zip per game on the owner's server, ocivm0; the game's
   `meta.json` names it (`assets`: address, sha256, size), and Crew downloads it when the game is installed. They are

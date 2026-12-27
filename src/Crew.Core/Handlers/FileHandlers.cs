@@ -109,7 +109,7 @@ public static class HandlerGallery
             if (kind == HandlerKinds.Viewer ? !File.Exists(Path.Combine(dir, "index.html"))
                 : kind == HandlerKinds.Language ? !File.Exists(Path.Combine(dir, "language.json"))
                 : true) return null;
-            var (name, icon, description) = Meta.Read(meta);
+            var (name, icon, description) = Meta.Read(meta, drawing: false);
             var slug = Path.GetFileName(dir);
             var binary = Str("mode") == "binary";
             return new FileHandler(slug, name ?? slug, icon ?? "\uE8A5", description ?? "", dir, kind!,

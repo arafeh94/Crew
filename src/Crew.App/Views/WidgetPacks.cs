@@ -126,7 +126,7 @@ internal static class WidgetPacks
             FontSize = 12.5,
             Foreground = Theme.B(p.Text2),
         };
-        var rows = new Dictionary<string, (Border Row, TextBlock Name, FontIcon Icon)>();
+        var rows = new Dictionary<string, (Border Row, TextBlock Name, WidgetIcon Icon)>();
 
         void Sync()
         {
@@ -141,7 +141,7 @@ internal static class WidgetPacks
                 if (rows.TryGetValue(w.Id, out var r))
                 {
                     if (r.Name.Text != w.Name) r.Name.Text = w.Name;
-                    GalleryCards.SetIcon(r.Icon, w.Icon);
+                    r.Icon.Icon = w.Icon;
                     continue;
                 }
                 rows[w.Id] = Row(w);
@@ -153,10 +153,10 @@ internal static class WidgetPacks
             none.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        (Border, TextBlock, FontIcon) Row(WidgetInfo w)
+        (Border, TextBlock, WidgetIcon) Row(WidgetInfo w)
         {
             var tile = GalleryCards.IconTile(w.Icon, WidgetColors.Of(w.Id, w.Color), 36, 8);
-            var icon = (FontIcon)tile.Child;
+            var icon = (WidgetIcon)tile.Child;
             var name = new TextBlock { Text = w.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
             var source = new TextBlock
             {

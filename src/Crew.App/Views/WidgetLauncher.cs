@@ -112,14 +112,14 @@ public sealed class WidgetLauncher
     private Point _pointer;
 
     /// <summary>One widget's tile: its card (the clickable element), icon, name, running dot and keyboard highlight.</summary>
-    private sealed class Tile(Border card, Border square, FontIcon icon, TextBlock name, Grid picked, Border lit, Grid? minis = null)
+    private sealed class Tile(Border card, Border square, WidgetIcon icon, TextBlock name, Grid picked, Border lit, Grid? minis = null)
     {
         public Border Card { get; } = card;
         /// <summary>The keyboard's highlight: the same soft rounded fill the pointer gives (Pressable), under the contents.</summary>
         public Border Lit { get; } = lit;
         /// <summary>The icon's rounded square: what lifts while dragged and grows when a tile can go into it.</summary>
         public Border Square { get; } = square;
-        public FontIcon Icon { get; } = icon;
+        public WidgetIcon Icon { get; } = icon;
         public TextBlock Name { get; } = name;
         public Grid Picked { get; } = picked;
         /// <summary>A folder's tile: its first four widgets' icons, small, two by two.</summary>
@@ -144,7 +144,7 @@ public sealed class WidgetLauncher
             if (Hex == hex) return;
             Hex = hex;
             Square.Background = Fill;
-            Icon.Foreground = Theme.B(Theme.TextOn(hex));
+            Icon.Foreground = GalleryCards.IconBrush(hex);
         }
 
         /// <summary>A folder's name and its first four widgets' icons, each in its colour, changed in place.</summary>
@@ -153,14 +153,14 @@ public sealed class WidgetLauncher
             Show(label, "");
             if (Minis is null) return;
             for (var i = 0; i < Minis.Children.Count; i++)
-                if (Minis.Children[i] is Border { Child: FontIcon mini } app)
+                if (Minis.Children[i] is Border { Child: WidgetIcon mini } app)
                 {
                     var on = i < apps.Count;
-                    GalleryCards.SetIcon(mini, on ? apps[i].Glyph : "");
+                    mini.Icon = on ? apps[i].Glyph : "";
                     if (on)
                     {
                         app.Background = Theme.Soft(apps[i].Hex);
-                        mini.Foreground = Theme.B(Theme.TextOn(apps[i].Hex));
+                        mini.Foreground = GalleryCards.IconBrush(apps[i].Hex);
                     }
                     app.Opacity = on ? 1 : 0; // an empty slot keeps its room, unseen
                 }
@@ -174,7 +174,7 @@ public sealed class WidgetLauncher
                 Name.Text = label;
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Card, label);
             }
-            GalleryCards.SetIcon(Icon, glyph);
+            Icon.Icon = glyph;
         }
     }
 
@@ -520,14 +520,11 @@ public sealed class WidgetLauncher
         var p = Theme.Current;
         var marketplace = id == LauncherTiles.Marketplace;
         var hex = WidgetHex(id);
-        var icon = new FontIcon
+        var icon = new WidgetIcon
         {
-            Glyph = glyph,
-            FontFamily = GalleryCards.IconFont(glyph),
-            FontSize = marketplace ? 32 : IconSize, // + is a lighter mark than a widget's icon
-            Foreground = Theme.B(hex is not null ? Theme.TextOn(hex) : marketplace ? p.Text2 : p.Text1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
+            Icon = glyph,
+            IconSize = marketplace ? 32 : IconSize, // + is a lighter mark than a widget's icon
+            Foreground = hex is not null ? GalleryCards.IconBrush(hex) : Theme.B(marketplace ? p.Text2 : p.Text1),
         };
         // A folder: its first four widgets' icons, small, two by two.
         Grid? minis = null;
@@ -546,7 +543,7 @@ public sealed class WidgetLauncher
                 {
                     CornerRadius = new CornerRadius(9),
                     Background = Theme.B(p.Card2),
-                    Child = new FontIcon { FontSize = 17, Foreground = Theme.B(p.Text1) },
+                    Child = new WidgetIcon { IconSize = 17, Foreground = Theme.B(p.Text1) },
                 };
                 Grid.SetRow(app, i / 2);
                 Grid.SetColumn(app, i % 2);

@@ -199,11 +199,12 @@ public sealed partial class MainWindow
         var item = new TabViewItem
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            IconSource = new FontIconSource { Glyph = page.Icon, FontFamily = GalleryCards.IconFont(page.Icon) },
+            IconSource = WidgetIcon.Source(page.Icon),
             Tag = WidgetTag + page.Id,
             Content = page.Root,
             ContextFlyout = page.Menu, // right-click: the same menu as ⋯, the only way to it on a pinned (icon-only) tab
         };
+        WidgetIcon.Follow(item);
         page.Menu.Opening += (_, _) => // after the widget's own items: Pin tab / Unpin tab, Move to bottom panel
         {
             var pin = AddWidgetPinItem(page.Menu, page);
@@ -213,7 +214,7 @@ public sealed partial class MainWindow
         page.HeaderChanged += () =>
         {
             title.Text = page.Name;
-            item.IconSource = new FontIconSource { Glyph = page.Icon, FontFamily = GalleryCards.IconFont(page.Icon) };
+            item.IconSource = WidgetIcon.Source(page.Icon);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         };
         _widgetPages[item] = page;
