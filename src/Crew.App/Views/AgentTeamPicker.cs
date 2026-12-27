@@ -36,6 +36,9 @@ internal sealed class AgentTeamPicker
     private ModelRef _chat = new(null, null);
     private bool _leads;
 
+    private readonly TextBlock _modelTitle = Title("");
+    private StackPanel? _modelPage;
+
     public FrameworkElement Root => _button;
 
     public AgentTeamPicker(AppHost host)
@@ -141,11 +144,13 @@ internal sealed class AgentTeamPicker
 
     private static TextBlock Title(string text) => new() { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.Text1), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 
-    private static StackPanel Under(string title, Action back, FrameworkElement content)
+    private static StackPanel Under(string title, Action back, FrameworkElement content) => Under(Title(title), back, content);
+
+    private static StackPanel Under(TextBlock title, Action back, FrameworkElement content)
     {
         var arrow = ToolButton("\uE72B", "Back", 12, 28);
         arrow.Click += (_, _) => back();
-        return new StackPanel { Spacing = 8, Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(-6, -4, 0, 0), Children = { arrow, Title(title) } }, content } };
+        return new StackPanel { Spacing = 8, Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(-6, -4, 0, 0), Children = { arrow, title } }, content } };
     }
 
     private void PickRole(int index)
@@ -216,7 +221,7 @@ internal sealed class AgentTeamPicker
             BorderThickness = new Thickness(0),
         };
         var clear = Theme.B(p.Card2, 0);
-        Paint(row, on ? Theme.Soft(p.Accent) : clear, Theme.B(p.Card2), Theme.B(p.Card2), Theme.B(p.Text1), Theme.B(p.Text1), clear, clear);
+        Paint(row, on ? Theme.Soft(p.Accent) : clear, Theme.Soft(on ? p.Accent : p.Text3), Theme.Soft(on ? p.Accent : p.Text3), Theme.B(p.Text1), Theme.B(p.Text1), clear, clear);
         Named(row, role.Name);
         return row;
     }
@@ -268,7 +273,9 @@ internal sealed class AgentTeamPicker
     {
         _of = index;
         var member = Team[index];
-        var page = Under($"{member.Name}\u2019s model", Home, _modelList);
+        // One page for every agent, made once: the list can't be put on a second page.
+        var page = _modelPage ??= Under(_modelTitle, Home, _modelList);
+        _modelTitle.Text = $"{member.Name}\u2019s model";
         void Fill(IReadOnlyList<ModelChoice> all)
         {
             var models = all.Where(m => !m.IsAuto).ToList();
@@ -279,7 +286,7 @@ internal sealed class AgentTeamPicker
             choices.AddRange(models.Select(m => BuilderAgents.Model(m, _host.Settings)));
             _models.Set(choices, own?.Id ?? "");
         }
-        bool Here() => _pages.Children.Contains(page);
+        bool Here() => _of == index && _pages.Children.Contains(page);
         Page(page);
         _models.Begin();
         Fill(await BuilderAgents.ModelsAsync());
@@ -287,7 +294,7 @@ internal sealed class AgentTeamPicker
         // What's known shows at once; what changed meanwhile (a tool installed or gone) comes in place.
         _models.Loading(true);
         var now = await BuilderAgents.RefreshAsync();
-        if (Here() && _of == index && now is not null) Fill(now);
+        if (Here() && now is not null) Fill(now);
         _models.Loading(false);
     }
 
@@ -406,7 +413,7 @@ internal sealed class AgentTeamPicker
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
-            Paint(b, Theme.B(p.Page), Theme.B(p.Card2), Theme.B(p.Card2), Theme.B(p.Text1), Theme.B(p.Text1), Theme.B(p.Border), Theme.B(p.Border));
+            Paint(b, Theme.B(p.Page), Theme.Soft(p.Text3), Theme.Soft(p.Text3), Theme.B(p.Text1), Theme.B(p.Text1), Theme.B(p.Border), Theme.B(p.Border));
             return b;
         }
     }

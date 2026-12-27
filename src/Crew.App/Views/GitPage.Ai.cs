@@ -155,6 +155,8 @@ internal sealed partial class GitPage
         _ask.Queue += () => QueueAsk(now: false);
         _ask.SendNow += () => QueueAsk(now: true);
         _ask.AddTool((FrameworkElement)_mode.Root);
+        // A narrow box: the mode keeps its icon only, so the model's name and the buttons beside it have room.
+        _ask.Root.SizeChanged += (_, e) => _mode.IconOnly(e.NewSize.Width < 380);
         _ask.AddTool(ModelButton(), shrinks: true);
         _team = new AgentTeamPicker(_host);
         _ask.AddTool(_team.Root);

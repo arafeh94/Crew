@@ -15,10 +15,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     /// <summary>Free models can be slow on big prompts; the library default (100 s) is too short.</summary>
     public static readonly TimeSpan CallTimeout = TimeSpan.FromMinutes(5);
 
-    /// <summary>The most an ask that works may take (<see cref="AskRequest.TimeLimit"/>): an install, a build, the tests.</summary>
-    public static readonly TimeSpan WorkTimeout = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// An ask that works (<see cref="AskRequest.TimeLimit"/>: an install, a build, agents) takes as long as it needs: the
+    /// user stops it, and Relay ends one that has gone quiet.
+    /// </summary>
+    public static readonly TimeSpan NoLimit = Timeout.InfiniteTimeSpan;
     public const string TooSlow = "the model took more than 5 minutes; try again or pick a faster model in Settings";
-    public const string TooLong = "the work took more than 30 minutes and was stopped; ask for a smaller part";
     public const string Interrupted = "the call to Relay was interrupted before the model answered; try again";
 
     /// <summary>Where asks without tools run (<see cref="NoTools.Folder"/>); null: in Relay's empty folder, as any other.</summary>
@@ -140,7 +142,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
                 return one;
             }).ToList();
 
-        var limit = r.TimeLimit is { } l && l > TimeSpan.Zero ? (l < WorkTimeout ? l : WorkTimeout) : CallTimeout;
+        var limit = r.TimeLimit ?? CallTimeout;
         var sw = Stopwatch.StartNew();
         try
         {
@@ -158,7 +160,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
                 HttpRequestException => NotRunning,
                 // Only a call that ran the full time limit is "too slow"; one cut short was interrupted (e.g. the
                 // connection closed), which says nothing about the model.
-                OperationCanceledException when sw.Elapsed >= limit - TimeSpan.FromSeconds(5) => limit > CallTimeout ? TooLong : TooSlow,
+                OperationCanceledException when limit != NoLimit && sw.Elapsed >= limit - TimeSpan.FromSeconds(5) => TooSlow,
                 OperationCanceledException => Interrupted,
                 _ => ex.Message,
             };
@@ -265,21 +267,37 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     {
         using var timed = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timed.CancelAfter(limit ?? CallTimeout);
-        for (var attempt = 0; ; attempt++)
+        Interlocked.Increment(ref _calls);
+        try
         {
-            var client = await ConnectAsync(timed.Token);
-            try
+            for (var attempt = 0; ; attempt++)
             {
-                var progress = onText is null && onStep is null && onEvent is null ? null : new TextProgress(new StreamedText(onText ?? (_ => { }), onStep, onEvent));
-                var result = await client.CallToolAsync(tool, args, progress, cancellationToken: timed.Token);
-                var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
-                return (text, result.IsError == true);
-            }
-            catch (Exception ex) when (attempt == 0 && ex is HttpRequestException or IOException or ObjectDisposedException or ClientTransportClosedException)
-            {
-                await ResetAsync();
+                var client = await ConnectAsync(timed.Token);
+                try
+                {
+                    var progress = onText is null && onStep is null && onEvent is null ? null : new TextProgress(new StreamedText(onText ?? (_ => { }), onStep, onEvent));
+                    var result = await client.CallToolAsync(tool, args, progress, cancellationToken: timed.Token);
+                    var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+                    return (text, result.IsError == true);
+                }
+                catch (Exception ex) when (attempt == 0 && ex is HttpRequestException or IOException or ObjectDisposedException or ClientTransportClosedException)
+                {
+                    await ResetAsync();
+                }
             }
         }
+        finally { Interlocked.Decrement(ref _calls); }
+    }
+
+    /// <summary>The calls running now.</summary>
+    private int _calls;
+
+    /// <summary>Closes the connection once no call has used it for <paramref name="quiet"/>: work still running on it goes on.</summary>
+    public async Task CloseWhenIdleAsync(TimeSpan quiet)
+    {
+        do await Task.Delay(quiet);
+        while (Volatile.Read(ref _calls) > 0);
+        await DisposeAsync();
     }
 
     /// <summary>An ask's progress messages: each carries new text, and the position it ends at.</summary>
@@ -291,6 +309,10 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     private async Task<McpClient> ConnectAsync(CancellationToken ct)
     {
         if (_client != null) return _client;
+        // Connecting has a limit even for an ask that has none: a Relay that doesn't answer would hold it forever.
+        using var timed = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timed.CancelAfter(CallTimeout);
+        ct = timed.Token;
         await _connectGate.WaitAsync(ct);
         try
         {
@@ -301,7 +323,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
                 Name = "crew",
                 TransportMode = HttpTransportMode.StreamableHttp,
                 AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {key}" },
-            }, new HttpClient { Timeout = WorkTimeout + TimeSpan.FromMinutes(1) }, null, true); // each call's own limit is in CallAsync
+            }, new HttpClient { Timeout = NoLimit }, null, true); // each call's own limit is in CallAsync
             _client = await McpClient.CreateAsync(transport, new McpClientOptions
             {
                 ClientInfo = new Implementation { Name = "crew", Version = "1.0" },

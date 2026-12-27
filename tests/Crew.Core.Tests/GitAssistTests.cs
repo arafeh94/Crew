@@ -283,7 +283,7 @@ public class GitAssistTests
     }
 
     [Fact]
-    public async Task In_Auto_the_model_works_in_the_folder_itself_with_time_for_it()
+    public async Task In_Auto_the_model_works_in_the_folder_itself_with_no_time_limit()
     {
         var relay = new Fakes.FakeRelay();
         relay.Results.Enqueue(new AskResult("""{"answer":"Fixed it.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""", null, "claude", "m", null, 0));
@@ -292,7 +292,7 @@ public class GitAssistTests
         var (answer, _, _) = await GitAssist.AskAsync(relay, state, [], "fix the build", s, CancellationToken.None, folder: "C:/repo", readsGit: p => p == "claude");
         Assert.Null(answer?.Plan); // it did the work: no copy of the branch to carry it out
         Assert.Equal(("auto", "C:/repo"), (relay.Requests[0].Mode, relay.Requests[0].Cwd)); // not lowered to read only
-        Assert.Equal(RelayClient.WorkTimeout, relay.Requests[0].TimeLimit);
+        Assert.Equal(RelayClient.NoLimit, relay.Requests[0].TimeLimit);
         Assert.Contains("You have full access to the developer's checkout", relay.Requests[0].Prompt);
         Assert.DoesNotContain("Local branches", relay.Requests[0].Prompt); // it looks for itself
 
@@ -301,7 +301,7 @@ public class GitAssistTests
         var ro = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "m"), GitAskReadOnly = true };
         await GitAssist.AskAsync(reading, state, [], "why?", ro, CancellationToken.None, folder: "C:/repo", readsGit: p => p == "claude");
         Assert.Equal("readonly", reading.Requests[0].Mode);
-        Assert.Null(reading.Requests[0].TimeLimit);
+        Assert.Equal(RelayClient.NoLimit, reading.Requests[0].TimeLimit);
     }
 
     [Fact]

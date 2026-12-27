@@ -283,6 +283,9 @@ public sealed class SearchPicker : IPicker
         else _icon.ClearValue(IconElement.ForegroundProperty);
     }
 
+    /// <summary>The button without its words, for a row short of room: the icon says which one is picked.</summary>
+    public void IconOnly(bool on) => _label.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+
     public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
 
     /// <summary>The chosen tag ("" for none).</summary>

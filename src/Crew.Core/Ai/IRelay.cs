@@ -20,8 +20,8 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// background thread, while it works.</param>
 /// <param name="Tools">False: a one-shot answer from the prompt alone, with no tools loaded (<see cref="NoTools"/>).</param>
 /// <param name="TimeLimit">
-/// How long the ask may take (default <see cref="RelayClient.CallTimeout"/>): longer for an agent that works (Ask
-/// Claude in Auto installs, builds and runs tests), at most <see cref="RelayClient.WorkTimeout"/>.
+/// How long the ask may take (default <see cref="RelayClient.CallTimeout"/>); <see cref="RelayClient.NoLimit"/> for one
+/// that works in a folder (Ask Claude: it builds, runs tests, waits for its agents).
 /// </param>
 /// <param name="Session">Carry on this session of the provider (an earlier answer's <see cref="AskResult.Session"/>, asked
 /// in the same <paramref name="Cwd"/>): the prompt then holds only what's new.</param>
