@@ -83,6 +83,18 @@ public sealed class PhonePublisher
     /// <summary>Writes a record a phone asked for: it stays 7 days from now. False: too big to send.</summary>
     public bool Open(PhoneRecord record) => One(record, always: false);
 
+    /// <summary>What a phone has was opened again and is still as it was: its 7 days start again. False: it isn't there.</summary>
+    public bool Touch(string type, string key)
+    {
+        lock (_gate)
+        {
+            if (!_serving || !_sent.TryGetValue(_ids.Of(type, key), out var s)) return false;
+            s.Opened = _time.GetUtcNow().ToUnixTimeMilliseconds();
+            Keep();
+            return true;
+        }
+    }
+
     private bool One(PhoneRecord record, bool always)
     {
         lock (_gate)

@@ -17,7 +17,9 @@ public sealed record PhonePicture(byte[] Data)
 /// <param name="Target">Requests about the same thing run one after another.</param>
 public abstract record PhoneCommand(string Target)
 {
-    public sealed record Open(string Type, string Key, long? Before) : PhoneCommand($"open:{Type}:{Key}:{Before}");
+    /// <param name="Line">Of a file: the line it is opened at.</param>
+    /// <param name="Have">Of a file: when the copy that the phone has was changed.</param>
+    public sealed record Open(string Type, string Key, long? Before, int? Line = null, long? Have = null) : PhoneCommand($"open:{Type}:{Key}:{Before}");
     public sealed record Refresh() : PhoneCommand("refresh");
     public sealed record CardDone(string Id) : PhoneCommand("card:" + Id);
     public sealed record IssueComment(string Key, string Text) : PhoneCommand("issue:" + Key);
@@ -26,7 +28,7 @@ public abstract record PhoneCommand(string Target)
     public sealed record IssueDraft(string RequestId, string Text, PhonePicture? Picture) : PhoneCommand("draft:" + RequestId);
     public sealed record IssueCreate(string RequestId, string Title, string? Text, string Type, string Project, string? PersonId, string? Priority, PhonePicture? Picture)
         : PhoneCommand("create:" + RequestId);
-    public sealed record AskSend(string RequestId, string? ThreadId, string? ProjectId, string Text, string? Mode, string? Model, PhonePicture? Picture)
+    public sealed record AskSend(string RequestId, string? ThreadId, string? ProjectId, string Text, string? Mode, string? Model, PhonePicture? Picture, string? File = null)
         : PhoneCommand("thread:" + (ThreadId ?? RequestId));
     public sealed record AskAnswer(string ThreadId, string AskId, string? Option, string? Text) : PhoneCommand("thread:" + ThreadId);
     public sealed record AskStop(string ThreadId) : PhoneCommand("stop:" + ThreadId);
@@ -47,7 +49,7 @@ public static partial class PhoneCommands
 {
     public const string UpdateCrew = "Update Crew on your PC.";
     public const int MaxText = 20_000;
-    public static readonly IReadOnlySet<string> Opens = new HashSet<string> { "issueText", "picture", "prText", "diff", "output", "turn", "message" };
+    public static readonly IReadOnlySet<string> Opens = new HashSet<string> { "issueText", "picture", "prText", "diff", "output", "turn", "message", "files", "file" };
     public static readonly IReadOnlySet<string> Modes = new HashSet<string> { PhoneModes.Auto, PhoneModes.ReadOnly };
 
     /// <summary>How long the request is good for; null for one this Crew doesn't know.</summary>
@@ -111,11 +113,12 @@ public static partial class PhoneCommands
         {
             "issueText" => a.Need("k", IssueKey(), "issue"),
             "prText" => a.Need("k", PrKey(), "pull request"),
-            "output" or "turn" => a.Need("k", ShortId(), "item"),
+            "output" or "turn" or "files" => a.Need("k", ShortId(), "item"),
+            "file" => a.Need("k", FileRef(), "file"),
             "message" => a.Need("k", AnyId(), "chat"),
             _ => a.Need("k", RefId(), "item"),
         };
-        return new(type, key, type == "message" ? a.Time("before") : null);
+        return new(type, key, type == "message" ? a.Time("before") : null, type == "file" ? a.Count("line", 10_000_000) : null, type == "file" ? a.Time("have") : null);
     }
 
     private static PhoneCommand.AskSend AskSend(string id, Args a)
@@ -128,7 +131,7 @@ public static partial class PhoneCommands
         if (text is null && picture is null) throw new Bad("The message is empty.");
         var mode = a.Line("mode", 20);
         if (mode is not null && !Modes.Contains(mode)) throw new Bad(UpdateCrew);
-        return new(id, thread, project, text ?? "", mode, a.May("model", AnyId(), "model"), picture);
+        return new(id, thread, project, text ?? "", mode, a.May("model", AnyId(), "model"), picture, a.May("file", ShortId(), "file"));
     }
 
     private static PhoneCommand.ChatSend ChatSend(string id, Args a)
@@ -177,6 +180,10 @@ public static partial class PhoneCommands
             return n is > 0 and < 253_402_300_799_000 ? n : throw new Bad("Crew couldn't read this request.");
         }
 
+        /// <summary>A number from 1; null when there is none.</summary>
+        public int? Count(string name, int max) =>
+            o[name] is null ? null : new PhoneRecord("", "", o).Number(name) is { } n && n >= 1 && n <= max ? (int)n : throw new Bad("Crew couldn't read this request.");
+
         public PhonePicture? Picture()
         {
             if (Raw("picture") is not { Length: > 0 } s) return null;
@@ -192,6 +199,7 @@ public static partial class PhoneCommands
     [GeneratedRegex(@"\A(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\z")] private static partial Regex Commit();
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}\z")] private static partial Regex ShortId();
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}(?:/full)?\z")] private static partial Regex RefId();
+    [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}(?:/[1-9][0-9]{0,2})?\z")] private static partial Regex FileRef();
     /// <summary>An id of Jira's, Teams' or a model's, or a short name: letters, digits and the marks those have, no spaces at its ends.</summary>
     [GeneratedRegex(@"\A(?! )[\p{L}\p{N}_:@.|/ ()\[\]&'+-]{1,200}(?<! )\z")] private static partial Regex AnyId();
     [GeneratedRegex(@"\A[A-Za-z0-9_=+/-]{1,1000}\z")] private static partial Regex LongId();

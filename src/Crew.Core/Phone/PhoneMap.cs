@@ -13,7 +13,8 @@ using Crew.Core.Widgets;
 namespace Crew.Core.Phone;
 
 /// <summary>A changed file as the phone lists it: <paramref name="Ref"/> asks for its diff.</summary>
-public sealed record PhoneFile(string Ref, string Path, int Added, int Removed)
+/// <param name="Status">As git says it: A for a new file, D for one that was deleted.</param>
+public sealed record PhoneFile(string Ref, string Path, int Added, int Removed, string Status = "M")
 {
     public string Name => Path[(Path.LastIndexOf('/') + 1)..];
     public string Folder => Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : "";
@@ -135,7 +136,8 @@ public static partial class PhoneMap
     /// </summary>
     /// <param name="files">A commit's files, as <see cref="FileOf"/> says them (null: not known).</param>
     /// <param name="child">An agent's thread by its id: its commits belong to the answer that started it.</param>
-    public static IReadOnlyList<PhoneRecord> Turns(GitThread t, Func<string?, string> safe, Func<string, IReadOnlyList<PhoneFile>?> files, Func<string, GitThread?> child)
+    /// <param name="named">The files that go with the answer at a place in the thread (<see cref="PhoneFileList"/>).</param>
+    public static IReadOnlyList<PhoneRecord> Turns(GitThread t, Func<string?, string> safe, Func<string, IReadOnlyList<PhoneFile>?> files, Func<string, GitThread?> child, Func<int, IReadOnlyList<PhoneTurnFile>>? named = null)
     {
         var asks = Asks(t);
         var list = new List<PhoneRecord>();
@@ -144,14 +146,11 @@ public static partial class PhoneMap
             var turn = t.Turns[i];
             if (turn.Role is not (ChatTurn.User or ChatTurn.Claude or ReportRole)) continue;
             var changes = new List<JsonNode>();
-            if (turn.Role == ChatTurn.Claude)
-                for (var next = i + 1; next < t.Turns.Count && t.Turns[next].Role is not (ChatTurn.User or ChatTurn.Claude); next++)
-                    foreach (var c in t.Turns[next].Role == AgentRole ? child(t.Turns[next].Text)?.Turns.Where(x => x.Role == ChangeRole) ?? [] : t.Turns[next].Role == ChangeRole ? [t.Turns[next]] : [])
-                        if (c.Plan is [var message, _, _, { Length: > 0 } hash, var outcome and ("committed" or "undone"), ..])
-                        {
-                            var all = files(hash);
-                            changes.Add(PhoneRecord.Object(("id", c.Text), ("title", safe(message.Split('\n')[0])), ("files", all?.Select(f => (JsonNode)FileOf(f))), ("added", all?.Sum(f => f.Added)), ("removed", all?.Sum(f => f.Removed)), ("undone", outcome == "undone")));
-                        }
+            foreach (var (id, message, hash, undone) in ChangesOf(t, i, child))
+            {
+                var all = files(hash);
+                changes.Add(PhoneRecord.Object(("id", id), ("title", safe(message.Split('\n')[0])), ("files", all?.Select(f => (JsonNode)FileOf(f))), ("added", all?.Sum(f => f.Added)), ("removed", all?.Sum(f => f.Removed)), ("undone", undone)));
+            }
             JsonObject? ask = null;
             if (turn.Role == ChatTurn.Claude && turn.Text.TrimEnd().EndsWith('?') && turn.Error is null)
             {
@@ -162,11 +161,22 @@ public static partial class PhoneMap
             }
             list.Add(PhoneRecord.Of("turn", $"{t.Id}/{i}", ("threadId", t.Id), ("n", i), ("by", turn.IsUser ? "me" : "claude"),
                 ("text", safe(turn.IsUser ? AgentAttachments.Words(turn.Text) : turn.Text)), ("at", turn.At), ("steps", turn.Steps?.Select(s => safe(new WorkStep(s.Text, turn.At).Title))),
-                ("seconds", turn.Steps is { Count: > 0 } done ? (int)Math.Round(done.Sum(s => s.Seconds)) : null), ("changes", changes), ("ask", ask), ("done", true),
+                ("seconds", turn.Steps is { Count: > 0 } done ? (int)Math.Round(done.Sum(s => s.Seconds)) : null), ("changes", changes),
+                ("files", turn.IsUser ? null : named?.Invoke(i).Select(f => (JsonNode)PhoneFileList.Of(f, says: true))), ("ask", ask), ("done", true),
                 ("error", turn.Error is null ? null : PhoneText.Error(safe(turn.Error)))));
         }
         return list;
     }
+
+    /// <summary>The commits that followed the answer at <paramref name="i"/>, its agents' too.</summary>
+    public static IEnumerable<(string Id, string Message, string Hash, bool Undone)> ChangesOf(GitThread t, int i, Func<string, GitThread?> child) =>
+        After(t, i).SelectMany(x => x.Role == AgentRole ? child(x.Text)?.Turns.Where(y => y.Role == ChangeRole) ?? [] : x.Role == ChangeRole ? [x] : [])
+            .Select(c => c.Plan is [var message, _, _, { Length: > 0 } hash, var outcome and ("committed" or "undone"), ..] ? (c.Text, message, hash, outcome == "undone") : default)
+            .Where(c => c.hash is not null);
+
+    /// <summary>What Crew put under the answer at <paramref name="i"/>.</summary>
+    public static IEnumerable<ChatTurn> After(GitThread t, int i) =>
+        t.Turns[i].Role == ChatTurn.Claude ? t.Turns.Skip(i + 1).TakeWhile(x => x.Role is not (ChatTurn.User or ChatTurn.Claude)) : [];
 
     /// <summary>
     /// The key of the turn a thread is writing; null when it writes none. It's the same after Crew was closed and the answer
