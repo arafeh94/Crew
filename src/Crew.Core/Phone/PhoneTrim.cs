@@ -17,6 +17,12 @@ public static class PhoneTrim
         if (record.Type == "picture") return null;
         var r = record with { Data = (JsonObject)record.Data.DeepClone() };
         if (r.Type == "diff") r.Data["cut"] = true;
+        // A commit of very many files: how many there are is worth more than their names.
+        if (r.Type == "turn" && r.Data["changes"] is JsonArray changes)
+        {
+            foreach (var c in changes.OfType<JsonObject>()) if (c["files"] is JsonArray files) c["files"] = files.Count;
+            if (Size(text = r.ToText()) <= max) return text;
+        }
         string[] lists = r.Type switch { "diff" => ["hunks"], "output" => ["lines"], "prText" => ["files"], "turn" => ["steps", "changes"], _ => [] };
         foreach (var name in lists)
         {

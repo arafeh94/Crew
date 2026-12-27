@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Crew.App.Views;
 using Crew.Core.Git;
 using Crew.Core.Phone;
+using Crew.Core.Widgets;
 
 namespace Crew.App.Services;
 
@@ -19,7 +20,7 @@ internal sealed partial class PhoneWork
 
     // ---- Threads ----------------------------------------------------------------------------------------------------
 
-    private readonly ConcurrentDictionary<string, (int Files, int Added, int Removed)?> _commits = [];
+    private readonly ConcurrentDictionary<string, IReadOnlyList<PhoneFile>?> _commits = [];
     private readonly ConcurrentDictionary<string, (IReadOnlyList<string> Values, long At)> _secrets = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>What hides a project's secrets and this PC's paths in a text. Its .env files are read again after a minute.</summary>
@@ -65,7 +66,7 @@ internal sealed partial class PhoneWork
             ct.ThrowIfCancellationRequested();
             var safe = await SafeAsync(repo);
             threads.Add(PhoneMap.Thread(t, to.Ids.Opaque(repo), Folder(repo), model, safe, waits.GetValueOrDefault(t.Id)));
-            if (threads.Count <= ThreadsWithTurns) turns.AddRange(await TurnsAsync(repo, t, safe, ct));
+            if (threads.Count <= ThreadsWithTurns) turns.AddRange(await TurnsAsync(repo, t, to, safe, ct));
         }
         to.Sync("thread", threads);
         // The turn being written isn't in the thread yet, so it isn't "gone": also the one from before Crew was closed.
@@ -74,17 +75,15 @@ internal sealed partial class PhoneWork
         // One that was opened and isn't among the newest is already here as it was: it changes only by becoming one of them.
     }
 
-    private async Task<IReadOnlyList<PhoneRecord>> TurnsAsync(string repo, GitThread t, Func<string?, string> safe, CancellationToken ct)
+    private async Task<IReadOnlyList<PhoneRecord>> TurnsAsync(string repo, GitThread t, PhonePublisher to, Func<string?, string> safe, CancellationToken ct)
     {
         GitThread? Child(string id) => Host.GitThreads.Get(repo, id);
-        var hashes = t.Turns.Concat(t.Turns.Where(x => x.Role == "agent").SelectMany(x => Child(x.Text)?.Turns ?? [])).Where(x => x.Role == "change")
-            .Select(x => x.Plan is [_, _, _, { Length: > 0 } hash, ..] ? hash : null).OfType<string>().Distinct();
+        var hashes = Commits(t.Turns.Concat(t.Turns.Where(x => x.Role == "agent").SelectMany(x => Child(x.Text)?.Turns ?? [])));
         foreach (var hash in hashes.Where(h => !_commits.ContainsKey(repo + "|" + h)).ToList())
         {
             try
             {
-                var files = await _git.FilesAsync(repo, hash, ct);
-                _commits[repo + "|" + hash] = (files.Count, files.Sum(f => Math.Max(0, f.Added)), files.Sum(f => Math.Max(0, f.Removed)));
+                _commits[repo + "|" + hash] = [.. (await _git.FilesAsync(repo, hash, ct)).Select(f => new PhoneFile(CommitRef(to, repo, hash, f), f.Path, f.Added, f.Removed))];
             }
             catch (Exception ex) when (ex is GitException or InvalidOperationException) { _commits[repo + "|" + hash] = null; }
         }
@@ -94,7 +93,7 @@ internal sealed partial class PhoneWork
     private async Task<PhoneOutcome> OpenTurnsAsync(string id, PhonePublisher to, CancellationToken ct)
     {
         if (FindThread(id) is not { } at) return PhoneOutcome.Failed("This thread isn't on your PC any more.");
-        foreach (var turn in await TurnsAsync(at.Repo, at.Thread, await SafeAsync(at.Repo), ct)) to.Open(turn);
+        foreach (var turn in await TurnsAsync(at.Repo, at.Thread, to, await SafeAsync(at.Repo), ct)) to.Open(turn);
         return PhoneOutcome.Done();
     }
 
@@ -268,19 +267,41 @@ internal sealed partial class PhoneWork
         return PhoneOutcome.Done();
     }
 
+    /// <summary>The commits Claude made, among these turns.</summary>
+    private static IEnumerable<string> Commits(IEnumerable<ChatTurn> turns) =>
+        turns.Where(x => x.Role == "change").Select(x => x.Plan is [_, _, _, { Length: > 0 } hash, ..] ? hash : null).OfType<string>().Distinct();
+
+    private static string CommitRef(PhonePublisher to, string repo, string hash, CommitFile f) => $"g-{to.Ids.Opaque(repo)}-{to.Ids.Opaque(hash)}-{to.Ids.Opaque(hash + "|" + f.Path)}";
+
+    /// <summary>A file of one of Claude's commits: only a commit that a thread of the project has, and a file that commit has.</summary>
+    private async Task<PhoneOutcome> OpenChangeAsync(string reference, string where, string commit, PhonePublisher to, CancellationToken ct)
+    {
+        if (RepoOf(to, where) is not { } repo || Commits(Host.GitThreads.All(repo).SelectMany(t => t.Turns)).FirstOrDefault(h => to.Ids.Opaque(h) == commit) is not { } hash
+            || (await _git.FilesAsync(repo, hash, ct)).FirstOrDefault(f => CommitRef(to, repo, hash, f) == reference) is not { } file) return PhoneOutcome.Failed("This file isn't there any more.");
+        return await ShowDiffAsync(reference, repo, [file.Path, file.OldPath], file.Added < 0, async () => GitDiffService.Rows(await _git.FileDiffAsync(repo, hash, file.Path, file.OldPath, ct)), to);
+    }
+
     private async Task<PhoneOutcome> OpenDiffAsync(string reference, PhonePublisher to, CancellationToken ct)
     {
+        if (reference.Split('-') is ["g", var project, var commit, _]) return await OpenChangeAsync(reference, project, commit, to, ct);
         if (reference.Split('-') is not ["d", var n, var where, _] || !int.TryParse(n, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
             || RepoOf(to, where) is not { } repo) return PhoneOutcome.Failed("This file isn't there any more.");
         if (await _prs.DetailsAsync(repo, number, ct) is not { } pr) return PhoneOutcome.Failed("Crew can't find this pull request.");
         if ((await PrFilesAsync(pr, ct)).FirstOrDefault(f => DiffRef(to, pr, f) == reference) is not { } file) return PhoneOutcome.Failed("The pull request has changed. Open it again.");
-        if (file.Binary) return PhoneOutcome.Failed("This file has no text to show.");
-        if (PhoneMap.IsSecretFile(file.Path)) return PhoneOutcome.Failed("This file may hold secrets, so it stays on your PC.");
-        var rows = await Host.Diff.RowsAsync(file, ct);
+        return await ShowDiffAsync(reference, repo, [file.Path, file.OldPath], file.Binary, () => Host.Diff.RowsAsync(file, ct), to);
+    }
+
+    /// <summary>What every diff on the phone goes through: no secrets, in no more than an item holds.</summary>
+    /// <param name="paths">The file's path, and the one it had before.</param>
+    private async Task<PhoneOutcome> ShowDiffAsync(string reference, string repo, IReadOnlyList<string?> paths, bool binary, Func<Task<IReadOnlyList<DiffRow>>> read, PhonePublisher to)
+    {
+        if (paths.Any(p => p is not null && PhoneMap.IsSecretFile(p))) return PhoneOutcome.Failed("This file may hold secrets, so it stays on your PC.");
+        if (binary) return PhoneOutcome.Failed("This file has no text to show.");
+        var rows = await read();
         if (rows.Any(r => (r.Old + r.New).Contains("PRIVATE KEY-----", StringComparison.Ordinal))) return PhoneOutcome.Failed("This file may hold secrets, so it stays on your PC.");
         var secrets = await SecretsAsync(repo);
         string? Hide(string? line) => line is null ? null : PhoneText.Code(line, secrets);
-        return to.Open(PhoneMap.Diff(reference, file.Name, [.. rows.Select(r => r with { Old = Hide(r.Old), New = Hide(r.New) })], rows is DiffRows { Truncated: true }))
+        return to.Open(PhoneMap.Diff(reference, Path.GetFileName(paths[0]!), [.. rows.Select(r => r with { Old = Hide(r.Old), New = Hide(r.New) })], rows is DiffRows { Truncated: true }))
             ? PhoneOutcome.Done() : PhoneOutcome.Failed("This file is too big for the phone. Look at it on your PC.");
     }
 

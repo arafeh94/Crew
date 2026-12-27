@@ -147,6 +147,11 @@ public sealed class PhoneRecordTests : IDisposable
         var text = PhoneRecord.Parse(Fit(PhoneRecord.Of("issueText", "A-1", ("text", string.Concat(Enumerable.Repeat("سلام 🌙 ", 2000))))))!;
         Assert.EndsWith("…", text.Text("text"));
         Assert.Null(PhoneTrim.Fit(PhoneRecord.Of("picture", "x", ("data", new string('A', 9000))), max)); // a picture can't be cut
+
+        var files = new JsonArray([.. Enumerable.Range(1, 200).Select(n => (JsonNode?)new JsonObject { ["ref"] = "g-" + n, ["name"] = $"file{n}.cs" })]);
+        var turn = PhoneRecord.Parse(Fit(PhoneRecord.Of("turn", "t/1", ("text", "Done."), ("steps", new JsonArray("Read a.cs")), ("changes", new JsonArray(new JsonObject { ["id"] = "c1", ["files"] = files })))))!;
+        Assert.Equal(("c1", 200), ((string?)turn.Data["changes"]![0]!["id"], (int)turn.Data["changes"]![0]!["files"]!)); // the change and its Undo stay
+        Assert.NotNull(turn.Data["steps"]);
     }
 
     [Fact]

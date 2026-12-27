@@ -59,12 +59,14 @@ public sealed class PhoneMapTests
     {
         var t = Asking();
         Assert.Equal("asks", PhoneMap.Thread(t, "p1", "shop", "claude/opus", Safe).Text("state"));
-        var turns = PhoneMap.Turns(t, Safe, h => h == "abc123" ? (2, 10, 3) : null, _ => null);
+        var turns = PhoneMap.Turns(t, Safe, h => h == "abc123" ? [new("g-1", "src/login/a.cs", 9, 3), new("g-2", "logo.png", -1, -1), new("g-3", "b.cs", 1, 0)] : null, _ => null);
         Assert.Equal(2, turns.Count);
         Assert.Equal("Fix it", turns[0].Text("text"));
         Assert.StartsWith("I changed a.cs", turns[1].Text("text"));
         var change = turns[1].Data["changes"]![0]!;
-        Assert.Equal(("card1", "Fix the login", 10), ((string?)change["id"], (string?)change["title"], (int)change["added"]!));
+        Assert.Equal(("card1", "Fix the login", 10, 3), ((string?)change["id"], (string?)change["title"], (int)change["added"]!, (int)change["removed"]!));
+        Assert.Equal("""[{"ref":"g-1","name":"a.cs","folder":"src/login","added":9,"removed":3},{"ref":"g-2","name":"logo.png","added":0,"removed":0},{"ref":"g-3","name":"b.cs","added":1,"removed":0}]""",
+            change["files"]!.ToJsonString());
         var ask = turns[1].Data["ask"]!;
         Assert.Equal("Shall I add tests?", (string?)ask["text"]);
         Assert.Equal("No", (string?)ask["options"]![1]!["title"]);

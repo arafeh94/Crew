@@ -12,6 +12,16 @@ using Crew.Core.Widgets;
 
 namespace Crew.Core.Phone;
 
+/// <summary>A changed file as the phone lists it: <paramref name="Ref"/> asks for its diff.</summary>
+public sealed record PhoneFile(string Ref, string Path, int Added, int Removed)
+{
+    public string Name => Path[(Path.LastIndexOf('/') + 1)..];
+    public string Folder => Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : "";
+    /// <summary>Lines; none for a binary file (git says -1).</summary>
+    public int Added { get; } = Math.Max(0, Added);
+    public int Removed { get; } = Math.Max(0, Removed);
+}
+
 /// <summary>What Crew knows as the records of docs/phone-protocol.md. Only words and facts: nothing is read or asked here.</summary>
 public static partial class PhoneMap
 {
@@ -123,9 +133,9 @@ public static partial class PhoneMap
     /// The thread's turns as the phone shows them: what the person asked and what Claude answered, with the changes that
     /// followed. The number is the turn's place in the thread, so it never changes.
     /// </summary>
-    /// <param name="files">A commit's files and lines (null: not known).</param>
+    /// <param name="files">A commit's files, as <see cref="FileOf"/> says them (null: not known).</param>
     /// <param name="child">An agent's thread by its id: its commits belong to the answer that started it.</param>
-    public static IReadOnlyList<PhoneRecord> Turns(GitThread t, Func<string?, string> safe, Func<string, (int Files, int Added, int Removed)?> files, Func<string, GitThread?> child)
+    public static IReadOnlyList<PhoneRecord> Turns(GitThread t, Func<string?, string> safe, Func<string, IReadOnlyList<PhoneFile>?> files, Func<string, GitThread?> child)
     {
         var asks = Asks(t);
         var list = new List<PhoneRecord>();
@@ -139,8 +149,8 @@ public static partial class PhoneMap
                     foreach (var c in t.Turns[next].Role == AgentRole ? child(t.Turns[next].Text)?.Turns.Where(x => x.Role == ChangeRole) ?? [] : t.Turns[next].Role == ChangeRole ? [t.Turns[next]] : [])
                         if (c.Plan is [var message, _, _, { Length: > 0 } hash, var outcome and ("committed" or "undone"), ..])
                         {
-                            var size = files(hash);
-                            changes.Add(PhoneRecord.Object(("id", c.Text), ("title", safe(message.Split('\n')[0])), ("files", size?.Files), ("added", size?.Added), ("removed", size?.Removed), ("undone", outcome == "undone")));
+                            var all = files(hash);
+                            changes.Add(PhoneRecord.Object(("id", c.Text), ("title", safe(message.Split('\n')[0])), ("files", all?.Select(f => (JsonNode)FileOf(f))), ("added", all?.Sum(f => f.Added)), ("removed", all?.Sum(f => f.Removed)), ("undone", outcome == "undone")));
                         }
             JsonObject? ask = null;
             if (turn.Role == ChatTurn.Claude && turn.Text.TrimEnd().EndsWith('?') && turn.Error is null)
@@ -213,7 +223,9 @@ public static partial class PhoneMap
     }
 
     public static PhoneRecord PrText(string key, string? summary, IEnumerable<DiffFile> files, Func<DiffFile, string> reference, Func<string?, string> safe) => PhoneRecord.Of("prText", key,
-        ("summary", safe(summary)), ("files", files.Select(f => (JsonNode)PhoneRecord.Object(("ref", reference(f)), ("name", f.Name), ("folder", f.Folder), ("added", Math.Max(0, f.Added)), ("removed", Math.Max(0, f.Removed))))));
+        ("summary", safe(summary)), ("files", files.Select(f => (JsonNode)FileOf(new(reference(f), f.Path, f.Added, f.Removed)))));
+
+    private static JsonObject FileOf(PhoneFile f) => PhoneRecord.Object(("ref", f.Ref), ("name", f.Name), ("folder", f.Folder), ("added", f.Added), ("removed", f.Removed));
 
     /// <summary>A file that holds secrets: its lines never leave the PC.</summary>
     public static bool IsSecretFile(string path) => SecretFile().IsMatch(path.Replace('\\', '/'));
