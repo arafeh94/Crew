@@ -43,8 +43,9 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 /// <param name="State">The agent's: running, done, failed or stopped; null when it didn't change.</param>
 /// <param name="Step">What the agent started doing ("Reading src/app.rs").</param>
 /// <param name="Report">What it reported back (may follow its end).</param>
+/// <param name="CanStop">With its start: it can be stopped on its own (<see cref="IRelay.StopAgentAsync"/>).</param>
 public sealed record RelayEvent(string? Session = null, string? Said = null, string? Agent = null, string? State = null, string? Title = null,
-    string? Step = null, string? Report = null, long Ms = 0, long Tokens = 0);
+    string? Step = null, string? Report = null, long Ms = 0, long Tokens = 0, bool CanStop = false);
 
 /// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache (billed far below the rest).</param>
 /// <param name="Calls">How many times the model was called: each sends the conversation so far again. 0: Relay didn't say.</param>
@@ -82,4 +83,10 @@ public interface IRelay
 {
     Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct);
     Task<AskResult> AskAsync(AskRequest r, CancellationToken ct);
+
+    /// <summary>
+    /// Stops one agent of an ask that is running; the others and the answer go on. False when it couldn't (it just ended).
+    /// Its end comes as any agent's, with the ask's events.
+    /// </summary>
+    Task<bool> StopAgentAsync(string agent, CancellationToken ct) => Task.FromResult(false);
 }

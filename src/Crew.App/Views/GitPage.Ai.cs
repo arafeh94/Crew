@@ -726,7 +726,7 @@ internal sealed partial class GitPage
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {
-                    (run.Block ??= new AgentsBlock()).Show(run.Agents, working: true);
+                    (run.Block ??= new AgentsBlock(agent => _host.Relay.StopAgentAsync(agent, CancellationToken.None))).Show(run.Agents, working: true);
                     // Also once it wrote something: some say what they're about to do as the start of their answer.
                     var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };
                     _activity[id] = _activity[id] with { Label = label, Detail = detail };

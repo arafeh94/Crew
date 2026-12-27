@@ -57,7 +57,7 @@ public sealed class StreamedText(Action<string> onText, Action<string>? onStep =
             if (e.ValueKind != JsonValueKind.Object) return null;
             string? Str(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
             long Num(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
-            var happened = new RelayEvent(Str("session"), Str("said"), Str("agent"), Str("state"), Str("title"), Str("step"), Str("report"), Num("ms"), Num("tokens"));
+            var happened = new RelayEvent(Str("session"), Str("said"), Str("agent"), Str("state"), Str("title"), Str("step"), Str("report"), Num("ms"), Num("tokens"), Str("stop") is not null);
             return happened is { Session: null, Said: null, Agent: null } ? null : happened;
         }
         catch (JsonException) { return null; }

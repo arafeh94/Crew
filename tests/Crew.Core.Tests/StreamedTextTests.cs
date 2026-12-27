@@ -73,4 +73,23 @@ public class StreamedTextTests
         Assert.Equal(("done", "It posts to /login", "Reading a.ts"), (back.All[0].State, back.All[0].Report, back.All[0].Steps[0]));
         Assert.Null(new AgentRuns().Kept(at));
     }
+
+    [Fact]
+    public void An_agent_that_can_be_stopped_says_when_it_does_nothing_new()
+    {
+        var (runs, now) = (new AgentRuns(), DateTimeOffset.UnixEpoch);
+        var s = new StreamedText(_ => { }, null, e => runs.Apply(e, now));
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"running\",\"title\":\"Run the tests\",\"stop\":\"bg7\"}");
+        s.Add(0, "\u001d{\"agent\":\"t2\",\"state\":\"running\",\"title\":\"Codex's\"}");
+        var (one, two) = (runs.All[0], runs.All[1]);
+        Assert.Equal((true, false), (one.CanStop, two.CanStop));
+        Assert.Null(one.Quiet(now.AddSeconds(119)));
+        now = now.AddMinutes(3);
+        Assert.Equal(TimeSpan.FromMinutes(3), one.Quiet(now));
+        Assert.Null(two.Quiet(now)); // its CLI doesn't tell its steps as they happen
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"step\":\"Reading a.ts\"}");
+        Assert.Null(one.Quiet(now));
+        s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"stopped\"}");
+        Assert.Null(one.Quiet(now.AddMinutes(9)));
+    }
 }

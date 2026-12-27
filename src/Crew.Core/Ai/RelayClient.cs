@@ -154,6 +154,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         }
     }
 
+    public async Task<bool> StopAgentAsync(string agent, CancellationToken ct)
+    {
+        try { return !(await CallAsync("stop_agent", new Dictionary<string, object?> { ["agent"] = agent }, ct, limit: TimeSpan.FromSeconds(20))).IsError; }
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return false; }
+    }
+
     public async Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct)
     {
         var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["cwd"] = r.Cwd, ["mode"] = r.Mode, ["notify"] = false };
