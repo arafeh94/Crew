@@ -124,7 +124,7 @@ public static class GitAssist
             b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
             foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes, agents, named, s.Linked is not null, first: history.Count == 0, always);
+        AppendQuestion(b, question, changes, agents, named, s.Linked is not null, always);
         return b.ToString();
     }
 
@@ -151,7 +151,7 @@ public static class GitAssist
             b.AppendLine("Since your last answer:");
             foreach (var (mine, text) in missed.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "Crew: ") + Cut(text, TurnLength));
         }
-        AppendQuestion(b, question, changes, agents, named, s.Linked is not null, first: false, always);
+        AppendQuestion(b, question, changes, agents, named, s.Linked is not null, always);
         return b.ToString();
     }
 
@@ -165,14 +165,13 @@ public static class GitAssist
         return [.. (carried?.Skills ?? []).Concat(added).Concat(s.Browser is { Count: > 0 } ? [BrowserSkillName] : []).Distinct()];
     }
 
-    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool named, bool linked, bool first, bool always)
+    private static void AppendQuestion(StringBuilder b, string question, bool changes, int? agents, bool named, bool linked, bool always)
     {
         b.AppendLine();
         // With each question, not only a session's first: the limit may have changed since.
         if (agents is { } most) b.AppendLine(GitAgent.AgentsGuide(most, handOff: changes && !linked, named, always)).AppendLine();
         b.AppendLine("Question: " + question.Trim());
         b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"run\" only for a command that keeps running, and \"agents\" only for a part that is a commit of its own." : ".")
-            + (first ? " Add \"title\" after it: what this conversation is about in 3 to 6 plain words (Limits missing on the app server), never a value, key or password from it." : "")
             + " \"answer\" comes first and holds only your words, never this JSON again.");
     }
 

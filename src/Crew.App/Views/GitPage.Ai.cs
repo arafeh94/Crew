@@ -707,7 +707,7 @@ internal sealed partial class GitPage
         _steps[id] = [];
         if (follow is null) Change(repo, id, t => t with
         {
-            Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
+            Title = t.Turns.Count == 0 ? title ?? ThreadTitles.Unnamed : t.Title,
             Branch = t.Turns.Count == 0 && away is null ? ChatBranch : t.Branch,
             IssueKey = t.IssueKey ?? issueKey,
             Turns = [.. t.Turns, new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now)],
@@ -716,6 +716,7 @@ internal sealed partial class GitPage
             Next = null,
             Job = null,
         });
+        if (follow is null && title is null && Thread(repo, id) is { } asks && ThreadTitles.Needs(asks)) _ = NameAsync(repo, id, asks.Title);
         if (fromBox) _ask.Clear();
         if (fromBox && attach is not null) ShowAskContext(); // its chip goes
         ShowWorking();
@@ -887,8 +888,6 @@ internal sealed partial class GitPage
             if (!answeredReadOnly) cards.AddRange((answer?.Run ?? []).Select(c => RunTurn(c, link))); // shown with Run: nothing starts without the click
             Change(repo, id, t => t with
             {
-                // Claude's own words for the thread, once: until then it's the question's first line.
-                Title = t.Turns.Count == 1 && title is null && answer?.Title is { } named ? named : t.Title,
                 Turns = [.. t.Turns, turn, .. cards],
                 State = answer is null ? GitThreadState.Failed : working ? GitThreadState.Working : answer.Text.TrimEnd().EndsWith('?') ? GitThreadState.Waiting : GitThreadState.Done,
                 Status = answer is null ? (touched.Count > 0 ? $"Stopped · changed {Files(touched.Count)}" : "Couldn't answer") : working ? "Working"
@@ -926,6 +925,24 @@ internal sealed partial class GitPage
             if (Thread(repo, id)?.Job is not null) Change(repo, id, t => t with { Job = null });
             Settle(repo, id);
         }
+    }
+
+    /// <summary>
+    /// Names the thread beside its answer, from its first question; also one from before that still has its first line. No
+    /// name came: the first line, so the list doesn't fill with new threads. A name it got meanwhile stays.
+    /// </summary>
+    private async Task NameAsync(string repo, string id, string had)
+    {
+        if (Thread(repo, id)?.Turns.FirstOrDefault(t => t.IsUser)?.Text is not { } first) return;
+        string? name = null;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            name = await Task.Run(() => ThreadTitles.AskAsync(_host.Relay, first, _host.Settings, limit.Token, _host.Health));
+        }
+        catch (Exception ex) { Log.Write("git ask: naming the thread: " + ex.GetType().Name); }
+        if (Thread(repo, id) is not { } now || now.Title != had) return;
+        Change(repo, id, t => t with { Title = name ?? GitThread.TitleOf(first) });
     }
 
     /// <summary>
