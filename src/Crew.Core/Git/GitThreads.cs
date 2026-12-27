@@ -21,12 +21,13 @@ public static class GitThreadState
 /// <param name="IssueKey">The Jira issue the thread works on (an issue's Start plan): its steps run to a pull request.</param>
 /// <param name="PrNumber">The pull request made from the thread's branch, once there is one.</param>
 /// <param name="Session">The model's session behind the last answer, which the next question carries on.</param>
+/// <param name="Job">Its question that runs now, when Relay goes on with it after Crew closes.</param>
 /// <param name="Marks">What was done outside the turns (<see cref="IssueFlow.PlanPosted"/>, <see cref="IssueFlow.Reported"/>).</param>
 /// <param name="Link">The linked project the thread is about, all its repositories (kept with its first one's threads); null: the repo's own.</param>
 public sealed partial record GitThread(string Id, string Title, string Branch, DateTimeOffset Created, DateTimeOffset Updated,
     string State, string? Status, IReadOnlyList<ChatTurn> Turns, string? ParentId = null, string? Task = null,
     IReadOnlyList<string>? Next = null, string? IssueKey = null, int? PrNumber = null, IReadOnlyList<string>? Marks = null,
-    GitSession? Session = null, string? Link = null)
+    GitSession? Session = null, string? Link = null, GitJob? Job = null)
 {
     public bool IsAgent => ParentId is not null;
     public bool IsWorking => State == GitThreadState.Working;
@@ -154,10 +155,11 @@ public sealed class GitThreadStore(string folder)
 
     /// <summary>
     /// Threads left working when Crew closed: nothing runs them now, so they say they stopped. Run once when a repo's
-    /// threads are first shown.
+    /// threads are first shown. Those Relay went on with (<see cref="GitThread.Job"/>) are given back, to pick up.
     /// </summary>
-    public void Interrupted(string repo)
+    public IReadOnlyList<GitThread> Interrupted(string repo)
     {
+        var goOn = new List<GitThread>();
         lock (_gate)
         {
             var list = Load(repo);
@@ -165,11 +167,13 @@ public sealed class GitThreadStore(string folder)
             for (var i = 0; i < list.Count; i++)
             {
                 if (!list[i].IsWorking) continue;
-                list[i] = list[i] with { State = GitThreadState.Stopped, Status = "Stopped: Crew was closed" };
+                if (list[i].Job is not null && list[i].Turns is [.., { Role: ChatTurn.User }]) { goOn.Add(list[i]); continue; }
+                list[i] = list[i] with { State = GitThreadState.Stopped, Status = "Stopped: Crew was closed", Job = null };
                 any = true;
             }
             if (any) Save(repo, list);
         }
+        return goOn;
     }
 
     private static void Trim(List<GitThread> list)

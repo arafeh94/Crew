@@ -18,10 +18,15 @@ internal sealed partial class GitPage
     /// <summary>A question from the phone: its repository (or linked project), and the settings with the model and mode it asks for.</summary>
     private sealed record AskAway(string Repo, LinkedProject? Link, CrewSettings Settings);
 
-    /// <summary>Before a repository's threads are used: those left working when Crew closed say they stopped (once).</summary>
+    /// <summary>
+    /// Before the phone uses a repository's threads (once, whichever of it and the tab comes first): questions Relay went on
+    /// with while Crew was closed are picked up, and other work that was left says it stopped.
+    /// </summary>
     internal void ThreadsReady(string repo)
     {
-        if (_threadsChecked.Add(repo)) _host.GitThreads.Interrupted(repo);
+        if (!_threadsChecked.Add(repo)) return;
+        foreach (var t in _host.GitThreads.Interrupted(repo))
+            Ask(t.Turns[^1].Text, into: t.Id, away: new(repo, Links().FirstOrDefault(l => l.Id == t.Link), _host.Settings), follow: t.Job);
     }
 
     /// <summary>What Claude is told of repositories that aren't on screen: read now.</summary>

@@ -321,6 +321,8 @@ internal sealed class AgentConversation
     /// only). Asked once, when the answer is first drawn; the page shows, hides or changes it in place after.
     /// </summary>
     public Func<ChatTurn, FrameworkElement?>? UnderAnswer { get; set; }
+    /// <summary>The block for an answer's agents, where their logs and changes can be opened.</summary>
+    public Func<AgentsBlock>? NewAgents { get; set; }
 
     /// <summary>The agent's answer: who answered (<see cref="Who"/>), then what it said (or why it couldn't answer), then the page's <see cref="UnderAnswer"/>.</summary>
     private (FrameworkElement, Action<ChatTurn>) Agent()
@@ -346,7 +348,7 @@ internal sealed class AgentConversation
             asked = true;
             if (turn.Agents is { Count: > 0 } agents)
             {
-                var block = new AgentsBlock();
+                var block = NewAgents?.Invoke() ?? new AgentsBlock();
                 block.Show(Crew.Core.Ai.AgentRuns.From(agents), working: false);
                 column.Children.Insert(2, block.Root);
             }

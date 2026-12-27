@@ -143,16 +143,32 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             }).ToList();
         if (r.Team is { Count: > 0 } && r.Conversation is { Length: > 0 } thread) args["conversation"] = thread; // an older Relay's agents start over
 
+        if (r is { OwnCopies: true, Team.Count: > 0 }) args["isolate"] = true;
+        if (r.Questions) args["questions"] = true;
+        var own = r.Lasts ? Guid.NewGuid().ToString("N")[..16] : null;
+        if (own is not null) args["job"] = own; // sent twice, it's still one ask
+
         var limit = r.TimeLimit ?? CallTimeout;
         var sw = Stopwatch.StartNew();
+        var job = r.Follow;
+        var heard = r.OnEvent;
+        if (r.Lasts) heard = e => { if (e.Job is { } id) job = id; r.OnEvent?.Invoke(e); };
         try
         {
-            var (text, isError) = await CallAsync("ask", args, ct, r.OnText, r.OnStep, limit, r.OnEvent);
+            var (text, isError) = await PickUpAsync(() => job is null ? CallAsync("ask", args, ct, r.OnText, r.OnStep, limit, heard)
+                : CallAsync("follow", new Dictionary<string, object?> { ["job"] = job, ["stream"] = true, ["events"] = true }, ct, r.OnText, r.OnStep, limit, heard),
+                () => job is not null, () => r.OnEvent?.Invoke(new RelayEvent { Again = true }), ct);
             if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
             return new AskResult(null, null, refused.Provider ?? r.Provider, refused.Model ?? r.Model, refused.Error ?? text, sw.ElapsedMilliseconds,
                 refused.TokensIn, refused.TokensOut);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && (job is not null || own is not null))
+        {
+            // Hanging up doesn't end one that lasts: it's told to. An older Relay doesn't know it, and ended it already.
+            _ = EndJobAsync(job ?? "ask-" + own);
+            throw;
         }
         catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
@@ -169,10 +185,79 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         }
     }
 
+    /// <summary>How long an ask that lasts waits for a Relay that went away (restarted, updated).</summary>
+    public TimeSpan ComesBack { get; init; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>Makes the call, and again whenever the connection was lost, as long as <paramref name="lasts"/> says Relay still has the ask.</summary>
+    private async Task<(string Text, bool IsError)> PickUpAsync(Func<Task<(string, bool)>> call, Func<bool> lasts, Action again, CancellationToken ct)
+    {
+        var lost = Stopwatch.StartNew();
+        while (true)
+        {
+            var began = lost.Elapsed;
+            try { return await call(); }
+            catch (Exception ex) when (lasts() && !ct.IsCancellationRequested && ex is HttpRequestException or McpException or IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                if (lost.Elapsed - began > TimeSpan.FromSeconds(30)) lost.Restart(); // it was connected until now
+                if (lost.Elapsed > ComesBack) throw;
+                await ResetAsync();
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                again();
+            }
+        }
+    }
+
+    private async Task EndJobAsync(string id)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            try
+            {
+                if (!(await CallAsync("cancel", new Dictionary<string, object?> { ["task_id"] = id }, CancellationToken.None, limit: TimeSpan.FromSeconds(30))).IsError) return;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or McpException or IOException or OperationCanceledException or ObjectDisposedException) { }
+            await Task.Delay(TimeSpan.FromSeconds(1)); // stopped as it was being started
+        }
+    }
+
     public async Task<bool> StopAgentAsync(string agent, CancellationToken ct)
     {
         try { return !(await CallAsync("stop_agent", new Dictionary<string, object?> { ["agent"] = agent }, ct, limit: TimeSpan.FromSeconds(20))).IsError; }
         catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return false; }
+    }
+
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30);
+
+    public async Task<bool> RespondAsync(string task, string answer, CancellationToken ct) =>
+        await TryAsync("respond", new() { ["task_id"] = task, ["answer"] = answer }, ct) is not null;
+
+    public async Task<bool> ReadLogAsync(string task, AgentLog log, CancellationToken ct)
+    {
+        while (true)
+        {
+            if (await TryAsync("task_log", new() { ["task_id"] = task, ["since"] = log.Next, ["stream"] = "work" }, ct) is not { } text) return false;
+            var piece = ParseTaskLog(text, log.Next);
+            log.Add(piece.Text, piece.Next);
+            if (!piece.More) return true;
+        }
+    }
+
+    public async Task<AgentChanges?> AgentChangesAsync(string task, long firstTurn, long lastTurn, CancellationToken ct)
+    {
+        var args = new Dictionary<string, object?> { ["task_id"] = task, ["files"] = true, ["from_turn"] = Math.Max(1, firstTurn) };
+        if (lastTurn > 0) args["to_turn"] = lastTurn;
+        return await TryAsync("task_changes", args, ct) is { } text ? AgentChanges.Parse(text) : null;
+    }
+
+    /// <summary>A quick call; null when it was refused or Relay is away.</summary>
+    private async Task<string?> TryAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        try
+        {
+            var (text, isError) = await CallAsync(tool, args, ct, limit: Soon);
+            return isError ? null : text;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return null; }
     }
 
     public async Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct)

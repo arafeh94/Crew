@@ -39,6 +39,21 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 
     /// <summary>With <see cref="Team"/>: the conversation this is asked in. Its agents still know what they did in its earlier questions.</summary>
     public string? Conversation { get; init; }
+
+    /// <summary>With <see cref="Team"/>: agents that edit each work in a copy of the folder, and Relay merges what they changed.</summary>
+    public bool OwnCopies { get; init; }
+
+    /// <summary>Permissions it or its agents need are asked (<see cref="RelayEvent.Asks"/>), not refused.</summary>
+    public bool Questions { get; init; }
+
+    /// <summary>
+    /// Relay goes on with it when this call, Relay or Crew ends, until it's stopped: <see cref="RelayEvent.Job"/> gives the
+    /// id it goes by. A lost connection is picked up again by itself. An older Relay runs it as any ask.
+    /// </summary>
+    public bool Lasts { get; init; }
+
+    /// <summary>Asks nothing: waits for this one, asked with <see cref="Lasts"/>, and hears all of it from its start.</summary>
+    public string? Follow { get; init; }
 }
 
 /// <summary>A named agent of an ask.</summary>
@@ -63,6 +78,19 @@ public sealed record RelayEvent(string? Session = null, string? Said = null, str
     public string? Name { get; init; }
     public string? Role { get; init; }
     public string? Model { get; init; }
+
+    /// <summary>The ask's own id (<see cref="AskRequest.Lasts"/>).</summary>
+    public string? Job { get; init; }
+    /// <summary>The Relay task an agent works as, and its turns there that are this ask's (its log and changes are read by them).</summary>
+    public string? Task { get; init; }
+    public long Turn { get; init; }
+    public long LastTurn { get; init; }
+    /// <summary>It waits for a permission: an agent's, or without <see cref="Agent"/> the asked model's own. Answered with <see cref="IRelay.RespondAsync"/>.</summary>
+    public RelayQuestion? Asks { get; init; }
+    /// <summary>The permission it waited for was answered.</summary>
+    public bool Answered { get; init; }
+    /// <summary>The connection was lost and is back: all that happened so far comes again, from the start.</summary>
+    public bool Again { get; init; }
 }
 
 /// <param name="TokensCached">The part of <paramref name="TokensIn"/> read from the prompt cache (billed far below the rest).</param>
@@ -111,4 +139,13 @@ public interface IRelay
     /// Its end comes as any agent's, with the ask's events.
     /// </summary>
     Task<bool> StopAgentAsync(string agent, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Answers a permission question: "allow", "allow_session" (the same tool from now on too) or "deny". False when nothing waits for it.</summary>
+    Task<bool> RespondAsync(string task, string answer, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Reads on in an agent's log; false when Relay doesn't have it (any more).</summary>
+    Task<bool> ReadLogAsync(string task, AgentLog log, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>What an agent changed in these turns of its task; null when Relay can't say.</summary>
+    Task<AgentChanges?> AgentChangesAsync(string task, long firstTurn, long lastTurn, CancellationToken ct) => Task.FromResult<AgentChanges?>(null);
 }

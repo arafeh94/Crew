@@ -53,6 +53,8 @@ internal sealed partial class GitPage
         public bool Writing { get; set; }
         /// <summary>What it said last before it went on working, the agents that help it, and the session it runs in.</summary>
         public string? Said { get; set; }
+        /// <summary>Steps told again after a lost connection, still to pass over.</summary>
+        public int Known { get; set; }
         public AgentRuns Agents { get; } = new();
         public AgentsBlock? Block { get; set; }
         public GitSession? Session { get; set; }
@@ -103,8 +105,9 @@ internal sealed partial class GitPage
         _title.Foreground = Theme.B(p.Text1);
         _modelName.Foreground = Theme.B(p.Text3);
 
-        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10) };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+        // The fold button sits where the strip has its arrow: a double click lands on both.
+        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 4, 10) };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Show conversations");
         _listButton.Click += (_, _) => NextSide();
@@ -143,7 +146,7 @@ internal sealed partial class GitPage
         // Across the middle too (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
-        var fold = FoldButton(toLeft: false, "Fold Ask Claude", () => { FoldAssistant(true); AiFolded.Save(1); });
+        var fold = FoldButton(toLeft: false, "Fold Ask Claude", ToggleAssistant);
         var column = 0;
         foreach (var e in new FrameworkElement[] { lead, words, _agentChip, ShareButton(), _newThread, wide, fold })
         {
@@ -215,9 +218,34 @@ internal sealed partial class GitPage
         _aiPanel = whole;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
+        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), ToggleAssistant);
         PlaceSide();
-        return new Grid { Children = { whole, _aiStrip } };
+        var holder = new Grid { Children = { whole, _aiStrip } };
+        // A double click on the strip's mark: its second press comes down on the panel, which opened under it.
+        holder.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            var at = e.GetCurrentPoint(null).Position;
+            if (!fold.IsPointerOver && !_aiFolded && JustToggled && Math.Abs(at.X - _pressedAt.X) < 6 && Math.Abs(at.Y - _pressedAt.Y) < 6) ToggleAssistant();
+            _pressedAt = at;
+        }), handledEventsToo: true);
+        return holder;
+    }
+
+    private long _toggledAt = -10_000;
+    private Windows.Foundation.Point _pressedAt;
+    private bool JustToggled => Environment.TickCount64 - _toggledAt <= new Windows.UI.ViewManagement.UISettings().DoubleClickTime;
+
+    /// <summary>
+    /// The button on the panel's edge: a click folds it, however wide it was, or opens it at its kept width; a double
+    /// click opens it across the middle. The first click acts at once, so a click never waits to see if another follows.
+    /// </summary>
+    private void ToggleAssistant()
+    {
+        var twice = JustToggled;
+        _toggledAt = twice ? -10_000 : Environment.TickCount64;
+        FoldAssistant(!twice && !_aiFolded);
+        if (twice) WidenAssistant(true);
+        AiFolded.Save(_aiFolded ? 1 : 0);
     }
 
     /// <summary>A side panel folded (Ask Claude, the branches): an arrow and the panel's icon, and either opens it again.</summary>
@@ -389,7 +417,8 @@ internal sealed partial class GitPage
             return;
         }
         _chatShown = chat;
-        ThreadsReady(ChatRepo);
+        // Questions Relay went on with while Crew was closed are picked up; other work that was left says it stopped.
+        var goOn = _threadsChecked.Add(ChatRepo) ? _host.GitThreads.Interrupted(ChatRepo) : [];
         ForgetThreadRows();
         _draft = null; // the empty thread on screen was the other repo's
         var newest = ChatThreads().FirstOrDefault(t => !t.IsAgent);
@@ -397,6 +426,7 @@ internal sealed partial class GitPage
         else NewThread();
         ShowAskContext();
         LoadChatFiles();
+        foreach (var t in goOn) Ask(t.Turns[^1].Text, into: t.Id, follow: t.Job);
     }
 
     private readonly HashSet<string> _threadsChecked = new(StringComparer.OrdinalIgnoreCase);
@@ -461,6 +491,7 @@ internal sealed partial class GitPage
             : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
         conv.UnderAnswer = turn => DoItButton(repo, id, turn);
+        conv.NewAgents = () => AgentsOf(repo);
         return _convs[key] = conv;
     }
 
@@ -639,19 +670,20 @@ internal sealed partial class GitPage
     /// Asked from the phone, in a thread that may be another repository's than the one on screen (<paramref name="into"/> says
     /// which): the same ask, but it leaves the screen as it is, and what's picked there isn't part of the question.
     /// </param>
+    /// <param name="follow">Asks nothing: the last question of <paramref name="into"/>, which Relay went on with while Crew was closed.</param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null, AskAway? away = null)
+        string? title = null, ChatTurn? carryOut = null, string? issueKey = null, IReadOnlyList<ModelRef>? compare = null, AskFrom.Attached? attach = null, AskAway? away = null, GitJob? follow = null)
     {
         question = question.Trim();
         if (question.Length == 0 || away is null && _repo.Length == 0) return;
-        if (_aiFolded && away is null) { FoldAssistant(false); AiFolded.Save(0); }
+        if (_aiFolded && away is null && follow is null) { FoldAssistant(false); AiFolded.Save(0); }
         // From a thread that's working, or an agent's: a new thread asks.
         if (into is null && (Thread(_threadId) is not { } current || Busy(ChatRepo, current.Id) || current.IsAgent
             || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
         var (repo, id) = (away?.Repo ?? ChatRepo, into ?? _threadId);
         var (page, link) = away is null ? (_repo, ChatLink) : (repo, away.Link); // a commit or file picked on the page is that repository's
         if (Thread(repo, id) is not { } thread) return;
-        CrewSettings Settings() => away?.Settings ?? _host.Settings;
+        if (follow is not null) (thread, readOnly) = (thread with { Turns = [.. thread.Turns.Take(thread.Turns.Count - 1)] }, follow.ReadOnly);
         // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
         var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
             .Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
@@ -664,10 +696,12 @@ internal sealed partial class GitPage
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
         var request = carryOut is null ? AskFrom.With(question, attach) : asked;
         var run = _asks[id] = new AskRun();
-        var model = GitAssist.Model(Settings());
-        _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
+        var settings = away?.Settings ?? _host.Settings;
+        var model = follow is null ? GitAssist.Model(settings) : new ModelRef(follow.Provider, follow.Model);
+        if (follow is not null) settings = GitCompare.Only(settings, model);
+        _activity[id] = ("Thinking", "", follow is null ? DateTimeOffset.Now : Thread(repo, id)!.Turns[^1].At, model.Model ?? model.Provider);
         _steps[id] = [];
-        Change(repo, id, t => t with
+        if (follow is null) Change(repo, id, t => t with
         {
             Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
             Branch = t.Turns.Count == 0 && away is null ? ChatBranch : t.Branch,
@@ -676,6 +710,7 @@ internal sealed partial class GitPage
             State = GitThreadState.Working,
             Status = "Thinking",
             Next = null,
+            Job = null,
         });
         if (fromBox) _ask.Clear();
         if (fromBox && attach is not null) ShowAskContext(); // its chip goes
@@ -713,7 +748,7 @@ internal sealed partial class GitPage
                 };
             }
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
-            if (commit is { } c && GitAssist.NeedsDiff(Settings(), readOnly || Settings().GitAskReadOnly))
+            if (commit is { } c && GitAssist.NeedsDiff(settings, readOnly || settings.GitAskReadOnly))
             {
                 if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open || kept.Whole != whole)
                 {
@@ -741,12 +776,21 @@ internal sealed partial class GitPage
             void Happened(RelayEvent e) => ui.TryEnqueue(() =>
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                if (e.Again)
+                {
+                    run.Agents.Again();
+                    run.Known = _steps.GetValueOrDefault(id)?.Count ?? 0;
+                    return;
+                }
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {
-                    (run.Block ??= new AgentsBlock(agent => _host.Relay.StopAgentAsync(agent, CancellationToken.None))).Show(run.Agents, working: true);
+                    (run.Block ??= AgentsOf(repo)).Show(run.Agents, working: true);
                     // Also once it wrote something: some say what they're about to do as the start of their answer.
                     var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };
+                    if (run.Agents.Waits is { } who) (label, detail) = (who.Length > 0 ? who : "Claude", "is waiting for you");
+                    if (e.Asks is not null && !WindowHelpers.CrewInFront && Thread(repo, id) is { } waits)
+                        Toasts.ShowThread(repo, id, $"{label} is waiting for you: {waits.Title}", e.Asks.What, true);
                     _activity[id] = _activity[id] with { Label = label, Detail = detail };
                 }
                 else if (e.Said is null) return;
@@ -754,21 +798,25 @@ internal sealed partial class GitPage
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             void Began(GitSession session) => ui.TryEnqueue(() => run.Session = session);
+            void Lasts(GitJob job) => ui.TryEnqueue(() =>
+            {
+                if (_asks.TryGetValue(id, out var now) && ReferenceEquals(now, run)) Change(repo, id, t => t with { Job = job });
+            });
             void Stepped(string step) => ui.TryEnqueue(() =>
             {
                 if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
                 if (step.StartsWith("Starting an agent", StringComparison.Ordinal)) return; // it has its own row
+                if (run.Known > 0) { run.Known--; return; } // told again
                 var at = DateTimeOffset.Now;
                 if (steps.Count > 0) steps[^1].End(at);
                 steps.Add(new WorkStep(step, at));
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
-            var answeredReadOnly = readOnly || !GitAssist.Auto(Settings());
+            var answeredReadOnly = follow?.ReadOnly ?? (readOnly || !GitAssist.Auto(settings));
             // Compare, read only: each model answers alone, their answers together.
             if (compare is { Count: > 0 } && answeredReadOnly)
             {
-                var settings = Settings();
                 var compared = await CompareAnswersAsync(compare, m => GitAssist.AskAsync(_host.Relay, state, history, asked, GitCompare.Only(settings, m), run.Stop.Token,
                     _host.Health, repo, p => RelayAgents.ReadOnlyRunsGit(p), null, images, null, readOnly: true));
                 run.Stop.Token.ThrowIfCancellationRequested();
@@ -786,16 +834,16 @@ internal sealed partial class GitPage
             }
             // Auto works in the checkout itself: what it changed there is read from the working tree before and after.
             IReadOnlyList<string> repos = link is null ? [repo] : link.Repos.ToList();
-            var before = answeredReadOnly ? null : await SnapshotsAsync(repos);
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, Settings(), run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p), Thread = id }));
+            var before = answeredReadOnly || follow is not null ? null : await SnapshotsAsync(repos);
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, settings, run.Stop.Token, _host.Health, repo,
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly, session, missed, new GitAskLive(p => RelayAgents.HasAgents(p), Happened, Began) { Leads = p => RelayAgents.LeadsTeam(p), Thread = id, Lasts = Lasts, Follow = follow }));
             run.Agents.End(DateTimeOffset.Now);
             var touchedIn = before is null || await SnapshotsAsync(repos) is not { } after ? [] : TouchedIn(before, after);
             var touched = touchedIn.SelectMany(t => t.Files.Select(f => link is null ? f : Path.Combine(t.Repo, f))).ToList();
             // A design it made: Claude sees it once, as Crew draws it, and fixes what looks wrong.
             if (before is not null && answer is not null && touched.Where(p => DesignShots.Is(p) && File.Exists(Path.Combine(repo, p))).Take(2).ToList() is { Count: > 0 } designs)
             {
-                answer = await LookAtDesignsAsync(repo, id, run, state, history, asked, answer, designs, Written, Stepped, Settings());
+                answer = await LookAtDesignsAsync(repo, id, run, state, history, asked, answer, designs, Written, Stepped, settings);
                 if (await SnapshotsAsync(repos) is { } looked)
                 {
                     touchedIn = TouchedIn(before, looked);
@@ -866,6 +914,7 @@ internal sealed partial class GitPage
         {
             if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
             if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
+            if (Thread(repo, id)?.Job is not null) Change(repo, id, t => t with { Job = null });
             Settle(repo, id);
         }
     }
@@ -1154,6 +1203,8 @@ internal sealed partial class GitPage
         Paint(b, Theme.B(p.Accent, 0), Theme.Soft(p.Accent), Theme.B(p.Accent, 0x44), Theme.B(p.AccentText), Theme.B(p.AccentText), Theme.B(p.Accent, 0), Theme.B(p.Accent, 0));
         return b;
     }
+
+    private AgentsBlock AgentsOf(string repo) => new(_host.Relay, (who, changes, file) => _ = ShowAgentFileAsync(repo, who, changes, file));
 
     /// <summary>The status line and Stop for the thread on screen: what it's on while anything runs for it.</summary>
     private void ShowWorking()

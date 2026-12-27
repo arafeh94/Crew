@@ -1,4 +1,5 @@
 using Crew.App.Services;
+using Crew.Core.Ai;
 using Crew.Core.Git;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -305,6 +306,37 @@ internal sealed partial class GitPage
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or GitException)
         {
             if (read == _workRead) ShowWorkNote("Couldn't read the changes: " + First(ex.Message));
+        }
+    }
+
+    /// <summary>A file an agent of Ask Claude changed, over the middle: as it was when it began, beside what it made of it.</summary>
+    private async Task ShowAgentFileAsync(string repo, string who, AgentChanges changes, AgentFile file)
+    {
+        if (_aiWide) WidenAssistant(false);
+        if (_prShown is not null) ClosePrView();
+        var read = ++_workRead;
+        (_workPicked, _workShown) = (null, null);
+        WorkPick([]);
+        _workTitle.Text = RepoFileOps.NameOf(file.Path);
+        _workSides.Text = $"{who}'s changes" + (file.Added is > 0 ? $"   +{file.Added}" : "") + (file.Removed is > 0 ? $"   \u2212{file.Removed}" : "");
+        Hint(_workSides, file.Path);
+        _workView.Visibility = Visibility.Visible;
+        if (file.Added is null) { ShowWorkNote("This file can't be compared."); return; }
+        async Task<string> Side(string tree) => await new ProcessGitRunner().RunAsync(changes.Root, ["show", $"{tree}:{file.Path}"], CancellationToken.None);
+        try
+        {
+            var (old, now) = await Task.Run(async () => (file.Status == "A" ? "" : await Side(changes.Before), file.Status == "D" ? "" : await Side(changes.After)));
+            if (read != _workRead || !WorkDiffOpen) return;
+            var diff = WorkDiff();
+            _workNote.Visibility = Visibility.Collapsed;
+            diff.Root.Visibility = Visibility.Visible;
+            diff.Place = _ => Task.FromResult<CodePlace?>(new CodePlace(repo, "", "the folder", _ => false));
+            diff.Show(file.Path, "Before", who, old, now, false, []);
+        }
+        catch (Exception ex) when (ex is IOException or GitException)
+        {
+            Log.Error("agent's file", ex);
+            if (read == _workRead) ShowWorkNote("This change isn't kept any more.");
         }
     }
 

@@ -104,6 +104,48 @@ public class RelayStreamTests
         await closing.WaitAsync(TimeSpan.FromSeconds(20));
     }
 
+    private static AskRequest Lasting(Action<RelayEvent>? heard = null) =>
+        new("q", null, "claude", "opus", "auto", null, TimeLimit: RelayClient.NoLimit, OnEvent: heard ?? (_ => { })) { Lasts = true };
+
+    [Fact]
+    public async Task An_ask_that_lasts_is_picked_up_when_the_connection_is_lost()
+    {
+        using var relay = new StreamingRelay { Breaks = true };
+        await using var client = new RelayClient(relay.Address, "key");
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<RelayEvent>();
+        var answer = await client.AskAsync(Lasting(e => { heard.Enqueue(e); if (e.Job is not null) relay.Heard.TrySetResult(); }), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Null(answer.Error);
+        Assert.Equal("Which → repos?", answer.Answer);
+        Assert.Contains(heard, e => e.Again);
+        Assert.Equal("ask", relay.Calls.First());
+        Assert.Equal("follow " + heard.First(e => e.Job is not null).Job, relay.Calls.Last());
+        Assert.Single(relay.Calls, c => c == "ask");
+    }
+
+    [Fact]
+    public async Task Stopping_an_ask_that_lasts_ends_it_in_Relay()
+    {
+        using var relay = new StreamingRelay { Hangs = true };
+        await using var client = new RelayClient(relay.Address, "key");
+        using var stop = new CancellationTokenSource();
+        var asked = client.AskAsync(Lasting(), stop.Token);
+        await relay.Asked.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+        for (var i = 0; i < 100 && !relay.Calls.Any(c => c.StartsWith("cancel ask-", StringComparison.Ordinal)); i++) await Task.Delay(50);
+        Assert.Contains(relay.Calls, c => c.StartsWith("cancel ask-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task One_asked_before_Crew_closed_is_followed_not_asked_again()
+    {
+        using var relay = new StreamingRelay();
+        await using var client = new RelayClient(relay.Address, "key");
+        var answer = await client.AskAsync(Lasting() with { Lasts = false, Follow = "ask-1" }, CancellationToken.None);
+        Assert.Equal("Which → repos?", answer.Answer);
+        Assert.Equal(["follow ask-1"], relay.Calls);
+    }
+
     private sealed class StreamingRelay : IDisposable
     {
         private readonly HttpListener _http = new();
@@ -115,6 +157,10 @@ public class RelayStreamTests
 
         /// <summary>An ask starts and never ends.</summary>
         public bool Hangs { get; init; }
+        /// <summary>The connection of an ask is cut once its id is out.</summary>
+        public bool Breaks { get; init; }
+        /// <summary>The tools called, with the job or task they name.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
         public TaskCompletionSource Asked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public StreamingRelay()
@@ -152,7 +198,17 @@ public class RelayStreamTests
                         await SendAsync(ctx, new { jsonrpc = "2.0", id, result = new { protocolVersion = p.GetProperty("protocolVersion").GetString(), capabilities = new { tools = new { } }, serverInfo = new { name = "relay", version = "1" } } });
                         break;
                     case "tools/call":
-                        if (Hangs)
+                        var (tool, about) = (p.GetProperty("name").GetString()!, p.GetProperty("arguments"));
+                        Calls.Enqueue(tool switch { "follow" => "follow " + about.GetProperty("job").GetString(), "cancel" => "cancel " + about.GetProperty("task_id").GetString(), _ => tool });
+                        if (Breaks && tool == "ask")
+                        {
+                            var at = p.GetProperty("_meta").GetProperty("progressToken");
+                            await SendAsync(ctx, false, [new { jsonrpc = "2.0", method = "notifications/progress", @params = new { progressToken = at, progress = 1.0, message = "\u001d{\"job\": \"ask-" + about.GetProperty("job").GetString() + "\"}" } }]);
+                            await Task.WhenAny(Heard.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+                            ctx.Response.Abort();
+                            return;
+                        }
+                        if (Hangs && tool == "ask")
                         {
                             await SendAsync(ctx, false, [new { jsonrpc = "2.0", method = "notifications/message", @params = new { level = "info", data = "on it" } }]);
                             Asked.TrySetResult();

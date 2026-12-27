@@ -94,4 +94,19 @@ public class StreamedTextTests
         s.Add(0, "\u001d{\"agent\":\"t1\",\"state\":\"stopped\"}");
         Assert.Null(one.Quiet(now.AddMinutes(9)));
     }
+
+    [Fact]
+    public void What_is_told_again_after_a_lost_connection_is_not_added_twice()
+    {
+        var runs = new AgentRuns();
+        var now = DateTimeOffset.UnixEpoch;
+        RelayEvent[] told = [new(Agent: "a", State: "running", Title: "Tests"), new(Agent: "a", Step: "one"), new(Agent: "a", Step: "two"), new(Agent: "a", State: "done", Ms: 5, Report: "ok")];
+        foreach (var e in told) runs.Apply(e, now);
+        runs.Again();
+        foreach (var e in told) runs.Apply(e, now);
+        runs.Apply(new(Agent: "a", Step: "three"), now);
+        var a = Assert.Single(runs.All);
+        Assert.Equal(["one", "two", "three"], a.Steps);
+        Assert.Equal("done", a.State);
+    }
 }
