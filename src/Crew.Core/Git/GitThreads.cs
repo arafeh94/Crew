@@ -78,6 +78,9 @@ public sealed class GitThreadStore(string folder)
 
     public string Folder => folder;
 
+    /// <summary>A repo's threads changed. Raised while they are held: only take note of it, on any thread.</summary>
+    public event Action<string>? Changed;
+
     /// <summary>The repo's file: its folder name, and a hash of its path so two repos of one name don't share it.</summary>
     public string PathOf(string repo)
     {
@@ -200,6 +203,7 @@ public sealed class GitThreadStore(string folder)
 
     private void Save(string repo, List<GitThread> list)
     {
+        Changed?.Invoke(repo);
         try
         {
             Directory.CreateDirectory(folder);

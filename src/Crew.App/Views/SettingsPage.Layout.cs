@@ -80,6 +80,7 @@ public sealed partial class SettingsPage
         {
             ("microsoft", "Account", "Microsoft", "Your work Microsoft account, for the Teams Shifts time clock, chats and calendar in the top bar.", MicrosoftTab),
             ("jira", "Account", "Jira", "Jira connection, board options and the people Crew watches.", JiraTab),
+            ("phone", "Account", "Phone", "Crew on your Android phone. Optional: Crew works fully without it.", PhoneTab),
             ("relay", "Agentic", "Relay", "Crew's AI runs through Relay: its key, and the models it tries in order.", RelayTab),
             ("models", "Agentic", "Models", "The Relay model each of Crew's AI jobs uses. A job with none picked uses Relay's default.", ModelsTab),
             ("jeff", "Agentic", "Jeff", "The decision model: it hears everything Crew does and acts where a rule says.", JeffTab),
