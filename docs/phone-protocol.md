@@ -42,7 +42,7 @@ Every item is `{"v":1,"t":<type>,"k":<key>,"d":{...}}`, UTF-8 JSON. Times are mi
 | `request` | request id | `do, args, phoneId, madeAt, until` |
 
 **What is there without asking:** pc, me, person, jira, card, activity, issue, project, thread, pr (open, plus merged in the last 7 days), chat, meeting; issueText
-and comments of the person's own open issues; turns of the 30 threads changed last; the newest 50 messages of the 30 chats changed last.
+and comments of the person's own open issues; turns of the 30 threads changed last; the newest 30 messages of the 30 chats changed last.
 Everything else comes after `open`. What came after `open` leaves 7 days after it was last opened (results after 1 day); `open` brings it back.
 
 ## Is the PC there?
