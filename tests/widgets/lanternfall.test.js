@@ -68,9 +68,14 @@ test("two bots finish a match, and neither side always wins", () => {
 
 // ---------- all thirty heroes
 const fs = require("node:fs"), path = require("node:path"), ART = path.join(__dirname, DIR, "assets"), ids = Object.keys(S.HEROES);
-test("thirty heroes, each with its own name, four abilities, a body and pictures", () => {
-  assert.equal(ids.length, 30); assert.equal(new Set(ids.map(h => S.HEROES[h].name)).size, 30); const rigs = JSON.parse(fs.readFileSync(path.join(ART, "rigs.json"), "utf8"));
-  for (const h of ids) { assert.ok(rigs[h] || rigs.rigs && rigs.rigs[h], `${h} has no rig`); for (const f of [`${h}.bin`, `full-${h}.webp`, `card-${h}.webp`, `face-${h}.webp`, ...S.KEYS.map(k => `skill-${h}-${k}.webp`)]) assert.ok(fs.existsSync(path.join(ART, f)), f); for (const k of S.KEYS) { const q = S.HEROES[h].skills[k]; assert.ok(q.name && q.text && q.mana > 0 && q.cd > 0, h + k); assert.ok(!q.text.includes(";")); } }
+const NO_ART = !fs.existsSync(ART) && "no assets/ here: run python build/widget-assets.py pull lanternfall";
+test("thirty heroes, each with its own name and four abilities", () => {
+  assert.equal(ids.length, 30); assert.equal(new Set(ids.map(h => S.HEROES[h].name)).size, 30);
+  for (const h of ids) for (const k of S.KEYS) { const q = S.HEROES[h].skills[k]; assert.ok(q.name && q.text && q.mana > 0 && q.cd > 0, h + k); assert.ok(!q.text.includes(";")); }
+});
+test("every hero has a body and pictures", { skip: NO_ART }, () => {
+  const rigs = JSON.parse(fs.readFileSync(path.join(ART, "rigs.json"), "utf8"));
+  for (const h of ids) { assert.ok(rigs[h] || rigs.rigs && rigs.rigs[h], `${h} has no rig`); for (const f of [`${h}.bin`, `full-${h}.webp`, `card-${h}.webp`, `face-${h}.webp`, ...S.KEYS.map(k => `skill-${h}-${k}.webp`)]) assert.ok(fs.existsSync(path.join(ART, f)), f); }
 });
 test("every ability of every hero does something, costs mana and waits before the next", () => {
   for (const h of ids) for (const k of S.KEYS) {

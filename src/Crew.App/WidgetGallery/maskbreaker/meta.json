@@ -4,5 +4,10 @@
   "type": "game",
   "icon": "\uE7FC",
   "color": "warning",
-  "description": "A one-on-one fighting game in the rain. Six masked fighters, each with special moves of their own, and masks that crack and break. Fight up to three teammates live, where the winner stays on or you play a tournament, play a friend on the same PC, or practise against a bot."
+  "description": "A one-on-one fighting game in the rain. Six masked fighters, each with special moves of their own, and masks that crack and break. Fight up to three teammates live, where the winner stays on or you play a tournament, play a friend on the same PC, or practise against a bot.",
+  "assets": {
+    "url": "https://ocivm0.tail663633.ts.net:10000/crew/maskbreaker-120dc1de50860ca8.zip",
+    "sha256": "120dc1de50860ca8841e4dce8feaac2483a0fcb4bea3cecb666c99e9825b8504",
+    "size": 18358885
+  }
 }
