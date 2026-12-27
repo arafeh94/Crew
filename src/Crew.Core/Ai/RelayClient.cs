@@ -27,9 +27,13 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private McpClient? _client;
 
-    public async Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct)
+    public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) => ModelsAsync(false, ct);
+
+    public Task<IReadOnlyList<RelayProviderModels>> RefreshModelsAsync(CancellationToken ct) => ModelsAsync(true, ct);
+
+    private async Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(bool refresh, CancellationToken ct)
     {
-        var (text, isError) = await CallAsync("models", new Dictionary<string, object?>(), ct);
+        var (text, isError) = await CallAsync("models", refresh ? new() { ["refresh"] = true } : new Dictionary<string, object?>(), ct);
         if (isError) throw new InvalidOperationException(text);
         return ParseModels(text);
     }
@@ -152,6 +156,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             };
             return new AskResult(null, null, r.Provider, r.Model, message, sw.ElapsedMilliseconds);
         }
+    }
+
+    public async Task<bool> StopAgentAsync(string agent, CancellationToken ct)
+    {
+        try { return !(await CallAsync("stop_agent", new Dictionary<string, object?> { ["agent"] = agent }, ct, limit: TimeSpan.FromSeconds(20))).IsError; }
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return false; }
     }
 
     public async Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct)

@@ -14,6 +14,19 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
     public TimeSpan? Took { get; internal set; }
 
     public bool IsRunning => State == "running";
+    /// <summary>It can be stopped on its own.</summary>
+    public bool CanStop { get; internal init; }
+    /// <summary>When it last did something new.</summary>
+    public DateTimeOffset Moved { get; internal set; } = started;
+
+    /// <summary>Quiet this long, it may be stuck.</summary>
+    public static readonly TimeSpan QuietAfter = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long a running agent has done nothing new, once that's long enough to say (<see cref="QuietAfter"/>); else null.
+    /// Only of one that can be stopped: the other CLIs don't tell each step as it happens, so silence says nothing.
+    /// </summary>
+    public TimeSpan? Quiet(DateTimeOffset now) => IsRunning && CanStop && now - Moved >= QuietAfter ? now - Moved : null;
 }
 
 /// <summary>An agent as an answer keeps it.</summary>
@@ -37,9 +50,10 @@ public sealed class AgentRuns
         if (agent is null)
         {
             if (e.State != "running") return false; // of one never seen starting
-            _all.Add(new AgentRun(id, e.Title is { Length: > 0 } title ? title : "Agent", now));
+            _all.Add(new AgentRun(id, e.Title is { Length: > 0 } title ? title : "Agent", now) { CanStop = e.CanStop });
             return true;
         }
+        agent.Moved = now;
         if (e.Step is { Length: > 0 } step) agent.Steps.Add(step);
         if (e.Report is { Length: > 0 } report) agent.Report = report;
         if (e.State is { Length: > 0 } state && state != agent.State)

@@ -8,8 +8,8 @@ using Microsoft.UI.Xaml.Media;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The agents that help with an answer (Ask Claude): "3 agents · 1 done" over a row for each, with its time and what it's
-/// on now. A click on a row opens its steps and what it reported back. Open while they work; over a finished answer
+/// The agents that help with an answer (Ask Claude): "3 agents · 1 done" over a row for each, with its time, what it's
+/// on now (or for how long nothing happened) and a button that stops it alone. A click on a row opens its steps and what it reported back. Open while they work; over a finished answer
 /// it's one line, which a click opens. A row is built once, when its agent starts, and changed in place.
 /// </summary>
 internal sealed class AgentsBlock
@@ -26,8 +26,12 @@ internal sealed class AgentsBlock
 
     public Border Root { get; }
 
-    public AgentsBlock()
+    private readonly Func<string, Task<bool>>? _stop;
+
+    /// <param name="stop">Stops one agent, by id, while the others go on; false when it couldn't. None: no stop buttons.</param>
+    public AgentsBlock(Func<string, Task<bool>>? stop = null)
     {
+        _stop = stop;
         var p = Theme.Current;
         _title.Foreground = Theme.B(p.Text1);
         _note.Foreground = _chevron.Foreground = Theme.B(p.Text3);
@@ -65,7 +69,7 @@ internal sealed class AgentsBlock
         (_runs, _working) = (runs, working);
         for (var i = _rows.Count; i < runs.All.Count; i++)
         {
-            var row = new Row(runs.All[i]);
+            var row = new Row(runs.All[i], _stop);
             _rows.Add(row);
             _list.Children.Add(row.Root);
         }
@@ -125,11 +129,12 @@ internal sealed class AgentsBlock
         private readonly StackPanel _report = new() { Spacing = 6, Visibility = Visibility.Collapsed };
         private readonly Border _said = new();
         private string? _state, _reported;
+        private readonly Button? _stop;
         private bool _open;
 
         public Border Root { get; }
 
-        public Row(AgentRun agent)
+        public Row(AgentRun agent, Func<string, Task<bool>>? stop)
         {
             var p = Theme.Current;
             _agent = agent;
@@ -150,7 +155,28 @@ internal sealed class AgentsBlock
             _detail.Children.Add(_report);
             var head = WindowHelpers.Pressable(new Border { Background = Theme.B(p.Card2, 0), CornerRadius = new CornerRadius(6), Child = new StackPanel { Children = { line, _step } } }, Toggle);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(head, "Agent: " + agent.Title);
-            Root = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 5, 7, 5), Child = new StackPanel { Children = { head, _detail } } };
+            head.Margin = new Thickness(0, 2, 0, 2);
+            var top = new Grid();
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            top.Children.Add(head);
+            if (stop is not null && agent is { CanStop: true, IsRunning: true })
+            {
+                _stop = WindowHelpers.ToolButton(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 9, Height = 9, RadiusX = 1.5, RadiusY = 1.5, Fill = Theme.B(p.Text1) }, "Stop: " + agent.Title, 24);
+                _stop.Background = Theme.B(p.Card2);
+                _stop.BorderBrush = Theme.B(p.Border);
+                _stop.BorderThickness = new Thickness(1);
+                _stop.VerticalAlignment = VerticalAlignment.Top;
+                _stop.Margin = new Thickness(8, 0, 0, 0);
+                _stop.Click += async (_, _) =>
+                {
+                    _stop.IsEnabled = false; // until its end comes, or it couldn't
+                    if (!await stop(agent.Id)) _stop.IsEnabled = true;
+                };
+                Grid.SetColumn(_stop, 1);
+                top.Children.Add(_stop);
+            }
+            Root = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 3, 7, 3), Child = new StackPanel { Children = { top, _detail } } };
         }
 
         private bool HasDetail => _agent.Steps.Count > 0 || _agent.Report is not null;
@@ -177,14 +203,10 @@ internal sealed class AgentsBlock
                     "stopped" => new FontIcon { Glyph = "\uE71A", FontSize = 11, Foreground = Theme.B(p.Text3) },
                     _ => new FontIcon { Glyph = "\uE711", FontSize = 11, Foreground = Theme.B(p.CriticalText) },
                 });
+                if (_stop is not null) _stop.Visibility = _agent.IsRunning ? Visibility.Visible : Visibility.Collapsed;
                 _title.FontWeight = _agent.IsRunning ? FontWeights.SemiBold : FontWeights.Normal;
                 _title.Foreground = Theme.B(_state is "done" or "stopped" ? p.Text2 : p.Text1);
             }
-            var failed = _state == "failed";
-            var under = _open ? "" : failed ? FirstLine(_agent.Report) : _agent.IsRunning && _agent.Steps.Count > 0 ? new WorkStep(_agent.Steps[^1], default).Title : "";
-            _step.Text = under;
-            _step.Foreground = Theme.B(failed ? p.CriticalText : p.Text3);
-            _step.Visibility = under.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             _detail.Visibility = _open ? Visibility.Visible : Visibility.Collapsed;
             if (_open)
             {
@@ -199,6 +221,21 @@ internal sealed class AgentsBlock
         {
             var t = _agent.Took ?? DateTimeOffset.Now - _agent.Started;
             _time.Text = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+            ShowUnder();
+        }
+
+        /// <summary>The line under its name: what it's on, for how long nothing happened, or why it failed.</summary>
+        private void ShowUnder()
+        {
+            var p = Theme.Current;
+            var failed = _state == "failed";
+            var quiet = _agent.Quiet(DateTimeOffset.Now);
+            var on = _agent.IsRunning && _agent.Steps.Count > 0 && !_open ? new WorkStep(_agent.Steps[^1], default).Title : "";
+            var under = quiet is { } q ? $"No progress for {(int)q.TotalMinutes} min" + (on.Length > 0 ? " \u00B7 " + on : "")
+                : failed && !_open ? FirstLine(_agent.Report) : on;
+            if (_step.Text != under) _step.Text = under;
+            _step.Foreground = Theme.B(failed ? p.CriticalText : quiet is not null ? p.WarningText : p.Text3);
+            _step.Visibility = under.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>A step in plain words.</summary>

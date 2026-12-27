@@ -83,26 +83,54 @@ internal static class BuilderAgents
     private static Task<IReadOnlyList<ModelChoice>>? _models;
 
     /// <summary>
-    /// Relay's models for the launcher's picker, asked once while Crew runs (Settings asks again on its own). Empty when
-    /// Relay can't be reached: the picker still offers Relay default and the routes.
+    /// Relay's models for the pickers, asked once while Crew runs, then again when a list of them is opened to pick from
+    /// (<see cref="RefreshAsync"/>; Settings asks on its own). Empty when Relay can't be reached: the picker still offers
+    /// Relay default and the routes.
     /// </summary>
-    public static Task<IReadOnlyList<ModelChoice>> ModelsAsync()
+    public static Task<IReadOnlyList<ModelChoice>> ModelsAsync() => _models ??= LoadAsync();
+
+    private static async Task<IReadOnlyList<ModelChoice>> LoadAsync()
     {
-        return _models ??= Load();
-        static async Task<IReadOnlyList<ModelChoice>> Load()
+        try { return await AskAsync(refresh: false); }
+        catch (Exception ex)
         {
+            Log.Write("builder agents: models: " + ex.Message);
+            _models = null; // ask again next time
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<ModelChoice>> AskAsync(bool refresh)
+    {
+        var host = AppHost.Instance;
+        var list = await Task.Run(() => refresh ? host.Relay.RefreshModelsAsync(CancellationToken.None) : host.Relay.ModelsAsync(CancellationToken.None));
+        return ModelCatalog.Build(list, host.Settings.LocalProviders);
+    }
+
+    private static Task<IReadOnlyList<ModelChoice>?>? _refreshing;
+
+    /// <summary>
+    /// The models as they are now, for every picker after it too: those of a tool installed meanwhile come, an uninstalled
+    /// one's go. Null when Relay couldn't say: the list stays as it was.
+    /// </summary>
+    public static Task<IReadOnlyList<ModelChoice>?> RefreshAsync()
+    {
+        return _refreshing ??= Run();
+        static async Task<IReadOnlyList<ModelChoice>?> Run()
+        {
+            await Task.Yield(); // so the field is set before it's cleared
             try
             {
-                var host = AppHost.Instance;
-                var list = await Task.Run(() => host.Relay.ModelsAsync(CancellationToken.None));
-                return ModelCatalog.Build(list, host.Settings.LocalProviders);
+                var now = await AskAsync(refresh: true);
+                _models = Task.FromResult(now);
+                return now;
             }
             catch (Exception ex)
             {
-                Log.Write("builder agents: models: " + ex.Message);
-                _models = null; // ask again next time
-                return [];
+                Log.Write("builder agents: models again: " + ex.Message);
+                return null;
             }
+            finally { _refreshing = null; }
         }
     }
 }
