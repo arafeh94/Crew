@@ -29,6 +29,7 @@ public sealed partial class MainWindow
         FileHandlerHost.Start();
         var host = WidgetHost.Instance;
         host.Snapshot = Snapshot;
+        host.FullScreenChanged = WidgetFullScreen;
         host.FocusIssue = key =>
         {
             _tabs.SelectedItem = _home;

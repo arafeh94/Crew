@@ -249,6 +249,7 @@ public sealed partial class WidgetPage
     public void Hidden()
     {
         _shown = false;
+        _ = _view.LeaveFullScreenAsync();
         StartIdle();
     }
 
