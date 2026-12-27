@@ -250,6 +250,7 @@ public sealed partial class SettingsPage
         _projects.Text = string.Join(", ", _s.ProjectKeys);
         foreach (var m in _s.Team) AddTeamRow(m.AccountId, m.DisplayName, m.DisplayName, true, m.Group);
         _staleDays.Value = _s.StaleDays;
+        FillAiLogDays(_s.AiLogDays.ToString(System.Globalization.CultureInfo.InvariantCulture));
         _poll.Value = _s.EffectivePollSeconds;
         _ownChanges.IsOn = _s.AlertOnMyChanges;
         LoadChatNotify();
@@ -770,6 +771,8 @@ public sealed partial class SettingsPage
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
         _s.HomeViews = ViewsNow();
         _s.Team = TeamNow();
+        _s.AiLogDays = int.Parse(_aiLogDays.Selected, System.Globalization.CultureInfo.InvariantCulture);
+        if (AiLog.Current is { } aiLog) aiLog.KeepDays = _s.AiLogDays;
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;

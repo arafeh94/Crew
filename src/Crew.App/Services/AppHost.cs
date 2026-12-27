@@ -38,7 +38,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State = StateStore.OpenFile(Paths.Db);
         Secrets = new VaultSecretStore();
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
-        AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log")); // every AI call, for the AI log page
+        AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log"), keepDays: Settings.AiLogDays); // every AI call, for the AI log page
         ReloadSettings();
         MoveRuns();
         MoveCommandsBack();
@@ -1173,6 +1173,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     /// <summary>How many agents Ask Claude may have at once, saved at once on its own.</summary>
     public void SaveGitAskAgents(int most) => SaveProjectEdits(s => s.GitAskAgents = most);
+
+    /// <summary>Ask Claude's agents (names, roles, models), and the roles the user defined; saved at once on their own.</summary>
+    public void SaveGitAskTeam(IReadOnlyList<Crew.Core.Git.AgentMember> team) => SaveProjectEdits(s => s.GitAskTeam = [.. team]);
+    public void SaveAgentRoles(IReadOnlyList<Crew.Core.Git.AgentRole> roles) => SaveProjectEdits(s => s.AgentRoles = [.. roles]);
 
     /// <summary>The Git tab's repository shortcuts, saved at once on their own.</summary>
     public void SaveGitShortcuts(IReadOnlyList<string> slots)

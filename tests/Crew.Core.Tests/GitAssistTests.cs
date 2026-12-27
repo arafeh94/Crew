@@ -71,6 +71,67 @@ public class GitAssistTests
         Assert.DoesNotContain("You can have agents", without.Prompt);
     }
 
+    [Fact]
+    public async Task Its_named_agents_go_with_the_question_where_the_model_can_lead_them()
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var s = new Crew.Core.Settings.CrewSettings
+        {
+            GitAskAgents = 2,
+            AgentRoles = [new AgentRole { Name = "Database expert", About = "Checks migrations.", Edits = false }],
+            GitAskTeam = [new() { Name = "Maya", Role = "Developer" }, new() { Name = "Omar", Role = "Database expert", Provider = "codex", Model = "gpt-5.6-luna" }, new() { Name = "Lena", Role = "Tester" }],
+        };
+        s.SetJobModel(AiJob.Git, new ModelRef("claude-work", "claude-sonnet-5-6"));
+        async Task<AskRequest> Asked(bool leads)
+        {
+            AskRequest? got = null;
+            await GitAssist.AskAsync(new Heard(r => { got = r; return new AskResult("""{"answer":"ok"}""", null, "claude-work", "claude-sonnet-5-6", null, 1); }),
+                state, [], "check it", s, CancellationToken.None, folder: "C:/repo", live: new GitAskLive(_ => true) { Leads = _ => leads });
+            return got!;
+        }
+        var r = await Asked(leads: true);
+        Assert.Equal(["Maya", "Omar"], r.Team!.Select(m => m.Name)); // Lena is kept for when three may work
+        Assert.Equal((null, null, "auto"), (r.Team![0].Provider, r.Team[0].Model, r.Team[0].Mode));
+        Assert.Equal(("codex", "gpt-5.6-luna", "readonly", "Checks migrations."), (r.Team[1].Provider, r.Team[1].Model, r.Team[1].Mode, r.Team[1].About));
+        Assert.Contains("You lead 2 agents", r.Prompt);
+        Assert.DoesNotContain("You can have agents", r.Prompt);
+        var alone = await Asked(leads: false);
+        Assert.Null(alone.Team);
+        Assert.Contains("You can have agents, at most 2 at once", alone.Prompt);
+        s.GitAskAgents = 0;
+        Assert.Null((await Asked(leads: true)).Team);
+    }
+
+    [Fact]
+    public void New_agents_have_their_own_names_and_different_roles()
+    {
+        AgentMember[] mine = [new() { Name = "Maya", Role = "Tester" }];
+        var team = AgentTeam.Filled(mine, GitAgent.MaxAgents, new Random(1));
+        Assert.Equal(GitAgent.MaxAgents, team.Count);
+        Assert.Same(mine[0], team[0]);
+        Assert.Equal(["Tester", "Researcher", "Developer", "Reviewer"], team.Take(4).Select(m => m.Role));
+        Assert.Equal(team.Count, team.Select(m => m.Name).Distinct().Count());
+        Assert.All(team, m => Assert.True(m.SameAsChat && AgentTeam.CanName(team, team.IndexOf(m), m.Name)));
+        Assert.Equal(team, AgentTeam.Filled(team, 3, new Random(1))); // fewer at once keeps the rest
+
+        Assert.All(new[] { "", "  ", "lead", "ALL", "maya", "a\"b", new string('x', 25) }, n => Assert.False(AgentTeam.CanName(team, 1, n)));
+        var s = new Crew.Core.Settings.CrewSettings();
+        Assert.Equal(["Give it a name", "There is a tester already", "Say what it does", null],
+            new[] { ("", "x"), ("tester", "x"), ("Expert", " "), ("Expert", "x") }.Select(r => AgentTeam.Problem(s, r.Item1, r.Item2)));
+        Assert.False(AgentTeam.Role(s, "Gone").Edits);
+    }
+
+    [Fact]
+    public void Agents_and_roles_are_kept_in_the_settings()
+    {
+        var s = new Crew.Core.Settings.CrewSettings { GitAskTeam = [new() { Name = "Omar", Role = "Expert", Provider = "codex", Model = "m" }], AgentRoles = [new() { Name = "Expert", About = "x", Edits = true }] };
+        var json = System.Text.Json.JsonSerializer.Serialize(s);
+        var back = System.Text.Json.JsonSerializer.Deserialize<Crew.Core.Settings.CrewSettings>(json)!;
+        Assert.Equal(("Omar", "Expert", "codex", "m"), (back.GitAskTeam[0].Name, back.GitAskTeam[0].Role, back.GitAskTeam[0].Provider, back.GitAskTeam[0].Model));
+        Assert.True(AgentTeam.Role(back, "expert").Edits);
+        Assert.DoesNotContain("SameAsChat", json);
+    }
+
     private sealed class Heard(Func<AskRequest, AskResult> answer) : IRelay
     {
         public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct) => Task.FromResult(answer(r));
@@ -91,6 +152,9 @@ public class GitAssistTests
         Assert.True(RelayAgents.HasAgents("work", Read));
         Assert.False(RelayAgents.HasAgents("codex", Read));
         Assert.False(RelayAgents.HasAgents("gone", Read));
+        Assert.False(RelayAgents.LeadsTeam("claude", Read));
+        string? Leads(string p) => p == "claude" ? Read(p) + "team = [\"--mcp-config\", \"{relay_mcp_config}\"]\n" : Read(p);
+        Assert.True(RelayAgents.LeadsTeam("claude", Leads) && RelayAgents.LeadsTeam("work", Leads));
     }
 
     [Fact]

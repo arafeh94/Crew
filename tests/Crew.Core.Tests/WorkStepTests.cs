@@ -21,6 +21,13 @@ public class WorkStepTests
         Assert.Equal((title, command, kind), (step.Title, step.Command, step.Kind));
     }
 
+    [Theory]
+    [InlineData("Running \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'npm test'", "Run npm test")]
+    [InlineData("Running bash -lc \"git status\"", "Run git status")]
+    [InlineData("Running python bash.py -c x", "Run python bash.py -c x")]
+    [InlineData("Using relay: assign", "Give the agents their parts")]
+    public void A_step_names_the_command_not_the_shell_around_it(string told, string title) => Assert.Equal(title, new WorkStep(told, T0).Title);
+
     [Fact]
     public void An_answer_keeps_its_steps_and_their_times()
     {

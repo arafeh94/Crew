@@ -346,8 +346,17 @@ public class CrewSettings
     /// <summary>Ask Claude in the Git tab only reads. Off: Auto, for the models that have it (<see cref="Git.GitAssist.ModeFor"/>).</summary>
     public bool GitAskReadOnly { get; set; }
 
+    /// <summary>How many days of AI calls the AI log keeps on this PC.</summary>
+    public int AiLogDays { get; set; } = Ai.AiLog.DefaultKeepDays;
+
     /// <summary>How many agents Ask Claude may have at once for parts of its work; 0: it works alone.</summary>
     public int GitAskAgents { get; set; } = 3;
+
+    /// <summary>Those agents: their names, roles and models (<see cref="Git.AgentTeam"/>). More than work now are kept for when they do.</summary>
+    public List<Git.AgentMember> GitAskTeam { get; set; } = [];
+
+    /// <summary>The roles the user defined, beside the well-known ones (<see cref="Git.AgentTeam.WellKnown"/>).</summary>
+    public List<Git.AgentRole> AgentRoles { get; set; } = [];
 
     /// <summary>
     /// Deleting a branch in the Git tab: "ask" (a dialog each time), "delete" (its copy on origin goes too) or "keep"
