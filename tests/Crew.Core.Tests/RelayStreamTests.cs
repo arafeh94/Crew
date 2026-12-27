@@ -72,6 +72,38 @@ public class RelayStreamTests
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
     }
 
+    [Fact]
+    public async Task An_ask_with_no_limit_ends_when_Relay_goes_away()
+    {
+        using var relay = new StreamingRelay { Hangs = true };
+        await using var client = new RelayClient(relay.Address, "key");
+        var asked = client.AskAsync(new AskRequest("q", null, "claude", "opus", "auto", null, OnText: _ => { }, TimeLimit: RelayClient.NoLimit), CancellationToken.None);
+        await relay.Asked.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await Task.Delay(300);
+        Assert.False(asked.IsCompleted);
+        relay.Dispose();
+        var r = await asked.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotNull(r.Error);
+        Assert.NotEqual(RelayClient.TooSlow, r.Error);
+    }
+
+    [Fact]
+    public async Task An_old_connection_closes_only_after_its_calls()
+    {
+        using var relay = new StreamingRelay { Hangs = true };
+        var client = new RelayClient(relay.Address, "key");
+        using var stop = new CancellationTokenSource();
+        var asked = client.AskAsync(new AskRequest("q", null, "claude", "opus", "auto", null, OnText: _ => { }, TimeLimit: RelayClient.NoLimit), stop.Token);
+        await relay.Asked.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var closing = client.CloseWhenIdleAsync(TimeSpan.FromMilliseconds(50));
+        await Task.Delay(400);
+        Assert.False(closing.IsCompleted);
+        Assert.False(asked.IsCompleted);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+        await closing.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
     private sealed class StreamingRelay : IDisposable
     {
         private readonly HttpListener _http = new();
@@ -80,6 +112,10 @@ public class RelayStreamTests
         public bool Streamed { get; private set; }
         /// <summary>The folder the last ask named.</summary>
         public string? Cwd { get; private set; }
+
+        /// <summary>An ask starts and never ends.</summary>
+        public bool Hangs { get; init; }
+        public TaskCompletionSource Asked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public StreamingRelay()
         {
@@ -116,6 +152,12 @@ public class RelayStreamTests
                         await SendAsync(ctx, new { jsonrpc = "2.0", id, result = new { protocolVersion = p.GetProperty("protocolVersion").GetString(), capabilities = new { tools = new { } }, serverInfo = new { name = "relay", version = "1" } } });
                         break;
                     case "tools/call":
+                        if (Hangs)
+                        {
+                            await SendAsync(ctx, false, [new { jsonrpc = "2.0", method = "notifications/message", @params = new { level = "info", data = "on it" } }]);
+                            Asked.TrySetResult();
+                            return;
+                        }
                         var messages = new List<object>();
                         Cwd = p.GetProperty("arguments").TryGetProperty("cwd", out var cwd) ? cwd.GetString() : null;
                         if (p.GetProperty("arguments").TryGetProperty("stream", out var s) && s.GetBoolean())

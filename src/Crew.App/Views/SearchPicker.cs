@@ -31,8 +31,6 @@ public sealed class SearchPicker : IPicker
     private readonly FontIcon _icon = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _label = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
-    private readonly StackPanel _panel;
-    private Action<string>? _embedded;
     private readonly TextBox _search = new();
     private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 420 };
     private IReadOnlyList<Choice> _choices = [];
@@ -84,7 +82,7 @@ public sealed class SearchPicker : IPicker
 
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
         // own scroll area would otherwise let the list grow sideways).
-        _flyout.Content = _panel = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { SearchField(_search), _list, _moreRow } };
+        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { SearchField(_search), _list, _moreRow } };
         _groupChips.Root.Margin = new Thickness(2, 2, 2, 4);
         _groupChips.Picked += tag =>
         {
@@ -105,8 +103,15 @@ public sealed class SearchPicker : IPicker
         };
         _flyout.Opening += (_, _) =>
         {
-            Begin();
-            var panel = _panel;
+            _mark = null; // Jeff's last answer shows until the list opens again
+            Opening?.Invoke(); // the owner may set other choices first (the epic picker goes back to epics only)
+            _groupFilter = ""; // All, each time it opens
+            _groupChips.Select("");
+            _tabRow?.Select(0); // the first tab, each time it opens
+            _search.Text = "";
+            Fill("");
+            _open = true;
+            var panel = (StackPanel)_flyout.Content;
             panel.Children[0].Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible; // the field with its icon
             panel.MaxWidth = FixedWidth > 0 ? FixedWidth : Math.Min(Math.Max(MaxPopupWidth, _button.ActualWidth), Ceiling);
             panel.MinWidth = FixedWidth > 0 ? FixedWidth : Math.Min(_button.ActualWidth, panel.MaxWidth);
@@ -151,32 +156,6 @@ public sealed class SearchPicker : IPicker
     }
 
     public UIElement Root => _button;
-
-    /// <summary>
-    /// The search box and list as a page of another popup (an agent's model), in place of its own; <paramref name="picked"/>
-    /// gets each pick, the chosen one again too. <see cref="Begin"/> each time it's shown.
-    /// </summary>
-    public FrameworkElement Embed(Action<string> picked)
-    {
-        _embedded = picked;
-        _flyout.Content = null;
-        _panel.MaxWidth = FixedWidth > 0 ? FixedWidth : MaxPopupWidth;
-        _search.Loaded += (_, _) => _search.Focus(FocusState.Programmatic);
-        return _panel;
-    }
-
-    /// <summary>As it opens: all its choices, nothing typed.</summary>
-    public void Begin()
-    {
-        _mark = null; // Jeff's last answer shows until the list opens again
-        Opening?.Invoke(); // the owner may set other choices first (the epic picker goes back to epics only)
-        _groupFilter = ""; // All, each time it opens
-        _groupChips.Select("");
-        _tabRow?.Select(0); // the first tab, each time it opens
-        _search.Text = "";
-        Fill("");
-        _open = true;
-    }
 
     /// <summary>A drawn icon on the button, in place of a glyph (Ask Claude's agents).</summary>
     public UIElement? Drawn { init { if (value is not null) ((StackPanel)_button.Content).Children.Insert(0, value); } }
@@ -234,7 +213,7 @@ public sealed class SearchPicker : IPicker
                 Fill(_search.Text);
                 _search.Focus(FocusState.Programmatic); // typing carries on in the search box
             };
-            (_panel).Children.Insert(1, _tabRow.Root);
+            ((StackPanel)_flyout.Content).Children.Insert(1, _tabRow.Root);
         }
         for (var i = 0; i < tabs.Count; i++) _tabRow.SetLabel(i, $"{tabs[i]}  {_choices.Count(c => c.Tab == i)}");
     }
@@ -247,7 +226,7 @@ public sealed class SearchPicker : IPicker
     {
         if (!GroupFilters) return;
         var groups = _choices.Where(c => c.Group is not null).GroupBy(c => c.Group!).Select(g => (Tag: g.Key, Label: g.Key, Count: g.Count())).ToList();
-        var content = _panel;
+        var content = (StackPanel)_flyout.Content;
         var shown = content.Children.Contains(_groupChips.Root);
         if (groups.Count < 2)
         {
@@ -282,6 +261,9 @@ public sealed class SearchPicker : IPicker
         if (color is not null) _icon.Foreground = color;
         else _icon.ClearValue(IconElement.ForegroundProperty);
     }
+
+    /// <summary>The button without its words, for a row short of room: the icon says which one is picked.</summary>
+    public void IconOnly(bool on) => _label.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
 
     public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
 
@@ -481,12 +463,6 @@ public sealed class SearchPicker : IPicker
             ShowLabel();
             Fill(_search.Text); // the ticks, in place; the list stays open
             PickedChanged?.Invoke(_manyPicked);
-            return;
-        }
-        if (_embedded is { } picked)
-        {
-            Selected = tag;
-            picked(tag);
             return;
         }
         _flyout.Hide();

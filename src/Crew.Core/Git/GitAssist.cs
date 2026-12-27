@@ -330,7 +330,7 @@ public static class GitAssist
                 Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named) : whole,
                 Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
-                TimeLimit = ask == "auto" && changes ? RelayClient.WorkTimeout : null,
+                TimeLimit = folder is null ? null : RelayClient.NoLimit, // reading a big repository or waiting for agents takes its time too
                 Agents = agents, Team = named ? AgentTeam.Ask(s, agents!.Value) : null, OnEvent = live is null ? null : Happened,
             };
         }
