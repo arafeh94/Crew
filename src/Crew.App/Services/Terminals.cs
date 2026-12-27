@@ -168,6 +168,15 @@ public sealed class TerminalSession
         return plain.Length <= chars ? plain : plain[^chars..];
     }
 
+    /// <summary>What a screen shows of its output, line by line, with what scrolled off: programs draw a screen again whenever its size changes.</summary>
+    public string Shown(int chars)
+    {
+        string raw;
+        (int Cols, int Rows) size;
+        lock (_gate) (raw, size) = (_output.ToString(Math.Max(0, _output.Length - chars), Math.Min(chars, _output.Length)), _size);
+        return string.Join('\n', Crew.Core.Phone.PhoneTerminal.Lines(raw, size.Cols, size.Rows));
+    }
+
     public void Resize(int cols, int rows)
     {
         _size = (cols, rows);

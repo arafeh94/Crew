@@ -169,7 +169,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The run's last output and when it started (null: it hasn't run since Crew started).</summary>
-    internal static string? PhoneOutput(string repo) => ProjectTerminals.TryGetValue(repo, out var at) ? Terminals.Find(at.Terminal)?.Tail(60_000) : null;
+    internal static string? PhoneOutput(string repo) => ProjectTerminals.TryGetValue(repo, out var at) ? Terminals.Find(at.Terminal)?.Shown(200_000) : null;
 
     /// <summary>What a record must never show: the values of the project's own environment (its .env and Project settings), not those every program has.</summary>
     internal IReadOnlyList<string> PhoneSecrets(string repo)
