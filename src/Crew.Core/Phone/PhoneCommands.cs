@@ -193,7 +193,7 @@ public static partial class PhoneCommands
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}\z")] private static partial Regex ShortId();
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,64}(?:/full)?\z")] private static partial Regex RefId();
     /// <summary>An id of Jira's, Teams' or a model's, or a short name: letters, digits and the marks those have, no spaces at its ends.</summary>
-    [GeneratedRegex(@"\A(?! )[\p{L}\p{N}_:@.|/ ()&'+-]{1,200}(?<! )\z")] private static partial Regex AnyId();
+    [GeneratedRegex(@"\A(?! )[\p{L}\p{N}_:@.|/ ()\[\]&'+-]{1,200}(?<! )\z")] private static partial Regex AnyId();
     [GeneratedRegex(@"\A[A-Za-z0-9_=+/-]{1,1000}\z")] private static partial Regex LongId();
 }
 

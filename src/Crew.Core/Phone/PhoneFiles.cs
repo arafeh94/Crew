@@ -7,7 +7,7 @@ internal static class PhoneFiles
 {
     public static T? Read<T>(string path) where T : class
     {
-        try { return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path)) : null; }
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<T>(Again(() => File.ReadAllText(path))) : null; }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or NotSupportedException) { return null; }
     }
 
@@ -21,6 +21,14 @@ internal static class PhoneFiles
             JsonSerializer.Serialize(f, value);
             f.Flush(flush);
         }
-        File.Move(temp, path, overwrite: true);
+        Again(() => { File.Move(temp, path, overwrite: true); return true; });
+    }
+
+    /// <summary>A virus scanner holds a file that was just written for a moment: tried again for up to half a second.</summary>
+    private static T Again<T>(Func<T> work)
+    {
+        for (var turn = 1; ; turn++)
+            try { return work(); }
+            catch (Exception ex) when (turn < 10 && ex is IOException and not FileNotFoundException or UnauthorizedAccessException) { Thread.Sleep(turn * 10); }
     }
 }
