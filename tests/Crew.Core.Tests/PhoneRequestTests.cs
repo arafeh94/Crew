@@ -300,6 +300,7 @@ public sealed class PhoneRequestTests : IDisposable
         { "issue.create", """{"title":"T","type":"Bug","project":"A","priority":"High"}""" }, { "ask.send", """{"projectId":"p1","text":"x","mode":"readonly","model":"claude/opus"}""" },
         { "ask.send", """{"threadId":"t1","picture":"/9j/4AAQSkZJ"}""" }, { "ask.answer", """{"threadId":"t","askId":"3","option":"1"}""" }, { "ask.stop", """{"threadId":"t"}""" },
         { "ask.undo", """{"threadId":"t","change":"c1"}""" }, { "pr.merge", """{"key":"o/r#1","way":"squash","head":"0123456789012345678901234567890123456789"}""" },
+        { "pr.hide", """{"key":"o/r#1","hidden":false}""" }, { "pr.close", """{"key":"o/r#1","head":"0123456789012345678901234567890123456789"}""" }, { "pr.stop", """{"key":"o/r#1","run":"r1"}""" },
         { "project.start", """{"id":"p"}""" }, { "project.stop", """{"id":"p"}""" }, { "clock.in", """{"place":"Office"}""" }, { "clock.break", "{}" }, { "clock.back", "{}" }, { "clock.out", "{}" },
         { "chat.send", """{"chatId":"19:x@thread.v2","text":"x"}""" }, { "chat.send", """{"personId":"712020:ab","text":"x"}""" }, { "chat.read", """{"chatId":"19:x@thread.v2"}""" },
         { "meeting.answer", """{"id":"AAMkAG-_x=","answer":"maybe"}""" },
