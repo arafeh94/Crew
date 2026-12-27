@@ -83,6 +83,8 @@ sent at most once a second, and only while a phone looks at them; otherwise only
 A `do` the PC does not know gives `failed`: "Update Crew on your PC."
 
 ## Turning it on
+My Apps is optional: Crew for Windows installs, starts and works fully without it, never asks for it, and while this is off makes nothing for it (no SDK, files, network).
+
 Crew on the PC: Settings, **Phone**, off until the person signs in with My Apps there. One PC serves the phone: the one turned on last (`pc` with the newest
 `since`); the other says so in its settings and stops. When a new `phone` appears, Crew shows "Crew was opened on <name>"
 with a button to the account in My Apps, where a device is signed out for real.
