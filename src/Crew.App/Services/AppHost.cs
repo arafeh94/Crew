@@ -1179,8 +1179,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
-    /// <summary>How many agents Ask Claude may have at once, saved at once on its own.</summary>
-    public void SaveGitAskAgents(int most) => SaveProjectEdits(s => s.GitAskAgents = most);
+    /// <summary>How many agents Ask Claude may have at once, and whether every question uses them; saved at once on their own.</summary>
+    public void SaveGitAskAgents(int most, bool always) => SaveProjectEdits(s => (s.GitAskAgents, s.GitAskAgentsAlways) = (most, always));
 
     /// <summary>Ask Claude's agents (names, roles, models), and the roles the user defined; saved at once on their own.</summary>
     public void SaveGitAskTeam(IReadOnlyList<Crew.Core.Git.AgentMember> team) => SaveProjectEdits(s => s.GitAskTeam = [.. team]);

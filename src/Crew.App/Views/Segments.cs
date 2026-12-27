@@ -246,6 +246,9 @@ public sealed class Segments
         Reveal(animate: true);
     }
 
+    /// <summary>Puts the keyboard on the picked segment.</summary>
+    public void Focus() => _items[Selected].Box.Focus(FocusState.Programmatic);
+
     /// <summary>A segment's new label (a count that arrived: "Comments (4)").</summary>
     public void SetLabel(int index, string text)
     {

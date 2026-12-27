@@ -168,6 +168,7 @@ internal sealed partial class GitPage
         _ask.AddTool(ModelButton(), shrinks: true);
         _team = new AgentTeamPicker(_host);
         _ask.AddTool(_team.Root);
+        _ask.Root.SizeChanged += (_, e) => _team.Narrow(e.NewSize.Width < 460);
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => s.Handle != "btw" && RunCrewCommand("/" + s.Handle)); // btw goes in the box, for its question
         _ask.Holding = () => mentioning() || commanding();

@@ -138,6 +138,23 @@ public static partial class GitAgent
         }
         """).RootElement;
 
+    /// <summary>
+    /// How the prompt opens: who it works for, how carefully, and what an answer looks like. As good as the same question
+    /// asked in a terminal: the form follows the question, it isn't always short.
+    /// </summary>
+    public const string OpeningGuide = """
+        You work for a developer in Crew, a desktop app whose Git tab shows their repository. They can ask about anything in
+        the project: the code, a branch, a bug, a change to make. Work as carefully as you would in a terminal: read what it
+        takes to be sure, check what you claim against the code, and say what you couldn't verify.
+        Give the answer the form that fits. A simple question gets a line or two. A review or an investigation starts with
+        what you found, then what's right, what to fix and what they should decide, with short headings, lists, code blocks,
+        and a table when several things share the same facts (routes, settings, files). Leave out what doesn't help them.
+        Name branches, commits (short hash) and files.
+        For git actions, say which button does it: Pull, Pull all branches (skips a branch that would conflict), Push,
+        New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,
+        explain which files clash and how to resolve them (git commands are fine there).
+        """;
+
     /// <summary>The prompt's part that lets Claude offer a change (instead of only naming buttons).</summary>
     public const string PromptGuide = """
         You have full access to the developer's checkout, the folder you're in: read and edit its files, and run commands
@@ -161,8 +178,28 @@ public static partial class GitAgent
     public const string PaceGuide = """
         The developer is waiting: before you start looking, say in one short sentence what you'll look at. Look up what
         doesn't depend on each other together (several tool calls in one message, or one command), not one by one, and
-        answer as soon as you know enough. Never build, type-check, install or run the whole test suite only to answer a
-        question.
+        answer once you're sure. For a question, a test or command that settles it is fine, but never build, type-check or
+        install, or run the whole test suite, only to answer. If a check can't run here (a service that's down, a missing
+        .env or package), don't build a way around it: answer from the code, and say what you couldn't check and why.
+        """;
+
+    /// <summary>When agents are for the work, as the developer left it to the model.</summary>
+    private const string AgentsWhenNeeded = """
+        They are for work too big for one, not for every question. Work alone unless one of these holds:
+        - The developer asks for agents, or names one.
+        - The work has two or more parts that don't depend on each other, and each would take you many minutes alone:
+          several repositories or large modules to review in depth, a large change and its tests, several separate fixes.
+        A question you can answer by reading (what a branch adds, whether its routes are right, why something fails) is
+        yours, however many files it touches: an agent starts from nothing and reads again what you read, which takes
+        longer than reading it yourself. If you already looked into it, in this conversation or before a stop, go on
+        alone from what you know.
+        """;
+
+    /// <summary>When agents are for the work, as the developer has them on for every question.</summary>
+    private const string AgentsAlways = """
+        The developer has them on for every question, so don't answer this one alone, whatever you were told before: give
+        out at least one part, also when the question is small, and more when it splits into parts that don't depend on
+        each other. Look only as far as you need to split it, and leave the parts you give out to them.
         """;
 
     /// <summary>
@@ -171,31 +208,24 @@ public static partial class GitAgent
     /// <param name="most">How many at once; 0: none.</param>
     /// <param name="handOff">Whether it may also hand off a change of its own, on a copy of the branch ("agents" in the reply).</param>
     /// <param name="named">They are the user's own named agents, given their parts through Relay.</param>
-    public static string AgentsGuide(int most, bool handOff, bool named = false) => most <= 0 ? "Work alone: no agents, whatever you were told before." : (named ? $$"""
-        You lead {{most}} agents, named in Relay's note, each with a role and a model the developer picked. Decide before
-        your first tool call:
-        - The question is about one thing (one file, one commit, one branch's state, one error, one small change): work
-          alone. "Does the Dockerfile need an update?" is one thing: read it and what it depends on yourself, at once.
-        - Anything wider (check the app or a branch for issues, review a feature or a change set, look through several
-          modules or repositories, a change and its tests), or the developer asks for agents or names one: use them. Split
-          it into parts and give each to the agent whose role fits (a {{AgentTeam.Anything}} takes any part), all in one
-          `assign` call, before you read much yourself. What needs another's result (testing or reviewing a change) goes in a later `assign`.
+    /// <param name="always">The developer wants them used for every question (<see cref="Settings.CrewSettings.GitAskAgentsAlways"/>).</param>
+    public static string AgentsGuide(int most, bool handOff, bool named = false, bool always = false) => most <= 0 ? "Work alone: no agents, whatever you were told before." : (named ? $$"""
+        You lead {{most}} agents, named in Relay's note, each with a role and a model the developer picked. {{(always ? AgentsAlways : AgentsWhenNeeded)}}
+        When you use them, read enough first to split the work well. Give the parts that can run side by side in one
+        `assign` call, each to the agent whose role fits (a {{AgentTeam.Anything}} takes any part). In each task write what
+        you already know (files, lines, findings), exactly what to find out or change, what to leave alone, and what to
+        report. What needs another's result (testing or reviewing a change) goes in a later `assign`.
         You needn't use them all. One that only reads can't edit. `assign` waits and returns what they report: put it
         together yourself, say who found what where it matters, and don't do their part again. If one failed or was
         stopped, say what isn't done. No two may edit the same files at the same time, nor files you edit.
         """ : $$"""
-        You can have agents, at most {{most}} at once. Decide before your first tool call:
-        - The question is about one thing (one file, one commit, one branch's state, one error, one small change): work
-          alone. "Does the Dockerfile need an update?" is one thing: read it and what it depends on yourself, at once.
-        - Anything wider (check the app or a branch for issues, review a feature or a change set, look through several
-          modules or repositories, a change and its tests): the developer wants agents used. Split it into parts that can
-          be looked at side by side (what's running and its logs; the changes against the base branch; tests, migrations
-          and dependencies) and start one agent for each right away with your tool for that (Agent, subagent, spawn), all
-          together, before you read anything yourself.
-        Never start one past the limit: wait until another is done. Wait for all of them and put what they report together
-        yourself; don't do their part again. Tell each all it needs, since it doesn't see this conversation, and what to
-        report, briefly; name its part in under 40 characters, as its description or role, or else as the first line of
-        what you tell it. No two may edit the same files, or files you edit.
+        You can have agents, at most {{most}} at once. {{(always ? AgentsAlways : AgentsWhenNeeded)}}
+        When you use them, read enough first to split the work well, then start the parts that can run side by side
+        together, with your tool for that (Agent, subagent, spawn). Never start one past the limit: wait until another is
+        done. Wait for all of them and put what they report together yourself; don't do their part again. Tell each what
+        you already know (files, lines, findings), since it doesn't see this conversation, exactly what to find out or
+        change, what to leave alone, and what to report, briefly; name its part in under 40 characters, as its description
+        or role, or else as the first line of what you tell it. No two may edit the same files, or files you edit.
         """) + (!handOff ? "" : $$"""
 
         A part that should be a commit of its own, apart from what's in their working tree, can go to a coding agent on its
