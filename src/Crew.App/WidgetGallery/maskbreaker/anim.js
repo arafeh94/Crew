@@ -152,17 +152,19 @@
       else if (st === ST.reel) { blend(get("reel"), get("reel2"), .5 + .5 * Math.sin(n * .13), tmp); ease(tmp, 7); }
       else if (st === ST.fall) { blend(get("fall"), get("fall2"), cl(.5 - s[a + F.vy] / 700), tmp); ease(tmp, 7); } else if (st === ST.down) ease(get("down"), 7); else if (st === ST.up) n < 11 ? ease(get("rise"), 11, "soft") : blend(get("rise"), get("idle"), E.soft(cl((n - 11) / 10)), aim);
       else if (st === ST.thrown) ease(get("held"), 8, "soft"); else if (st === ST.win) ease(get("win"), 30, "soft"); else if (st === ST.lose) ease(get("lose"), 40, "soft"); else ease(get("idle"), 10);
-      soft = 1 - Math.exp(-dt * (st === ST.attack || st === ST.hurt || st === ST.block ? 75 : 26)); const spin = aim[size - 1]; blend(cur, aim, soft, cur); cur[size - 1] = spin; show(cur);
+      soft = 1 - Math.exp(-dt * (st === ST.attack || st === ST.hurt || st === ST.block ? 52 : 24)); const spin = aim[size - 1]; blend(cur, aim, soft, cur); cur[size - 1] = spin; show(cur);
       // up close the body stays back, so a fist ends at their head and not behind it
       { let w = 0; if (limb) { const m = D.F[s[a]].moves[mv]; for (const h of m.hits) w = Math.max(w, cl(1 - Math.max(h.at - sf, sf - h.at - h.len - 4, 0) / 11)); } let want = 0; if (w > 0) { const o = S.at(1 - i), gap = Math.min(Math.abs(s[o + F.x] - s[a + F.x]) / 1000 + .4, foe ? Math.abs(foe.g.userData.bones[limb === "footR" && s[o + F.landed] ? "chest" : "head"].matrixWorld.elements[12] - s[a + F.x] / 1000) : 99); g.updateMatrixWorld(true); want = cl(gap - .9 - bones[limb].matrixWorld.elements[14] - (limb === "footR" ? .2 : .9), -5, .9) * w; } A.fit = (A.fit || 0) + (want - (A.fit || 0)) * (1 - Math.exp(-dt * 17)); bones.hips.position.z += A.fit; }
       // where the match says they are; a guess that was wrong is caught up smoothly
       const near = Math.abs(s[a + F.x] - old[a + F.x]) < 2500, u = near ? part : 1, x = (old[a + F.x] + (s[a + F.x] - old[a + F.x]) * u) / 1000, y = (old[a + F.y] + (s[a + F.y] - old[a + F.y]) * u) / 1000, k = 1 - Math.exp(-dt * 110); if (A.placed === undefined || Math.abs(x - A.x) > 6) { A.x = x; A.y = y; A.placed = 1; } A.x += (x - A.x) * k; A.y += (y - A.y) * k; A.face = s[a + F.face];
-      A.jolt *= Math.exp(-dt * 14); A.place(A.x + A.jolt * Math.sin(frame * 2.7) * .16, A.y, A.face, 0);
+      // turning round takes a moment: the body swings past the camera instead of flipping
+      if (A.faced && A.faced !== A.face && near) A.turn = Math.PI - (A.turn || 0); A.faced = A.face; A.turn = (A.turn || 0) * Math.exp(-dt * 17); if (A.turn < .004) A.turn = 0;
+      A.jolt *= Math.exp(-dt * 14); A.shiver = (A.shiver || 0) + dt * 95; A.place(A.x + A.jolt * Math.sin(A.shiver) * .09, A.y, A.face, A.turn);
     };
     /** face 1 looks right, -1 left (mirrored, so both show their chest); off: turned towards the camera, in radians. */
     A.place = (x, y, face, off) => { g.position.set(x, y, 0); g.rotation.y = face * (Math.PI / 2 - off) + cur[size - 1] * Math.PI / 180 * face; g.scale.x = face; g.updateMatrixWorld(true); };
     A.idle = (dt, name) => { breath += dt; blend(get(name || "idle"), get(name ? name : "idle2"), .5 + .5 * Math.sin(breath * 2), aim); blend(cur, aim, 1 - Math.exp(-dt * 8), cur); show(cur); };
-    A.reset = () => { key = ""; A.placed = undefined; cur.set(get("idle")); };
+    A.reset = () => { key = ""; A.turn = 0; A.faced = 0; A.placed = undefined; cur.set(get("idle")); };
     return A;
   }
   self.MaskAnim = { actor, P, MOVE };
