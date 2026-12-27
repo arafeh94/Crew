@@ -32,7 +32,7 @@ public sealed partial class WorkStep
         (Text, Started) = (text, started);
         var cut = text.IndexOf(Why);
         var (why, what) = cut < 0 ? ("", text) : (text[..cut].Trim(), text[(cut + 1)..]);
-        what = IntoFolder().Replace(what.Trim(), "Running ");
+        what = IntoFolder().Replace(InShell().Replace(what.Trim(), "Running $2"), "Running ");
         var space = what.IndexOf(' ');
         var (verb, on) = space < 0 ? (what, "") : (what[..space], what[(space + 1)..].Trim());
         if (verb == "Running" && on.Length > 0)
@@ -78,6 +78,10 @@ public sealed partial class WorkStep
     /// <summary>Going to its folder first isn't what a command is about: "Running cd "C:/\u2026" && git log" is git log.</summary>
     [GeneratedRegex(@"^Running (cd|Set-Location) (""[^""]*""|'[^']*'|\S+)\s*(&&|;|\n)\s*(?=\S)")]
     private static partial Regex IntoFolder();
+
+    /// <summary>Codex runs each command through a shell: "Running "C:\\...\\powershell.exe" -Command 'npm test'" is npm test.</summary>
+    [GeneratedRegex(@"^Running ""?[^""\r\n]*?(?:powershell|pwsh|bash)(?:\.exe)?""?(?: -NoProfile)? (?:-Command|-lc|-c) (['""]?)(.+)\1$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    private static partial Regex InShell();
 
     [GeneratedRegex(@"^(git (-C \S+ )?(grep|ls-files)|grep|rg|find|ls|dir|Select-String|Get-ChildItem)\b")]
     private static partial Regex Searches();

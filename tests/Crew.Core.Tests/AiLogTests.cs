@@ -12,7 +12,7 @@ public class AiLogTests : IDisposable
         try { Directory.Delete(_dir, true); } catch (IOException) { }
     }
 
-    private AiLog Log() => new(_dir, () => Now);
+    private AiLog Log(int keep = 7) => new(_dir, () => Now, keep);
 
     [Fact]
     public void A_call_runs_then_ends_with_its_answer_tokens_and_time()
@@ -111,6 +111,21 @@ public class AiLogTests : IDisposable
         Assert.Equal((3300L, 330L), Log().MonthTokens(AiLog.DayOf(Now))); // after a restart too
         Assert.Equal((5000L, 500L), Log().MonthTokens(new DateOnly(2026, 11, 30)));
         Assert.Equal(new DateOnly(2026, 12, 1), AiLog.MonthOf(Now));
+    }
+
+    [Fact]
+    public void Calls_are_kept_for_30_days_or_as_many_as_set()
+    {
+        foreach (var ago in new[] { 40, 29, 10 })
+        {
+            var then = new AiLog(_dir, () => Now.AddDays(-ago), 90);
+            then.End(then.Start("ask", "p", null, null, null, null), "a", null, null, null, 10);
+        }
+        int[] Ago(AiLog log) => [.. log.Days().Select(d => AiLog.DayOf(Now).DayNumber - d.DayNumber)];
+        Assert.Equal([0, 10, 29, 40], Ago(Log(90)));
+        Assert.Equal(30, new Crew.Core.Settings.CrewSettings().AiLogDays);
+        Assert.Equal([0, 10, 29], Ago(new AiLog(_dir, () => Now)));
+        Assert.Equal([0, 10], Ago(Log(14)));
     }
 
     [Fact]

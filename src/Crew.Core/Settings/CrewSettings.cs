@@ -346,6 +346,9 @@ public class CrewSettings
     /// <summary>Ask Claude in the Git tab only reads. Off: Auto, for the models that have it (<see cref="Git.GitAssist.ModeFor"/>).</summary>
     public bool GitAskReadOnly { get; set; }
 
+    /// <summary>How many days of AI calls the AI log keeps on this PC.</summary>
+    public int AiLogDays { get; set; } = Ai.AiLog.DefaultKeepDays;
+
     /// <summary>How many agents Ask Claude may have at once for parts of its work; 0: it works alone.</summary>
     public int GitAskAgents { get; set; } = 3;
 

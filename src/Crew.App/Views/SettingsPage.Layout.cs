@@ -1,4 +1,5 @@
 using Crew.App.Services;
+using Crew.Core.Ai;
 using Crew.Core.Settings;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
@@ -947,7 +948,18 @@ public sealed partial class SettingsPage
         }
         var note = Note("Relay default: the models in Settings → Relay, tried in order. A job's own model goes first; if it fails, Relay's order follows.");
         note.Margin = new Thickness(2, 8, 0, 0);
-        return Page(Label("Model for each job"), Group([.. rows]), note);
+        Track(() => _aiLogDays.Selected, FillAiLogDays);
+        return Page(Label("Model for each job"), Group([.. rows]), note,
+            Label("AI log"), Group(SRow("Keep the AI log for", "On this PC. Older days are deleted when Crew starts; their token counts stay", _aiLogDays.Root).Root));
+    }
+
+    /// <summary>How many days of calls the AI log keeps.</summary>
+    private readonly SearchPicker _aiLogDays = new("\uE787", "") { NoSearch = true, Ticks = true, FixedWidth = 200 };
+
+    private void FillAiLogDays(string selected)
+    {
+        var amounts = new SortedSet<int> { 7, 14, 30, 60, 90, int.Parse(selected, System.Globalization.CultureInfo.InvariantCulture) }; // one set by hand in the settings too
+        _aiLogDays.Set([.. amounts.Select(n => new SearchPicker.Choice(n.ToString(System.Globalization.CultureInfo.InvariantCulture), $"{n} days", Note: n == AiLog.DefaultKeepDays ? "Default" : null))], selected);
     }
 
     /// <summary>Jeff, the decision model: its key, auto assign's group, the context and the decision rules.</summary>

@@ -228,10 +228,13 @@ internal sealed class AgentTeamPicker
         Named(name, "Name");
         var about = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 92, FontSize = 13, MaxLength = 2000 };
         Named(about, "What it does");
+        Plain(name);
+        Plain(about);
         var edits = false;
         var may = new Segments([("", "Read only"), ("", "Can edit")], new Thickness(0)) { Root = { Width = 220 } };
         may.Picked += i => edits = i == 1;
-        var problem = new TextBlock { FontSize = 12, Foreground = Theme.B(p.CriticalText), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        var problem = new TextBlock { FontSize = 12, Foreground = Theme.B(p.CriticalText), Visibility = Visibility.Collapsed };
+        void Say(string why) => (problem.Text, problem.Visibility) = (why, why.Length > 0 ? Visibility.Visible : Visibility.Collapsed);
         var cancel = CrewButton("", "Cancel", text: true);
         cancel.Click += (_, _) => PickRole(index);
         var save = CrewButton("", "Save", primary: true);
@@ -239,7 +242,7 @@ internal sealed class AgentTeamPicker
         {
             if (AgentTeam.Problem(_host.Settings, name.Text, about.Text) is { } why)
             {
-                problem.Text = why;
+                Say(why);
                 (about.Text.Trim().Length == 0 && name.Text.Trim().Length > 0 ? about : name).Focus(FocusState.Programmatic);
                 return;
             }
@@ -247,17 +250,17 @@ internal sealed class AgentTeamPicker
             _host.SaveAgentRoles([.. _host.Settings.AgentRoles, role]);
             SetRole(index, role.Name);
         };
-        name.TextChanged += (_, _) => problem.Text = "";
-        about.TextChanged += (_, _) => problem.Text = "";
+        name.TextChanged += (_, _) => Say("");
+        about.TextChanged += (_, _) => Say("");
         var foot = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 4, 0, 0) };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) foot.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         var column = 0;
-        foreach (var e in new FrameworkElement[] { may.Root, problem, cancel, save })
+        foreach (var e in new FrameworkElement[] { may.Root, new Border(), cancel, save })
         {
             Grid.SetColumn(e, column++);
             foot.Children.Add(e);
         }
-        Page(Under("New role", () => PickRole(index), new StackPanel { Spacing = 10, Children = { Field("Name", name), Field("What it does", about), foot } }));
+        Page(Under("New role", () => PickRole(index), new StackPanel { Spacing = 10, Children = { Field("Name", name), Field("What it does", about), problem, foot } }));
         OnceLoaded(name, () => name.Focus(FocusState.Programmatic));
     }
 
@@ -299,6 +302,18 @@ internal sealed class AgentTeamPicker
 
     private static void Named(UIElement e, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e, name);
 
+    /// <summary>A text box on the page's colour, as the selectors beside it.</summary>
+    private static void Plain(TextBox box)
+    {
+        var p = Theme.Current;
+        foreach (var state in new[] { "", "PointerOver", "Focused" })
+        {
+            box.Resources["TextControlBackground" + state] = Theme.B(state == "PointerOver" ? p.Card2 : p.Page);
+            if (state != "Focused") box.Resources["TextControlBorderBrush" + state] = Theme.B(p.Border);
+        }
+        box.CornerRadius = new CornerRadius(6);
+    }
+
     private static void OnceLoaded(FrameworkElement e, Action run)
     {
         void Loaded(object _, RoutedEventArgs __) { e.Loaded -= Loaded; run(); }
@@ -320,6 +335,7 @@ internal sealed class AgentTeamPicker
         public Row(AgentTeamPicker of, int index)
         {
             (_of, _index) = (of, index);
+            Plain(_name);
             Role = Select(_role, null);
             Model = Select(_model, _provider);
             Role.Click += (_, _) => { Rename(); of.PickRole(index); };

@@ -131,12 +131,22 @@ internal static class UiTest
         }
     }
 
-    private static bool CanPress(FrameworkElement e) => Views.WindowHelpers.Presses.TryGetValue(e, out _) || e is Control { IsEnabled: true } and not TextBox && PeerOf(e) is IInvokeProvider or IToggleProvider or ISelectionItemProvider;
+    private static bool CanPress(FrameworkElement e) => Views.WindowHelpers.Presses.TryGetValue(e, out _) || RowPeer(e) is not null || e is Control { IsEnabled: true } and not TextBox && PeerOf(e) is IInvokeProvider or IToggleProvider or ISelectionItemProvider;
 
     private static AutomationPeer? PeerOf(FrameworkElement e) => e is ListViewItem ? null : FrameworkElementAutomationPeer.CreatePeerForElement(e);
 
+    /// <summary>A list's row, as its list presses it (a click on it).</summary>
+    private static IInvokeProvider? RowPeer(FrameworkElement e)
+    {
+        if (e is not ListViewItem { IsEnabled: true } row || ItemsControl.ItemsControlFromItemContainer(row) is not ListViewBase list) return null;
+        var index = list.IndexFromContainer(row);
+        return (FrameworkElementAutomationPeer.CreatePeerForElement(list) as ItemsControlAutomationPeer)?.CreateItemAutomationPeer(list.Items[index])
+            ?.GetPattern(PatternInterface.Invoke) as IInvokeProvider;
+    }
+
     private static bool Press(FrameworkElement e)
     {
+        if (RowPeer(e) is { } picked) { picked.Invoke(); return true; }
         if (Views.WindowHelpers.Presses.TryGetValue(e, out var run)) { run(); return true; }
         switch (PeerOf(e))
         {

@@ -38,7 +38,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State = StateStore.OpenFile(Paths.Db);
         Secrets = new VaultSecretStore();
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
-        AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log")); // every AI call, for the AI log page
+        AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log"), keepDays: Settings.AiLogDays); // every AI call, for the AI log page
         ReloadSettings();
         MoveRuns();
         MoveCommandsBack();

@@ -34,7 +34,9 @@ public sealed record AiCall(
 /// </summary>
 public sealed class AiLog
 {
-    public const int KeepDays = 7;
+    /// <summary>How many days of calls are kept, today's included (Settings: AiLogDays). A lower one deletes the older days at the next start.</summary>
+    public int KeepDays { get; set; }
+    public const int DefaultKeepDays = 30;
     /// <summary>How long a deleted day's token totals are kept: over a year, so any month can still be counted.</summary>
     public const int TotalsKeptDays = 400;
     public const string Other = "Other";
@@ -74,8 +76,9 @@ public sealed class AiLog
     /// <summary>A call started, changed or finished (on the thread that made it).</summary>
     public event Action<AiCall>? Changed;
 
-    public AiLog(string folder, Func<DateTimeOffset>? now = null)
+    public AiLog(string folder, Func<DateTimeOffset>? now = null, int keepDays = DefaultKeepDays)
     {
+        KeepDays = Math.Max(1, keepDays);
         _folder = folder;
         _now = now ?? (() => DateTimeOffset.Now);
         try

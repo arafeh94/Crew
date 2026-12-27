@@ -212,7 +212,7 @@ public sealed class AiLogPage
         _listBox.Visibility = want.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _empty.Visibility = want.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         _empty.Text = calls.Count == 0 ? "No AI calls on this day yet." : "No call matches the filter or search.";
-        _footer.Text = $"Kept on this PC for {AiLog.KeepDays} days";
+        _footer.Text = $"Kept on this PC for {_log.KeepDays} days";
         if (calls.Any(c => c.Running)) _tick.Start(); else _tick.Stop();
     }
 
