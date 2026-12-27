@@ -9,7 +9,7 @@ public sealed class WidgetInstaller(WidgetStore store, AssetPacks packs)
 {
     /// <param name="installed">The widget it will replace, if any.</param>
     /// <param name="percent">Hears the download's 0 to 100, on any thread; nothing when there's nothing to download.</param>
-    public async Task<StagedWidget> PrepareAsync(GalleryItem item, string? installed = null, IProgress<int>? percent = null, CancellationToken ct = default)
+    public async Task<StagedWidget> PrepareAsync(GalleryItem item, WidgetInfo? installed = null, IProgress<int>? percent = null, CancellationToken ct = default)
     {
         if (Meta.Assets(Path.Combine(item.Dir, "meta.json")) is not { } pack) return await Task.Run(() => store.Stage(item.Dir), ct).ConfigureAwait(false);
         if (installed is not null && await Task.Run(() => store.OwnAssets(installed, pack), ct).ConfigureAwait(false) is { } own)
@@ -18,7 +18,4 @@ public sealed class WidgetInstaller(WidgetStore store, AssetPacks packs)
         try { return await Task.Run(() => store.Stage(item.Dir, pack: lease.Path), ct).ConfigureAwait(false); }
         catch (InvalidDataException ex) { throw new AssetPackException(ex.Message, ex); }
     }
-
-    /// <summary>Deletes the downloaded packs no installed widget needs. Any thread.</summary>
-    public void Prune(IReadOnlyList<GalleryItem> items) => packs.Prune(store.NeededPacks(items));
 }

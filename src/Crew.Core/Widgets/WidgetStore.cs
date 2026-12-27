@@ -215,7 +215,7 @@ public sealed partial class WidgetStore(string root)
             if (mine == shipped) { if (info.GalleryHash != shipped) Put(info with { GalleryHash = shipped }); continue; }
             if (!Untouched(info, saved, savedDir, mine)) continue;
             StagedWidget? staged;
-            try { staged = StageOffline(id, item.Dir, packs); }
+            try { staged = StageOffline(info, item.Dir, packs); }
             catch (InvalidDataException) { staged = null; } // a pack that doesn't unpack: the others still update
             if (staged is null) { waiting?.Add((id, item)); continue; }
             using (staged) Replace(info, staged);

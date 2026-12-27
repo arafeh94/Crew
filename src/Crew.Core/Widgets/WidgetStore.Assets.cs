@@ -76,12 +76,12 @@ public sealed partial class WidgetStore
 
     /// <summary>
     /// The installed widget's own assets folder, when it came from this same pack and nobody changed it: an update of
-    /// only its code needs no download. Null otherwise. Reads every asset.
+    /// only its code needs no download. Null otherwise. Reads every asset; any thread.
     /// </summary>
-    public string? OwnAssets(string id, AssetPack pack)
+    public string? OwnAssets(WidgetInfo info, AssetPack pack)
     {
-        if (Find(id) is not { SavedVersion: { } saved, AssetsHash: { } hash }) return null;
-        var dir = VersionDir(id, saved);
+        if (info is not { SavedVersion: { } saved, AssetsHash: { } hash }) return null;
+        var dir = VersionDir(info.Id, saved);
         var assets = Path.Combine(dir, AssetsFolder);
         return Meta.Assets(Path.Combine(dir, "meta.json"))?.Sha256 == pack.Sha256 && Directory.Exists(assets) && Hash(assets, skipAssets: false) == hash ? assets : null;
     }
@@ -146,16 +146,16 @@ public sealed partial class WidgetStore
     }
 
     /// <summary>
-    /// The widget (as it is now) when the gallery has another copy than its saved files and nobody changed them, else
-    /// null. Reads its files: not for the UI thread once Crew runs.
+    /// The gallery has another copy than the widget's saved files, and nobody changed them. Reads every file: any
+    /// thread (widget.json, which the UI thread writes, isn't read here).
     /// </summary>
-    public WidgetInfo? UpdateDue(string id, GalleryItem item)
+    public bool UpdateDue(WidgetInfo info, GalleryItem item)
     {
-        if (Find(id) is not { SavedVersion: { } saved } info || info.Gallery != item.Slug) return null;
-        var savedDir = VersionDir(id, saved);
-        if (!Directory.Exists(savedDir)) return null;
+        if (info.SavedVersion is not { } saved || info.Gallery != item.Slug) return false;
+        var savedDir = VersionDir(info.Id, saved);
+        if (!Directory.Exists(savedDir)) return false;
         var mine = Fingerprint(savedDir);
-        return mine != Fingerprint(item.Dir) && Untouched(info, saved, savedDir, mine) ? info : null;
+        return mine != Fingerprint(item.Dir) && Untouched(info, saved, savedDir, mine);
     }
 
     /// <summary>
@@ -171,8 +171,8 @@ public sealed partial class WidgetStore
     }
 
     /// <summary>
-    /// Puts a prepared update in, unless the widget changed since <see cref="UpdateDue"/> gave <paramref name="was"/>
-    /// (edited, reinstalled or removed meanwhile). True when it went in.
+    /// Puts a prepared update in, unless the widget changed since it was <paramref name="was"/>, the one
+    /// <see cref="UpdateDue"/> said yes to (edited, reinstalled or removed meanwhile). True when it went in.
     /// </summary>
     public bool Update(WidgetInfo was, StagedWidget staged)
     {
@@ -204,10 +204,10 @@ public sealed partial class WidgetStore
     /// The update made ready without the network: a widget with no pack, its own assets (the same pack), or the pack
     /// already downloaded. Null when it has to be downloaded.
     /// </summary>
-    private StagedWidget? StageOffline(string? id, string galleryDir, AssetPacks? packs)
+    private StagedWidget? StageOffline(WidgetInfo? info, string galleryDir, AssetPacks? packs)
     {
         if (Meta.Assets(Path.Combine(galleryDir, "meta.json")) is not { } pack) return Stage(galleryDir);
-        if (id is not null && OwnAssets(id, pack) is { } own) return Stage(galleryDir, assetsFrom: own);
+        if (info is not null && OwnAssets(info, pack) is { } own) return Stage(galleryDir, assetsFrom: own);
         using var lease = packs?.Cached(pack);
         return lease is null ? null : Stage(galleryDir, pack: lease.Path);
     }

@@ -281,19 +281,32 @@ internal sealed class WidgetStorePage
         top.Children.Add(words);
 
         var buttons = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, Margin = new Thickness(0, 14, 0, 0) };
-        void Again() { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); }
         void Button(string glyph, string label, Action<Button> run, bool primary = false)
         {
             var b = CrewButton(glyph, label, primary);
             b.Click += (_, _) => run(b);
             buttons.Children.Add(b);
         }
-        if (!card.Has) Button("\uE896", "Install", _ => Installed(item, GalleryCards.Install(item, select: false)), primary: true);
+        // Install, Update or Reinstall: how far it is while it's under way. (_search: these details are drawn again after it.)
+        void Get(string glyph, string label, bool primary)
+        {
+            var b = CrewButton(glyph, label, primary);
+            void Show()
+            {
+                Relabel(b, glyph, GalleryCards.WorkLabel(item) ?? label);
+                b.IsEnabled = !GalleryCards.Busy(item);
+            }
+            Show();
+            GalleryCards.FollowWork(b, item, Show);
+            b.Click += (_, _) => GalleryCards.Get(item, _search, select: false, id => Installed(item, id));
+            buttons.Children.Add(b);
+        }
+        if (!card.Has) Get("\uE896", "Install", primary: true);
         else
         {
-            if (card.Newer) Button("\uE895", "Update", _ => Again(), primary: true);
+            if (card.Newer) Get("\uE895", "Update", primary: true);
             if (widget is not null) Button("\uE8A7", "Open", _ => App.ShowWidget(widget.Id));
-            if (!card.Newer) Button("\uE72C", "Reinstall", _ => Again());
+            if (!card.Newer) Get("\uE72C", "Reinstall", primary: false);
             Button("\uE74D", "Remove", async b => await GalleryCards.RemoveAsync(item, b));
         }
 

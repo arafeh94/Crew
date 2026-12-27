@@ -253,13 +253,13 @@ public sealed class WidgetAssetsTests : IDisposable
         var lease = await _packs.GetAsync(old);
         File.WriteAllText(Path.Combine(Cache, new string('b', 64) + ".x.part"), "cut off");
 
-        _installer.Prune([Item]);
+        _packs.Prune(_store.NeededPacks([Item]));
         Assert.Equal(2, Directory.GetFiles(Cache).Length); // the installed one's, and the one in use
         lease.Dispose();
-        _installer.Prune([Item]);
+        _packs.Prune(_store.NeededPacks([Item]));
         Assert.Equal(pack.Sha256 + ".zip", Path.GetFileName(Assert.Single(Directory.GetFiles(Cache))));
         _store.Delete(id);
-        _installer.Prune([Item]);
+        _packs.Prune(_store.NeededPacks([Item]));
         Assert.Empty(Directory.GetFiles(Cache));
     }
 
@@ -287,7 +287,7 @@ public sealed class WidgetAssetsTests : IDisposable
         Assert.Empty(_store.UpdateFromGallery([Item], _packs, waiting));
         Assert.Equal(id, Assert.Single(waiting).Id);
         Assert.Equal(1, _server.Asked); // the start never asks the server
-        await Assert.ThrowsAsync<AssetPackException>(() => _installer.PrepareAsync(Item, id));
+        await Assert.ThrowsAsync<AssetPackException>(() => _installer.PrepareAsync(Item, _store.Get(id)));
         _store.LoadSaved();
         Assert.Equal(("v1", "one"), (Read(id, "index.html"), Read(id, "assets/a.webp")));
         Assert.Equal(before, _store.Get(id) with { Buttons = before.Buttons, Folders = before.Folders, Commands = before.Commands });
@@ -295,13 +295,14 @@ public sealed class WidgetAssetsTests : IDisposable
 
         // Back online, in the background: prepared, then put in.
         _server.Files["https://assets.test/two.zip"] = () => new ByteArrayContent(Two);
-        var due = _store.UpdateDue(id, Item)!;
-        using (var staged = await _installer.PrepareAsync(Item, id)) Assert.True(_store.Update(due, staged));
+        var due = _store.Get(id);
+        Assert.True(_store.UpdateDue(due, Item));
+        using (var staged = await _installer.PrepareAsync(Item, _store.Get(id))) Assert.True(_store.Update(due, staged));
         _store.LoadSaved();
         Assert.Equal(("v2", "two"), (Read(id, "index.html"), Read(id, "assets/a.webp")));
         Assert.False(File.Exists(Path.Combine(_store.CurrentDir(id), "assets", "sound", "b.ogg")));
         Assert.Equal(1, _store.DataGet(id, "k")?.GetInt32());
-        Assert.Null(_store.UpdateDue(id, Item));
+        Assert.False(_store.UpdateDue(_store.Get(id), Item));
         NothingStaged();
     }
 
@@ -311,8 +312,9 @@ public sealed class WidgetAssetsTests : IDisposable
         Ship("v1", One);
         var id = await InstallAsync();
         Ship("v2", Two);
-        var due = _store.UpdateDue(id, Item)!;
-        using var staged = await _installer.PrepareAsync(Item, id);
+        var due = _store.Get(id);
+        Assert.True(_store.UpdateDue(due, Item));
+        using var staged = await _installer.PrepareAsync(Item, _store.Get(id));
         File.WriteAllText(Path.Combine(_store.CurrentDir(id), "index.html"), "mine");
         _store.Snapshot(id); // an agent round, not saved yet
         Assert.False(_store.Update(due, staged));
@@ -364,13 +366,14 @@ public sealed class WidgetAssetsTests : IDisposable
         Assert.Equal(new[] { plain, legacy }.Order(), waiting.Select(w => w.Id).Order());
         foreach (var (id, item) in waiting)
         {
-            var due = _store.UpdateDue(id, item)!;
-            using var staged = await _installer.PrepareAsync(item, id);
+            var due = _store.Get(id);
+            Assert.True(_store.UpdateDue(due, item));
+            using var staged = await _installer.PrepareAsync(item, _store.Get(id));
             Assert.True(_store.Update(due, staged));
             Assert.Equal(("v2", "one"), (Read(id, "index.html"), Read(id, "assets/a.webp")));
         }
         Assert.Equal(1, _server.Asked);
-        Assert.Null(_store.UpdateDue(edited, Item));
+        Assert.False(_store.UpdateDue(_store.Get(edited), Item));
         Assert.Equal(("v1", "mine"), (Read(edited, "index.html"), Read(edited, "assets/a.webp")));
         Assert.Empty(_store.UpdateFromGallery([Item], _packs));
     }
@@ -387,11 +390,11 @@ public sealed class WidgetAssetsTests : IDisposable
         _store.Save(id);
         Ship("v2", One);
         Assert.Empty(_store.UpdateFromGallery([Item], _packs));
-        Assert.Null(_store.UpdateDue(id, Item));
+        Assert.False(_store.UpdateDue(_store.Get(id), Item));
         Assert.Equal("mine", Read(id, file));
 
         // The user's own Update takes the gallery's, assets whole again.
-        using (var staged = await _installer.PrepareAsync(Item, id)) _store.Reinstall(id, staged);
+        using (var staged = await _installer.PrepareAsync(Item, _store.Get(id))) _store.Reinstall(id, staged);
         Assert.Equal(("v2", "one"), (Read(id, "index.html"), Read(id, "assets/a.webp")));
     }
 
@@ -401,7 +404,7 @@ public sealed class WidgetAssetsTests : IDisposable
         Ship("v1", One);
         var id = await InstallAsync();
         Ship("v2", Two);
-        using var staged = await _installer.PrepareAsync(Item, id);
+        using var staged = await _installer.PrepareAsync(Item, _store.Get(id));
         using (File.Open(Path.Combine(_store.CurrentDir(id), "index.html"), FileMode.Open, FileAccess.Read, FileShare.Read))
             Assert.ThrowsAny<Exception>(() => _store.Reinstall(id, staged));
         Assert.Equal(1, _store.Get(id).SavedVersion);
