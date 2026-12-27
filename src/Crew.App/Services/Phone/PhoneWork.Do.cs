@@ -108,7 +108,10 @@ internal sealed partial class PhoneWork
         if (c.Text.Length == 0) return PhoneOutcome.Failed("Write a few words about it too.");
         var (draft, error) = await Host.DraftIssueAsync(c.Text, ct);
         if (draft is null) return PhoneOutcome.Failed(error ?? "The draft couldn't be written. Try again.");
-        to.Open(PhoneRecord.Of("draft", c.RequestId, ("title", draft.Summary), ("text", draft.Description), ("type", draft.Type), ("project", draft.ProjectKey), ("personId", draft.Assignee?.AccountId)));
+        var type = draft.Type;
+        try { type = (await Host.IssueTypeNamesAsync(draft.ProjectKey, ct)).FirstOrDefault(t => t.Equals(type, StringComparison.OrdinalIgnoreCase)) ?? type; } // as Jira writes it
+        catch (Exception ex) when (ex is JiraException or HttpRequestException) { }
+        to.Open(PhoneRecord.Of("draft", c.RequestId, ("title", draft.Summary), ("text", draft.Description), ("type", type), ("project", draft.ProjectKey), ("personId", draft.Assignee?.AccountId)));
         return PhoneOutcome.Done(made: c.RequestId);
     }
 
