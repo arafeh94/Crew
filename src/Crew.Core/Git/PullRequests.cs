@@ -277,7 +277,7 @@ public sealed class PullRequests(IGitRunner gh)
     /// (--repo owner/name): run inside the clone without it, gh also deletes the local branch, and switches the clone
     /// to the base branch when that branch is checked out. Crew never changes someone's clone.
     /// </summary>
-    public async Task MergeAsync(string repo, int number, string method, bool deleteBranch, string? subject, CancellationToken ct)
+    public async Task MergeAsync(string repo, int number, string method, bool deleteBranch, string? subject, CancellationToken ct, string? head = null)
     {
         string? slug = null;
         if (deleteBranch)
@@ -285,15 +285,17 @@ public sealed class PullRequests(IGitRunner gh)
             slug = (await gh.RunAsync(repo, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], ct)).Trim();
             if (slug.Length == 0) throw new InvalidOperationException("gh didn't name the GitHub repo, so the branch can't be deleted safely");
         }
-        await gh.RunAsync(repo, MergeArgs(number, method, deleteBranch, subject, slug), ct);
+        await gh.RunAsync(repo, MergeArgs(number, method, deleteBranch, subject, slug, head), ct);
     }
 
     /// <summary>gh's merge arguments; <paramref name="repoSlug"/> (owner/name) keeps gh away from the local clone.</summary>
-    public static IReadOnlyList<string> MergeArgs(int number, string method, bool deleteBranch, string? subject, string? repoSlug = null)
+    /// <param name="head">The commit it must still be at: GitHub refuses the merge when the branch moved.</param>
+    public static IReadOnlyList<string> MergeArgs(int number, string method, bool deleteBranch, string? subject, string? repoSlug = null, string? head = null)
     {
         var args = new List<string> { "pr", "merge", number.ToString(), "--" + (Methods.Any(m => m.Id == method) ? method : "merge") };
         if (!string.IsNullOrWhiteSpace(repoSlug)) args.AddRange(["--repo", repoSlug.Trim()]);
         if (deleteBranch) args.Add("--delete-branch");
+        if (!string.IsNullOrWhiteSpace(head)) args.AddRange(["--match-head-commit", head.Trim()]);
         if (!string.IsNullOrWhiteSpace(subject)) args.AddRange(["--subject", subject.Trim()]);
         return args;
     }

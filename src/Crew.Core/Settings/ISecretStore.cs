@@ -22,4 +22,6 @@ public static class SecretNames
     /// <summary>The Teams chat subscription Crew made for the Crew chat relay: its id and its clientState (a secret Graph
     /// sends back with each notification), as JSON.</summary>
     public const string TeamsChatRelay = "Crew/TeamsChatRelay";
+    /// <summary>What the phone's item ids are made with (<see cref="Crew.Core.Phone.PhoneIds"/>): made when the phone is turned on.</summary>
+    public const string Phone = "Crew/Phone";
 }

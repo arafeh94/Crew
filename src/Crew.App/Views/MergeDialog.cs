@@ -568,15 +568,16 @@ public static class MergeDialog
     }
 
     /// <summary>An agent's merge (Crew's merge_pr tool): like the dialog's, keeping the branch. What happened, for the agent.</summary>
-    internal static async Task<string> MergeForAgentAsync(PrDetails pr, string method) =>
-        await MergeInBackgroundAsync(pr, method, false, null, await MergeWatch.ToQaAsync(pr)) is { } error
+    /// <param name="head">The commit the person looked at on the phone: GitHub refuses when the branch moved since.</param>
+    internal static async Task<string> MergeForAgentAsync(PrDetails pr, string method, string? head = null) =>
+        await MergeInBackgroundAsync(pr, method, false, null, await MergeWatch.ToQaAsync(pr), head) is { } error
             ? $"Not merged: {error}"
             : $"Merged #{pr.Pr.Number} into {pr.Pr.Base}" + (PullRequests.IssueKeyOf(pr.Pr) is { } k ? $"; Crew moves {k} to QA when Jira allows it." : ".");
 
     /// <summary>Merges with gh off the UI thread, then notifies. Null when GitHub merged it, else why not. Never throws.</summary>
     /// <param name="toQa">The task and its move to QA, made once GitHub has merged.</param>
     private static async Task<string?> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string? subject,
-        (string Key, Crew.Core.Jira.Transition Move)? toQa)
+        (string Key, Crew.Core.Jira.Transition Move)? toQa, string? head = null)
     {
         var n = pr.Pr.Number;
         var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('/', System.IO.Path.DirectorySeparatorChar));
@@ -584,7 +585,7 @@ public static class MergeDialog
         lock (Merging) if (!Merging.Add(key)) return $"a merge of #{n} is already running";
         try
         {
-            await Task.Run(() => Prs.MergeAsync(pr.Repo, n, method, deleteBranch, subject, CancellationToken.None));
+            await Task.Run(() => Prs.MergeAsync(pr.Repo, n, method, deleteBranch, subject, CancellationToken.None, head));
         }
         catch (Exception ex)
         {

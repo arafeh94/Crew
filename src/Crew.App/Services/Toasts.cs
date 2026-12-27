@@ -31,6 +31,7 @@ public static class Toasts
     private const string ReplyBox = "reply"; // a chat notification's Reply box
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
     private const string ThreadArg = "thread"; // an Ask Claude thread (InboxTarget.Thread): a click opens it in the Git tab
+    private const string PhoneAction = "phone"; // Crew was opened on a phone: its button opens the account in My Apps
     private const string RestartAction = "restart"; // Crew's window stopped drawing (a layout cycle): restart it now
     private const string LayoutTag = "layout-stopped"; // the one "window stopped drawing" notification
 
@@ -312,6 +313,11 @@ public static class Toasts
         else ShowPassing(new AppNotificationBuilder().AddArgument(ThreadArg, target).AddText(title).AddText(body).BuildNotification());
     }
 
+    /// <summary>A phone that wasn't here before opened Crew; the button opens the account in My Apps, where a device is signed out.</summary>
+    public static void ShowPhone(string name) => Show(new AppNotificationBuilder().AddArgument(ActionArg, MainAction)
+        .AddText($"Crew was opened on {name}").AddText("Not you? Sign it out in My Apps.")
+        .AddButton(new AppNotificationButton("Open My Apps").AddArgument(ActionArg, PhoneAction)).BuildNotification());
+
     /// <summary>A Self heal or Idea! round finished (or stopped), or its install failed; a click opens its tab.</summary>
     public static void ShowChange(string title, string body, string changeId) =>
         Show(new AppNotificationBuilder().AddArgument(ChangeArg, changeId).AddText(title).AddText(body).BuildNotification());
@@ -451,6 +457,8 @@ public static class Toasts
             });
         else if (a == GetTeamsAction)
             _ = GetTeamsAsync();
+        else if (a == PhoneAction)
+            PhoneService.OpenAccount();
         else if (a == RestartAction)
             App.RunOnUi(App.RestartNow);
         else if (a == UpdateAction)

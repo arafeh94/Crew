@@ -248,10 +248,11 @@ internal sealed partial class GitPage
     // ---- Agents ----------------------------------------------------------------------------------------------------
 
     /// <summary>An agent Claude started: its thread (its task at the top), then its change, at once.</summary>
-    private void StartAgent(string repo, string parentId, GitThread child, GitAgentTask agent, string request)
+    private void StartAgent(string repo, string parentId, GitThread child, GitAgentTask agent, string request, ModelRef? model = null)
     {
         var parent = Thread(repo, parentId);
         var card = NewCard(repo, child.Id, agent.Plan, $"{agent.Task}\n\n(Claude handed you this from the developer's request: {request.Trim()})");
+        if (model is not null) _cardModel[card.Id] = model; // asked from the phone with a model of its own
         child = child with
         {
             Title = agent.Title,
