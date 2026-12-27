@@ -31,6 +31,7 @@ public sealed partial class WidgetPage
     private static readonly TimeSpan SleepAfter = TimeSpan.FromMinutes(10);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idle;
     private bool _shown;
+    private bool _opened; // shown since its page last loaded: a game may be going on in it, its tab left for a moment
 
     private readonly WidgetHost _host = WidgetHost.Instance;
     private readonly Grid _root = new() { Background = Theme.B(Theme.Current.Page) };
@@ -123,9 +124,10 @@ public sealed partial class WidgetPage
         _view = NewView();
 
         // The builder: "What should your next widget do?" and its prompt, then the ready-made widgets. Installing one
-        // from this still-empty tab closes it, since the widget opens in its own tab.
+        // from this still-empty tab closes it, since the widget opens in its own tab (not over words typed while it downloaded).
+        bool Typed() => _composer?.Input.Text.Trim().Length > 0;
         _composer = new WidgetComposer(GalleryCards.Build(
-            installed: id => { if (id != Id && _mode == Mode.Builder && !Saved) _ = CancelAsync(); },
+            installed: id => { if (id != Id && _mode == Mode.Builder && !Saved && !Typed()) _ = CancelAsync(); },
             heading: "Or pick a ready-made one"));
         _composer.Submit += () => _ = PlanAsync();
         _builder.Content = _composer.Root;
@@ -239,7 +241,7 @@ public sealed partial class WidgetPage
     /// <summary>Its tab was picked: a sleeping widget wakes (a paused one stays paused).</summary>
     public void Shown()
     {
-        _shown = true;
+        _shown = _opened = true;
         _idle?.Stop();
         if (_mode == Mode.Asleep) Wake();
         else if (_mode == Mode.Loading) _ = LoadAsync(); // still waiting its turn at Crew's start
@@ -268,6 +270,7 @@ public sealed partial class WidgetPage
     /// <summary>Unseen for a while: its page closes like a pause, but not remembered; picking its tab wakes it.</summary>
     private async Task SleepAsync()
     {
+        _opened = false;
         Show(Mode.Asleep);
         await StopViewAsync();
         Log.Write($"widget {Id}: asleep (unseen for {SleepAfter.TotalMinutes:0} minutes)");
@@ -294,6 +297,7 @@ public sealed partial class WidgetPage
     private async Task PauseAsync()
     {
         if (_mode is not (Mode.Saved or Mode.Asleep)) return;
+        _opened = false;
         var running = _mode == Mode.Saved; // asleep: its page is closed already
         _host.Store.SetPaused(Id, true);
         _host.DropKeptButtons(Id); // a paused widget's buttons leave Crew until it resumes
@@ -317,6 +321,7 @@ public sealed partial class WidgetPage
     private void Resume()
     {
         if (_mode != Mode.Paused) return;
+        _opened = _shown;
         _host.Store.SetPaused(Id, false);
         Show(Mode.Loading);
         _ = LoadAsync();
@@ -682,6 +687,16 @@ public sealed partial class WidgetPage
     {
         UpdateHeader();
         _view.Reload();
+    }
+
+    /// <summary>On screen, opened since it loaded, or being built or edited: a background update waits for the next start.</summary>
+    public bool InUse => _shown || _opened || _mode is not (Mode.Saved or Mode.Loading or Mode.Asleep or Mode.Paused);
+
+    /// <summary>A background update replaced its files. Not loaded (asleep, paused, waiting its turn): it reads them when it is.</summary>
+    public void Updated()
+    {
+        UpdateHeader();
+        if (_loaded) _view.Reload();
     }
 
     private void UpdateHeader()

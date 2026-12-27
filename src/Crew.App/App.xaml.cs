@@ -356,6 +356,18 @@ public partial class App : Application
         _main!.AddInstalledWidget(widgetId, select);
     }
 
+    /// <summary>
+    /// A widget installed or reinstalled while the user may be elsewhere (after a download): its tab is added, or loads
+    /// the new files, without bringing Crew to the front. No window: the next one reads it from the store.
+    /// </summary>
+    public static void AddWidget(string widgetId, bool select) => _main?.ReloadWidget(widgetId, select);
+
+    /// <summary><see cref="MainWindow.WidgetInUse"/></summary>
+    public static bool WidgetInUse(string widgetId) => _main?.WidgetInUse(widgetId) == true;
+
+    /// <summary><see cref="MainWindow.WidgetUpdated"/></summary>
+    public static void WidgetUpdated(string widgetId) => _main?.WidgetUpdated(widgetId);
+
     /// <summary>The widget store tab (the gallery's Show all, the launcher's Store).</summary>
     public static void OpenWidgetStore()
     {

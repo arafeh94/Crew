@@ -79,11 +79,11 @@ internal sealed class MarketplaceCard
         };
         _action.Click += (_, _) =>
         {
-            if (!Has) installed(GalleryCards.Install(item, select: false));
-            else if (Newer) { if (GalleryCards.Reinstall(item, select: false) is { } id) installed(id); }
+            if (!Has || Newer) GalleryCards.Get(item, Root, select: false, installed);
             else if (WidgetHost.Instance.Store.Installed(item) is { } had) App.ShowWidget(had.Id);
         };
         Refresh();
+        GalleryCards.FollowWork(Root, item, ShowAction);
     }
 
     /// <summary>A featured card: the icon on a band of its colour, the words, then the type and the action at the bottom.</summary>
@@ -149,8 +149,16 @@ internal sealed class MarketplaceCard
         var nothingToDo = Has && GalleryCards.IsHandler(Item);
         _done.Visibility = nothingToDo ? Visibility.Visible : Visibility.Collapsed;
         _action.Visibility = nothingToDo ? Visibility.Collapsed : Visibility.Visible;
+        ShowAction();
+    }
+
+    /// <summary>The button: its next step, or how far an install under way is.</summary>
+    private void ShowAction()
+    {
         var (glyph, label) = !Has ? ("\uE896", "Install") : Newer ? ("\uE895", "Update") : ("\uE8A7", "Open");
+        label = GalleryCards.WorkLabel(Item) ?? label;
         Relabel(_action, glyph, label);
+        _action.IsEnabled = !GalleryCards.Busy(Item);
         AutomationProperties.SetName(_action, $"{label} {Item.Name}");
     }
 
