@@ -37,7 +37,7 @@ public abstract record PhoneCommand(string Target)
     {
         public const string In = "in", Break = "break", Back = "back", Out = "out";
     }
-    public sealed record ChatSend(string? ChatId, string? PersonId, string? Text, PhonePicture? Picture) : PhoneCommand("chat:" + (ChatId ?? PersonId));
+    public sealed record ChatSend(string RequestId, string? ChatId, string? PersonId, string? Text, PhonePicture? Picture) : PhoneCommand("chat:" + (ChatId ?? PersonId));
     public sealed record ChatRead(string ChatId) : PhoneCommand("chat:" + ChatId);
     public sealed record MeetingAnswer(string Id, string Answer) : PhoneCommand("meeting:" + Id);
 }
@@ -96,7 +96,7 @@ public static partial class PhoneCommands
         "clock.break" => new PhoneCommand.Clock(PhoneCommand.Clock.Break, null),
         "clock.back" => new PhoneCommand.Clock(PhoneCommand.Clock.Back, null),
         "clock.out" => new PhoneCommand.Clock(PhoneCommand.Clock.Out, null),
-        "chat.send" => ChatSend(a),
+        "chat.send" => ChatSend(id, a),
         "chat.read" => new PhoneCommand.ChatRead(a.Need("chatId", AnyId(), "chat")),
         "meeting.answer" => new PhoneCommand.MeetingAnswer(a.Need("id", LongId(), "meeting"),
             a.Line("answer", 10) is "accept" or "maybe" or "decline" ? a.Line("answer", 10)! : throw new Bad("Choose an answer.")),
@@ -131,14 +131,14 @@ public static partial class PhoneCommands
         return new(id, thread, project, text ?? "", mode, a.May("model", AnyId(), "model"), picture);
     }
 
-    private static PhoneCommand.ChatSend ChatSend(Args a)
+    private static PhoneCommand.ChatSend ChatSend(string id, Args a)
     {
         var chat = a.May("chatId", AnyId(), "chat");
         var person = a.May("personId", AnyId(), "person");
         if (chat is null == person is null) throw new Bad("Choose who to write to.");
         var text = a.Words("text", MaxText);
         var picture = a.Picture();
-        return text is null && picture is null ? throw new Bad("The message is empty.") : new(chat, person, text, picture);
+        return text is null && picture is null ? throw new Bad("The message is empty.") : new(id, chat, person, text, picture);
     }
 
     /// <summary>One request's args: text from outside, so each is checked as it is read.</summary>

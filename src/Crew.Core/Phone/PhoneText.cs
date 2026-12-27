@@ -28,6 +28,14 @@ public static partial class PhoneText
         return LocalPath().Replace(text, m => m.Value.TrimEnd('\\', '/') is var p && p.LastIndexOfAny(['\\', '/']) is >= 0 and var at && at < p.Length - 1 ? p[(at + 1)..] : "");
     }
 
+    /// <summary>A line of code or a diff: its secrets hidden, all else as it is (hiding what looks like a path would change the code).</summary>
+    public static string Code(string? text, IEnumerable<string>? secrets = null)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        foreach (var s in (secrets ?? []).Where(s => s.Length >= 6).Distinct().OrderByDescending(s => s.Length)) text = text.Replace(s, Hidden, StringComparison.Ordinal);
+        return Token().Replace(Login().Replace(text, "://" + Hidden + "@"), Hidden);
+    }
+
     /// <summary>A sentence for the person out of an error: safe, one line, short.</summary>
     public static string Error(string? text, string otherwise = "It didn't work. Look at Crew on your PC.")
     {

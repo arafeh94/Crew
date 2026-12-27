@@ -135,6 +135,14 @@ public sealed class PhoneMapTests
     }
 
     [Fact]
+    public void Code_keeps_its_paths_and_loses_its_secrets()
+    {
+        Assert.Equal("open(\"/etc/hosts\"); token = next();", PhoneText.Code("open(\"/etc/hosts\"); token = next();"));
+        Assert.Equal("key = •••", PhoneText.Code("key = ghp_abcdefghijklmnopqrstuvwx"));
+        Assert.Equal("url = •••", PhoneText.Code("url = my-env-value", ["my-env-value"]));
+    }
+
+    [Fact]
     public void A_card_and_a_meeting()
     {
         var card = PhoneMap.Card(new ActionCard("PROJ-1", "Sara K", "No news for 5 days", "Ask for news", "Any news?", "high"), Sara.AccountId);

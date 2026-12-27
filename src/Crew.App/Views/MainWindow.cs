@@ -891,6 +891,9 @@ public sealed partial class MainWindow : Window
         return _gitPage;
     }
 
+    /// <summary>The Git page for the phone's requests: they go through its code without opening its tab. Null when the Git tab is turned off.</summary>
+    internal GitPage? GitForPhone() => _host.Settings.GitUi ? GitPageReady() : null;
+
     public void OpenGitTab(bool select = true)
     {
         if (!_host.Settings.GitUi) return;

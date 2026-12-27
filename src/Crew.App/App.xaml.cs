@@ -111,6 +111,7 @@ public partial class App : Application
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         Updates.Start(); // says how the last update went; looks for new commits now and then
+        PhoneService.Start(); // Crew on the phone, only when the person turned it on in Settings
         GcReasons.Start(); // why full collections start, for the freeze and scroll lines
         UiStalls.Start(ui); // a "timing: ui thread busy" line when the UI thread keeps the window waiting
         Requirements.CheckAtStart(); // Claude Code or GitHub's CLI missing: a notification offers to install them; Windows asked about the Teams app
@@ -274,6 +275,9 @@ public partial class App : Application
         }
         if (!_main.AppWindow.IsVisible) _main.AppWindow.Show(activateWindow: false);
     }
+
+    /// <summary>The Git page for a phone's request, on the UI thread: made hidden when no window was opened yet, and never shown by it. Null when the Git tab is off.</summary>
+    internal static Views.GitPage? GitForPhone() => AppHost.Instance.Settings.GitUi && !_quitting ? (_main ??= new MainWindow()).GitForPhone() : null;
 
     public static void ShowMain()
     {
@@ -794,6 +798,7 @@ public partial class App : Application
         Views.GitPage.PreviewServers.Dispose();
         _loop?.Stop();
         LocalApi.Stop();
+        PhoneService.Close(); // the phone hears that this PC is off now
         _tray?.Dispose();
         _widget?.Close();
         _main?.CloseForQuit();

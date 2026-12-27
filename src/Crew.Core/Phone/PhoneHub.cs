@@ -120,6 +120,9 @@ public sealed class PhoneHub : IDisposable
         TurnOn();
     }
 
+    /// <summary>The account in My Apps, where a device is signed out for real. Nothing while the phone is off.</summary>
+    public Task OpenAccountAsync() => _cloud?.OpenMyAppsAsync() ?? Task.CompletedTask;
+
     public async Task SignOutAsync()
     {
         lock (_gate) { _kept.On = false; Keep(); }

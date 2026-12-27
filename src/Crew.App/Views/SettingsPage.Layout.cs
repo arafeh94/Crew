@@ -79,6 +79,7 @@ public sealed partial class SettingsPage
         var tabs = new (string Key, string Group, string Label, string Description, Func<FrameworkElement> Build)[]
         {
             ("microsoft", "Account", "Microsoft", "Your work Microsoft account, for the Teams Shifts time clock, chats and calendar in the top bar.", MicrosoftTab),
+            ("phone", "Account", "Phone", "Crew on your Android phone. Optional: Crew works fully without it.", PhoneTab),
             ("jira", "Account", "Jira", "Jira connection, board options and the people Crew watches.", JiraTab),
             ("relay", "Agentic", "Relay", "Crew's AI runs through Relay: its key, and the models it tries in order.", RelayTab),
             ("models", "Agentic", "Models", "The Relay model each of Crew's AI jobs uses. A job with none picked uses Relay's default.", ModelsTab),

@@ -112,6 +112,26 @@ internal static class ChatPictures
         catch (Exception ex) { Log.Error("picture for the model", ex); return null; }
     }
 
+    /// <summary>
+    /// A picture as a JPEG with its longest side <paramref name="side"/> at most, and within <paramref name="most"/> bytes.
+    /// Null when it can't be read.
+    /// </summary>
+    public static async Task<(byte[] Data, int Width, int Height)?> SmallAsync(byte[] picture, int side, int most)
+    {
+        try
+        {
+            using var source = new InMemoryRandomAccessStream();
+            await source.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(picture));
+            source.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(source);
+            for (var scale = Math.Min(1.0, (double)side / Math.Max(decoder.PixelWidth, decoder.PixelHeight)); scale * side > 40; scale *= 0.75)
+                if (await JpegAsync(decoder, scale) is var data && data.Length <= most)
+                    return (data, Math.Max(1, (int)(decoder.OrientedPixelWidth * scale)), Math.Max(1, (int)(decoder.OrientedPixelHeight * scale)));
+        }
+        catch (Exception ex) { Log.Write("phone: a picture can't be read: " + ex.GetType().Name); }
+        return null;
+    }
+
     private static async Task<OutgoingPicture> OneAsync(UploadFile file, int most)
     {
         using var source = new InMemoryRandomAccessStream();

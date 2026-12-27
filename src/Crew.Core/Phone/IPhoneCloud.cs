@@ -40,3 +40,6 @@ public interface IPhoneCloud : IDisposable
     event Action? SignedOut;
     event Action? StatusChanged;
 }
+
+/// <summary>My Apps isn't on this PC, so nobody can sign in: Settings says so and offers to get it.</summary>
+public sealed class NoMyAppsException() : Exception("My Apps isn't on this PC.");
