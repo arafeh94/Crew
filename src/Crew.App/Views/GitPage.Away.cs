@@ -9,6 +9,9 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
+    /// <summary>The threads whose last question came from the phone: their answer is read there, so "Done" isn't said here.</summary>
+    private readonly HashSet<string> _fromPhone = [];
+
     private void ThreadStateChanged(string repo, GitThread? before, GitThread now)
     {
         if (now.ParentId is not null) return;
@@ -20,6 +23,7 @@ internal sealed partial class GitPage
             GitThreadState.Failed => ("Failed: " + now.Title, true),
             _ => ("Done: " + now.Title, false),
         };
+        if (!keep && _fromPhone.Contains(now.Id)) return;
         Toasts.ShowThread(repo, now.Id, title, now.Status is { Length: > 0 } s ? $"{Name(repo)} \u00B7 {s}" : Name(repo), keep);
     }
 }

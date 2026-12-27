@@ -699,6 +699,7 @@ internal sealed partial class GitPage
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
         var request = carryOut is null ? AskFrom.With(question, attach) : asked;
         var run = _asks[id] = new AskRun();
+        if (away is null) _fromPhone.Remove(id); else _fromPhone.Add(id);
         var settings = away?.Settings ?? _host.Settings;
         var model = follow is null ? GitAssist.Model(settings) : new ModelRef(follow.Provider, follow.Model);
         if (follow is not null) settings = GitCompare.Only(settings, model);

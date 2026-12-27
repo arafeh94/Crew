@@ -114,6 +114,7 @@ internal sealed class ChatButton
             crewInFront: onScreen && CrewInFront, // the check every Windows notification uses (Toasts.ShowPassing)
             windowOnScreen: onScreen,
             windowsNotifications: AppHost.Instance.Settings.TeamsChatNotify);
+        if (way != ChatNoticeWay.None && PhoneService.PhoneOpen) return; // seen on the phone; the badge still counts it
         if (way == ChatNoticeWay.Windows) ChatNotifications.Show(post, chat);
         if (way != ChatNoticeWay.InWindow) return;
         var from = post.FromName.Length > 0 ? post.FromName : "Someone";

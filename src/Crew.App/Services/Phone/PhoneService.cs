@@ -19,6 +19,9 @@ internal static class PhoneService
     /// <summary>The person signed in with My Apps here before (the phone on or off). Signing out takes it away.</summary>
     public static bool HasAccount => File.Exists(Path.Combine(Folder, "phone.json"));
 
+    /// <summary>Crew is open on the phone now (or was in the last 90 seconds): what happens is seen there, so this PC stays quiet.</summary>
+    public static bool PhoneOpen => Volatile.Read(ref _hub)?.SomeoneLooks == true;
+
     /// <summary>The phone's state changed. On any thread.</summary>
     public static event Action? Changed;
 

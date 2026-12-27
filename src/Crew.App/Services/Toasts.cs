@@ -248,8 +248,11 @@ public static class Toasts
     /// A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew. Dropped while you're away:
     /// it's stale by the time you're back, and the away summary only counts what the Inbox has.
     /// </summary>
-    public static void ShowQuiet(string title, string body) =>
+    public static void ShowQuiet(string title, string body)
+    {
+        if (PhoneService.PhoneOpen) return;
         ShowPassing(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body).BuildNotification());
+    }
 
     /// <summary>
     /// A notification not kept for the Inbox (a passing note, a meeting's reminder, a chat's messages): shown, or
@@ -310,7 +313,7 @@ public static class Toasts
     {
         var target = Crew.Core.Changes.InboxTarget.Thread(repo, id);
         if (keep) Deliver(title, body, target, Ruled(title, body), b => b.AddArgument(ThreadArg, target));
-        else ShowPassing(new AppNotificationBuilder().AddArgument(ThreadArg, target).AddText(title).AddText(body).BuildNotification());
+        else if (!PhoneService.PhoneOpen) ShowPassing(new AppNotificationBuilder().AddArgument(ThreadArg, target).AddText(title).AddText(body).BuildNotification());
     }
 
     /// <summary>A phone that wasn't here before opened Crew; the button opens the account in My Apps, where a device is signed out.</summary>
@@ -473,11 +476,13 @@ public static class Toasts
     /// <summary>
     /// Shows a notification kept in the Inbox; while nobody is at the PC it updates the one "while you were away"
     /// notification instead (Windows would queue each and play them back one by one, for minutes, on your return).
+    /// While Crew is open on the phone nothing pops up here: it waits in the Inbox.
     /// </summary>
     /// <param name="count">How many notifications it stands for (a batch counts each change).</param>
     /// <param name="quiet">An Inbox rule said Notify without sound.</param>
     private static void Send(AppNotificationBuilder b, string title, int count = 1, bool quiet = false)
     {
+        if (PhoneService.PhoneOpen) { Log.Write("toast: only in the Inbox, the phone is open"); return; }
         if (Away.Add(title, count, UserIdle.For, DateTimeOffset.Now) is not { } away)
         {
             if (quiet) b.MuteAudio();
