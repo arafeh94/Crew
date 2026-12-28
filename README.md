@@ -63,9 +63,6 @@ latest release.)
 
 ### 2. Crew from My Apps (easiest)
 
-**Not open yet:** until My Apps shows **Install** for Crew, use 2a, and install Relay yourself first (step 1): the setup screen
-that does it is newer than the latest release.
-
 1. Get [My Apps](https://apps.ngrol.de/get) and open it.
 2. Find **Crew** and press **Install**. The first time, Windows asks for permission: for .NET 8 when it's missing, and to
    trust Crew's certificate.
