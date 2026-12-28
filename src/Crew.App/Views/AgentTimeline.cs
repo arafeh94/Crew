@@ -264,7 +264,7 @@ public sealed class AgentTimeline : Grid
             var scale = new ScaleTransform();
             _rings[i] = new Border
             {
-                CornerRadius = new CornerRadius(20),
+                CornerRadius = new CornerRadius(size / 2),
                 BorderThickness = new Thickness(2),
                 BorderBrush = Theme.B(ringColours[i]),
                 Opacity = 0,
@@ -279,7 +279,7 @@ public sealed class AgentTimeline : Grid
             Add(new DoubleAnimation { From = 0.55, To = 0, Duration = loop, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever }, _rings[i], "Opacity");
         }
 
-        holder.Children.Add(BuildingAnimation.LogoTile(size).Tile);
+        holder.Children.Add(BuildingAnimation.DrawLogo(size).Mark);
         return holder;
     }
 

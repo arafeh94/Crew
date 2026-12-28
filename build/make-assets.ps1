@@ -1,4 +1,4 @@
-# Draws Crew's tray icons, package logos and widget images into src\Crew.App\Assets.
+# Draws Crew's tray icons, package logos and widget images into src\Crew.App\Assets, and the browser extension's icon.
 # Re-run after changing the art. Requires Windows PowerShell 5.1 (System.Drawing).
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -6,8 +6,8 @@ Add-Type -AssemblyName System.Drawing
 $assets = Join-Path $PSScriptRoot '..\src\Crew.App\Assets'
 New-Item -ItemType Directory -Force (Join-Path $assets 'Widget') | Out-Null
 
-# The logo is build\icon\*.svg: crew.svg with its shadows, crew-flat.svg without them for the small sizes, where a
-# shadow only blurs, and the same two for the tray's warning. Edge draws them, each size on its own, so none is a shrunk one.
+# The logo is build\icon\crew.svg, and crew-warning.svg for the tray's warning. Edge draws them, each size on its own, so
+# none is a shrunk one. BuildingAnimation.cs draws the same logo in code: change both together.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { throw 'Microsoft Edge draws the icons, and it was not found.' }
 $page = [System.Drawing.ColorTranslator]::FromHtml('#1A1A1A')
@@ -17,10 +17,10 @@ $sizes = 16, 20, 24, 30, 32, 36, 40, 44, 48, 50, 60, 64, 72, 80, 96, 110, 150, 2
 function New-Sheet([string]$name) {
     $work = Join-Path ([System.IO.Path]::GetTempPath()) ('crew-icons-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $work | Out-Null
+    $file = ([uri](Join-Path $PSScriptRoot "icon\$name.svg")).AbsoluteUri
     $html = '<body style="margin:0;background:transparent">'
     for ($i = 0; $i -lt $sizes.Count; $i++) {
-        $file = Join-Path $PSScriptRoot ('icon\' + $name + $(if ($sizes[$i] -lt 48) { '-flat' } else { '' }) + '.svg')
-        $html += "<img src='$(([uri]$file).AbsoluteUri)' style='position:absolute;left:$(300 * ($i % 5))px;top:$(300 * [Math]::Floor($i / 5))px;width:$($sizes[$i])px;height:$($sizes[$i])px'>"
+        $html += "<img src='$file' style='position:absolute;left:$(300 * ($i % 5))px;top:$(300 * [Math]::Floor($i / 5))px;width:$($sizes[$i])px;height:$($sizes[$i])px'>"
     }
     [System.IO.File]::WriteAllText("$work\sheet.html", $html)
     $a = '--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--default-background-color=00000000',
@@ -78,6 +78,7 @@ foreach ($t in 16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256) {
 Save-Png (New-Brand 150) 'Square150x150Logo.png'
 Save-Png (New-Brand 50) 'StoreLogo.png'
 Save-Png (New-Brand 256) 'Widget\icon.png'
+Save-Png (New-Brand 256) '..\..\..\extension\icon.png'
 
 # Wide tile and splash: the logo centred on the page colour.
 foreach ($spec in @(@('Wide310x150Logo.png', 310, 150, 110), @('SplashScreen.png', 620, 300, 200))) {
