@@ -50,8 +50,8 @@ public sealed partial class MainWindow
     private static readonly HashSet<string> QuietTerminals = [];
     private static bool _dockHidden;
 
-    /// <summary>The panel is on screen: it has tabs and isn't hidden.</summary>
-    private bool DockOpen => _docked.Count > 0 && !_dockHidden;
+    /// <summary>The panel is on screen: it has tabs, isn't hidden, and no other one is in its place (MainWindow.Panels).</summary>
+    private bool DockOpen => _docked.Count > 0 && !_dockHidden && _panelKind == BottomPanel.Terminal;
 
     /// <summary>The tab area's main tabs, most recently shown last (where a tab goes back to; current_tab's "before").</summary>
     private readonly List<TabViewItem> _tabHistory = [];
@@ -118,6 +118,7 @@ public sealed partial class MainWindow
         _dockPanel.Children.Add(_dockPages);
         Grid.SetRow(_dockPanel, 1);
         content.Children.Add(_dockPanel);
+        BuildPanels(content);
         // Its height is a share of the window's (the shared grip, as every line between two panes): maximized, the
         // panel keeps its proportion. Before shares it was kept in Settings in pixels, shown once and turned into one.
         _dockGrip = ResizeGrip.BottomRow(content, _dockRow, 1, pagesRow, DockHeight, DockMin, PagesMin, "Resize the bottom panel");
@@ -305,7 +306,7 @@ public sealed partial class MainWindow
         _docked[t] = proxy;
         t.Visibility = Visibility.Collapsed;
         if (_tabPages.TryGetValue(t, out var page)) MovePage(page, _dockPages);
-        if (TerminalId(t) is { } id) { DockedTerminals.Add(id); if (QuietTerminals.Remove(id) && _docked.Count == 1) _dockHidden = true; }
+        if (TerminalId(t) is { } id) { DockedTerminals.Add(id); if (QuietTerminals.Remove(id) && _docked.Count == 1 && _panelKind == BottomPanel.Terminal) _dockHidden = true; }
         _dock.TabItems.Insert(Math.Clamp(at ?? _dock.TabItems.Count, 0, _dock.TabItems.Count), proxy);
         UpdateDock();
         if (show || _dock.SelectedItem is null) _dock.SelectedItem = proxy; // the panel never shows no page
@@ -367,21 +368,22 @@ public sealed partial class MainWindow
     /// <summary>On screen at its share of the height (dragged last time), or gone, with no room kept: no tabs, or hidden.</summary>
     private void UpdateDock()
     {
-        var shown = DockOpen ? Visibility.Visible : Visibility.Collapsed;
-        _dockPanel.Visibility = shown;
-        if (_dockGrip is not null) _dockGrip.Visibility = shown;
-        _dockRow.Height = DockOpen ? ResizeGrip.Size(DockHeight, new GridLength(Math.Max(DockMin, _host.Settings.BottomPanelHeight))) : new GridLength(0);
-        ShowPanelButton();
+        _dockPanel.Visibility = DockOpen ? Visibility.Visible : Visibility.Collapsed;
+        ShowTools();
+        if (_dockGrip is not null) _dockGrip.Visibility = PanelOpen ? Visibility.Visible : Visibility.Collapsed;
+        _dockRow.Height = PanelOpen ? ResizeGrip.Size(DockHeight, new GridLength(Math.Max(DockMin, _host.Settings.BottomPanelHeight))) : new GridLength(0);
+        ShowPanelButtons();
         ShowSideFoot();
     }
 
-    /// <summary>Hides the panel (its tabs and terminals stay as they are) or shows it again.</summary>
+    /// <summary>Hides the panel that's open (its tabs and terminals stay as they are), or shows the one with the tabs.</summary>
     private void HideDock(bool hide)
     {
-        if (_dockHidden != hide)
+        if (!hide) { ShowPanel(BottomPanel.Terminal); return; }
+        if (!_dockHidden)
         {
-            if (hide) FocusPage();
-            _dockHidden = hide;
+            FocusPage();
+            _dockHidden = true;
             UpdateDock();
         }
         ShowDockPage();
@@ -402,7 +404,7 @@ public sealed partial class MainWindow
                 if (ReferenceEquals(at, root)) return true;
             return false;
         }
-        if (_dockPanel.XamlRoot is not { } root || !In(FocusManager.GetFocusedElement(root) as DependencyObject, _dockPanel)) return;
+        if (_dockPanel.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not DependencyObject at || !In(at, _dockPanel) && !In(at, _toolPanel)) return;
         if (_tabs.SelectedItem is not TabViewItem t || !_tabPages.TryGetValue(t, out var page)) return;
         if (_pageFocus is { } last && In(last, page) && last.Focus(FocusState.Programmatic)) return;
         (FocusManager.FindFirstFocusableElement(page) as Control)?.Focus(FocusState.Programmatic);

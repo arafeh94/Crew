@@ -302,14 +302,14 @@ internal sealed class TitleBadge
 
     /// <summary>
     /// A dot on the button in place of a count (the calendar's "a meeting soon"), and what it means as the button's
-    /// name and its hint on a long hover ("Standup in 6 min"); null takes the dot and the hint away. Red when
-    /// <paramref name="failed"/>, else the accent.
+    /// name and its hint on a long hover ("Standup in 6 min"); null takes the dot and the hint away. In
+    /// <paramref name="colour"/> (something failed, or waits), else the accent.
     /// </summary>
-    public void SetMark(string? words, bool failed = false)
+    public void SetMark(string? words, string? colour = null)
     {
         _badge.Value = -1; // no number: InfoBadge draws a dot
         _badge.Width = _badge.Height = 8;
-        _badge.Background = Theme.B(failed ? Theme.Current.Critical : Theme.Current.Accent);
+        _badge.Background = Theme.B(colour ?? Theme.Current.Accent);
         Place(words is not null, new Thickness(0, 6, 10, 0), new Thickness(0, 3, 2, 0)); // at the icon's top-right corner
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, words is null ? _name : $"{_name}, {words}");
         Hint(_button, words ?? "");

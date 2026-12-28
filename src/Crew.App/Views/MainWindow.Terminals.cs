@@ -43,7 +43,7 @@ public sealed partial class MainWindow
             if (DockedTerminals.Contains(session.Id)) DockTab(tab, show: select);
         }
         if (select) _tabs.SelectedItem = item;
-        ShowPanelButton();
+        ShowPanelButtons();
     }
 
     /// <summary>A linked project's runs, side by side in one tab of the bottom panel.</summary>
@@ -71,7 +71,7 @@ public sealed partial class MainWindow
             DockTab(tab, show: select);
         }
         else _runTabs[item].Add(session, repo);
-        ShowPanelButton();
+        ShowPanelButtons();
         if (!select) return;
         // In the panel straight away: picking it in the tab area first (it goes back from there) sometimes left Home picked.
         if (_docked.TryGetValue(item, out var proxy))

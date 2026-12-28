@@ -163,7 +163,7 @@ public sealed partial class MainWindow : Window
         var pinned = items.Where(IsPinnedTab).ToList();
         var others = items.Where(t => !IsPinnedTab(t)).ToList();
         var footer = (_tabs.TabStripFooter as FrameworkElement)?.MinWidth ?? TitleDragMin;
-        var room = _tabs.ActualWidth - footer - 48 /* the + button */ - (SidebarHidden ? PanelButtonRoom : 0) - pinned.Sum(t => t.ActualWidth > 0 ? t.ActualWidth : 44);
+        var room = _tabs.ActualWidth - footer - 48 /* the + button */ - (SidebarHidden ? PanelButtonsRoom : 0) - pinned.Sum(t => t.ActualWidth > 0 ? t.ActualWidth : 44);
         var width = others.Count == 0 || _tabs.ActualWidth <= 0 ? TabWidth : Math.Clamp(Math.Floor(room / others.Count), TabMinWidth, TabWidth);
         // TabView (SizeToContent) sets each tab's Width itself; MinWidth and MaxWidth it leaves alone, so they pin it.
         foreach (var t in others)
@@ -354,7 +354,7 @@ public sealed partial class MainWindow : Window
         root.Children.Add(ask);
         SyncSidebar();
         Hook(() => Terminals.Changed += TerminalsChanged, () => Terminals.Changed -= TerminalsChanged);
-        ShowPanelButton();
+        UpdateDock();
         return root;
     }
 

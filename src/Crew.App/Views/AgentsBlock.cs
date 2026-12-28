@@ -31,14 +31,14 @@ internal sealed class AgentsBlock
     private readonly IRelay? _relay;
     private readonly Action<string, AgentChanges, AgentFile>? _openFile;
     private readonly Border _head;
-    private readonly Question _own;
+    private readonly AgentQuestion _own;
 
     /// <param name="relay">Stops and answers its agents, and has their logs and changes. None: only what the answer kept.</param>
     /// <param name="openFile">Shows the diff of a file an agent (by its name) changed.</param>
     public AgentsBlock(IRelay? relay = null, Action<string, AgentChanges, AgentFile>? openFile = null)
     {
         (_relay, _openFile) = (relay, openFile);
-        _own = new Question(relay) { Root = { Margin = new Thickness(12, 10, 12, 12) } };
+        _own = new AgentQuestion(relay) { Root = { Margin = new Thickness(12, 10, 12, 12) } };
         var p = Theme.Current;
         _title.Foreground = Theme.B(p.Text1);
         _note.Foreground = _chevron.Foreground = Theme.B(p.Text3);
@@ -129,64 +129,6 @@ internal sealed class AgentsBlock
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    /// <summary>A permission somebody waits for: what they want to do, and Allow, Always (this agent, the same tool) or Deny.</summary>
-    private sealed class Question
-    {
-        private readonly IRelay? _relay;
-        private readonly TextBlock _what = new() { FontSize = 12, Foreground = Theme.B(Theme.Current.WarningText) };
-        private readonly TextBlock _on = new() { FontSize = 12.5, FontFamily = new FontFamily("Consolas"), Foreground = Theme.B(Theme.Current.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        private readonly Border _box;
-        private readonly Button[] _answers;
-        private RelayQuestion? _asks;
-        private string? _task;
-
-        public StackPanel Root { get; } = new() { Spacing = 8, Visibility = Visibility.Collapsed };
-
-        public Question(IRelay? relay)
-        {
-            _relay = relay;
-            var p = Theme.Current;
-            _box = new Border
-            {
-                Background = Theme.B(p.Page), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(11, 8, 11, 9),
-                Child = new ScrollViewer { MaxHeight = 160, Content = _on },
-            };
-            _answers = [Button("Allow", "allow", true), Button("Always", "allow_session", false), Button("Deny", "deny", false)];
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            foreach (var b in _answers) row.Children.Add(b);
-            Root.Children.Add(_what);
-            Root.Children.Add(_box);
-            Root.Children.Add(row);
-        }
-
-        private Button Button(string label, string answer, bool primary)
-        {
-            var b = WindowHelpers.CrewButton("", label, primary);
-            b.Click += async (_, _) =>
-            {
-                if (_task is not { } task || _asks is not { } asked || _relay is null) return;
-                foreach (var a in _answers) a.IsEnabled = false; // until it goes on, or the answer didn't get there
-                if (!await _relay.RespondAsync(task, answer, CancellationToken.None) && ReferenceEquals(_asks, asked))
-                    foreach (var a in _answers) a.IsEnabled = true;
-            };
-            return b;
-        }
-
-        /// <param name="who">Said before what they want, when no name stands over it.</param>
-        public void Show(string? task, RelayQuestion? asks, string? who = null)
-        {
-            _task = task;
-            if (ReferenceEquals(_asks, asks)) return;
-            _asks = asks;
-            Root.Visibility = asks is null ? Visibility.Collapsed : Visibility.Visible;
-            if (asks is null) return;
-            _what.Text = who is null ? asks.What : $"{who} {char.ToLowerInvariant(asks.What[0])}{asks.What[1..]}";
-            _on.Text = asks.On;
-            _box.Visibility = asks.On.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var a in _answers) a.IsEnabled = true;
-        }
-    }
-
     /// <summary>One agent: how it is, its name, its time, and what it's on, or why it failed. A click opens all it did and said.</summary>
     private sealed class Row
     {
@@ -194,35 +136,17 @@ internal sealed class AgentsBlock
         private readonly Grid _mark = new() { Width = 14, Height = 18, VerticalAlignment = VerticalAlignment.Top };
         private readonly TextBlock _title, _time, _step;
         private readonly TextBlock? _role, _model;
-        private readonly StackPanel _detail = new() { Spacing = 4, Margin = new Thickness(22, 6, 0, 4), Visibility = Visibility.Collapsed };
-        private readonly StackPanel _steps = new() { Spacing = 4 };
-        private readonly StackPanel _report = new() { Spacing = 6, Visibility = Visibility.Collapsed };
-        private readonly Border _said = new();
-        private string? _state, _reported;
+        private readonly AgentDetail _detail;
+        private string? _state;
         private readonly Button? _stop;
-        private bool _open;
-        private readonly IRelay? _relay;
-        private readonly Action<string, AgentChanges, AgentFile>? _openFile;
-        private readonly Question _question;
-        /// <summary>Log and Changes, once Relay has it as a task; the files, and where its log is read from.</summary>
-        private readonly Border _tabs = new() { HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
-        private readonly StackPanel _files = new() { Spacing = 1, Visibility = Visibility.Collapsed };
-        private readonly TextBlock _filesNote = new() { FontSize = 12, Foreground = Theme.B(Theme.Current.Text3), TextWrapping = TextWrapping.Wrap };
-        private readonly Dictionary<string, FileRow> _fileRows = [];
-        private AgentLog? _log;
-        private AgentChanges? _changes;
-        private DateTimeOffset _read;
-        private bool _reading, _onChanges, _readAll;
-        /// <summary>Reads after its end that didn't get all: Relay may be away for a moment.</summary>
-        private int _tries;
-        private int _count = -1;
+        private readonly AgentQuestion _question;
 
         public Border Root { get; }
 
         public Row(AgentRun agent, IRelay? relay, Action<string, AgentChanges, AgentFile>? openFile)
         {
-            (_relay, _openFile) = (relay, openFile);
-            _question = new Question(relay) { Root = { Margin = new Thickness(22, 4, 0, 6) } };
+            _detail = new AgentDetail(agent, relay, openFile) { Root = { Margin = new Thickness(22, 6, 0, 4) } };
+            _question = new AgentQuestion(relay) { Root = { Margin = new Thickness(22, 4, 0, 6) } };
             var p = Theme.Current;
             _agent = agent;
             _title = new TextBlock { Text = agent.Name ?? agent.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -250,14 +174,6 @@ internal sealed class AgentsBlock
             line.Children.Add(_mark);
             line.Children.Add(who);
             line.Children.Add(when);
-            _report.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 4, 0, 2) });
-            _report.Children.Add(new TextBlock { Text = "Reported back", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text3) });
-            _report.Children.Add(_said);
-            _files.Children.Add(_filesNote);
-            _detail.Children.Add(_tabs);
-            _detail.Children.Add(_steps);
-            _detail.Children.Add(_report);
-            _detail.Children.Add(_files);
             var head = WindowHelpers.Pressable(new Border { Background = Theme.B(p.Card2, 0), CornerRadius = new CornerRadius(6), Child = new StackPanel { Children = { line, _step } } }, Toggle);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(head, "Agent: " + (agent.Name is null ? agent.Title : $"{agent.Name}, {agent.Role}: {agent.Title}"));
             head.Margin = new Thickness(0, 2, 0, 2);
@@ -281,19 +197,14 @@ internal sealed class AgentsBlock
                 Grid.SetColumn(_stop, 1);
                 top.Children.Add(_stop);
             }
-            Root = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 3, 7, 3), Child = new StackPanel { Children = { top, _question.Root, _detail } } };
+            Root = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 3, 7, 3), Child = new StackPanel { Children = { top, _question.Root, _detail.Root } } };
         }
-
-        private bool HasDetail => _agent.Steps.Count > 0 || _agent.Report is not null || HasTask;
-        private bool HasTask => _relay is not null && _agent.Task is not null;
 
         private void Toggle()
         {
-            if (!_open && !HasDetail) return; // nothing to show: its CLI doesn't say what it did
-            _open = !_open;
-            _read = default;
-            _tries = 0;
-            Root.Background = _open ? Theme.B(Theme.Current.Card) : null;
+            if (!_detail.On && !_detail.Any) return; // nothing to show: its CLI doesn't say what it did
+            _detail.On = !_detail.On;
+            Root.Background = _detail.On ? Theme.B(Theme.Current.Card) : null;
             Show();
         }
 
@@ -303,7 +214,7 @@ internal sealed class AgentsBlock
             var state = _agent.Asks is null ? _agent.State : "asks";
             if (_state != state)
             {
-                if (state is not ("running" or "asks")) (_readAll, _read) = (false, default); // once more: what it did last
+                if (state is not ("running" or "asks")) _detail.Ended();
                 _state = state;
                 _mark.Children.Clear();
                 _mark.Children.Add(_state switch
@@ -318,15 +229,8 @@ internal sealed class AgentsBlock
                 _title.FontWeight = _agent.IsRunning || _agent.Name is not null ? FontWeights.SemiBold : FontWeights.Normal;
                 _title.Foreground = Theme.B(_state is "done" or "stopped" ? p.Text2 : p.Text1);
             }
-            _detail.Visibility = _open ? Visibility.Visible : Visibility.Collapsed;
             _question.Show(_agent.Task, _agent.Asks);
-            if (_open)
-            {
-                if (HasTask) ShowTabs();
-                else for (var i = _steps.Children.Count; i < _agent.Steps.Count; i++) _steps.Children.Add(Step(_agent.Steps[i]));
-                if (_agent.Report is { } report && report != _reported) _said.Child = RichText.Render(_reported = report, [], [], whole: true);
-                _report.Visibility = _reported is null || _onChanges ? Visibility.Collapsed : Visibility.Visible;
-            }
+            _detail.Show();
             ShowTime();
         }
 
@@ -341,155 +245,16 @@ internal sealed class AgentsBlock
         private void ShowUnder()
         {
             var p = Theme.Current;
-            if (_open && HasTask && !_readAll) _ = ReadAsync();
+            _detail.Tick();
             var failed = _state == "failed";
             var quiet = _agent.Quiet(DateTimeOffset.Now);
-            var on = _agent.IsRunning && _agent.Steps.Count > 0 && !_open ? new WorkStep(_agent.Steps[^1], default).Title : "";
+            var on = _agent.IsRunning && _agent.Steps.Count > 0 && !_detail.On ? new WorkStep(_agent.Steps[^1], default).Title : "";
             var under = quiet is { } q ? $"No progress for {(int)q.TotalMinutes} min" + (on.Length > 0 ? " \u00B7 " + on : "")
-                : failed && !_open ? FirstLine(_agent.Report) : on;
+                : failed && !_detail.On ? FirstLine(_agent.Report) : on;
             if (_agent.Name is not null) under = under.Length > 0 && under != _agent.Title ? $"{_agent.Title} \u00B7 {under}" : _agent.Title;
             if (_step.Text != under) _step.Text = under;
             _step.Foreground = Theme.B(failed ? p.CriticalText : quiet is not null ? p.WarningText : p.Text3);
             _step.Visibility = under.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        /// <summary>What it wrote before it went on.</summary>
-        private static TextBlock Said(string text) =>
-            new() { Text = text.Trim(), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Theme.B(Theme.Current.Text1) };
-
-        /// <summary>Log and Changes, with how many files it changed once that's known.</summary>
-        private void ShowTabs()
-        {
-            var count = _changes?.Files.Count ?? 0;
-            if (_count != count)
-            {
-                _count = count;
-                _tabs.Child = SettingsKit.Segmented([("log", "Log"), ("changes", count > 0 ? $"Changes {count}" : "Changes")], _onChanges ? "changes" : "log", tab =>
-                {
-                    _onChanges = tab == "changes";
-                    ShowTab();
-                }).Root;
-            }
-            _tabs.Visibility = Visibility.Visible;
-            ShowTab();
-        }
-
-        private void ShowTab()
-        {
-            _steps.Visibility = _onChanges ? Visibility.Collapsed : Visibility.Visible;
-            _report.Visibility = _onChanges || _reported is null ? Visibility.Collapsed : Visibility.Visible;
-            _files.Visibility = _onChanges ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        /// <summary>Reads its log on and its changes again: every two seconds while it's open and works, once when it's done.</summary>
-        private async Task ReadAsync()
-        {
-            if (_reading || DateTimeOffset.Now - _read < TimeSpan.FromSeconds(2) || _agent.Task is not { } task || _relay is null) return;
-            _reading = true;
-            var over = !_agent.IsRunning;
-            try
-            {
-                _log ??= new AgentLog(_agent.Turn, _agent.LastTurn);
-                _log.LastTurn = _agent.LastTurn;
-                var log = _log;
-                var had = await Task.Run(() => _relay.ReadLogAsync(task, log, CancellationToken.None));
-                ShowLog(had);
-                var changes = await Task.Run(() => _relay.AgentChangesAsync(task, _agent.Turn, _agent.LastTurn, CancellationToken.None));
-                _readAll = over && (had && changes is not null || ++_tries >= 3);
-                if (changes is not null || _readAll) ShowFiles(changes);
-            }
-            catch (Exception ex) { Log.Error("agent's log", ex); }
-            finally { (_reading, _read) = (false, DateTimeOffset.Now); }
-            if (over && !_readAll && _open)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2.1));
-                _ = ReadAsync();
-                return;
-            }
-            if (over || _agent.IsRunning) return;
-            _read = default; // it ended meanwhile
-            _ = ReadAsync();
-        }
-
-        private void ShowLog(bool had)
-        {
-            // Relay doesn't keep it any more: the steps the answer kept.
-            var lines = had && _log!.Lines.Count > 0 ? _log.Lines : [.. _agent.Steps.Select(s => new AgentLine(false, s))];
-            // What it says last is its report, which is shown whole under it.
-            var count = _agent.Report is not null && lines is [.., { Said: true }] ? lines.Count - 1 : lines.Count;
-            while (_steps.Children.Count > count) _steps.Children.RemoveAt(_steps.Children.Count - 1);
-            for (var i = Math.Max(0, _steps.Children.Count - 1); i < count; i++)
-            {
-                if (i == _steps.Children.Count) _steps.Children.Add(lines[i].Said ? Said(lines[i].Text) : Step(lines[i].Text));
-                else if (lines[i].Said && _steps.Children[i] is TextBlock { } growing) growing.Text = lines[i].Text.Trim();
-            }
-        }
-
-        private void ShowFiles(AgentChanges? changes)
-        {
-            _changes = changes;
-            var files = changes?.Files ?? [];
-            _filesNote.Text = changes is null ? "Its changes aren't kept any more." : files.Count == 0 ? "No files changed." : "";
-            _filesNote.Visibility = files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var gone in _fileRows.Keys.Where(k => files.All(f => f.Path != k)).ToList())
-            {
-                _files.Children.Remove(_fileRows[gone].Root);
-                _fileRows.Remove(gone);
-            }
-            foreach (var f in files)
-            {
-                if (!_fileRows.TryGetValue(f.Path, out var row))
-                {
-                    row = _fileRows[f.Path] = new FileRow(f, now => { if (_changes is { } c) _openFile?.Invoke(_agent.Name ?? _agent.Title, c, now); });
-                    _files.Children.Add(row.Root);
-                }
-                row.Show(f);
-            }
-            if (_open) ShowTabs();
-        }
-
-        /// <summary>A step in plain words.</summary>
-        private static TextBlock Step(string step) =>
-            new() { Text = new WorkStep(step, default).Title, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(Theme.Current.Text2) };
-
-        /// <summary>A file it changed: how, its name, its folder, the lines added and removed. A click shows its diff.</summary>
-        private sealed class FileRow
-        {
-            private readonly TextBlock _how = new() { FontSize = 12, FontWeight = FontWeights.Bold, Width = 14 };
-            private readonly TextBlock _more = new() { FontSize = 12, Foreground = Theme.B(Theme.Current.SuccessText) }, _less = new() { FontSize = 12, Foreground = Theme.B(Theme.Current.CriticalText) };
-            private AgentFile _file;
-
-            public Border Root { get; }
-
-            public FileRow(AgentFile file, Action<AgentFile> open)
-            {
-                var p = Theme.Current;
-                _file = file;
-                var line = new Grid { ColumnSpacing = 8 };
-                foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) line.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-                var at = file.Path.LastIndexOf('/');
-                var name = new TextBlock { Text = file.Path[(at + 1)..], FontSize = 13, Foreground = Theme.B(p.Text1), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
-                var folder = new TextBlock { Text = at > 0 ? file.Path[..at] : "", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-                var column = 0;
-                foreach (var e in new[] { _how, name, folder, _more, _less })
-                {
-                    e.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(e, column++);
-                    line.Children.Add(e);
-                }
-                Root = WindowHelpers.Pressable(new Border { Background = Theme.B(p.Card2, 0), CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 5, 8, 6), Child = line }, () => open(_file));
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, "Changed file: " + file.Path);
-            }
-
-            public void Show(AgentFile file)
-            {
-                _file = file;
-                var p = Theme.Current;
-                _how.Text = file.Status;
-                _how.Foreground = Theme.B(file.Status switch { "A" => p.SuccessText, "D" => p.CriticalText, _ => p.WarningText });
-                _more.Text = file.Added is > 0 and var a ? $"+{a}" : "";
-                _less.Text = file.Removed is > 0 and var r ? $"\u2212{r}" : "";
-            }
         }
 
         private static string FirstLine(string? s)

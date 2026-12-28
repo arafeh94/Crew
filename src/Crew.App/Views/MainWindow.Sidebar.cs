@@ -10,7 +10,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The pinned tabs (pinned issues, reports, widgets…) in a sidebar down the window's left, as in Firefox: the toggle
 /// at the start of the tab strip, then under it the widget launcher (every installed widget, where widgets pin), one
-/// button per pinned tab, and + (the Marketplace); at its foot, the bottom panel's button (MainWindow.PanelButton). The strip and the sidebar share a colour, so together they frame
+/// button per pinned tab, and + (the Marketplace); at its foot, the bottom panels' buttons (MainWindow.PanelButton). The strip and the sidebar share a colour, so together they frame
 /// the page, whose top-left corner is rounded.
 /// The toggle never moves: it slides the sidebar shut (the page takes the width) and open again, and Crew remembers
 /// which. The pinned tabs stay tabs underneath (their pages, menus, saving and reopening as before), hidden in the
@@ -30,10 +30,10 @@ public sealed partial class MainWindow
     /// <summary>The same at its bottom-left, while the bottom panel or the status line is under the page.</summary>
     private readonly Microsoft.UI.Xaml.Shapes.Path _sideFoot = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed };
     private Storyboard? _sideSlide;
-    /// <summary>The buttons (their column, the panel button at the foot): they slide and fade (on the GPU) while the sidebar opens or shuts.</summary>
+    /// <summary>The buttons (their column, the panel buttons at the foot): they slide and fade (on the GPU) while the sidebar opens or shuts.</summary>
     private readonly Grid _sideBody = new();
     private readonly StackPanel _sideColumn = new() { Spacing = 4, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
-    /// <summary>The tab strip's start: the toggle, then the panel button while the sidebar is hidden.</summary>
+    /// <summary>The tab strip's start: the toggle, then the panel buttons while the sidebar is hidden.</summary>
     private readonly Grid _stripHeader = new();
     private readonly TranslateTransform _sideShift = new();
 
@@ -67,14 +67,14 @@ public sealed partial class MainWindow
         _sideColumn.Children.Add(_sideRule);
         _sideColumn.Children.Add(_sidePins);
         _sideColumn.Children.Add(_sideAdd);
-        // The pins take what the panel button at the foot leaves (many of them are cut there, never under it).
+        // The pins take what the panel buttons at the foot leave (many of them are cut there, never under it).
         _sideBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _sideBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _sideBody.RenderTransform = _sideShift;
         _sideBody.Children.Add(_sideColumn);
         _sidebar.Children.Add(_sideBody);
-        BuildPanelButton();
-        PlacePanelButton();
+        BuildPanelButtons();
+        PlacePanelButtons();
         _sidebar.Width = SidebarHidden ? 0 : SideWidth;
         _sidebar.Opacity = SidebarHidden ? 0 : 1;
         _sideCorner.Fill = Brush("CrewStripBackground");
@@ -89,7 +89,7 @@ public sealed partial class MainWindow
 
     /// <summary>The page's bottom-left corner is rounded only over something in the frame's colour, not at the window's edge.</summary>
     private void ShowSideFoot() =>
-        _sideFoot.Visibility = _fullView is null && (DockOpen || _statusLine.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
+        _sideFoot.Visibility = _fullView is null && (PanelOpen || _statusLine.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>A sidebar button: flat and rounded, the icon bright, a soft fill on hover (the caption buttons' paint).</summary>
     private static Button SideButton(UIElement icon, string name)
@@ -146,7 +146,7 @@ public sealed partial class MainWindow
         {
             _sidebar.Width = SideWidth;
             _sidebar.Opacity = _sideCorner.Opacity = _sideFoot.Opacity = 1;
-            PlacePanelButton();
+            PlacePanelButtons();
             SizeTabs();
         }
         var time = TimeSpan.FromMilliseconds(hidden ? 90 : 120);
@@ -166,7 +166,7 @@ public sealed partial class MainWindow
             if (!hidden) return;
             _sidebar.Width = 0;
             _sidebar.Opacity = _sideCorner.Opacity = _sideFoot.Opacity = 0;
-            PlacePanelButton();
+            PlacePanelButtons();
             SizeTabs();
         };
         slide.Begin();

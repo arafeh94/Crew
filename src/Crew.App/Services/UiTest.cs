@@ -13,7 +13,7 @@ namespace Crew.App.Services;
 /// <summary>
 /// Only in the test copy (build\test-copy.ps1, "Crew Test"): its window is off the screen and never takes the focus,
 /// and it's driven in code over http://127.0.0.1:4893, so a test needs neither the mouse nor the user's own Crew.
-/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window" | "switcher" | "theme" | "terminal", "name": regex, "nth": 0, "text": ""}.
+/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window" | "switcher" | "theme" | "terminal" | "agents", "name": regex, "nth": 0, "text": ""}.
 /// </summary>
 internal static class UiTest
 {
@@ -112,6 +112,8 @@ internal static class UiTest
         }
         if (what == "path") { Environment.SetEnvironmentVariable("PATH", Text(body, "text") + ";" + Environment.GetEnvironmentVariable("PATH")); return "ok"; } // a stand-in gh first
         if (what == "theme") { App.ApplyTheme(Text(body, "text")); return "ok"; } // a new window, as Settings does
+        if (what == "agents") return UiTestAgents.Show(Text(body, "text")); // made-up ones: "working", "asks" or "none"
+        if (what == "agent-step") return UiTestAgents.Step(Text(body, "text"));
         if (what == "terminal") // the text's command in the bottom panel, unasked for (a phone's merge): the panel stays as it is
         {
             var id = Terminals.NewId();

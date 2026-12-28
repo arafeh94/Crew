@@ -62,6 +62,9 @@ internal sealed partial class GitPage
         /// <summary>The answer written so far, for a phone that looks at it, and the permission the phone was told of.</summary>
         public string SoFar { get; set; } = "";
         public string? Waits { get; set; }
+        /// <summary>The thread's repository, and the number Relay has the ask under (the Agents panel's list).</summary>
+        public required string Repo { get; init; }
+        public string? Job { get; set; }
     }
 
     private readonly Dictionary<string, AskRun> _asks = [];
@@ -709,7 +712,7 @@ internal sealed partial class GitPage
         if (fromBox) (attach, _attached) = (attach ?? _attached, null);
         // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
         var request = carryOut is null ? AskFrom.With(question, attach) : asked;
-        var run = Writers[id] = _asks[id] = new AskRun();
+        var run = Writers[id] = _asks[id] = new AskRun { Repo = repo };
         bool Mine() => _asks.TryGetValue(id, out var now) && ReferenceEquals(now, run) && ReferenceEquals(Writers.GetValueOrDefault(id), run);
         Dictionary<string, WorkSnapshot>? before = null;
         if (away is null || follow is not null) _fromPhone.Remove(id); else _fromPhone.Add(id); // one picked up again says when it's done
@@ -730,6 +733,7 @@ internal sealed partial class GitPage
             Job = null,
         });
         if (follow is null && title is null && Thread(repo, id) is { } asks && ThreadTitles.Needs(asks)) _ = NameAsync(repo, id, asks.Title);
+        AgentsMoved();
         if (fromBox) _ask.Clear();
         if (fromBox && attach is not null) ShowAskContext(); // its chip goes
         ShowWorking();
@@ -809,6 +813,7 @@ internal sealed partial class GitPage
                     return;
                 }
                 Back();
+                if (e.Job is { } job) run.Job = job;
                 if (e.Job is not null && id == _threadId && repo == ChatRepo) ShowWorking();
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
@@ -824,6 +829,7 @@ internal sealed partial class GitPage
                     if (run.Agents.Waits is { } who) (label, detail) = (who.Length > 0 ? who : "Claude", "is waiting for you");
                     if (e.Asks is { } question) _ = SayWaitsAsync(question, label);
                     _activity[id] = _activity[id] with { Label = label, Detail = detail };
+                    AgentsMoved();
                 }
                 else if (e.Said is null) return;
                 if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Working(run.Said, run.Block?.Root);
@@ -853,6 +859,7 @@ internal sealed partial class GitPage
                 var at = DateTimeOffset.Now;
                 if (steps.Count > 0) steps[^1].End(at);
                 steps.Add(new WorkStep(step, at));
+                AgentsMoved();
                 if (id == _threadId && repo == ChatRepo) ShowWorking();
             });
             // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
@@ -961,6 +968,7 @@ internal sealed partial class GitPage
         {
             if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
             if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
+            AgentsMoved();
             if (ReferenceEquals(Writers.GetValueOrDefault(id), run))
             {
                 Writers.Remove(id);

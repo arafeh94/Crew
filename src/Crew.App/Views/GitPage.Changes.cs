@@ -37,6 +37,9 @@ internal sealed partial class GitPage
 
         /// <summary>What the agent said at the end, and whether its change is committed in the worktree.</summary>
         public GitReport Report { get; set; } = new("", null);
+        /// <summary>The Relay task that works on it, and since when.</summary>
+        public string? Task { get; set; }
+        public DateTimeOffset Since { get; } = DateTimeOffset.Now;
         public bool Committed { get; set; }
     }
 
@@ -299,6 +302,7 @@ internal sealed partial class GitPage
         {
             var since = _activity.TryGetValue(threadId, out var was) ? was.Since : DateTimeOffset.Now;
             _activity[threadId] = (label, detail, since, card.By);
+            AgentsMoved();
             if (repo == ChatRepo && threadId == _threadId) ShowWorking();
             // The list says what it's on, without saving each step.
             if (repo == ChatRepo && Thread(threadId) is { } t) ThreadChanged(t with { Status = detail.Length > 0 ? $"{label} {detail}" : label });
@@ -312,6 +316,7 @@ internal sealed partial class GitPage
     private void ChangeEnded(string repo, string threadId, GitChangeCard card)
     {
         ShowCheckpoints(repo, threadId);
+        AgentsMoved();
         if (_restoring.Contains(card.Id)) return;
         var member = _cardMember.GetValueOrDefault(card.Id);
         // A compare's card waits for Pick; the others still working keep the thread working.
@@ -372,6 +377,8 @@ internal sealed partial class GitPage
             made = true;
             Log.Write($"git: Claude works on {plan.From} in {run.Folder}");
             taskId = await tasks.RunTaskAsync(new RelayTaskRequest(GitAgent.TaskPrompt(Name(repo), plan, card.Request, Crew.Core.Handlers.FileSkills.List(FileHandlerHost.Installed)), run.Folder, null, model.Provider, model.Model, "auto"), CancellationToken.None);
+            run.Task = taskId;
+            AgentsMoved();
             var result = await agent.WaitAsync(taskId, 0, step => App.RunOnUi(() => card.Step(step)), run.Stop.Token);
             if (result.State != "done") throw new RelayTaskException(result.Error ?? "the agent stopped (" + result.State + ")");
             run.Report = GitAgent.Report(result.Answer);

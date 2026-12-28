@@ -31,6 +31,13 @@ public sealed class AgentRun(string id, string title, DateTimeOffset started)
     /// <summary>When it last did something new.</summary>
     public DateTimeOffset Moved { get; internal set; } = started;
 
+    /// <summary>One followed on its own, not by an ask's events: a conversation's model itself, or a task of Relay's.</summary>
+    public static AgentRun Of(string id, string title, DateTimeOffset started, string? name, string? model, string? task = null, string? role = null) =>
+        new(id, title, started) { Name = name, Model = model, Task = task, Role = role };
+
+    /// <summary>How one made with <see cref="Of"/> is now.</summary>
+    public void Now(string? task, RelayQuestion? asks) => (Task, Asks) = (task ?? Task, asks);
+
     /// <summary>Quiet this long, it may be stuck.</summary>
     public static readonly TimeSpan QuietAfter = TimeSpan.FromMinutes(2);
 

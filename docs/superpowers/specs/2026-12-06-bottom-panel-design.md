@@ -25,6 +25,9 @@ user to another tab.
   hidden, with a stand-in tab in the panel (title and icon follow it). Everything that opens or finds a tab works
   unchanged: selecting a docked tab shows it in the panel and the tab area keeps its tab (`TrackMainSelection`).
   Its page moves between the two grids; widgets there hear shown/hidden from the panel.
+- **Other panels** (`MainWindow.Panels.cs`): Agents takes the same place, one at a time (`_panelKind`, kept as
+  `_dockHidden` is). Its list is `AgentsFeed`: `GitPage.LiveAgents` (events) and Relay's other tasks (polled, often only
+  while it's open). `AgentQuestion` and `AgentDetail` are shared with the agents of an answer (`AgentsBlock`).
 - **Dragging:** `CanDragTabs` on both strips; the tab rides in the drag data's properties. A drop zone shows at the
   bottom while a main tab is dragged; a panel tab dropped on the main strip goes back at that place, dropped off the
   panel (`TabDroppedOutside`) goes back at the end.

@@ -287,6 +287,14 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         return await TryAsync("task_changes", args, ct) is { } text ? AgentChanges.Parse(text) : null;
     }
 
+    public async Task<IReadOnlyList<RelayTaskRow>?> TaskRowsAsync(string state, CancellationToken ct) =>
+        await TryAsync("tasks", new() { ["state"] = state, ["limit"] = 50 }, ct) is { } text ? RelayTaskRow.Parse(text) : null;
+
+    public async Task<RelayTaskPlace?> TaskPlaceAsync(string task, CancellationToken ct) =>
+        await TryAsync("task_status", new() { ["task_id"] = task }, ct) is { } text ? RelayTaskPlace.Parse(text) : null;
+
+    public async Task<bool> StopTaskAsync(string task, CancellationToken ct) => await TryAsync("cancel", new() { ["task_id"] = task }, ct) is not null;
+
     /// <summary>A quick call; null when it was refused or Relay is away.</summary>
     private async Task<string?> TryAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
     {

@@ -28,7 +28,7 @@ public sealed partial class MainWindow
             if (docked) DockFull(true);
             else
             {
-                _dockPanel.Visibility = Visibility.Collapsed;
+                _dockPanel.Visibility = _toolPanel.Visibility = Visibility.Collapsed;
                 Grid.SetRowSpan(_pages, 2);
             }
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);

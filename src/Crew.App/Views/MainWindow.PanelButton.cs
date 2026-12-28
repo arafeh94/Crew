@@ -6,72 +6,111 @@ using Microsoft.UI.Xaml.Media;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The bottom panel's button at the sidebar's foot (in the tab strip, beside the sidebar's toggle, while the sidebar is
-/// hidden): a click shows or hides the panel, or opens the default terminal there when it's empty. While the panel is
-/// hidden it says what goes on in it: how many terminals are running, or a red dot when one failed since it was hidden.
+/// The bottom panels' buttons at the sidebar's foot (in the tab strip, beside the sidebar's toggle, while the sidebar is
+/// hidden): agents, and the panel with the terminals. They share one place: a click shows its panel instead of the one
+/// there, or hides it when it's the one there. The terminals' button opens the default terminal when there is none, and
+/// says what goes on in them while they aren't on screen: how many are running, or a red dot when one failed meanwhile.
+/// The agents' has a dot while one needs an answer.
 /// </summary>
 public sealed partial class MainWindow
 {
-    /// <summary>What the button adds to the tab strip's start while the sidebar is hidden.</summary>
-    private const double PanelButtonRoom = 40;
-    /// <summary>Over the window's bottom edge: where the button stays, whether or not the status line shows.</summary>
+    /// <summary>Over the window's bottom edge: where the last button stays, whether or not the status line shows.</summary>
     private const double PanelButtonFoot = 37;
 
-    private Button _panelButton = null!;
-    private TitleBadge _panelBadge = null!;
-    private Grid _panelCell = null!;
-    private readonly Border _panelBack = new() { CornerRadius = new CornerRadius(7) };
-    private readonly Border _panelMark = SideMark();
-    /// <summary>Its hover colour: the open one's own fill while the panel is open.</summary>
-    private readonly SolidColorBrush _panelHover = new();
+    private enum BottomPanel { Agents, Terminal }
+
+    private sealed class PanelButton
+    {
+        public required BottomPanel Kind;
+        public required string Name;
+        public required Button Button;
+        public required TitleBadge Badge;
+        public Border Back { get; } = new() { CornerRadius = new CornerRadius(7), Background = Theme.B(Theme.Current.Card2) };
+        public Border Mark { get; } = SideMark();
+        /// <summary>Its hover colour: the open one's own fill while its panel is open.</summary>
+        public SolidColorBrush Hover { get; } = new();
+    }
+
+    private readonly List<PanelButton> _panelButtons = [];
+    private readonly StackPanel _panelCells = new() { Spacing = 4 };
+
+    /// <summary>What the buttons add to the tab strip's start while the sidebar is hidden.</summary>
+    private double PanelButtonsRoom => _panelButtons.Count * 40;
 
     /// <summary>Failed terminals the panel has shown since they failed, by id (kept across windows, as the terminals).</summary>
     private static readonly HashSet<string> SeenFailures = [];
 
-    private void BuildPanelButton()
+    private void BuildPanelButtons()
     {
-        _panelButton = SideButton(new FontIcon { Glyph = TerminalView.Glyph, FontSize = 16 }, "Terminal panel");
-        WindowHelpers.SetResource(_panelButton.Resources, "ButtonBackgroundPointerOver", _panelHover);
-        _panelButton.Click += (_, _) => TogglePanel();
-        _panelBadge = new TitleBadge(_panelButton, "Terminal panel", side: true);
-        _panelBack.Background = Theme.B(Theme.Current.Card2);
-        _panelCell = new Grid { Children = { _panelBack, _panelBadge.Root, _panelMark } };
+        Add(BottomPanel.Agents, "Agents", AgentsBlock.Mark(Theme.Current.Text1));
+        Add(BottomPanel.Terminal, "Terminal panel", new FontIcon { Glyph = TerminalView.Glyph, FontSize = 16 });
+
+        void Add(BottomPanel kind, string name, UIElement icon)
+        {
+            var button = SideButton(icon, name);
+            var one = new PanelButton { Kind = kind, Name = name, Button = button, Badge = new TitleBadge(button, name, side: true) };
+            WindowHelpers.SetResource(button.Resources, "ButtonBackgroundPointerOver", one.Hover);
+            button.Click += (_, _) => TogglePanel(kind);
+            _panelButtons.Add(one);
+            _panelCells.Children.Add(new Grid { Children = { one.Back, one.Badge.Root, one.Mark } });
+        }
     }
 
     /// <summary>At the sidebar's foot, or after the toggle in the tab strip while the sidebar is hidden.</summary>
-    private void PlacePanelButton()
+    private void PlacePanelButtons()
     {
         var to = SidebarHidden ? _stripHeader : _sideBody;
-        if (_panelCell.Parent is Panel from)
+        if (_panelCells.Parent is Panel from)
         {
             if (ReferenceEquals(from, to)) return;
-            from.Children.Remove(_panelCell);
+            from.Children.Remove(_panelCells);
         }
-        _panelCell.HorizontalAlignment = SidebarHidden ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-        _panelCell.VerticalAlignment = VerticalAlignment.Center;
-        _panelCell.Margin = SidebarHidden ? new Thickness(0, 0, PanelButtonRoom - _panelButton.Width, 0) : new Thickness(0, 6, 0, PanelButtonFoot);
-        Grid.SetColumn(_panelCell, SidebarHidden ? 1 : 0);
-        Grid.SetRow(_panelCell, SidebarHidden ? 0 : 1);
-        to.Children.Add(_panelCell);
+        _panelCells.Orientation = SidebarHidden ? Orientation.Horizontal : Orientation.Vertical;
+        _panelCells.HorizontalAlignment = SidebarHidden ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        _panelCells.VerticalAlignment = VerticalAlignment.Center;
+        _panelCells.Margin = SidebarHidden ? new Thickness(0, 0, 4, 0) : new Thickness(0, 6, 0, PanelButtonFoot);
+        Grid.SetColumn(_panelCells, SidebarHidden ? 1 : 0);
+        Grid.SetRow(_panelCells, SidebarHidden ? 0 : 1);
+        to.Children.Add(_panelCells);
     }
 
-    private void TogglePanel()
+    private void TogglePanel(BottomPanel kind)
     {
         _launcher?.Close(); // it covers the panel
-        if (_docked.Count == 0) OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings), _panelButton, dock: true); // as the panel's +
-        else HideDock(DockOpen);
+        if (PanelOpen && _panelKind == kind) HideDock(true);
+        else if (kind == BottomPanel.Terminal && _docked.Count == 0) OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings), _panelButtons.First(b => b.Kind == kind).Button, dock: true); // as the panel's +
+        else ShowPanel(kind);
     }
 
     /// <summary>The terminals in the panel: its terminal tabs, and those in its linked projects' runs.</summary>
     private IEnumerable<TerminalSession> DockSessions() => _docked.Keys.SelectMany(t =>
         _terminals.TryGetValue(t, out var one) ? [one.Session] : _runTabs.TryGetValue(t, out var runs) ? runs.Sessions : []);
 
-    private void TerminalsChanged() => App.RunOnUi(ShowPanelButton);
+    private void TerminalsChanged() => App.RunOnUi(ShowPanelButtons);
 
-    /// <summary>The button as the panel is now: open, or what its terminals do while it's hidden. Changed in place.</summary>
-    private void ShowPanelButton()
+    /// <summary>The buttons as the panels are now: which is open, and what goes on in the others. Changed in place.</summary>
+    private void ShowPanelButtons()
     {
-        var open = DockOpen;
+        foreach (var b in _panelButtons)
+        {
+            var open = PanelOpen && _panelKind == b.Kind;
+            b.Back.Opacity = open ? 1 : 0;
+            b.Mark.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            b.Hover.Color = Theme.Parse(open ? Theme.Current.Card2 : Theme.Current.Card);
+            if (b.Kind == BottomPanel.Agents) ShowAgentsMark(b, open);
+            else ShowTerminalsMark(b, open);
+        }
+    }
+
+    private void ShowAgentsMark(PanelButton b, bool open)
+    {
+        var asks = _agentsFeed?.All.Count(a => a.Asks) ?? 0;
+        b.Badge.SetMark(asks > 0 && !open ? "an agent needs you" : null, Theme.Current.Warning);
+        Named(b.Button, asks == 0 ? b.Name : asks == 1 ? b.Name + ", 1 needs you" : $"{b.Name}, {asks} need you");
+    }
+
+    private void ShowTerminalsMark(PanelButton b, bool open)
+    {
         var (running, failed) = (0, false);
         foreach (var s in DockSessions())
         {
@@ -80,11 +119,8 @@ public sealed partial class MainWindow
             else if (open) SeenFailures.Add(s.Id);
             else if (!SeenFailures.Contains(s.Id)) failed = true;
         }
-        _panelBack.Opacity = open ? 1 : 0;
-        _panelMark.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        _panelHover.Color = Theme.Parse(open ? Theme.Current.Card2 : Theme.Current.Card);
-        if (failed) _panelBadge.SetMark("failed", failed: true);
-        else _panelBadge.SetBadge(open ? 0 : running, "running");
-        Named(_panelButton, failed ? "Terminal panel, a terminal failed" : open || running == 0 ? "Terminal panel" : $"Terminal panel, {running} running");
+        if (failed) b.Badge.SetMark("failed", Theme.Current.Critical);
+        else b.Badge.SetBadge(open ? 0 : running, "running");
+        Named(b.Button, failed ? b.Name + ", a terminal failed" : open || running == 0 ? b.Name : $"{b.Name}, {running} running");
     }
 }

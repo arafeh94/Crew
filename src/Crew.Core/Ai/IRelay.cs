@@ -146,6 +146,15 @@ public interface IRelay
     /// <summary>Reads on in an agent's log; false when Relay doesn't have it (any more).</summary>
     Task<bool> ReadLogAsync(string task, AgentLog log, CancellationToken ct) => Task.FromResult(false);
 
+    /// <summary>Relay's own tasks in this state ("running", "needs_input"), whoever started them; null when it can't say.</summary>
+    Task<IReadOnlyList<RelayTaskRow>?> TaskRowsAsync(string state, CancellationToken ct) => Task.FromResult<IReadOnlyList<RelayTaskRow>?>(null);
+
+    /// <summary>Where a task works, for whom, and the permission it waits for; null when Relay can't say.</summary>
+    Task<RelayTaskPlace?> TaskPlaceAsync(string task, CancellationToken ct) => Task.FromResult<RelayTaskPlace?>(null);
+
+    /// <summary>Stops a whole task and those it started. False when it couldn't.</summary>
+    Task<bool> StopTaskAsync(string task, CancellationToken ct) => Task.FromResult(false);
+
     /// <summary>What an agent changed in these turns of its task; null when Relay can't say.</summary>
     Task<AgentChanges?> AgentChangesAsync(string task, long firstTurn, long lastTurn, CancellationToken ct) => Task.FromResult<AgentChanges?>(null);
 }
