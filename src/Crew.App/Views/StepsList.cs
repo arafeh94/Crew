@@ -294,6 +294,7 @@ internal sealed class StepRow
         (_step, _open) = (null, false);
         _title.Text = words;
         _time.Text = "";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_head, words);
         Refresh(DateTimeOffset.Now);
         Draw();
     }
