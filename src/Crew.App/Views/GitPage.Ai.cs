@@ -230,7 +230,7 @@ internal sealed partial class GitPage
         _aiPanel = whole;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask AI", new Thickness(0, 12, 12, 12), ToggleAssistant);
+        _aiStrip = FoldedStrip("\uE8A0", AiMark(16), "Open Ask AI", new Thickness(0, 12, 12, 12), ToggleAssistant);
         PlaceSide();
         var holder = new Grid { Children = { whole, _aiStrip } };
         // A double click on the strip's mark: its second press comes down on the panel, which opened under it.
@@ -410,8 +410,8 @@ internal sealed partial class GitPage
         _team.Root.Visibility = RelayAgents.HasAgents(model.Provider) ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Claude's mark in the accent (the header, the empty thread, a follow-up).</summary>
-    private static Viewbox Spark(double size) => ClaudeMark(size, accent: true);
+    /// <summary>Crew AI's mark in the accent (the header, the empty thread, a follow-up).</summary>
+    private static Viewbox Spark(double size) => AiMark(size, accent: true);
 
     // ---- Threads: which is on screen, its conversation, saving it ----------------------------------------------------
 

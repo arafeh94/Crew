@@ -163,7 +163,7 @@ internal sealed partial class GitPage
             var mark = new FontIcon { Glyph = "\uEA39", FontSize = 12, Foreground = Theme.B(p.CriticalText), VerticalAlignment = VerticalAlignment.Center };
             var label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             Hint(label, name);
-            var fix = CrewButton(ClaudeIcon(), "Fix", text: true);
+            var fix = CrewButton(AiIcon(), "Fix", text: true);
             var test = name;
             fix.Click += (_, _) => Fix(test);
             Grid.SetColumn(label, 1);
@@ -173,7 +173,7 @@ internal sealed partial class GitPage
             row.Children.Add(fix);
             rows.Children.Add(row);
         }
-        var all = CrewButton(ClaudeIcon(), "Fix all", primary: true);
+        var all = CrewButton(AiIcon(), "Fix all", primary: true);
         all.Click += (_, _) => Fix(null);
         var head = new Grid { ColumnSpacing = 8 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

@@ -363,23 +363,22 @@ internal sealed class AgentConversation
     }
 
     /// <summary>
-    /// Over an answer, who gave it (design L2): Claude's mark in the accent, "Claude" and its model ("Opus 5.5"); a
-    /// model that isn't Claude by its own name, without the mark. The setter takes who answered, as Relay named it.
+    /// Over an answer, who gave it (design L2): Crew AI's mark in the accent, then "Claude" and its model ("Opus 5.5"), or a
+    /// model that isn't Claude by its own name. The setter takes who answered, as Relay named it.
     /// </summary>
     private static (FrameworkElement, Action<string?>) Who()
     {
         var p = Theme.Current;
-        var mark = ClaudeMark(13, accent: true);
+        var mark = AiMark(13, accent: true);
         var name = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
         var model = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { mark, name, model } };
         void Show(string? by)
         {
-            var (who, which, claude) = Crew.Core.Ai.RelayAgentCli.Speaker(by);
+            var (who, which, _) = Crew.Core.Ai.RelayAgentCli.Speaker(by);
             name.Text = who;
             model.Text = which ?? "";
             model.Visibility = which is null ? Visibility.Collapsed : Visibility.Visible;
-            mark.Visibility = claude ? Visibility.Visible : Visibility.Collapsed;
         }
         Show(null);
         return (row, Show);

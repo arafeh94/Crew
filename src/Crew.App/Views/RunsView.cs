@@ -260,7 +260,7 @@ internal sealed class RunsView
         reload.Click += (_, _) => _ = _git()?.RunRepoAsync(reload, repo);
         var stop = ToolButton("\uE71A", "Stop " + Name(repo), glyphSize: 12, size: 28);
         stop.Click += (_, _) => _ = _git()?.StopRunAsync(repo);
-        var fix = CrewButton(ClaudeIcon(), "Fix", primary: true);
+        var fix = CrewButton(AiIcon(), "Fix", primary: true);
         fix.Click += (_, _) => { if (_columns.GetValueOrDefault(repo)?.Session is { } s) s.Fix?.Invoke(); };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { fix, reload, stop } };
 

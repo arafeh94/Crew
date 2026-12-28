@@ -2437,19 +2437,16 @@ function el(tag, cls, text) {
   return e;
 }
 
-// Claude's spark, as WindowHelpers.ClaudeIcon draws it: ten rays from the middle, alternately long and short.
-const SPARK = (() => {
+// Crew AI's swirl, as WindowHelpers.AiIcon draws it: seven round-ended arms bending the same way out of the middle.
+const SWIRL = (() => {
   const f = (v) => +v.toFixed(3);
   let d = '';
-  for (let i = 0; i < 10; i++) {
-    const a = ((i * 36 + (i % 2 === 0 ? 0 : 8) - 90) * Math.PI) / 180;
-    const len = i % 2 === 0 ? 7.6 : 6.0;
-    const cx = Math.cos(a), cy = Math.sin(a), px = -cy, py = cx;
-    const [bw, tw] = [0.35, 0.8];
-    d += `M${f(8 + px * bw)},${f(8 + py * bw)} L${f(8 + cx * len + px * tw)},${f(8 + cy * len + py * tw)} ` +
-         `L${f(8 + cx * len - px * tw)},${f(8 + cy * len - py * tw)} L${f(8 - px * bw)},${f(8 - py * bw)} Z `;
+  for (let i = 0; i < 7; i++) {
+    const a = (i * 2 * Math.PI) / 7 - Math.PI / 2;
+    const at = (r, turn) => `${f(8 + Math.cos(a + turn) * r)},${f(8 + Math.sin(a + turn) * r)}`;
+    d += `M${at(1.467, 0)} Q${at(4.333, -0.1)} ${at(6.4, 0.55)} `;
   }
-  return `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
+  return `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.667" stroke-linecap="round" d="${d}"/></svg>`;
 })();
 
 function avatar(n, size) {
@@ -2457,7 +2454,7 @@ function avatar(n, size) {
   a.style.width = a.style.height = size + 'px';
   if (n.claude) {
     a.classList.add('claude');
-    a.innerHTML = SPARK; // a constant, not comment text
+    a.innerHTML = SWIRL; // a constant, not comment text
   } else {
     a.style.background = n.color;
     a.style.fontSize = size * 0.48 + 'px';

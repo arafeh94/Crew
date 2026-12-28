@@ -612,17 +612,51 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// Claude's spark at <paramref name="size"/>, centred on the line it sits in: in the accent where it says "this is
-    /// Claude's" (Ask AI's title, an answer's header, a follow-up), or in the text colour around it.
+    /// Crew AI's swirl at <paramref name="size"/>, centred on the line it sits in: in the accent where it says "this is
+    /// Crew AI's" (Ask AI's title, an answer's header, a follow-up), or in the text colour around it.
     /// </summary>
-    public static Viewbox ClaudeMark(double size, bool accent = false)
+    public static Viewbox AiMark(double size, bool accent = false)
     {
-        var icon = ClaudeIcon();
+        var icon = AiIcon();
         if (accent) ((IconElement)icon).Foreground = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.AccentText);
         return new Viewbox { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center, Child = icon };
     }
 
-    /// <summary>Claude's spark: ten rays of two lengths from the centre, widening outwards (16×16).</summary>
+    /// <summary>Crew AI's swirl: seven round-ended arms bending the same way out of the middle (16×16). DiffView's main.js draws it too.</summary>
+    public static IconElement AiIcon()
+    {
+        const int arms = 7, steps = 10;
+        const double half = 0.833; // half an arm's thickness
+        static string N(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        var d = new System.Text.StringBuilder("F1 ");
+        for (var i = 0; i < arms; i++)
+        {
+            var a = i * 2 * Math.PI / arms - Math.PI / 2;
+            (double X, double Y) At(double r, double turn) => (8 + Math.Cos(a + turn) * r, 8 + Math.Sin(a + turn) * r);
+            var (from, bend, to) = (At(1.467, 0), At(4.333, -0.1), At(6.4, 0.55)); // a quadratic curve, outlined
+            var left = new List<string>();
+            var right = new List<string>();
+            for (var s = 0; s <= steps; s++)
+            {
+                double t = s / (double)steps, u = 1 - t;
+                double x = u * u * from.X + 2 * u * t * bend.X + t * t * to.X, y = u * u * from.Y + 2 * u * t * bend.Y + t * t * to.Y;
+                double dx = u * (bend.X - from.X) + t * (to.X - bend.X), dy = u * (bend.Y - from.Y) + t * (to.Y - bend.Y);
+                var k = half / Math.Sqrt(dx * dx + dy * dy);
+                left.Add($"{N(x + dy * k)},{N(y - dx * k)}");
+                right.Insert(0, $"{N(x - dy * k)},{N(y + dx * k)}");
+            }
+            var cap = $" A{N(half)},{N(half)} 0 0 1 ";
+            d.Append($"M{string.Join(" L", left)}{cap}{string.Join(" L", right)}{cap}{left[0]} Z ");
+        }
+        return new PathIcon
+        {
+            Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry), d.ToString()),
+            Width = 16,
+            Height = 16,
+        };
+    }
+
+    /// <summary>Claude's own spark, where Claude itself opens (Open with Claude): ten rays of two lengths from the centre, widening outwards (16×16).</summary>
     public static IconElement ClaudeIcon()
     {
         var d = new System.Text.StringBuilder("F1 ");
@@ -649,12 +683,12 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// Claude's spark for a busy button: Spin(true) turns it once every 1.6 s until Spin(false), which eases it back
+    /// Crew AI's swirl for a busy button: Spin(true) turns it once every 1.6 s until Spin(false), which eases it back
     /// upright from wherever it is. Nothing turns with Windows animations off.
     /// </summary>
-    public static (IconElement Icon, Action<bool> Spin) SpinningClaudeIcon(double size = 14)
+    public static (IconElement Icon, Action<bool> Spin) SpinningAiIcon(double size = 14)
     {
-        var icon = ClaudeIcon();
+        var icon = AiIcon();
         icon.Width = icon.Height = size;
         var rotate = new RotateTransform();
         icon.RenderTransform = rotate;

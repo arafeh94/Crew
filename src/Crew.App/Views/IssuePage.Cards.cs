@@ -298,7 +298,7 @@ public sealed partial class IssuePage
             CornerRadius = new CornerRadius(6),
             Background = Theme.Soft(P.Accent),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = ClaudeMark(14),
+            Child = AiMark(14),
         };
         var words = new StackPanel
         {

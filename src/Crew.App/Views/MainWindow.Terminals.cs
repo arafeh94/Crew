@@ -91,7 +91,7 @@ public sealed partial class MainWindow
     /// </summary>
     private Button FixButton(TerminalSession session)
     {
-        var fix = CrewButton(ClaudeIcon(), "Fix");
+        var fix = CrewButton(AiIcon(), "Fix");
         fix.Padding = new Thickness(8, 2, 8, 2);
         fix.MinHeight = 0;
         fix.VerticalAlignment = VerticalAlignment.Center;

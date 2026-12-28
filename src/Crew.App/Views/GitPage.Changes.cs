@@ -177,7 +177,7 @@ internal sealed partial class GitPage
                         Spacing = 8,
                         Children =
                         {
-                            ClaudeMark(13),
+                            AiMark(13),
                             new TextBlock { Text = "Task from Crew AI", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text2) },
                             new TextBlock { Text = "in " + turn.By, FontSize = 12, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
                         },

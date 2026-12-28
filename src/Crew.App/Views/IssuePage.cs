@@ -157,7 +157,7 @@ public sealed partial class IssuePage
     private Button PlanButton()
     {
         var plan = CrewButton("", "Plan with AI", primary: true);
-        var (icon, Spin) = SpinningClaudeIcon(); // turns while busy, then eases back upright
+        var (icon, Spin) = SpinningAiIcon(); // turns while busy, then eases back upright
 
         var label = new LiquidMorphText(PlanIdle, Theme.B(Theme.Current.OnAccent).Color);
         plan.Content = new StackPanel

@@ -274,7 +274,7 @@ internal sealed partial class GitPage
         var status = new TextBlock { FontSize = 12.5, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap };
         var rows = new StackPanel { Spacing = 2 };
         var discard = CrewButton("\uE711", "Discard", text: true);
-        var all = CrewButton(ClaudeIcon(), "Accept all");
+        var all = CrewButton(AiIcon(), "Accept all");
         var finish = CrewButton("\uE73E", "Finish", primary: true);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { discard, all, finish } };
         var actions = new Border { Child = buttons };

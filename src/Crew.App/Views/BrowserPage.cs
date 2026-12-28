@@ -111,7 +111,7 @@ public sealed class BrowserPage
         _back = ToolButton("\uE72B", "Back");
         _forward = ToolButton("\uE72A", "Forward");
         _reload = ToolButton("\uE72C", "Reload");
-        _ask = ToolButton(ClaudeMark(14), "Ask AI");
+        _ask = ToolButton(AiMark(14), "Ask AI");
         _console = ToolButton("\uE756", "Console");
         _devtools = ToolButton("\uEC7A", "DevTools");
         _back.Click += (_, _) => { if (Core?.CanGoBack == true) Core.GoBack(); };
@@ -149,7 +149,7 @@ public sealed class BrowserPage
                 Spacing = 6,
                 Children =
                 {
-                    ClaudeMark(12, accent: true),
+                    AiMark(12, accent: true),
                     new TextBlock { Text = "Crew AI", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.AccentText) },
                 },
             },

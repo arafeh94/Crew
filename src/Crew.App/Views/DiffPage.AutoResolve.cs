@@ -36,7 +36,7 @@ public sealed partial class DiffPage
     /// <summary>The menu's first item: Auto resolve with the model it runs, or Resume with the answers waiting.</summary>
     private MenuFlyoutItem AutoResolveItem(FrameworkElement at, AutoResolveJob job, bool resume, RelayAgentCli? cli)
     {
-        IconElement icon = resume ? new FontIcon { Glyph = "\uE768" } : ClaudeIcon();
+        IconElement icon = resume ? new FontIcon { Glyph = "\uE768" } : AiIcon();
         icon.Foreground = Theme.B(Theme.Current.AccentText);
         var waiting = AutoResolve.Waiting(AllThreads());
         return MenuItem(resume ? "Resume auto resolve" : "Auto resolve", icon, () =>
@@ -97,7 +97,7 @@ public sealed partial class DiffPage
         var model = new TextBlock { Text = $"Runs in a terminal with {cli.Short}, the model that reviews.", FontSize = 12, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap };
         var never = new CheckBox { Content = "Don't show this again" };
         var cancel = CrewButton("", "Cancel", text: true);
-        var start = CrewButton(ClaudeIcon(), "Start", primary: true);
+        var start = CrewButton(AiIcon(), "Start", primary: true);
         start.HorizontalAlignment = HorizontalAlignment.Right;
         var buttons = new Grid
         {

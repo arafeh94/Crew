@@ -74,7 +74,7 @@ internal sealed partial class GitPage
     private readonly TextBlock _commitMeta = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _cherry = CrewButton("", "Cherry-pick");
     private readonly Button _revert = CrewButton("", "Revert");
-    private readonly Button _explain = CrewButton(ClaudeIcon(), "Explain");
+    private readonly Button _explain = CrewButton(AiIcon(), "Explain");
     private readonly Button _wholeDiff = WholeButton(DiffPage.WholeFile);
     /// <summary>Every file back to how it was at the picked commit (not on the newest: they are that already).</summary>
     private readonly Button _restore = CrewButton("\uE777", "Restore");
@@ -634,7 +634,7 @@ internal sealed partial class GitPage
         var title = new TextBox { Header = "Title", Text = d.Title ?? (issue is { } i ? IssueFlow.PrTitle(i.Key, i.Topic) : b?.Subject ?? branch) };
         var body = new TextBox { Header = "Description", Text = d.Body ?? (issue is { } j ? $"Jira: {_host.Settings.IssueUrl(j.Key)}" : ""), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150 };
         var draft = new CheckBox { Content = "Draft", IsChecked = d.Draft };
-        var write = CrewButton(ClaudeIcon(), "Write with AI");
+        var write = CrewButton(AiIcon(), "Write with AI");
         var create = CrewButton("", "Create PR", primary: true);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { create, write, draft } };
         // One width for the whole box (a flyout is at most 456 wide): a long branch name, on either side, is cut short

@@ -89,7 +89,7 @@ public sealed partial class DiffPage
     private Button ReviewButton()
     {
         var b = CrewButton("", ReviewIdle, primary: true);
-        var (icon, spin) = SpinningClaudeIcon(); // turns while Claude works, then eases back upright
+        var (icon, spin) = SpinningAiIcon(); // turns while Claude works, then eases back upright
         _reviewSpin = spin;
         b.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, _reviewLabel } };
         b.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -520,7 +520,7 @@ public sealed partial class DiffPage
 
     private static Border Avatar(double size)
     {
-        var icon = (FrameworkElement)ClaudeIcon();
+        var icon = (FrameworkElement)AiIcon();
         icon.Width = icon.Height = size * 0.58;
         if (icon is IconElement ie) ie.Foreground = Theme.B(Theme.Current.OnAccent);
         return new Border

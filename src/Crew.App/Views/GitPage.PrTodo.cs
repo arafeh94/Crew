@@ -123,7 +123,7 @@ internal sealed partial class GitPage
         var rows = new StackPanel { Spacing = 4 };
         _todoLists[threadId] = rows;
         foreach (var r in RowsOf(turn)) rows.Children.Add(TodoRowView(repo, threadId, number, r));
-        var all = CrewButton(ClaudeIcon(), "Fix all", primary: true);
+        var all = CrewButton(AiIcon(), "Fix all", primary: true);
         all.Click += (_, _) => FixAll(repo, threadId);
         var again = IconButton("\uE72C", "Read again");
         again.Click += async (_, _) => await ReadTodoAgainAsync(repo, threadId);
@@ -165,7 +165,7 @@ internal sealed partial class GitPage
         var text = new TextBlock { Text = row.Text.Trim(), FontSize = 12.5, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
         var mark = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
         var markBack = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 1), Child = mark, VerticalAlignment = VerticalAlignment.Top };
-        var fix = CrewButton(ClaudeIcon(), "Fix", text: true);
+        var fix = CrewButton(AiIcon(), "Fix", text: true);
         var reply = CrewButton("\uE97A", "Reply", text: true);
         var resolve = CrewButton("\uE73E", "Resolve", text: true);
         fix.Click += (_, _) => FixComment(repo, threadId, number, row.Thread);
