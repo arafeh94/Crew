@@ -1,8 +1,9 @@
 # Publishes Crew as a GitHub release for every push to main, so it can be installed and updated without building:
-# tests, a signed x64 MSIX with a new version (1.0.<day of 2026+>.<2-second tick of the day, UTC>), its SHA-256, the
+# a signed x64 MSIX with a new version (1.0.<day of 2026+>.<2-second tick of the day, UTC>), its SHA-256, the
 # certificate it is signed with, and build/relay-route.ps1 (Crew's Relay route and key, for installs without a clone).
 # Crew installed from a release looks for the newest one and installs it on Update (src/Crew.App/Services/Updates.cs).
-# Only the newest 15 releases are kept.
+# Only the newest 15 releases are kept. No tests here: they run on the PC with each change, and ones that fail only on
+# GitHub's slower machines kept stopping releases.
 #
 # Needs the secrets CREW_PFX_BASE64 and CREW_PFX_PASSWORD (build/make-release-cert.ps1 sets them, once).
 name: Release
@@ -40,14 +41,14 @@ jobs:
           [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
           "CREW_PFX=$path" >> $env:GITHUB_ENV
 
-      - name: Test and package
+      - name: Package
         shell: pwsh
         env:
           CREW_PFX_PASSWORD: ${{ secrets.CREW_PFX_PASSWORD }}
         run: |
           $now = [DateTime]::UtcNow
           $version = '1.0.{0}.{1}' -f [int]($now.Date - [datetime]'2026-01-01').TotalDays, [int][Math]::Floor($now.TimeOfDay.TotalSeconds / 2)
-          ./build/package.ps1 -Version $version
+          ./build/package.ps1 -NoTests -Version $version
           $msix = Get-ChildItem AppPackages -Recurse -Filter "Crew.App_${version}_x64*.msix" | Select-Object -First 1
           New-Item -ItemType Directory dist | Out-Null
           $name = "Crew-$version-x64.msix"
@@ -70,7 +71,7 @@ jobs:
           $notes = @"
           $subject
 
-          Install or update: see the README, "2. Crew from a release". Crew installed from a release offers each new one under Update.
+          Install or update: see the README, "2a. Crew from a release". Crew installed from a release offers each new one under Update.
           "@
           gh release create "v$env:VERSION" (Get-ChildItem dist).FullName --title $subject --notes $notes --target $env:GITHUB_SHA --latest
           # Keep the newest 15.

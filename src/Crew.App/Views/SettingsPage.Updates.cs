@@ -8,8 +8,8 @@ namespace Crew.App.Views;
 public sealed partial class SettingsPage
 {
     /// <summary>
-    /// Settings → General → About: the installed version and, when GitHub has newer commits, Update. It looks again
-    /// (git fetch) each time the page opens, and on Check now. Update always installs GitHub's version,
+    /// Settings → General → About: the installed version and, when the place it came from (GitHub or My Apps) has a newer one,
+    /// Update. It looks again each time the page opens, and on Check now. Update always installs GitHub's version,
     /// whatever the clone holds.
     /// </summary>
     private SettingRow AboutRow(Button setup)
@@ -26,7 +26,7 @@ public sealed partial class SettingsPage
         {
             row.Label.Text = "Crew " + (App.Version() ?? "(not installed)");
             var s = Updates.Status;
-            row.Help.Text = Updates.Source is null && !Updates.FromRelease ? ""
+            row.Help.Text = Updates.Origin == Crew.Core.Updates.UpdateOrigin.None ? ""
                 : Updates.Error is not null ? "Couldn't look for updates"
                 : s is null ? "Looking for updates…"
                 : s.Behind == 0 ? s.Relay is { } relay ? $"Relay {relay} is out" : "Up to date"
@@ -34,7 +34,7 @@ public sealed partial class SettingsPage
                 : $"{s.Behind} new change{(s.Behind == 1 ? "" : "s")} on GitHub";
             row.Help.Visibility = row.Help.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             update.Visibility = s is { Ready: true } && Updates.Error is null ? Visibility.Visible : Visibility.Collapsed;
-            check.Visibility = Updates.Source is null && !Updates.FromRelease ? Visibility.Collapsed : Visibility.Visible;
+            check.Visibility = Updates.Origin == Crew.Core.Updates.UpdateOrigin.None ? Visibility.Collapsed : Visibility.Visible;
         }
         void Changed() => row.Root.DispatcherQueue?.TryEnqueue(Show);
         check.Click += async (_, _) =>

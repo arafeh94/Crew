@@ -58,6 +58,11 @@
     <ProjectReference Include="..\Crew.Core\Crew.Core.csproj" />
   </ItemGroup>
 
+  <!-- Where this build is installed from, for its updates (Services\Updates.cs): github or myapps, from build\package.ps1. -->
+  <ItemGroup Condition="'$(CrewFrom)' != ''">
+    <AssemblyMetadata Include="InstalledFrom" Value="$(CrewFrom)" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectCapability Include="Msix" />
   </ItemGroup>

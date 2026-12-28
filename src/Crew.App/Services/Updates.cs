@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Crew.Core.Git;
 using Crew.Core.Updates;
 
@@ -10,10 +11,12 @@ namespace Crew.App.Services;
 /// - installed from a clone (build\package.ps1 -Install wrote source.json): new commits on origin/main (git fetch only);
 ///   Update runs build\update.ps1: take GitHub's main whatever the clone holds (its own work is kept aside),
 ///   package.ps1 -Install, start Crew again.
-/// - installed from a GitHub release (no source.json): the latest release; Update downloads its MSIX, checks it
+/// - installed from My Apps (the build says so): My Apps' newest version; Update asks My Apps to install it, which closes
+///   Crew and starts it again (<see cref="MyAppsDoor"/>).
+/// - installed from a GitHub release: the latest release; Update downloads its MSIX, checks it
 ///   against its SHA-256 and installs it, then starts Crew again.
-/// Relay has no updater of its own: when it has a newer release, Update installs that too (<see cref="RelayReleases"/>), in
-/// its own task beside Crew's. When only Relay is behind, Crew stays open.
+/// Relay has no updater of its own: when it has a newer release, Update installs that too, from where Relay came from:
+/// My Apps, or GitHub (<see cref="RelayReleases"/>, in its own task beside Crew's). When only Relay is behind, Crew stays open.
 /// </summary>
 public static class Updates
 {
@@ -34,13 +37,22 @@ public static class Updates
     /// <summary>The clone Crew was installed from; null when it wasn't installed with build\package.ps1 -Install.</summary>
     public static UpdateSource? Source => UpdateSource.Load(SourcePath);
 
-    /// <summary>Installed from a GitHub release: no clone to pull, so updates come from the releases.</summary>
-    public static bool FromRelease => Source is null && Installed is not null;
+    /// <summary>Where Crew was installed from, and so where its updates come from.</summary>
+    public static UpdateOrigin Origin => UpdateOrigins.Of(Built, Source is not null, Installed is not null);
+
+    private static readonly string? Built = typeof(Updates).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "InstalledFrom")?.Value;
 
     private static Version? Installed => App.Version() is { } v && Version.TryParse(v, out var x) ? x : null;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private static readonly ReleaseChecker Releases = new(Http);
+    private static readonly MyAppsReleases Store = new(Http);
     private static Release? _release;
+    /// <summary>The version that asked My Apps for a newer one: a start with another version says that it worked.</summary>
+    private static string AskedPath => Path.Combine(Paths.LocalState, "update-asked.txt");
+    private static int _asking;
+
+    /// <summary>Relay's own setup is only in My Apps; a GitHub release has a zip.</summary>
+    private static bool RelayFromMyApps => File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay", "app", "RelaySetup.exe"));
 
     private const string RelayTask = "Crew relay update";
     private static readonly RelayReleases Relays = new(Http);
@@ -63,27 +75,30 @@ public static class Updates
     {
         ReportLastRun();
         _ = ReportRelayAsync();
+        // My Apps can update Crew too, also at a click there: not while a terminal runs.
+        Terminals.Changed += () => MyAppsDoor.Busy(Terminals.RunningCount > 0);
         Terminals.AllDone += () =>
         {
             if (!WaitingForTerminals) return;
             WaitingForTerminals = false;
             App.RunOnUi(() => { if (Run() is { } why) Toasts.ShowText("Couldn't update Crew", why); });
         };
-        if (Source is null && !FromRelease) { Log.Write("updates: not installed from a clone or a release, so no update checks"); return; }
+        if (Origin == UpdateOrigin.None) { Log.Write("updates: not installed from a clone, a release or My Apps, so no update checks"); return; }
+        Log.Write("updates: from " + Origin);
         _timer = new Timer(_ => _ = CheckAsync(notify: true), null, TimeSpan.FromMinutes(1), Every);
     }
 
     /// <param name="notify">Show the Windows notification when there is a new commit to install.</param>
     public static async Task CheckAsync(bool notify = false)
     {
-        if (Source is null && !FromRelease) return;
+        if (Origin == UpdateOrigin.None) return;
         await Gate.WaitAsync();
         try
         {
-            if (Source is { } clone) Status = await Checker.CheckAsync(clone, CancellationToken.None);
+            if (Origin == UpdateOrigin.Clone) Status = await Checker.CheckAsync(Source!, CancellationToken.None);
             else
             {
-                _release = await Releases.LatestAsync(CancellationToken.None);
+                _release = Origin == UpdateOrigin.MyApps ? await Store.LatestAsync(MyAppsReleases.Crew, CancellationToken.None) : await Releases.LatestAsync(CancellationToken.None);
                 Status = ReleaseChecker.StatusOf(_release, Installed!);
             }
             Error = null;
@@ -108,8 +123,14 @@ public static class Updates
     private static async Task<string?> NewerRelayAsync()
     {
         if (File.Exists(RelayScriptPath)) return null; // being installed
-        try { return await Relays.NewerAsync(Crew.Core.Ai.RelayClient.DefaultEndpoint, CancellationToken.None); }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        try
+        {
+            var relay = Crew.Core.Ai.RelayClient.DefaultEndpoint;
+            if (!RelayFromMyApps) return await Relays.NewerAsync(relay, CancellationToken.None);
+            if (RelayReleases.InstalledOf(await Http.GetStringAsync(new Uri(relay, "/health"))) is not { } installed) return null;
+            return await Store.LatestAsync(MyAppsReleases.Relay, CancellationToken.None) is { } r && r.Version > installed ? "v" + r.Version : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             Log.Write("updates: relay: " + ex.Message);
             return null;
@@ -120,6 +141,7 @@ public static class Updates
     private static string? StartRelay()
     {
         if (Status?.Relay is not { } tag) return null;
+        if (RelayFromMyApps) return null; // My Apps does it (AskMyApps); when Crew closes now it is offered again
         try
         {
             File.Delete(RelayResultPath);
@@ -169,6 +191,7 @@ public static class Updates
         // Only Relay is behind: Crew stays open.
         if (Status is { Behind: 0, Relay: not null } only)
         {
+            if (RelayFromMyApps) return AskMyApps(crew: false);
             if (StartRelay() is { } relayWhy) return relayWhy;
             Status = only with { Relay = null };
             Changed?.Invoke();
@@ -183,7 +206,8 @@ public static class Updates
             return running == 1 ? "Crew updates when the running terminal finishes." : $"Crew updates when the {running} running terminals finish.";
         }
         WaitingForTerminals = false;
-        if (FromRelease) return RunRelease();
+        if (Origin == UpdateOrigin.MyApps) return AskMyApps(crew: true);
+        if (Origin == UpdateOrigin.GitHub) return RunRelease();
         if (Source is not { } source) return "Crew wasn't installed with build\\package.ps1 -Install, so it can't update itself.";
         var script = Path.Combine(source.Repo, "build", "update.ps1");
         if (!File.Exists(script)) return $"{script} is missing.";
@@ -197,6 +221,39 @@ public static class Updates
         Log.Write("updates: started " + script);
         StartRelay();
         App.Quit();
+        return null;
+    }
+
+    /// <summary>
+    /// Update for what came from My Apps: Relay first when it is behind, then Crew, which My Apps closes and starts again. Crew
+    /// goes on working meanwhile. Returns why it can't start, or null; what goes wrong later is a notification.
+    /// </summary>
+    private static string? AskMyApps(bool crew)
+    {
+        if (crew && Status is not { Behind: > 0 }) return "There's no newer Crew in My Apps.";
+        if (!MyAppsDoor.Here) return "My Apps isn't on this PC any more. Get it at " + MyAppsReleases.Server + ".";
+        if (Interlocked.Exchange(ref _asking, 1) == 1) return "My Apps is already on it.";
+        var relay = RelayFromMyApps ? Status?.Relay : null;
+        Log.Write("updates: asking My Apps for" + (relay is null ? "" : " Relay " + relay) + (crew ? " Crew " + Status!.Version : ""));
+        Toasts.ShowText(crew ? "Updating Crew" : "Updating Relay", crew ? "My Apps is getting the new version. Crew restarts when it's ready." : $"My Apps is getting {relay}.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (relay is not null)
+                {
+                    if (await MyAppsDoor.UpdateAsync(MyAppsReleases.Relay) is { } why) Toasts.ShowText("Relay wasn't updated", why, opensSettings: true);
+                    else if (Status is { } s) { Status = s with { Relay = null }; Changed?.Invoke(); if (!crew) Toasts.ShowText("Relay updated", $"Now on {relay}."); }
+                }
+                if (!crew) return;
+                File.WriteAllText(AskedPath, App.Version() ?? "");
+                var failed = await MyAppsDoor.UpdateAsync(MyAppsReleases.Crew); // on success Crew is closed in here
+                File.Delete(AskedPath);
+                if (failed is not null) Toasts.ShowText("Crew wasn't updated", failed, opensSettings: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("updates: My Apps: " + ex.Message); }
+            finally { Interlocked.Exchange(ref _asking, 0); }
+        });
         return null;
     }
 
@@ -277,6 +334,12 @@ public static class Updates
     {
         try
         {
+            if (File.Exists(AskedPath))
+            {
+                var was = File.ReadAllText(AskedPath);
+                File.Delete(AskedPath);
+                if (was != (App.Version() ?? "")) Toasts.ShowText("Crew updated", $"Now on version {App.Version() ?? "?"}.");
+            }
             if (!File.Exists(ResultPath)) return;
             var lines = File.ReadAllLines(ResultPath);
             File.Delete(ResultPath);

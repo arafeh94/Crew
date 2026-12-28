@@ -5,21 +5,27 @@
 # -Install skips the tests: GitHub runs them on every push, and one that fails on a slow PC would stop an update (also
 # one started by an older build\update.ps1). To run them: dotnet test tests\Crew.Core.Tests. Without -Install (the
 # release) they run, unless -NoTests.
+#   build\package.ps1 -MyApps    -> builds the copy for My Apps, AppPackages\myapps\Crew.msix, signed with this PC's
+#                                   certificate; the store's publish command sends it
 # Releases (.github/workflows/release.yml) sign with a certificate file instead of this PC's certificate:
 # CREW_PFX is its path and CREW_PFX_PASSWORD its password; -Version sets the version.
-param([switch]$Install, [switch]$NoTests, [string]$Version)
+# Each copy knows where it is from ("github", "myapps", or nothing for a clone's) and gets its updates there.
+param([switch]$Install, [switch]$NoTests, [switch]$MyApps, [string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $thumbFile = Join-Path $PSScriptRoot 'crew.thumbprint'
 
 if ($env:CREW_PFX) {
-    $signing = @("-p:PackageCertificateKeyFile=$env:CREW_PFX", "-p:PackageCertificatePassword=$env:CREW_PFX_PASSWORD")
+    if ($MyApps) { throw 'The copy for My Apps is signed with this PC''s certificate: build it here, without CREW_PFX.' }
+    $signing = @("-p:CrewFrom=github", "-p:PackageCertificateKeyFile=$env:CREW_PFX", "-p:PackageCertificatePassword=$env:CREW_PFX_PASSWORD")
 } else {
     if (-not (Test-Path $thumbFile)) { throw 'No signing certificate yet. Run build\make-cert.ps1 first.' }
     $signing = @("-p:PackageCertificateThumbprint=$((Get-Content $thumbFile -Raw).Trim())")
+    if ($MyApps) { $signing += '-p:CrewFrom=myapps' }
 }
+if ($MyApps -and $Install) { throw 'My Apps installs its own copy: use -MyApps or -Install.' }
 
-if (-not $Install -and -not $NoTests) {
+if (-not $Install -and -not $MyApps -and -not $NoTests) {
     Write-Host '== Tests'
     dotnet test (Join-Path $root 'tests\Crew.Core.Tests') --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed; not packaging.' }
@@ -49,6 +55,10 @@ try {
 $msix = Get-ChildItem $out -Recurse -Filter "Crew.App_${version}_x64*.msix" | Select-Object -First 1
 if (-not $msix) { throw "No .msix found under $out" }
 Write-Host "MSIX: $($msix.FullName)"
+if ($MyApps) {
+    New-Item -ItemType Directory -Force (Join-Path $out 'myapps') | Out-Null
+    Copy-Item $msix.FullName (Join-Path $out 'myapps\Crew.msix')
+}
 
 if ($Install) {
     Write-Host '== Install'

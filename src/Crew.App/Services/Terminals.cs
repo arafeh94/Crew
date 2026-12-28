@@ -254,6 +254,7 @@ public static class Terminals
         lock (Sessions) Sessions.Add(session);
         session.Changed += () => { if (!session.Running && RunningCount == 0) AllDone?.Invoke(); };
         session.Changed += () => Changed?.Invoke();
+        MyAppsDoor.Busy(RunningCount > 0); // Changed says it from here on (Updates.Start)
         App.RunOnUi(() => App.OpenTerminal(session, show));
         return null;
     }
