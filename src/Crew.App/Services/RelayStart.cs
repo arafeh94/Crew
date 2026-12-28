@@ -118,7 +118,7 @@ internal sealed class RelayStart
             var why = ex switch
             {
                 OutsideException or RelayStartException => ex.Message,
-                HttpRequestException when Now.Part == Part.Download => "My Apps can't be reached. Check the internet connection, then press Retry.",
+                HttpRequestException when Now.Part == Part.Download => "Relay can't be downloaded. Check the internet connection, then press Retry.",
                 _ => ex.Message,
             };
             Set(new(backTo, Now.Part, Problem: why));
@@ -129,7 +129,7 @@ internal sealed class RelayStart
 
     private async Task<(string File, string Arguments)> DownloadAsync(string folder, CancellationToken ct)
     {
-        var setup = await new MyAppsReleases(Http).SetupAsync(MyAppsReleases.Relay, ct) ?? throw new RelayStartException("My Apps has no Relay that Crew can check. Update Crew, then try again.");
+        var setup = await new MyAppsReleases(Http).SetupAsync(MyAppsReleases.Relay, ct) ?? throw new RelayStartException("There is no Relay that Crew can check. Update Crew, then try again.");
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, "RelaySetup.exe");
         using var res = await Http.GetAsync(setup.Url, HttpCompletionOption.ResponseHeadersRead, ct);

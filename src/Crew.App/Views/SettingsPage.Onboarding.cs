@@ -319,7 +319,7 @@ public sealed partial class SettingsPage
     {
         yield return new Step(Onboarding.Ai, "\uE99A", "Relay", "Crew uses Relay for AI",
             "Relay is a small free app that connects Crew to the AI on this PC, such as Claude or Codex. Crew needs it for Ask AI, reviews and summaries. "
-                + (RelayStart.Here ? "It is on this PC, so Setup only connects it." : "Setup installs it from My Apps for you."),
+                + (RelayStart.Here ? "It is on this PC, so Setup only connects it." : "Setup downloads and installs it for you."),
             () => Relay().Root,
             () =>
             {

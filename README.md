@@ -40,7 +40,7 @@ offers **Install**, which installs them in a Terminal tab, signs you in to each 
 
 ### 1. Relay (required, Crew sets it up)
 
-The first screen of Crew's setup does this: **Setup** installs Relay from My Apps when it is missing, makes Crew's key, and finds the AI on this PC.
+The first screen of Crew's setup does this: **Setup** downloads and installs Relay when it is missing, makes Crew's key, and finds the AI on this PC.
 With no AI signed in, it offers Claude, Codex or a free model, and installs the one you pick. To install Relay yourself instead, go on here.
 
 Install the latest [Relay release](https://github.com/arafeh94/relay/releases/latest) with its installer (no Rust or

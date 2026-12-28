@@ -112,7 +112,7 @@ public static class RelaySetup
     public static string Connect(string root, string keyName, bool start) => """
         $relay = Join-Path @ROOT 'bin\relay.cmd'
         if (-not (Test-Path -LiteralPath $relay)) { $relay = Join-Path @ROOT 'bin\relay.exe' }
-        if (-not (Test-Path -LiteralPath $relay)) { throw 'Relay is not where it should be. Install it again from My Apps.' }
+        if (-not (Test-Path -LiteralPath $relay)) { throw 'Relay is not where it should be. Install it again.' }
         @START$ErrorActionPreference = 'Continue' # what Relay says besides the key goes to stderr
         $key = & $relay key add @NAME 2>$null | Select-Object -First 1
         $ErrorActionPreference = 'Stop'
