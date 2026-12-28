@@ -7,7 +7,7 @@ namespace Crew.Core.Runs;
 /// <summary>What runs a file: its type's program (or a database, for .sql).</summary>
 public static class RunKinds
 {
-    public const string Python = "python", Node = "node", PowerShell = "powershell", Cmd = "cmd", Shell = "shell", Go = "go", Sql = "sql";
+    public const string Python = "python", Node = "node", PowerShell = "powershell", Cmd = "cmd", Shell = "shell", Go = "go", Rust = "rust", Sql = "sql";
 
     /// <summary>The kind a file runs as, by its extension (null: Crew doesn't run it).</summary>
     public static string? Of(string rel) => Path.GetExtension(rel).ToLowerInvariant() switch
@@ -18,6 +18,7 @@ public static class RunKinds
         ".bat" or ".cmd" => Cmd,
         ".sh" => Shell,
         ".go" => Go,
+        ".rs" => Rust,
         ".sql" => Sql,
         _ => null,
     };
@@ -30,6 +31,7 @@ public static class RunKinds
         Cmd => "Batch",
         Shell => "Shell",
         Go => "Go",
+        Rust => "Rust",
         Sql => "SQL",
         _ => kind,
     };

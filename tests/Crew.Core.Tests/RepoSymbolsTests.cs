@@ -78,7 +78,6 @@ public class RepoSymbolsTests : IDisposable
             Line("else: x = 1"),
             Line("const int limit = 3;", "a.c"), // C: the type, not the name
             Line("var timeout int", "main.go"),
-            Line("static mut COUNTER: u32 = 0;", "src/lib.rs"),
             Line("key: a => b", "web/a.ts"),
             Line("x == 1"),
             Line("if x = 1"),

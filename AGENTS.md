@@ -143,6 +143,8 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
   `DiffView/src` and commit `DiffView/dist` (Crew ships the bundle, not `node_modules`).
+  Ctrl+click in Rust is worked out in Crew.Core (`CodeLookup.Rust.cs`, `RustCode.cs`, `RustScope.cs`), without
+  rust-analyzer; the other languages' in the page and `CodeLookup.cs`.
 
 ## UI rules
 

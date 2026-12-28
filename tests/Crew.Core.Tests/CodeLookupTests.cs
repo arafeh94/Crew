@@ -144,7 +144,7 @@ public class CodeLookupTests
         var texts = await new CodeLookup(git).TextsAsync("repo", "", ["a.py", "b.py"], CancellationToken.None);
         Assert.Equal("one\n\nx: int", texts["a.py"]);
         Assert.Equal("two", texts["b.py"]);
-        Assert.Equal("grep -I -n -e  -- :(literal)a.py :(literal)b.py", Assert.Single(git.Ran));
+        Assert.Equal("grep -I -n --untracked -e  -- :(literal)a.py :(literal)b.py", Assert.Single(git.Ran));
     }
 
     private sealed class Canned(Func<IReadOnlyList<string>, string> answer) : IGitRunner

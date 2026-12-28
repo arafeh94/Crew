@@ -661,7 +661,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             var info = Crew.Core.Projects.ProjectDetector.Detect(repo);
             var manager = Crew.Core.Projects.ProjectRuns.Manager(repo, settings, File.Exists, Read(Path.Combine(repo, "package.json")));
             var run = Crew.Core.Projects.ProjectRuns.GuessRun(repo, info, Read, manager,
-                info.Is(Crew.Core.Projects.ProjectKinds.DotNet) ? Crew.Core.Projects.ProjectRuns.DotNetProjects(repo) : null);
+                Crew.Core.Projects.ProjectRuns.ProjectFiles(repo, info));
             return new Crew.Core.Projects.ProjectRunCall.Found(run, Crew.Core.Projects.ProjectRuns.GuessTest(repo, info, Read, manager));
         }, ct);
         OnUi(() =>

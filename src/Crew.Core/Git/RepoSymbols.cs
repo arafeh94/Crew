@@ -20,8 +20,11 @@ public static partial class RepoSymbols
     /// <summary>Definitions read at most (a huge repo's rest is left out).</summary>
     public const int MaxSymbols = 50_000;
 
-    private const string Modifiers = "export|default|async|public|private|protected|internal|static|sealed|abstract|partial|final|override|virtual|readonly|pub|open|data|inline|unsafe|extern";
-    private const string Classes = "class|interface|enum|struct|record|trait|object";
+    private const string Modifiers = "export|default|async|public|private|protected|internal|static|sealed|abstract|partial|final|override|virtual|readonly|pub|pub[(][^)]*[)]|open|data|inline|unsafe|extern|extern \"[^\"]*\"|const";
+    private const string Classes = "class|interface|enum|struct|record|trait|object|type|union|macro_rules!";
+
+    /// <summary>Words that define something in Rust only (elsewhere `type` and `union` start other lines too).</summary>
+    private static readonly HashSet<string> RustOnly = new(StringComparer.Ordinal) { "type", "union", "macro_rules!" };
     private const string Functions = "def|function|fn|func|fun";
 
     /// <summary>The code files looked in: prose (Markdown, text) has lines that start with "class" or "def" too.</summary>
@@ -42,7 +45,7 @@ public static partial class RepoSymbols
     /// </summary>
     public static IReadOnlyList<string> VariablePatterns =>
     [
-        "^((export|pub)[[:space:]]+)?(const|let|var|val|static)[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*",
+        "^((export|pub|pub[(][^)]*[)])[[:space:]]+)?(const|let|var|val|static|static[[:space:]]+mut)[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*",
         "^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(:[^=]*)?=[^=>]",
     ];
 
@@ -50,7 +53,7 @@ public static partial class RepoSymbols
     public static IReadOnlyList<string> Args() =>
         ["grep", "-z", "-n", "--column", "-I", "--untracked", "--no-color", "-E", "-e", Pattern, .. VariablePatterns.SelectMany(p => new[] { "-e", p }), "--", .. CodeFiles];
 
-    [GeneratedRegex(@"^(?:(?:export|pub)\s+)?(?:const|let|var|val|static)\s+(?<name>[A-Za-z_$][\w$]*)(?<rest>.*)$")]
+    [GeneratedRegex(@"^(?:(?:export|pub(?:\([^)]*\))?)\s+)?(?:const|let|var|val|static(?:\s+mut)?)\s+(?<name>[A-Za-z_$][\w$]*)(?<rest>.*)$")]
     private static partial Regex DeclarationRx();
 
     [GeneratedRegex(@"^(?<name>[A-Za-z_]\w*)(?<rest>\s*(?::[^=]*)?=(?![=>]).*)$")]
@@ -82,9 +85,11 @@ public static partial class RepoSymbols
                 if (Variable(h) is { } v) found.Add(v);
                 continue;
             }
+            var word = m.Groups["kw"].Value;
+            if (RustOnly.Contains(word) && !CodeLookup.IsRust(h.Path)) continue;
             var rest = m.Groups["rest"].Value.TrimStart();
             if (rest.Length > 0 && !"(:{<=[;".Contains(rest[0]) && !Regex.IsMatch(rest, @"^(extends|implements|where|with|of)\b")) continue;
-            var kind = m.Groups["kw"].Value is "def" or "function" or "fn" or "func" or "fun" ? SymbolKind.Function : SymbolKind.Class;
+            var kind = word is "def" or "function" or "fn" or "func" or "fun" or "macro_rules!" ? SymbolKind.Function : SymbolKind.Class;
             found.Add(new RepoSymbol(m.Groups["name"].Value, kind, h.Path, h.Line, h.Text.Trim(), m.Groups["name"].Index + 1));
         }
         return found;

@@ -1512,12 +1512,14 @@ function askCrew(model, question) {
   else if (doc) [left, from] = [false, doc.file?.path ?? doc.path];
   else if (info) [left, from] = [info.left, info.path];
   else return Promise.resolve(null);
-  const key = `${model.uri}|${doc || info?.doc ? docGen : ''}|${JSON.stringify(question)}`;
+  // A Rust file is read whole, as it's on screen: an edit asks again (a Go to of the old text would be off).
+  const rust = model.getLanguageId() === 'rust';
+  const key = `${model.uri}|${doc || info?.doc ? docGen : ''}|${rust ? model.getAlternativeVersionId() : ''}|${JSON.stringify(question)}`;
   if (!asked.has(key)) {
     asked.set(key, new Promise((resolve) => {
       const req = ++defReq;
       defWaiting.set(req, resolve);
-      send({ ...question, req, left, from, ...(question.type === 'define' ? { imports: importsOf(model) } : {}) });
+      send({ ...question, req, left, from, ...(rust ? { text: model.getValue(monaco.editor.EndOfLinePreference.LF) } : question.type === 'define' ? { imports: importsOf(model) } : {}) });
       setTimeout(() => { if (defWaiting.delete(req)) resolve(null); }, 15000);
     }).then((found) => found && { ...found, left, from }));
   }
@@ -1564,6 +1566,26 @@ monaco.languages.registerDefinitionProvider(LOOKED_UP, {
   },
 });
 
+/*
+ * Rust: what a name means depends on where it is (each type has its own new), so Crew reads it at its line and column
+ * (CodeLookup.Rust.cs): a variable, a path through the modules and `use` lines, a method or a field of its type.
+ */
+const RUST_NOT_NAMES = new Set(['self', 'super', 'crate', 'fn', 'let', 'mut', 'pub', 'use', 'mod', 'impl', 'struct', 'enum', 'trait', 'type',
+  'const', 'static', 'match', 'if', 'else', 'for', 'while', 'loop', 'return', 'as', 'in', 'move', 'ref', 'where', 'async', 'await', 'dyn', 'unsafe',
+  'break', 'continue', 'true', 'false']);
+monaco.languages.registerDefinitionProvider('rust', {
+  async provideDefinition(model, position) {
+    const w = model.getWordAtPosition(position);
+    if (!w || !NAME.test(w.word) || RUST_NOT_NAMES.has(w.word)) return null;
+    const found = await askCrew(model, { type: 'define', name: w.word, before: '', line: position.lineNumber, column: w.startColumn });
+    if (!found || model.isDisposed()) return null;
+    const m = found.path === found.from ? model : foreignModel(found, found.left, w.word, 'Definition');
+    const line = Math.min(Math.max(1, found.line), m.getLineCount());
+    const at = m.getLineContent(line).search(new RegExp(`\\b${w.word}\\b`));
+    return definitionAt(m, new monaco.Range(line, at + 1 || 1, line, (at + 1 || 1) + (at >= 0 ? w.word.length : 0)));
+  },
+});
+
 /** The class a method's definition on this line belongs to ('' for a function, or any other line). */
 function classAround(model, line) {
   const text = model.getLineContent(line);
@@ -1579,11 +1601,12 @@ function classAround(model, line) {
 
 // Ctrl+click on a definition itself (Monaco goes to its references then): the one place it's used opens; several are
 // listed in Monaco's own list, under the line.
-monaco.languages.registerReferenceProvider(LOOKED_UP, {
+monaco.languages.registerReferenceProvider([...LOOKED_UP, 'rust'], {
   async provideReferences(model, position) {
     const w = model.getWordAtPosition(position);
-    if (!w || !NAME.test(w.word) || NOT_NAMES.has(w.word)) return null;
-    const found = await askCrew(model, { type: 'usages', name: w.word, owner: classAround(model, position.lineNumber) });
+    const rust = model.getLanguageId() === 'rust';
+    if (!w || !NAME.test(w.word) || (rust ? RUST_NOT_NAMES : NOT_NAMES).has(w.word)) return null;
+    const found = await askCrew(model, { type: 'usages', name: w.word, owner: rust ? '' : classAround(model, position.lineNumber), ...(rust ? { line: position.lineNumber, column: w.startColumn } : {}) });
     const out = [];
     for (const f of found?.files ?? []) {
       const m = f.path === found.from ? model : foreignModel(f, found.left, w.word, 'Usage');

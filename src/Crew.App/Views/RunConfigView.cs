@@ -43,6 +43,7 @@ internal sealed class RunConfigView : ITabPage
             RunKinds.PowerShell => More(ProgramName(c.Interpreter, "powershell")),
             RunKinds.Shell => More(ProgramName(c.Interpreter, "bash")),
             RunKinds.Go => More("go run"),
+            RunKinds.Rust => More("cargo"),
             _ => More(RunKinds.Label(c.Kind)),
         };
     }

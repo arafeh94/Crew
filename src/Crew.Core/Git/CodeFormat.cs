@@ -48,7 +48,7 @@ public static class CodeFormat
             if (onPath("npx") is { } npx) return new Formatter("Prettier", npx, ["--yes", "prettier", "--stdin-filepath", rel], Downloads: true);
             return null;
         }
-        if (ext is ".rs" && onPath("rustfmt") is { } rustfmt) return new Formatter("rustfmt", rustfmt, ["--emit", "stdout", "--edition", "2021"]);
+        if (ext is ".rs" && onPath("rustfmt") is { } rustfmt) return new Formatter("rustfmt", rustfmt, ["--emit", "stdout", "--edition", Projects.RustProject.Edition(repo, rel, read)]);
         if (ext is ".go" && onPath("gofmt") is { } gofmt) return new Formatter("gofmt", gofmt, []);
         return null;
     }

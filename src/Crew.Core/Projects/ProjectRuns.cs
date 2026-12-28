@@ -171,7 +171,7 @@ public static class ProjectRuns
             return NodeProject.ScriptCommand(manager, "test");
         if (info.Is(ProjectKinds.DotNet)) return "dotnet test";
         if (info.Is(ProjectKinds.Go)) return "go test ./...";
-        if (info.Is(ProjectKinds.Rust)) return "cargo test";
+        if (info.Is(ProjectKinds.Rust)) return RustProject.GuessTest(read(Path.Combine(repo, "Cargo.toml")));
         return "";
     }
 
@@ -193,8 +193,8 @@ public static class ProjectRuns
     /// in the browser as it is. Null when there's nothing to guess.
     /// </summary>
     /// <param name="read">A file's text, or null when it isn't there.</param>
-    /// <param name="dotnetProjects">The .NET project files under the repo, from its top (<see cref="DotNetProjects"/>).</param>
-    public static RunGuess? GuessRun(string repo, ProjectInfo info, Func<string, string?> read, string manager, IReadOnlyList<string>? dotnetProjects = null)
+    /// <param name="projects">The .NET or Rust project files under the repo, from its top (<see cref="ProjectFiles"/>).</param>
+    public static RunGuess? GuessRun(string repo, ProjectInfo info, Func<string, string?> read, string manager, IReadOnlyList<string>? projects = null)
     {
         string? Read(string rel) => read(Path.Combine(repo, rel.Replace('/', Path.DirectorySeparatorChar)));
         bool Has(string rel) => Read(rel) is not null;
@@ -228,15 +228,15 @@ public static class ProjectRuns
                 if (Has(file)) return new($"python {file}", Web: false, Framework: "Python");
         if (info.Is(ProjectKinds.DotNet))
         {
-            var projects = (dotnetProjects ?? []).Select(f => (File: f, Text: Read(f) ?? "")).ToList();
-            var pick = projects.FirstOrDefault(x => x.Text.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)) is { File: not null } web ? web
-                : projects.FirstOrDefault(x => System.Text.RegularExpressions.Regex.IsMatch(x.Text, @"<OutputType>\s*(Win)?Exe\s*</OutputType>", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            var dotnet = (projects ?? []).Where(f => f.EndsWith("proj", StringComparison.OrdinalIgnoreCase)).Select(f => (File: f, Text: Read(f) ?? "")).ToList();
+            var pick = dotnet.FirstOrDefault(x => x.Text.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)) is { File: not null } web ? web
+                : dotnet.FirstOrDefault(x => System.Text.RegularExpressions.Regex.IsMatch(x.Text, @"<OutputType>\s*(Win)?Exe\s*</OutputType>", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
             var isWeb = pick.Text?.Contains("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) == true;
             var where = pick.File is { } f && (f.Contains('/') || f.Contains('\\')) ? " --project " + Quote(f.Replace('\\', '/')) : "";
             return new("dotnet run" + where, Web: isWeb, Framework: isWeb ? "ASP.NET" : ".NET");
         }
         if (info.Is(ProjectKinds.Go)) return new("go run .", Web: false, Framework: "Go");
-        if (info.Is(ProjectKinds.Rust)) return new("cargo run", Web: false, Framework: "Rust");
+        if (info.Is(ProjectKinds.Rust) && RustProject.GuessRun(projects ?? ["Cargo.toml", "src/main.rs"], Read) is { } rust) return rust;
         if (Has("bin/rails")) return new("ruby bin/rails server", Web: true, Framework: "Rails");
         if (Has("artisan")) return new("php artisan serve", Web: true, Framework: "Laravel");
         if (Read("pom.xml") is { } pom && pom.Contains("spring-boot", StringComparison.Ordinal))
@@ -261,6 +261,15 @@ public static class ProjectRuns
     ];
 
     private static string Quote(string s) => s.Contains(' ') ? $"\"{s}\"" : s;
+
+    /// <summary>The files <see cref="GuessRun"/> picks a project from: a .NET repo's project files, a Rust one's Cargo.toml files and programs (null: neither).</summary>
+    public static IReadOnlyList<string>? ProjectFiles(string repo, ProjectInfo info)
+    {
+        var files = new List<string>();
+        if (info.Is(ProjectKinds.DotNet)) files.AddRange(DotNetProjects(repo));
+        if (info.Is(ProjectKinds.Rust)) files.AddRange(RustProject.Files(repo));
+        return files.Count > 0 ? files : null;
+    }
 
     /// <summary>The .NET project files under the repo (up to 3 folders down; no bin, obj or node_modules), from its top.</summary>
     public static IReadOnlyList<string> DotNetProjects(string repo)
@@ -314,7 +323,12 @@ public static class ProjectRuns
     {
         var plain = System.Text.RegularExpressions.Regex.Replace(output, @"\x1B\[[0-9;?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(\x07|\x1B\\)", "");
         var m = System.Text.RegularExpressions.Regex.Match(plain, @"https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|\[::\])(:\d{2,5})?(/[^\s'""<>)\]]*)?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (!m.Success) return null;
+        if (!m.Success)
+        {
+            // Rust and Go servers often print it bare: "listening on 127.0.0.1:3000".
+            m = System.Text.RegularExpressions.Regex.Match(plain, @"\b(?:listening|serving|running|started)\b[^\n]{0,40}?\b(?:on|at)\b[^\n\w]{0,4}(?:addr=)?((?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{2,5})\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? "http://" + m.Groups[1].Value.Replace("0.0.0.0", "localhost") : null;
+        }
         var url = m.Value.TrimEnd('.', ',', ';');
         return System.Text.RegularExpressions.Regex.Replace(url, @"//(0\.0\.0\.0|\[::\]|\[::1?\])", "//localhost");
     }

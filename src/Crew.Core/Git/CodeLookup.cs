@@ -49,7 +49,8 @@ public sealed partial class CodeLookup(IGitRunner git)
     public async Task<IReadOnlyDictionary<string, string>> TextsAsync(string repoPath, string commit, IReadOnlyCollection<string> paths, CancellationToken ct)
     {
         if (paths.Count == 0) return new Dictionary<string, string>();
-        var lines = await GrepAsync(repoPath, commit, ["-n", "-e", ""], paths.Select(p => ":(literal)" + p), ct);
+        string[] fresh = commit.Length == 0 ? ["--untracked"] : []; // the folder as it is: files not added to git yet too
+        var lines = await GrepAsync(repoPath, commit, ["-n", .. fresh, "-e", ""], paths.Select(p => ":(literal)" + p), ct);
         return lines.GroupBy(l => l.Path).ToDictionary(g => g.Key, g =>
         {
             var text = string.Join('\n', g.Select(l => l.Text));

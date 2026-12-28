@@ -24,6 +24,9 @@ internal sealed partial class GitPage
     private string? RunLabel(string rel)
     {
         if (_repo.Length == 0 || RunKinds.Of(rel) is null) return null;
+        // A Rust file runs as what cargo makes of it: a program, its tests, or nothing (a library's module).
+        if (RunKinds.Of(rel) == RunKinds.Rust)
+            return RustProject.RunOf(_repo, rel, ReadIfThere) is { } cargo ? cargo.Test ? "Run tests" : "Run" : null;
         var c = Runs.For(_repo).Default(rel) ?? ProjectRuns.Detect(_repo, rel, File.Exists, CodeFormat.OnPath, ProjectOf(_repo));
         return c is { Kind: RunKinds.Python, TestRunner: "pytest" or "unittest" } ? "Run tests" : "Run";
     }

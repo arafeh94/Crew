@@ -40,6 +40,9 @@ public static class RunConfigs
             case RunKinds.Go:
                 c.Interpreter = "go";
                 break;
+            case RunKinds.Rust:
+                c.Interpreter = "cargo";
+                break;
         }
         return c;
     }
@@ -123,6 +126,11 @@ public static class RunConfigs
                 break;
             case RunKinds.Go:
                 command = $"{(c.Interpreter.Trim() is { Length: > 0 } go ? Quote(go) : "go")} run {file}{args}";
+                break;
+            case RunKinds.Rust:
+                if (Projects.RustProject.RunOf(repo, rel, read) is not { } cargo) return (null, $"{name} has no program or tests to run");
+                if (cargo.Test) title = "Test" + title["Run".Length..];
+                command = $"{(c.Interpreter.Trim() is { Length: > 0 } rust ? Quote(rust) : "cargo")} {cargo.Args(folder is null ? "" : repo)}{(args.Length == 0 ? "" : cargo.Test ? args : " --" + args)}";
                 break;
             default:
                 return (null, $"Crew doesn't know how to run {name}");

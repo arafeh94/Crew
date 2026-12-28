@@ -282,7 +282,7 @@ internal sealed class ProjectSettingsView : ITabPage
                         File.Exists, CodeFormat.OnPath, Environment.GetEnvironmentVariable("VIRTUAL_ENV"))
                     : [];
                 var test = ProjectRuns.GuessTest(repo, info, Read, manager);
-                var run = ProjectRuns.GuessRun(repo, info, Read, manager, info.Is(ProjectKinds.DotNet) ? ProjectRuns.DotNetProjects(repo) : null);
+                var run = ProjectRuns.GuessRun(repo, info, Read, manager, ProjectRuns.ProjectFiles(repo, info));
                 return (Info: info, Guess: guess, Pythons: pythons, Scripts: NodeProject.Scripts(package),
                     Test: test, Env: ProjectDetector.EnvFiles(repo), Run: run,
                     Idea: GitPage.SourceRoots(repo), Suggest: ProjectDetector.HideSuggestions(repo, info, hidden),

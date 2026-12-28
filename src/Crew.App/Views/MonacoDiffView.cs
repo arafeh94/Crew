@@ -466,10 +466,18 @@ internal sealed class MonacoDiffView
         return texts.TryGetValue(hit.Path, out var text) ? new { path = hit.Path, line = hit.Line, text, inDiff = p.InDiff(hit.Path), where = p.Where } : null;
     }
 
-    /// <summary>Ctrl+click on a definition: where it's used, file by file, with each file's text to show.</summary>
-    private static async Task<object?> UsagesAsync(CodePlace p, string name, string from, string owner)
+    /// <summary>The same in a Rust file, by what the name means where it is (this file's own is answered with its line only).</summary>
+    private static async Task<object?> RustDefinitionAsync(CodePlace p, string from, string source, int line, int column)
     {
-        var hits = await Lookup.UsagesAsync(p.Repo, p.Commit, name, from, owner, CancellationToken.None);
+        if (await Lookup.RustAsync(p.Repo, p.Commit, from, source, line, column, CancellationToken.None) is not { } hit) return null;
+        if (hit.Path == from) return new { path = hit.Path, line = hit.Line, text = "", inDiff = p.InDiff(hit.Path), where = p.Where };
+        var texts = await Lookup.TextsAsync(p.Repo, p.Commit, [hit.Path], CancellationToken.None);
+        return texts.TryGetValue(hit.Path, out var text) ? new { path = hit.Path, line = hit.Line, text, inDiff = p.InDiff(hit.Path), where = p.Where } : null;
+    }
+
+    /// <summary>Ctrl+click on a definition: where it's used, file by file, with each file's text to show.</summary>
+    private static async Task<object?> FilesOfAsync(CodePlace p, IReadOnlyList<CodeHit> hits)
+    {
         if (hits.Count == 0) return null;
         var files = hits.GroupBy(h => h.Path).ToList();
         var texts = await Lookup.TextsAsync(p.Repo, p.Commit, files.Select(f => f.Key).ToList(), CancellationToken.None);
@@ -734,13 +742,18 @@ internal sealed class MonacoDiffView
                 case "define":
                 {
                     var (name, from, imports, before) = (S("name"), S("from"), S("imports"), S("before"));
-                    Answer(I("req"), "definition", name, B("left"), p => DefinitionAsync(p, name, from, imports, before));
+                    var (text, at, column) = (S("text"), I("line"), I("column")); // a Rust file's: read whole (CodeLookup.RustAsync)
+                    Answer(I("req"), "definition", name, B("left"), p => CodeLookup.IsRust(from) ? RustDefinitionAsync(p, from, text, at, column)
+                        : DefinitionAsync(p, name, from, imports, before));
                     break;
                 }
                 case "usages":
                 {
                     var (name, from, owner) = (S("name"), S("from"), S("owner"));
-                    Answer(I("req"), "usages", name, B("left"), p => UsagesAsync(p, name, from, owner));
+                    var (text, at, column) = (S("text"), I("line"), I("column"));
+                    Answer(I("req"), "usages", name, B("left"), async p => await FilesOfAsync(p, CodeLookup.IsRust(from)
+                        ? await Lookup.RustUsagesAsync(p.Repo, p.Commit, from, text, at, column, CancellationToken.None)
+                        : await Lookup.UsagesAsync(p.Repo, p.Commit, name, from, owner, CancellationToken.None)));
                     break;
                 }
                 case "fixes": AnswerFixes(I("req"), S("line"), I("caret"), S("name"), B("left"), S("from"), S("text")); break;

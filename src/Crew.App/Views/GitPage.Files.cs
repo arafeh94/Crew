@@ -417,7 +417,7 @@ internal sealed partial class GitPage
     {
         var info = ProjectDetector.Detect(repo);
         var manager = ProjectRuns.Manager(repo, s, Exists, ReadIfThere(Path.Combine(repo, "package.json")));
-        return ProjectRuns.GuessRun(repo, info, ReadIfThere, manager, info.Is(ProjectKinds.DotNet) ? ProjectRuns.DotNetProjects(repo) : null);
+        return ProjectRuns.GuessRun(repo, info, ReadIfThere, manager, ProjectRuns.ProjectFiles(repo, info));
     }
 
     /// <summary>
