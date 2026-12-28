@@ -25,7 +25,7 @@ public class OnboardingTests
     public void A_fresh_install_asks_every_step_but_branches()
     {
         // No project folders yet: branches are asked only once there are some.
-        Assert.Equal([Onboarding.Teams, Onboarding.Chat, Onboarding.Jira, Onboarding.Team, Onboarding.Projects, Onboarding.Ai, Onboarding.Widgets],
+        Assert.Equal([Onboarding.Ai, Onboarding.Teams, Onboarding.Chat, Onboarding.Jira, Onboarding.Team, Onboarding.Projects, Onboarding.Widgets],
             Onboarding.Missing(new CrewSettings(), false, false));
     }
 
@@ -54,7 +54,7 @@ public class OnboardingTests
     [Fact]
     public void Missing_secrets_bring_back_their_steps()
     {
-        Assert.Equal([Onboarding.Jira, Onboarding.Ai], Onboarding.Missing(Ready(), false, false));
+        Assert.Equal([Onboarding.Ai, Onboarding.Jira], Onboarding.Missing(Ready(), false, false));
     }
 
     [Fact]
@@ -90,9 +90,9 @@ public class OnboardingTests
         s.ProjectPaths = [];
         s.AiChain = [];
         Assert.Equal([Onboarding.Ai], Onboarding.AtStart(s, true, true));
-        Assert.Equal([Onboarding.Jira, Onboarding.Ai], Onboarding.AtStart(s, false, true));
+        Assert.Equal([Onboarding.Ai, Onboarding.Jira], Onboarding.AtStart(s, false, true));
         s.Team = [];
-        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Ai], Onboarding.AtStart(s, false, true));
+        Assert.Equal([Onboarding.Ai, Onboarding.Jira, Onboarding.Team], Onboarding.AtStart(s, false, true));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public class OnboardingTests
         Assert.Empty(Onboarding.RequiredMissing(s, true, true));
         s.Team = [];
         s.AiChain = [];
-        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Ai], Onboarding.RequiredMissing(s, false, true));
+        Assert.Equal([Onboarding.Ai, Onboarding.Jira, Onboarding.Team], Onboarding.RequiredMissing(s, false, true));
     }
 
     [Fact]

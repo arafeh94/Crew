@@ -126,6 +126,15 @@ internal static class UiTest
         if (what == "theme") { App.ApplyTheme(Text(body, "text")); return "ok"; } // a new window, as Settings does
         if (what == "agents") return UiTestAgents.Show(Text(body, "text")); // made-up ones: "working", "asks" or "none"
         if (what == "agent-step") return UiTestAgents.Step(Text(body, "text"));
+        if (what == "relay") // setup's Relay step in a made-up state: "Working 1 0.6", "NoAi", "SigningIn", "Failed 0", "Ready"
+        {
+            var words = Text(body, "text").Split(' ');
+            var stage = Enum.Parse<RelayStart.At>(words[0]);
+            var problem = Text(body, "args");
+            RelayStart.Shown!.Pretend(new(stage, (RelayStart.Part)int.Parse(words.ElementAtOrDefault(1) ?? "3"), double.Parse(words.ElementAtOrDefault(2) ?? "1", System.Globalization.CultureInfo.InvariantCulture), problem.Length > 0 ? problem : null),
+                stage == RelayStart.At.Ready ? [new("Claude", new("claude", "x")), new("Codex", new("codex", "y"))] : []);
+            return "ok";
+        }
         if (what == "terminal") // the text's command in the bottom panel, unasked for (a phone's merge): the panel stays as it is
         {
             var id = Terminals.NewId();

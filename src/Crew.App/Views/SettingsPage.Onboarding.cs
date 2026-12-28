@@ -8,13 +8,25 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// First run: the settings Crew can't work without, one page per step (Jira, team, Microsoft Teams, project folders,
-/// base branches, AI, widgets), before the home page. The steps are the Settings page's own fields and checks, so the two
+/// First run: the settings Crew can't work without, one page per step (Relay, Microsoft Teams, Jira, team, project folders,
+/// base branches, widgets), before the home page. The steps are the Settings page's own fields and checks, so the two
 /// never differ. Each step is checked and saved on Next; Finish closes it only once every required step is set up.
 /// </summary>
 public sealed partial class SettingsPage
 {
-    private sealed record Step(string Id, string Glyph, string Short, string Title, string Intro, Func<UIElement> Body, Func<Task<string?>> Check, bool Optional = false);
+    private sealed record Step(string Id, string Glyph, string Short, string Title, string Intro, Func<UIElement> Body, Func<Task<string?>> Check, bool Optional = false, Func<bool>? Ready = null, string? Picture = null);
+
+    private RelayStep? _relayStep;
+    private Action? _allowNext;
+
+    /// <summary>Made when it is shown: it looks at Relay right away.</summary>
+    private RelayStep Relay()
+    {
+        if (_relayStep is not null) return _relayStep;
+        _relayStep = new RelayStep(new RelayStart(_host.Secrets));
+        _relayStep.Changed += () => _allowNext?.Invoke();
+        return _relayStep;
+    }
 
     private UIElement Wizard(IReadOnlyList<string> wanted)
     {
@@ -31,6 +43,9 @@ public sealed partial class SettingsPage
         var back = CrewButton("", "Back", text: true);
         var skip = CrewButton("", "Skip", text: true);
         var next = CrewButton("", "Next", primary: true);
+        var picture = new Image { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
+        var working = false;
+        void AllowNext() => next.IsEnabled = !working && steps[index].Ready?.Invoke() != false;
 
         // A pill per step: done ones ticked, the current one in the accent, the rest quiet.
         void RenderDots()
@@ -68,17 +83,21 @@ public sealed partial class SettingsPage
             RenderDots();
             count.Text = $"STEP {index + 1} OF {steps.Count}" + (step.Optional ? " · OPTIONAL" : "");
             title.Text = step.Title;
+            picture.Visibility = step.Picture is null ? Visibility.Collapsed : Visibility.Visible;
+            if (step.Picture is { } file) picture.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(file));
             intro.Text = step.Intro;
             body.Content = step.Body();
             status.Text = "";
             back.Visibility = index > 0 ? Visibility.Visible : Visibility.Collapsed;
             skip.Visibility = step.Optional ? Visibility.Visible : Visibility.Collapsed;
             SetLabel(next, index == steps.Count - 1 ? "Finish" : "Next");
+            AllowNext();
         }
 
         async Task Advance(bool skipping)
         {
             var step = steps[index];
+            working = true;
             next.IsEnabled = back.IsEnabled = skip.IsEnabled = false;
             status.Foreground = Theme.B(t.Text2);
             status.Text = skipping ? "" : "Checking…";
@@ -114,7 +133,12 @@ public sealed partial class SettingsPage
                 }
                 Show();
             }
-            finally { next.IsEnabled = back.IsEnabled = skip.IsEnabled = true; }
+            finally
+            {
+                working = false;
+                back.IsEnabled = skip.IsEnabled = true;
+                AllowNext();
+            }
         }
 
         // Finish: saved, then closed only when every required step is set up in what was saved. A required step still
@@ -168,7 +192,7 @@ public sealed partial class SettingsPage
             BorderBrush = Theme.B(t.Border),
             Background = Theme.B(t.Card),
             Padding = new Thickness(32, 28, 32, 28),
-            Child = new StackPanel { Spacing = 14, Children = { count, title, intro, new Border { Height = 4 }, body } },
+            Child = new StackPanel { Spacing = 14, Children = { count, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { picture, title } }, intro, new Border { Height = 4 }, body } },
         };
         var page = new StackPanel { Spacing = 24, MaxWidth = 760, Padding = new Thickness(24, 28, 24, 24), Children = { head, card } };
         var scroll = new ScrollViewer
@@ -197,6 +221,7 @@ public sealed partial class SettingsPage
         Grid.SetRow(footer, 1);
         root.Children.Add(scroll);
         root.Children.Add(footer);
+        _allowNext = AllowNext;
         Show();
         return root;
     }
@@ -292,6 +317,23 @@ public sealed partial class SettingsPage
 
     private IEnumerable<Step> Steps()
     {
+        yield return new Step(Onboarding.Ai, "\uE99A", "Relay", "Crew uses Relay for AI",
+            "Relay is a small free app that connects Crew to the AI on this PC, such as Claude or Codex. Crew needs it for Ask AI, reviews and summaries. "
+                + (RelayStart.Here ? "It is on this PC, so Setup only connects it." : "Setup installs it from My Apps for you."),
+            () => Relay().Root,
+            () =>
+            {
+                if (_relayStep is not { Ready: true } relay) return Task.FromResult<string?>("Press Setup first.");
+                if (_s.AiChain.Count == 0)
+                {
+                    // No models picked yet: what was found, in order. Not Relay's own route after them: a new Relay has none for Crew.
+                    _chain = relay.Found.Select(f => f.Model).ToList();
+                    _fallback.IsOn = false;
+                }
+                return Task.FromResult<string?>(null);
+            },
+            Ready: () => _relayStep is { Ready: true }, Picture: "ms-appx:///Assets/relay.png");
+
         yield return new Step(Onboarding.Teams, "", "Teams", "Connect Microsoft Teams",
             "Your work Microsoft account, to clock in and out from Crew's top bar and to count working hours in the monthly reports. Windows keeps the sign-in; Crew never sees your password. Then pick the team whose Shifts schedule you clock into.",
             () =>
@@ -413,26 +455,6 @@ public sealed partial class SettingsPage
                 return Fields(_baseBranches, Row(detect, Free(_branchResult)));
             },
             () => Task.FromResult(SplitList(_baseBranches.Text).Count == 0 ? "Add at least one branch." : null));
-
-        yield return new Step(Onboarding.Ai, "", "AI", "AI helpers",
-            "Crew's AI runs through Relay. Paste Crew's Relay key, then pick the models to ask, in order: if one fails or hits a limit, Crew uses the next. The vision model is the one the image drawer uses to read and edit images.",
-            () =>
-            {
-                var reload = CrewButton("", "Reload");
-                reload.Click += async (_, _) => await LoadModelsAsync();
-                var test = CrewButton("", "Test");
-                test.Click += async (_, _) => await TestAiAsync();
-                RenderChain();
-                return Fields(_relayKey,
-                    new TextBlock { Text = "Helper models, in order", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                    _chainRows, Row(Free((FrameworkElement)_model.Root), reload),
-                    Labelled("Vision AI (the image viewer; Relay default until you pick one)", Free((FrameworkElement)_imageModel.Root)),
-                    Row(test, Free(_aiResult)));
-            },
-            () => Task.FromResult(
-                string.IsNullOrEmpty(EnteredRelayKey()) ? "Paste the Relay key."
-                : _chain.Count == 0 ? "Pick at least one helper model."
-                : null));
 
         yield return new Step(Onboarding.Widgets, "", "Widgets", "Widgets",
             "Widgets are small apps in their own pinned tabs, next to Home. Install a ready-made one now, and pick the agent that builds new ones when you ask from the + tab. You can do both later in Settings.",

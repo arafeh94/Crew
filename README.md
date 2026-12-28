@@ -38,7 +38,10 @@ offers **Install**, which installs them in a Terminal tab, signs you in to each 
 
 ## Install
 
-### 1. Relay (required, install it first)
+### 1. Relay (required, Crew sets it up)
+
+The first screen of Crew's setup does this: **Setup** installs Relay from My Apps when it is missing, makes Crew's key, and finds the AI on this PC.
+With no AI signed in, it offers Claude, Codex or a free model, and installs the one you pick. To install Relay yourself instead, go on here.
 
 Install the latest [Relay release](https://github.com/arafeh94/relay/releases/latest) with its installer (no Rust or
 build tools needed). It downloads the release, checks its checksum and installs it:
@@ -132,12 +135,12 @@ cd Crew
 
 ### 3. First run
 
-Start **Crew** from the Start menu. Settings opens in a tab:
+Start **Crew** from the Start menu. Its setup opens (again later: Settings → General → **Run setup**):
 
-1. **Jira:** your Atlassian email and API token → **Test**. You should see "Connected as …".
-2. **Team:** **Load team** → tick the people to watch (rename them if you like) → check the "in progress" status names match your board.
-3. **AI analysis:** paste the Relay key → search and add models in the order to try them → **Test**.
-4. **Save.** The board fills on the next poll.
+1. **Relay:** press **Setup**. It ends with the AI it found; the order to try them in is in Settings → Relay.
+2. **Jira:** your Atlassian email and API token → **Test**. You should see "Connected as …".
+3. **Team:** **Load team** → tick the people to watch (rename them if you like) → check the "in progress" status names match your board.
+4. **Finish.** The board fills on the next poll.
 
 Crew then lives in the tray (left-click opens it; right-click for Refresh now, Settings, Quit) and starts with Windows. The picture-in-picture button next to minimize switches to the glance tile. Optional: Win+W → **+** → Crew adds the Widgets board card.
 
@@ -152,8 +155,8 @@ container or another tool's task, never installs Crew (see [AGENTS.md](AGENTS.md
 3. **Install Crew from the latest release** ("2a. Crew from a release"), not from source, unless the user asks to build it or work on it. Check the runtimes (`dotnet --list-runtimes` shows `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` returns a package) and install what's missing with `winget`. Download and check the release with the commands there; stop if the checksum doesn't match.
 4. **Certificate.** Trusting `crew-release.cer` needs an **admin** PowerShell: give the user the exact `Import-Certificate` command from step 3 there and wait for them to confirm. Don't try to elevate yourself.
 5. **Install** with `Add-AppxPackage`, then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
-6. **Relay route and key.** `relay-route.ps1` (from the release) restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
-7. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
+6. **Relay key.** Nothing to do: **Setup** on the first screen of Crew's setup makes the key and picks the models. Only for a fallback route after those models, `relay-route.ps1` (from the release) restarts Relay and prints a key once: ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
+7. **Hand over** the first-run steps to the user: they press **Setup** on the Relay screen, and the Jira API token is theirs to enter. Never put it or a Relay key in files, the repo or chat.
 8. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
 9. **From source instead** (only when asked): follow "2b. Crew from source"; it also needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). The first `package.ps1` downloads about 450 MB of NuGet packages: tell the user it takes a while; don't cancel and retry.
 

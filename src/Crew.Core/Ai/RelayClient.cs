@@ -46,6 +46,16 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         return ParseModels(text);
     }
 
+    /// <summary>Each provider's sign-in, asked now: "signed_in", "signed_out", "not_applicable" (needs none) or "unknown".</summary>
+    public async Task<IReadOnlyDictionary<string, string>> SignInsAsync(CancellationToken ct)
+    {
+        var (text, isError) = await CallAsync("auth_status", new Dictionary<string, object?>(), ct);
+        if (isError) throw new InvalidOperationException(text);
+        using var doc = JsonDocument.Parse(text);
+        return doc.RootElement.EnumerateArray().Where(p => Str(p, "provider") is not null)
+            .ToDictionary(p => Str(p, "provider")!, p => p.TryGetProperty("auth", out var a) ? Str(a, "state") ?? "unknown" : "unknown");
+    }
+
     /// <summary>
     /// Relay's decision providers (Jeff): their models are decision functions. Relay's plain `models` call leaves them
     /// out; an older Relay ignores `kind` and answers with untagged (generative) providers, which are dropped here.

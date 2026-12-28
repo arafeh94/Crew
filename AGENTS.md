@@ -57,7 +57,7 @@ an install, stop and say so instead.
    ```
    It prints an `Import-Certificate …` command. Ask the user to run it in an **admin** PowerShell and wait for them to confirm.
 
-5. **Relay route and key.** Ask the user to run this in **their own** terminal (it prints Crew's Relay key once):
+5. **Relay route (optional).** Crew's own setup makes its Relay key and picks the models. Only for a fallback route after them, ask the user to run this in **their own** terminal (it prints a key once):
    ```powershell
    powershell -ExecutionPolicy Bypass -File build\relay-route.ps1
    ```
@@ -75,11 +75,11 @@ an install, stop and say so instead.
    ```
    Check: the health call answers. Status `not-configured` is expected at this point.
 
-8. **Hand over to the user.** Crew opens Settings in a tab. Tell them to:
+8. **Hand over to the user.** Crew opens its setup. Tell them to:
+   - **Relay:** press **Setup**, and wait for the AI it found.
    - **Jira:** enter their Atlassian email and API token (id.atlassian.com → Security → **Create API token**, not "with scopes") → **Test**.
    - **Team:** **Load team** → tick people → check the "in progress" status names.
-   - **AI analysis:** paste the Relay key from step 5 → add models → **Test**.
-   - **Save.** `/api/health` then reports `ok` after the next poll.
+   - **Finish.** `/api/health` then reports `ok` after the next poll.
 
 ## If something fails
 
