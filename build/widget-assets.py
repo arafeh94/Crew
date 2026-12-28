@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GALLERY = ROOT / "src/Crew.App/WidgetGallery"
 PACKS = ROOT / "bin/widget-assets"  # git-ignored
-BASE = "https://ocivm0.tail663633.ts.net:10000/crew/"
+BASE = "https://apps.ngrol.de/crew/"
 HOST, FOLDER = "ocivm0", "/srv/crew-assets"
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 BLOCK = re.compile(r'"assets"\s*:\s*\{[^{}]*\}')

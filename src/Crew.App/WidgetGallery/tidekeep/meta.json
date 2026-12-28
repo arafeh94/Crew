@@ -6,7 +6,7 @@
   "color": "accent",
   "description": "A castle game ruled by the tide. Build your hold while the sea keeps everyone out, then defend it, or cross the sandbars to take another, when the water drops. Play against bots, with and against up to three teammates live, or hold out together against raiders.",
   "assets": {
-    "url": "https://ocivm0.tail663633.ts.net:10000/crew/tidekeep-b1dfd74697176f52.zip",
+    "url": "https://apps.ngrol.de/crew/tidekeep-b1dfd74697176f52.zip",
     "sha256": "b1dfd74697176f52cb1e82ce57e5ef1ee1a54c6e25e1a53af9e0640d5f5cfd27",
     "size": 315270
   }
