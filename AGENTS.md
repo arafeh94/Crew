@@ -155,7 +155,7 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   `Theme.Soft(...)`. No hard-coded hex, and no WinUI text-colour resources such as `TextFillColorPrimaryBrush` (in a
   tab they came out grey, as if disabled). The exceptions: the diff view's code colours (`Syntax.cs`, dark and
   `Syntax.Light`), the languages' own marks on file icons (`FileIcons.Mark`: Python's snakes, the TS square, React's
-  atom…) and the logo's gradient (`BuildingAnimation.Logo`). A colour that isn't the UI's (a picture's own pixels) ends
+  atom…) and the logo's colours (`BuildingAnimation.Logo`). A colour that isn't the UI's (a picture's own pixels) ends
   its line with `// not a theme colour: <why>`. `ThemeColoursTests` checks this.
 - **Short buttons** through `CrewButton` (one or two words). No status text left behind after a click.
 - **Hints on a long hover, never on the page.** An icon-only button shows its name when the pointer rests on it

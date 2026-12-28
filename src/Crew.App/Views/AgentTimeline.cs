@@ -279,43 +279,7 @@ public sealed class AgentTimeline : Grid
             Add(new DoubleAnimation { From = 0.55, To = 0, Duration = loop, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever }, _rings[i], "Opacity");
         }
 
-        // The logo's own colours (BuildingAnimation.Logo).
-        var tile = new Grid
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(18),
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0.4),
-                EndPoint = new Point(1, 0.6),
-                GradientStops =
-                {
-                    new GradientStop { Color = BuildingAnimation.Logo[0], Offset = 0 },
-                    new GradientStop { Color = BuildingAnimation.Logo[1], Offset = 0.5 },
-                    new GradientStop { Color = BuildingAnimation.Logo[2], Offset = 1 },
-                },
-            },
-        };
-        var marks = new Canvas { Width = size, Height = size };
-        for (var i = 0; i < 3; i++)
-        {
-            var x = size * (0.22 + 0.13 * i);
-            var y = size * (0.48 - 0.13 * i);
-            var arm = size * 0.30;
-            marks.Children.Add(new Polyline
-            {
-                Points = { new Point(x, y), new Point(x + arm, y), new Point(x + arm, y + arm) },
-                Stroke = new SolidColorBrush(BuildingAnimation.LogoMark),
-                StrokeThickness = size * 0.075,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round,
-                Opacity = 0.35 + 0.325 * i,
-            });
-        }
-        tile.Children.Add(marks);
-        holder.Children.Add(tile);
+        holder.Children.Add(BuildingAnimation.LogoTile(size).Tile);
         return holder;
     }
 
