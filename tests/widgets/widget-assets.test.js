@@ -2,7 +2,7 @@
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const { spawnSync } = require("node:child_process"), { createHash } = require("node:crypto");
 const ROOT = path.join(__dirname, "../.."), GALLERY = path.join(ROOT, "src/Crew.App/WidgetGallery"), SCRIPT = path.join(ROOT, "build/widget-assets.py");
-const GAMES = ["greenhollow", "lanternfall", "maskbreaker", "tidekeep"], BASE = "https://ocivm0.tail663633.ts.net:10000/crew/";
+const GAMES = ["greenhollow", "lanternfall", "maskbreaker", "tidekeep"], BASE = "https://apps.ngrol.de/crew/";
 const PYTHON = ["python", "python3"].find(p => spawnSync(p, ["-c", "import sys; sys.exit(sys.version_info < (3, 11))"]).status === 0);
 const NO_PYTHON = !PYTHON && "needs Python 3.11 or later", meta = slug => JSON.parse(fs.readFileSync(path.join(GALLERY, slug, "meta.json"), "utf8"));
 const right = (slug, a) => { assert.match(a.sha256, /^[0-9a-f]{64}$/); assert.equal(a.url, `${BASE}${slug}-${a.sha256.slice(0, 16)}.zip`); assert.ok(Number.isInteger(a.size) && a.size > 0); assert.deepEqual(Object.keys(a), ["url", "sha256", "size"]); };

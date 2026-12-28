@@ -37,7 +37,7 @@ internal sealed partial class GitPage
     private Dictionary<string, ModelRef> _modelRefs = [];
 
     /// <summary>What Claude is on now, over the box, for the thread on screen.</summary>
-    private readonly AgentStatus _status = new();
+    private readonly AgentStatus _status = new(step => AppHost.Instance.Relay.StopAgentAsync(step.Id!, CancellationToken.None));
 
     /// <summary>The thread on screen's conversation (one kept a thread, by repo and id: switching back shows it as it was).</summary>
     private readonly Grid _convHolder = new();
@@ -815,6 +815,11 @@ internal sealed partial class GitPage
                 Back();
                 if (e.Job is { } job) run.Job = job;
                 if (e.Job is not null && id == _threadId && repo == ChatRepo) ShowWorking();
+                if (e.Command is not null)
+                {
+                    if (WorkStep.Apply(_steps.GetValueOrDefault(id) ?? NoSteps, e, DateTimeOffset.Now) && id == _threadId && repo == ChatRepo) ShowWorking();
+                    return;
+                }
                 if (e.Said is { Length: > 0 } said) run.Said = said;
                 if (run.Agents.Apply(e, DateTimeOffset.Now))
                 {

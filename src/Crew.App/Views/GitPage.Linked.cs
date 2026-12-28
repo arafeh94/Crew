@@ -154,6 +154,7 @@ internal sealed partial class GitPage
         ShowRun();
         ShowStashes();
         ShowLinkPrs();
+        ShowWorkChanges();
         if (_link is null) CloseAll();
     }
 
@@ -199,9 +200,8 @@ internal sealed partial class GitPage
     private void PartChanged()
     {
         if (_link is null || !_parts.TryGetValue(_repo, out var s)) return;
-        if (s.Changes == _changes.Count) return;
-        _parts[_repo] = s with { Changes = _changes.Count };
-        ShowParts();
+        _parts[_repo] = s with { Changes = _changes.Count, Files = _changes };
+        if (s.Changes != _changes.Count) ShowParts();
     }
 
     private void PartMenu(MenuFlyout menu, string repo)
@@ -420,7 +420,10 @@ internal sealed partial class GitPage
     }
 
     /// <summary>A repository on a card: its letters, its name over a line about it, and something at the right.</summary>
-    private static Border RepoLine(string repo, string text, string hex, FrameworkElement? before = null, FrameworkElement? after = null)
+    private static Border RepoLine(string repo, string text, string hex, FrameworkElement? before = null, FrameworkElement? after = null) =>
+        RepoLine(repo, text, hex, before, after, out _, out _);
+
+    private static Border RepoLine(string repo, string text, string hex, FrameworkElement? before, FrameworkElement? after, out TextBlock name, out TextBlock about)
     {
         var p = P;
         var grid = new Grid { ColumnSpacing = 10 };
@@ -434,14 +437,9 @@ internal sealed partial class GitPage
         }
         Put(before, 0);
         Put(BranchDropdown.Chip(MarkOf(repo)), 1);
-        Put(new StackPanel
-        {
-            Children =
-            {
-                new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(hex), TextTrimming = TextTrimming.CharacterEllipsis, Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed },
-            },
-        }, 2);
+        name = new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+        about = new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(hex), TextTrimming = TextTrimming.CharacterEllipsis, Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+        Put(new StackPanel { Children = { name, about } }, 2);
         Put(after, 3);
         return new Border { Background = Theme.B(p.Card2), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Child = grid };
     }
@@ -453,8 +451,13 @@ internal sealed partial class GitPage
         else if (_current.Length > 0) NewBranchBox(_current).ShowAt(_branchCell, typed);
     }
 
+    /// <summary>
+    /// One name for a new branch in the repositories ticked: those with changes, or all of them when none has any (only
+    /// the one the branch list is on, when it is on one). Each says what happens to its changes, and from which branch it starts.
+    /// </summary>
     private void NewLinkedBranch(IReadOnlyList<PartState> parts, string typed)
     {
+        var p = P;
         var flyout = IssuePage.PickerFlyout(FlyoutPlacementMode.BottomEdgeAlignedLeft);
         var name = new TextBox { PlaceholderText = "feature/my-change", Text = typed, IsSpellCheckEnabled = false };
         name.TextChanged += (_, _) =>
@@ -465,30 +468,47 @@ internal sealed partial class GitPage
             name.Text = kept;
             name.SelectionStart = Math.Min(caret, kept.Length);
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Branch name");
         var body = new StackPanel { Width = 480, Spacing = 8 };
-        body.Children.Add(new TextBlock { Text = "New branch", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
+        body.Children.Add(new TextBlock { Text = "New branch", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 0, 0, 4) });
         body.Children.Add(name);
+        body.Children.Add(new TextBlock { Text = "Repositories", FontSize = 12, Foreground = Theme.B(p.Text3), Margin = new Thickness(0, 8, 0, 0) });
+        var list = new StackPanel();
+        body.Children.Add(new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = list });
         var rows = new List<(string Repo, CheckBox On, SearchPicker From)>();
-        var go = CrewButton("\uE710", "Create", primary: true);
+        var go = CrewButton("", "Create", primary: true);
+        var changed = parts.Any(s => s.Changes > 0);
         void State() => go.IsEnabled = GitAgent.TypedBranch(name.Text, whole: true).Length > 0 && rows.Any(r => r.On.IsChecked == true);
         foreach (var s in parts)
         {
-            var on = new CheckBox { IsChecked = _branchDrop.Scope.Length == 0 || _branchDrop.Scope == s.Repo, MinWidth = 0, Padding = new Thickness(0) };
-            on.Click += (_, _) => State();
+            var on = new CheckBox { IsChecked = _branchDrop.Scope.Length > 0 ? _branchDrop.Scope == s.Repo : s.Changes > 0 || !changed, MinWidth = 0, Padding = new Thickness(0) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(on, Name(s.Repo));
-            var from = new SearchPicker("", "Find a branch") { GroupInLabel = false };
+            var from = new SearchPicker("", "Find a branch")
+            {
+                GroupInLabel = false,
+                Drawn = new TextBlock { Text = "from", FontSize = 12.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center },
+            };
             from.Set(new[] { s.Current }.Concat(SharedNames()).Concat(s.Branches.Select(b => b.Name)).Where(n => s.Branches.Any(b => b.Name == n)).Distinct()
                 .Select(n => new SearchPicker.Choice(n, n)).ToList(), s.Current);
-            ((FrameworkElement)from.Root).MaxWidth = 200;
+            ((FrameworkElement)from.Root).MaxWidth = 220;
             rows.Add((s.Repo, on, from));
-            var fromBox = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            fromBox.Children.Add(new TextBlock { Text = "From", FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center });
-            fromBox.Children.Add(from.Root);
-            body.Children.Add(RepoLine(s.Repo, "", P.Text3, on, fromBox));
+            var line = RepoLine(s.Repo, "No changes", p.Text3, on, (FrameworkElement)from.Root, out var repoName, out var about);
+            (line.Background, line.CornerRadius) = (null, default); // on the list's own card, a line between each two
+            if (list.Children.Count > 0) list.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border) });
+            list.Children.Add(line);
+            void Say()
+            {
+                repoName.Foreground = Theme.B(on.IsChecked == true ? p.Text1 : p.Text2);
+                // From another branch than the one it is on they may not fit: that is asked after Create.
+                if (s.Changes > 0) about.Text = Count(s.Changes, "changed file") + (from.Selected == s.Current ? s.Changes == 1 ? " comes along" : " come along" : "");
+            }
+            on.Click += (_, _) => { Say(); State(); };
+            from.Changed += _ => Say();
+            Say();
         }
-        body.Children.Add(new TextBlock { Text = "Uncommitted changes stay in each repo.", FontSize = 12, Foreground = Theme.B(P.Text3) });
-        go.HorizontalAlignment = HorizontalAlignment.Right;
-        body.Children.Add(go);
+        var cancel = CrewButton("", "Cancel", text: true);
+        cancel.Click += (_, _) => flyout.Hide();
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { cancel, go } });
         void Create()
         {
             var n = GitAgent.TypedBranch(name.Text, whole: true);

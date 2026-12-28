@@ -44,6 +44,62 @@ public class WorkStepTests
         Assert.Null(WorkStep.Keep([], T0));
     }
 
+    private static RelayEvent Told(string json) => StreamedText.Event(json)!;
+    private const string Tests = "Run the tests\u001fRunning pytest";
+    private static readonly RelayEvent TestsRun = Told("{\"command\":\"c1\",\"state\":\"running\",\"step\":\"Run the tests\\u001fRunning pytest\",\"stop\":\"b1\",\"log\":\"C:/t/b1.output\"}");
+
+    [Fact]
+    public void A_command_can_be_stopped_while_it_runs_also_when_the_model_went_on()
+    {
+        var steps = new List<WorkStep> { new("Reading a", T0), new(Tests, T0), new("Running git status", T0) };
+        Assert.True(WorkStep.Apply(steps, TestsRun, T0.AddSeconds(3)));
+        Assert.Equal([false, true, false], steps.Select(s => s.Runs));
+        Assert.Equal("c1", steps[1].Id);
+        steps[1].End(T0.AddSeconds(5)); // the next step began; it runs on in the background
+        Assert.True(steps[1].Runs);
+        Assert.True(WorkStep.Apply(steps, Told("{\"command\":\"c1\",\"state\":\"stopped\"}"), T0.AddSeconds(60)));
+        Assert.Equal((false, true, TimeSpan.FromSeconds(60), "Stopped: Run the tests"), (steps[1].Runs, steps[1].Stopped, steps[1].Took!.Value, steps[1].Title));
+        // Told again after a lost connection: nothing new, and it doesn't run again.
+        Assert.False(WorkStep.Apply(steps, TestsRun, T0.AddSeconds(70)));
+        Assert.False(WorkStep.Apply(steps, Told("{\"command\":\"c1\",\"state\":\"done\"}"), T0.AddSeconds(70)));
+        Assert.False(steps[1].Runs);
+        Assert.Equal("Stopped: Run the tests", WorkStep.From(WorkStep.Keep(steps, T0.AddSeconds(70))!)[1].Title);
+        Assert.False(WorkStep.Apply(steps, Told("{\"command\":\"c9\",\"state\":\"running\",\"step\":\"Running other\",\"stop\":\"b9\"}"), T0));
+    }
+
+    [Fact]
+    public void One_that_ended_by_itself_is_not_stopped()
+    {
+        var steps = new List<WorkStep> { new(Tests, T0) };
+        WorkStep.Apply(steps, TestsRun, T0);
+        WorkStep.Apply(steps, Told("{\"command\":\"c1\",\"state\":\"failed\"}"), T0.AddSeconds(9));
+        Assert.Equal(("Run the tests", false, 9.0), (steps[0].Title, steps[0].Stopped, steps[0].Took!.Value.TotalSeconds));
+        var plain = new List<WorkStep> { new("Running cat > /dev/null", T0) };
+        WorkStep.Apply(plain, Told("{\"command\":\"c2\",\"state\":\"running\",\"step\":\"Running cat > /dev/null\",\"stop\":\"b2\"}"), T0);
+        WorkStep.Apply(plain, Told("{\"command\":\"c2\",\"state\":\"stopped\"}"), T0);
+        Assert.Equal("Stopped: cat > /dev/null", plain[0].Title);
+    }
+
+    [Fact]
+    public void A_command_that_writes_nothing_for_two_minutes_says_so()
+    {
+        var steps = new List<WorkStep> { new(Tests, T0) };
+        WorkStep.Apply(steps, TestsRun, T0.AddSeconds(3));
+        steps[0].Wrote(0, T0.AddSeconds(100));
+        Assert.Null(steps[0].Quiet(T0.AddSeconds(119)));
+        Assert.Equal(TimeSpan.FromMinutes(2), steps[0].Quiet(T0.AddMinutes(2)));
+        steps[0].Wrote(40, T0.AddMinutes(2));
+        Assert.Null(steps[0].Quiet(T0.AddMinutes(3)));
+        steps[0].Wrote(40, T0.AddMinutes(5));
+        Assert.Equal(TimeSpan.FromMinutes(3), steps[0].Quiet(T0.AddMinutes(5)));
+        WorkStep.Apply(steps, Told("{\"command\":\"c1\",\"state\":\"done\"}"), T0.AddMinutes(6));
+        Assert.Null(steps[0].Quiet(T0.AddMinutes(9)));
+        // Without a file to look at nobody can tell.
+        var blind = new List<WorkStep> { new("Running x", T0) };
+        WorkStep.Apply(blind, Told("{\"command\":\"c2\",\"state\":\"running\",\"step\":\"Running x\",\"stop\":\"b2\",\"log\":null}"), T0);
+        Assert.Null(blind[0].Quiet(T0.AddHours(1)));
+    }
+
     private sealed class Relay(params AskResult[] answers) : IRelay
     {
         public List<AskRequest> Asked { get; } = [];

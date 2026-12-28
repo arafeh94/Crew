@@ -1406,7 +1406,7 @@ internal sealed partial class GitPage
 
     private void OtherChanged(string repo)
     {
-        if (!FilesShown || !_otherWatches.ContainsKey(repo)) return;
+        if (!_otherWatches.ContainsKey(repo)) return;
         if (_othersSoon is null)
         {
             _othersSoon = _root.DispatcherQueue.CreateTimer();
@@ -1415,7 +1415,7 @@ internal sealed partial class GitPage
             _othersSoon.Tick += (_, _) =>
             {
                 _ = ReadPartsAsync();
-                _ = ReadOtherFilesAsync();
+                if (FilesShown) _ = ReadOtherFilesAsync();
             };
         }
         if (_othersSoon.IsRunning && DateTime.UtcNow - _othersFirst > TimeSpan.FromSeconds(2)) return; // let it run
@@ -1449,7 +1449,7 @@ internal sealed partial class GitPage
             w.Changed += (_, e) => Seen(e.FullPath);
             w.Renamed += (_, e) => { Seen(e.OldFullPath); Seen(e.FullPath); };
             w.Error += (_, _) => _root.DispatcherQueue.TryEnqueue(() => changed()); // too much at once: read it all
-            w.EnableRaisingEvents = FilesShown;
+            w.EnableRaisingEvents = true;
             return w;
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or PlatformNotSupportedException)
@@ -1461,7 +1461,7 @@ internal sealed partial class GitPage
 
     private void FolderChanged(string repo)
     {
-        if (repo != _repo || !FilesShown) return; // Files reads the folder when it shows
+        if (repo != _repo) return;
         if (_watchSoon is null)
         {
             _watchSoon = _root.DispatcherQueue.CreateTimer();
@@ -1469,22 +1469,13 @@ internal sealed partial class GitPage
             _watchSoon.IsRepeating = false;
             _watchSoon.Tick += (_, _) =>
             {
-                if (!FilesShown) return;
-                _ = LoadDirAsync();
-                _ = ReadChangesAsync(); // an edit saved, a file made or deleted: the Commit block's count
+                if (FilesShown) _ = LoadDirAsync(); // else Files reads the folder when it shows
+                _ = ReadChangesAsync(); // an edit saved, a file made or deleted: the counts (the Commit block's, the left bar's)
             };
         }
         if (_watchSoon.IsRunning && DateTime.UtcNow - _watchFirst > TimeSpan.FromSeconds(2)) return; // let it run
         if (!_watchSoon.IsRunning) _watchFirst = DateTime.UtcNow;
         _watchSoon.Stop();
         _watchSoon.Start();
-    }
-
-    /// <summary>The folder is watched only while Files shows (it's read again when it shows).</summary>
-    private void WatchWhile(bool files)
-    {
-        foreach (var w in _otherWatches.Values.Append(_watch).OfType<FileSystemWatcher>())
-            try { w.EnableRaisingEvents = files; }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
     }
 }

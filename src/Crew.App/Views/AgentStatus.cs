@@ -17,18 +17,24 @@ internal sealed class AgentStatus
     private const int Shown = 5;
 
     private readonly StackPanel _name;
-    private readonly StepsList _done = new();
-    private readonly StepRow _now = new(now: true);
+    private readonly StepsList _done;
+    private readonly StepRow _now;
+    private IReadOnlyList<WorkStep> _steps = [];
     private readonly TextBlock _meta = new() { FontSize = 11.5, Margin = new Thickness(24, 2, 0, 0) };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    /// <summary>A command's output is looked at every so many ticks.</summary>
+    private const int LookEvery = 5;
+    private int _ticks;
     private DateTimeOffset _started;
     private string? _by;
 
     public StackPanel Root { get; }
 
-    public AgentStatus()
+    /// <param name="stop">Stops one command of the answer being made; false when it couldn't.</param>
+    public AgentStatus(Func<WorkStep, Task<bool>> stop)
     {
         var p = Theme.Current;
+        (_done, _now) = (new StepsList(stop), new StepRow(now: true, stop));
         _name = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -39,7 +45,11 @@ internal sealed class AgentStatus
         _meta.Foreground = Theme.B(p.Text3);
         _now.Root.Margin = new Thickness(-StepRow.Side, 0, 0, 0);
         Root = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed, Children = { _name, _done.Root, _now.Root, _meta } };
-        _clock.Tick += (_, _) => ShowClock();
+        _clock.Tick += (_, _) =>
+        {
+            if (++_ticks % LookEvery == 0) LookAtOutput();
+            ShowClock();
+        };
         // Not ticking for a page that isn't on screen.
         Root.Unloaded += (_, _) => _clock.Stop();
         Root.Loaded += (_, _) => { if (Root.Visibility == Visibility.Visible) _clock.Start(); };
@@ -53,9 +63,9 @@ internal sealed class AgentStatus
     public void Show(string label, string detail, DateTimeOffset since, string? by, IReadOnlyList<WorkStep> steps, bool named = false)
     {
         var (who, which, claude) = RelayAgentCli.Speaker(by);
-        (_started, _by) = (since, by is null ? null : claude ? which ?? who : by);
+        (_started, _by, _steps) = (since, by is null ? null : claude ? which ?? who : by, steps);
         var writing = label == "Writing";
-        var onStep = label == "Thinking" && steps.Count > 0;
+        var onStep = label == "Thinking" && steps is [.., { Stopped: false }];
         _done.Show(steps, onStep ? steps.Count - 1 : steps.Count, writing ? 0 : Shown);
         if (onStep) _now.Show(steps[^1]);
         else _now.Show($"{label} {detail}".Trim());
@@ -71,10 +81,33 @@ internal sealed class AgentStatus
         Root.Visibility = Visibility.Collapsed;
     }
 
+    internal static string Time(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+
+    /// <summary>How much the running commands have written: one that writes nothing may be waiting for input.</summary>
+    private void LookAtOutput()
+    {
+        var logs = _steps.Where(s => s is { Runs: true, Log: not null }).ToList();
+        if (logs.Count == 0) return;
+        var ui = Root.DispatcherQueue;
+        _ = Task.Run(() =>
+        {
+            foreach (var step in logs)
+            {
+                try
+                {
+                    using var file = File.OpenHandle(step.Log!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    var length = RandomAccess.GetLength(file);
+                    ui.TryEnqueue(() => step.Wrote(length, DateTimeOffset.Now));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // it just ended
+            }
+        });
+    }
+
     private void ShowClock()
     {
-        static string Time(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
-        if (_now.Since is { } since) _now.Clock(Time(DateTimeOffset.Now - since));
+        _done.Refresh(DateTimeOffset.Now);
+        _now.Refresh(DateTimeOffset.Now);
         _meta.Text = string.Join(" \u00B7 ", new[] { Time(DateTimeOffset.Now - _started), _by }.Where(x => !string.IsNullOrEmpty(x)));
     }
 }

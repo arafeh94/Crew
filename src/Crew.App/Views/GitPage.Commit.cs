@@ -221,14 +221,15 @@ internal sealed partial class GitPage
     private void ResetCommit()
     {
         _changesRead++;
-        _changes = [];
+        // In a linked project the repository's changes are known already: they show at once, as its files do.
+        _changes = _link is null ? [] : _parts.GetValueOrDefault(_repo)?.Files ?? [];
         _commitOff.Clear();
         _commitRows.Clear();
-        _commitList.ItemsSource = null;
+        _commitList.ItemsSource = _changes.Count > 0 ? _changes : null;
         _commitAuto = "";
         _commitSummary.Text = "";
         _commitBody.Text = "";
-        CloseWorkPanel();
+        MoveWorkPanel();
         if (_commitCell is not null) ShowCommit();
     }
 
@@ -245,6 +246,7 @@ internal sealed partial class GitPage
         ShowCommitState();
         PartChanged();
         ShowLinkTop();
+        ChangesMoved?.Invoke();
     }
 
     /// <summary>The panel's head, its tick-all box and its buttons, for what's ticked and typed now.</summary>

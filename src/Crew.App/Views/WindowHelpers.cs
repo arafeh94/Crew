@@ -578,6 +578,15 @@ internal static partial class WindowHelpers
         Height = 16,
     };
 
+    /// <summary>Changed files (Octicons "file-diff", 16×16): a page with + and −.</summary>
+    public static IconElement ChangesIcon() => new PathIcon
+    {
+        Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry),
+            "M1 1.75C1 .784 1.784 0 2.75 0h7.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16H2.75A1.75 1.75 0 0 1 1 14.25ZM2.75 1.5a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073ZM8 3.25a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0V7h-1.5a.75.75 0 0 1 0-1.5h1.5V4A.75.75 0 0 1 8 3.25ZM5 11.25a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1-.75-.75Z"),
+        Width = 16,
+        Height = 16,
+    };
+
     /// <summary>
     /// Git (the Git tab's button): a commit on a line, a ring with a bar through it (16×16). A drawn icon: no font
     /// glyph draws git.
@@ -806,6 +815,18 @@ internal static partial class WindowHelpers
         var b = IconButton(icon, name);
         b.Width = b.Height = size;
         b.CornerRadius = new CornerRadius(6);
+        return b;
+    }
+
+    /// <summary>Stops one thing among others that go on (an agent, a command): a small square at the end of its row.</summary>
+    public static Button StopButton(string name)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var b = ToolButton(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 9, Height = 9, RadiusX = 1.5, RadiusY = 1.5, Fill = Crew.App.Services.Theme.B(p.Text1) }, name, 24);
+        b.Background = Crew.App.Services.Theme.B(p.Card2);
+        b.BorderBrush = Crew.App.Services.Theme.B(p.Border);
+        b.BorderThickness = new Thickness(1);
+        b.VerticalAlignment = VerticalAlignment.Top;
         return b;
     }
 

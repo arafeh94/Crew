@@ -10,13 +10,15 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The uncommitted changes, as PyCharm's commit window shows them: the Commit panel's Diff opens a panel at the bottom
-/// of Files with the changed files as folders (the shared <see cref="FileTreeView{T}"/>; its top edge drags, the height
+/// The uncommitted changes, as PyCharm's commit window shows them: the left bar's Changes button (or the Commit panel's
+/// Diff) opens a panel at the bottom of Files with the changed files as folders (the shared <see cref="FileTreeView{T}"/>; its top edge drags, the height
 /// is kept, ✕ closes it), and a file picked there shows its diff against the last commit over the middle
 /// (<see cref="MonacoDiffView"/>, built the first time; ✕ or Esc closes it, as does anything else taking the middle).
 /// Both follow the changes while open: a file edited, committed or new. Rows pick several with Ctrl and Shift; a
 /// right-click has the changes' menu (GitPage.ChangesMenu: Rollback …), Ctrl+Alt+Z rolls back the picked ones, and the
-/// header's ⋯ (or a right-click on it) has Rollback all and Undo rollback.
+/// header's ⋯ (or a right-click on it) has Rollback all and Undo rollback. In a linked project each repository has a
+/// section with its files: the one the page is on has the page's own tree, the others a light one, and picking a file
+/// there moves the page to that repository first (as in Files, GitPage.LinkedLists).
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -94,7 +96,9 @@ internal sealed partial class GitPage
                 ShowChangeMenu(row, at, [.. _workSel], IsWorkFolder);
             },
         };
-        _workList.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 8), Children = { _workTree.Root } };
+        _workHome.Child = _workTree.Root;
+        _workIn = _workHome;
+        _workList.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 8), Children = { _workHome, _workParts } };
         _workList.PreviewKeyDown += (_, e) =>
         {
             // Ctrl+Alt+Z: PyCharm's Rollback, for the picked rows (asked at the last one).
@@ -123,7 +127,7 @@ internal sealed partial class GitPage
     private void FillWorkMenu(MenuFlyout menu)
     {
         menu.Items.Clear();
-        menu.Items.Add(Danger(MenuItem("Rollback all", "\uE777", () => _ = RollbackAllAsync(), enabled: _changes.Count > 0)));
+        menu.Items.Add(Danger(MenuItem(_link is null ? "Rollback all" : "Rollback all in " + Name(_repo), "\uE777", () => _ = RollbackAllAsync(), enabled: _changes.Count > 0)));
         if (LastRollback() is { } last)
             menu.Items.Add(MenuItem(last.Files.Count == 1 ? "Undo rollback" : $"Undo rollback ({last.Files.Count} files)", "\uE7A7", () => _ = UndoRollbackAsync(last)));
     }
@@ -215,6 +219,29 @@ internal sealed partial class GitPage
     {
         _commitFlyout.Hide();
         if (_changes.Count == 0) { Toast(_root, "No changes to show"); return; }
+        ShowWorkPanel();
+    }
+
+    /// <summary>How many files have uncommitted changes, in every repository of a linked project; and whether the panel with them is on the page now.</summary>
+    internal int ChangedFiles => _link is null ? _changes.Count : _link.Repos.Sum(r => ChangesOf(r).Count);
+    internal bool ChangesShown => WorkPanelOpen && FilesShown && _leftPanel.Visibility == Visibility.Visible && _leftRoot.Visibility == Visibility.Visible;
+    /// <summary>One of the two may be another now.</summary>
+    internal event Action? ChangesMoved;
+
+    private IReadOnlyList<WorkChange> ChangesOf(string repo) => repo == _repo ? _changes : _parts.GetValueOrDefault(repo)?.Files ?? [];
+
+    /// <summary>The left bar's button: the panel opens, or closes when it is on screen.</summary>
+    internal void ShowChanges(bool on)
+    {
+        if (!on) CloseWorkPanel();
+        else if (_repo.Length > 0) ShowWorkPanel();
+    }
+
+    private void ShowWorkPanel()
+    {
+        if (_aiWide) WidenAssistant(false);
+        if (_prShown is not null) ClosePrView();
+        if (_leftPanel.Visibility != Visibility.Visible) FoldBranches(false);
         if (_tabs.Selected != FilesTab)
         {
             _tabs.Select(FilesTab);
@@ -224,11 +251,36 @@ internal sealed partial class GitPage
         _workPanel.Visibility = _workGrip.Visibility = Visibility.Visible;
         _workRow.Height = ResizeGrip.Size(ChangesHeight, new GridLength(240));
         ShowWorkChanges();
-        var pick = _workPicked is { } was ? _changes.FirstOrDefault(c => c.Path == was.Path) ?? _changes[0] : _changes[0];
-        _ = ShowWorkFileAsync(pick);
+        if (!ShowWorkFirst()) _ = ReadFirstAsync();
+        ChangesMoved?.Invoke();
+
+        // The page just opened: its changes aren't read yet.
+        async Task ReadFirstAsync()
+        {
+            await ReadChangesAsync();
+            if (WorkPanelOpen && !WorkDiffOpen) ShowWorkFirst();
+        }
     }
 
-    /// <summary>The panel's ✕ (and another repo): the panel and its diff close.</summary>
+    /// <summary>The diff picked last, or the first one; false when there are no changes.</summary>
+    private bool ShowWorkFirst()
+    {
+        if (_changes.Count == 0) return false;
+        _ = ShowWorkFileAsync(_workPicked is { } was ? _changes.FirstOrDefault(c => c.Path == was.Path) ?? _changes[0] : _changes[0]);
+        return true;
+    }
+
+    /// <summary>The page is on another repository: in a linked project the panel stays, with that one's files as the page's own.</summary>
+    private void MoveWorkPanel()
+    {
+        if (_link is null || !WorkPanelOpen) { CloseWorkPanel(); return; }
+        CloseWorkDiff();
+        (_workPicked, _workAnchor) = (null, null);
+        _workSel.Clear();
+        ShowWorkChanges();
+    }
+
+    /// <summary>The panel's ✕ (and another project): the panel and its diff close.</summary>
     private void CloseWorkPanel()
     {
         CloseWorkDiff();
@@ -236,6 +288,7 @@ internal sealed partial class GitPage
         _workPanel.Visibility = _workGrip.Visibility = Visibility.Collapsed;
         _workRow.Height = new GridLength(0);
         _workPicked = null;
+        ChangesMoved?.Invoke();
     }
 
     /// <summary>The middle goes back to what it showed (the panel stays, its pick cleared).</summary>
@@ -252,7 +305,8 @@ internal sealed partial class GitPage
     private void ShowWorkChanges()
     {
         if (!WorkPanelOpen) return;
-        _workCount.Text = _changes.Count == 1 ? "1 file" : $"{_changes.Count} files";
+        _workCount.Text = ChangedFiles switch { 0 => "No changes", 1 => "1 file", var n => $"{n} files" };
+        ShowWorkParts();
         _workTree.Show(_changes);
         // The picks still there stay picked (Show clears them): a file rolled back or committed leaves them.
         _workSel.RemoveAll(s => !_changes.Any(c => RepoFileOps.Within(c.Path, s)));
@@ -263,6 +317,114 @@ internal sealed partial class GitPage
             if (_changes.FirstOrDefault(c => c.Path == was.Path) is { } now) _ = ShowWorkFileAsync(now, pick: false);
             else CloseWorkDiff(); // committed, rolled back or undone
         }
+    }
+
+    // ---- A linked project's repositories -------------------------------------------------------------------------------
+
+    private static readonly HashSet<string> FoldedChanges = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Border _workHome = new();
+    private readonly StackPanel _workParts = new() { Visibility = Visibility.Collapsed };
+    private readonly Dictionary<string, WorkPart> _workPartOf = new(StringComparer.OrdinalIgnoreCase);
+    private string _workPartsBuilt = "";
+    /// <summary>Where the page's own tree is now: alone, or in its repository's section.</summary>
+    private Border _workIn = null!;
+
+    /// <summary>A repository's section: its line (built once, changed in place) and its files.</summary>
+    private sealed class WorkPart
+    {
+        public required string Repo { get; init; }
+        public required FileTreeView<WorkChange> Tree { get; init; }
+        public FontIcon Fold { get; } = new() { FontSize = 10, Width = 12, VerticalAlignment = VerticalAlignment.Center };
+        public TextBlock Count { get; } = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        public Border Body { get; } = new() { Margin = new Thickness(18, 0, 0, 4) };
+    }
+
+    private void ShowWorkParts()
+    {
+        var key = _link is { } l ? l.Id + "|" + string.Join("|", l.Repos) : "";
+        if (key != _workPartsBuilt)
+        {
+            WorkTreeTo(_workHome);
+            _workPartsBuilt = key;
+            _workPartOf.Clear();
+            _workParts.Children.Clear();
+            foreach (var repo in _link?.Repos ?? [])
+            {
+                var part = _workPartOf[repo] = BuildWorkPart(repo, out var line);
+                _workParts.Children.Add(line);
+                _workParts.Children.Add(part.Body);
+            }
+            _workParts.Visibility = _link is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (!_workPartOf.TryGetValue(_repo, out var own)) { WorkTreeTo(_workHome); return; }
+        WorkTreeTo(own.Body);
+        foreach (var part in _workPartOf.Values)
+        {
+            var files = ChangesOf(part.Repo);
+            var open = files.Count > 0 && !FoldedChanges.Contains(part.Repo);
+            part.Count.Text = files.Count == 0 ? "No changes" : files.Count.ToString();
+            part.Fold.Glyph = open ? "\uE70D" : "\uE76C";
+            part.Fold.Opacity = files.Count == 0 ? 0 : 1; // nothing to open
+            part.Body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (part == own) continue;
+            part.Tree.Show(files);
+            if (part.Body.Child is null) part.Body.Child = part.Tree.Root;
+        }
+    }
+
+    private void WorkTreeTo(Border to)
+    {
+        if (_workIn == to) return;
+        _workIn.Child = null;
+        to.Child = null; // its light tree
+        to.Child = _workTree.Root;
+        _workIn = to;
+    }
+
+    private WorkPart BuildWorkPart(string repo, out Border line)
+    {
+        var p = P;
+        // By its path: the page's changes are read again on the way there.
+        void Go(string path, Action<WorkChange> then) => _ = InPartAsync(repo, () => { if (_changes.FirstOrDefault(c => c.Path == path) is { } c) then(c); });
+        FileTreeView<WorkChange> tree = null!;
+        tree = new FileTreeView<WorkChange>(c => new FileLook(c.Path, c.Untracked ? "A" : c.Status, 0, 0), c => Go(c.Path, ClickWorkFile))
+        {
+            RowRightTapped = (_, path, _, at) => _ = InPartAsync(repo, () =>
+            {
+                WorkPick([path]);
+                _workAnchor = path;
+                _root.DispatcherQueue.TryEnqueue(() => { if (repo == _repo) ShowChangeMenu(_workTree.ElementOf(path) ?? _workList, at, [path], IsWorkFolder); });
+            }),
+        };
+        var part = new WorkPart { Repo = repo, Tree = tree };
+        part.Fold.Foreground = part.Count.Foreground = Theme.B(p.Text3);
+        var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(6, 6, 8, 6) };
+        foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        var name = new TextBlock { Text = Name(repo), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var at = 0;
+        foreach (var e in new FrameworkElement[] { part.Fold, BranchDropdown.Chip(MarkOf(repo)), name, part.Count })
+        {
+            Grid.SetColumn(e, at++);
+            grid.Children.Add(e);
+        }
+        var row = line = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = grid }, () =>
+        {
+            if (!FoldedChanges.Remove(repo)) FoldedChanges.Add(repo);
+            ShowWorkParts();
+        });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, "Changes in " + Name(repo));
+        row.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            var where = e.GetPosition(row);
+            _ = InPartAsync(repo, () =>
+            {
+                var menu = new MenuFlyout();
+                FillWorkMenu(menu);
+                menu.ShowAt(row, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = where });
+            });
+        };
+        return part;
     }
 
     /// <summary>
