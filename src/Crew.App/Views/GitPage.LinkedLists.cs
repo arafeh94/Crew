@@ -205,7 +205,7 @@ internal sealed partial class GitPage
             add.Click += async (_, _) =>
             {
                 if (repo != _repo) await OpenRepoLoggedAsync(repo);
-                if (repo == _repo && _current.Length > 0) NewBranchBox(_current).ShowAt(add);
+                if (repo == _repo && _current.Length > 0) NewBranchFrom(_current, add);
             };
             end.Children.Add(add);
         }

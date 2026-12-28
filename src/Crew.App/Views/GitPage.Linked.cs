@@ -444,22 +444,53 @@ internal sealed partial class GitPage
         return new Border { Background = Theme.B(p.Card2), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Child = grid };
     }
 
-    /// <summary>New branch from the list: the repository's own box, or in a linked project one name for every repository.</summary>
+    /// <summary>New branch from the list: in the repository, or in a linked project one name for its repositories.</summary>
     private void NewBranch(string typed)
     {
-        if (_link is not null && Parts() is { Count: > 0 } parts) NewLinkedBranch(parts, typed);
-        else if (_current.Length > 0) NewBranchBox(_current).ShowAt(_branchCell, typed);
+        if (_link is not null && Parts() is { Count: > 0 } parts) NewBranchWindow(parts, _branchCell, typed, (name, from) => _ = SwitchLinkAsync(name, from: from));
+        else if (_current.Length > 0) NewBranchFrom(_current, _branchCell, typed);
     }
 
     /// <summary>
-    /// One name for a new branch in the repositories ticked: those with changes, or all of them when none has any (only
-    /// the one the branch list is on, when it is on one). Each says what happens to its changes, and from which branch it starts.
+    /// New branch in the repository on screen, starting from <paramref name="start"/>; it's created and checked out, then
+    /// <paramref name="made"/> hears its name.
     /// </summary>
-    private void NewLinkedBranch(IReadOnlyList<PartState> parts, string typed)
+    private void NewBranchFrom(string start, FrameworkElement at, string typed = "", Action<string>? made = null) =>
+        NewBranchWindow([new PartState(_repo, _current, _branches, _remotes, _changes.Count, Files: _changes)], at, typed, (name, from) =>
+            _ = RunAsync("Created and switched to " + name, async ct =>
+            {
+                await _git.CreateBranchAsync(_repo, name, from[_repo], ct);
+                _selBranch = name;
+                made?.Invoke(name);
+            }), start);
+
+    /// <summary>
+    /// The New branch window: a name, typed or suggested, for the repositories ticked: those with changes, or all of them
+    /// when none has any (only the one the branch list is on, when it is on one). Each says what happens to its changes,
+    /// and from which branch it starts. A repository alone has nothing to tick, and starts from <paramref name="start"/>.
+    /// </summary>
+    private void NewBranchWindow(IReadOnlyList<PartState> parts, FrameworkElement at, string typed, Action<string, IReadOnlyDictionary<string, string>> create, string? start = null)
     {
+        var alone = start is not null;
         var p = P;
-        var flyout = IssuePage.PickerFlyout(FlyoutPlacementMode.BottomEdgeAlignedLeft);
-        var name = new TextBox { PlaceholderText = "feature/my-change", Text = typed, IsSpellCheckEnabled = false };
+        var flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                BasedOn = FlyoutBase(),
+                Setters =
+                {
+                    new Setter(FrameworkElement.MaxWidthProperty, 640),
+                    new Setter(Control.PaddingProperty, new Thickness(18)),
+                    new Setter(Control.CornerRadiusProperty, new CornerRadius(12)),
+                    new Setter(Control.BackgroundProperty, Theme.B(p.Card)),
+                    new Setter(Control.BorderBrushProperty, Theme.B(p.Border)),
+                },
+            },
+        };
+        var ideas = Ideas(parts);
+        var name = NameField(new TextBox { PlaceholderText = ideas.Count > 0 ? ideas[0].Name : "feature/my-change", Text = typed, IsSpellCheckEnabled = false });
         name.TextChanged += (_, _) =>
         {
             var kept = GitAgent.TypedBranch(name.Text);
@@ -469,19 +500,71 @@ internal sealed partial class GitPage
             name.SelectionStart = Math.Min(caret, kept.Length);
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Branch name");
-        var body = new StackPanel { Width = 480, Spacing = 8 };
-        body.Children.Add(new TextBlock { Text = "New branch", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 0, 0, 4) });
-        body.Children.Add(name);
-        body.Children.Add(new TextBlock { Text = "Repositories", FontSize = 12, Foreground = Theme.B(p.Text3), Margin = new Thickness(0, 8, 0, 0) });
+        var body = new StackPanel { Width = 442, Spacing = 16 };
+        body.Children.Add(new TextBlock { Text = "New branch", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) });
+        var tab = AskBox.Key("Tab");
+        (tab.HorizontalAlignment, tab.Margin, tab.IsHitTestVisible) = (HorizontalAlignment.Right, new Thickness(0, 0, 11, 0), false);
+        body.Children.Add(new Grid { Children = { name, tab } });
+        void Take(string idea)
+        {
+            name.Text = idea;
+            name.Focus(FocusState.Programmatic);
+            name.SelectionStart = idea.Length;
+        }
+        var offered = ideas.Select(i => IdeaRow(i, () => Take(i.Name))).ToList();
+        if (offered.Count > 0)
+        {
+            var offers = new StackPanel { Spacing = 2 };
+            foreach (var o in offered) offers.Children.Add(o.Root);
+            body.Children.Add(new StackPanel
+            {
+                Spacing = 6,
+                Children = { new TextBlock { Text = "Suggestions", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Theme.B(p.Text3) }, offers },
+            });
+        }
+        // The one Tab takes while nothing is typed, then the one the name holds.
+        void Offer()
+        {
+            var empty = name.Text.Length == 0;
+            tab.Visibility = empty && ideas.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            for (var i = 0; i < offered.Count; i++) offered[i].Light(empty ? i == 0 : ideas[i].Name == name.Text);
+        }
+        name.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Tab || name.Text.Length > 0 || ideas.Count == 0
+                || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+            e.Handled = true;
+            Take(ideas[0].Name);
+        };
         var list = new StackPanel();
-        body.Children.Add(new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = list });
+        body.Children.Add(new StackPanel
+        {
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { Text = alone ? "Repository" : "Repositories", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Theme.B(p.Text3) },
+                new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = list },
+            },
+        });
         var rows = new List<(string Repo, CheckBox On, SearchPicker From)>();
-        var go = CrewButton("", "Create", primary: true);
+        // Solid once it can be pressed, plain grey until then.
+        Button Foot(string label, double side) => new()
+        {
+            Content = new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold },
+            Height = 32,
+            MinHeight = 0,
+            Padding = new Thickness(side, 0, side, 1),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+        };
+        var none = Theme.B(p.Card2, 0);
+        var go = Foot("Create", 18);
+        Paint(go, Theme.B(p.Accent), Theme.B(p.AccentHover), Theme.B(p.AccentPressed), Theme.B(p.OnAccent), Theme.B(p.OnAccent), none, none, Theme.B(p.Card2), Theme.B(p.Text3));
         var changed = parts.Any(s => s.Changes > 0);
         void State() => go.IsEnabled = GitAgent.TypedBranch(name.Text, whole: true).Length > 0 && rows.Any(r => r.On.IsChecked == true);
         foreach (var s in parts)
         {
-            var on = new CheckBox { IsChecked = _branchDrop.Scope.Length > 0 ? _branchDrop.Scope == s.Repo : s.Changes > 0 || !changed, MinWidth = 0, Padding = new Thickness(0) };
+            var on = new CheckBox { IsChecked = alone || (_branchDrop.Scope.Length > 0 ? _branchDrop.Scope == s.Repo : s.Changes > 0 || !changed), MinWidth = 0, Padding = new Thickness(0) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(on, Name(s.Repo));
             var from = new SearchPicker("", "Find a branch")
             {
@@ -489,11 +572,11 @@ internal sealed partial class GitPage
                 Drawn = new TextBlock { Text = "from", FontSize = 12.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center },
             };
             from.Set(new[] { s.Current }.Concat(SharedNames()).Concat(s.Branches.Select(b => b.Name)).Where(n => s.Branches.Any(b => b.Name == n)).Distinct()
-                .Select(n => new SearchPicker.Choice(n, n)).ToList(), s.Current);
+                .Select(n => new SearchPicker.Choice(n, n)).ToList(), start ?? s.Current);
             ((FrameworkElement)from.Root).MaxWidth = 220;
             rows.Add((s.Repo, on, from));
-            var line = RepoLine(s.Repo, "No changes", p.Text3, on, (FrameworkElement)from.Root, out var repoName, out var about);
-            (line.Background, line.CornerRadius) = (null, default); // on the list's own card, a line between each two
+            var line = RepoLine(s.Repo, "No changes", p.Text3, alone ? null : on, (FrameworkElement)from.Root, out var repoName, out var about);
+            (line.Background, line.CornerRadius, line.Padding) = (null, default, new Thickness(alone ? 2 : 12, 10, 10, 10)); // the gap after the tick stays without one; on the list's own card, a line between each two
             if (list.Children.Count > 0) list.Children.Add(new Border { Height = 1, Background = Theme.B(p.Border) });
             list.Children.Add(line);
             void Say()
@@ -506,19 +589,22 @@ internal sealed partial class GitPage
             from.Changed += _ => Say();
             Say();
         }
-        var cancel = CrewButton("", "Cancel", text: true);
+        var cancel = Foot("Cancel", 14);
+        Paint(cancel, none, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Text2), Theme.B(p.Text1), none, none);
         cancel.Click += (_, _) => flyout.Hide();
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { cancel, go } });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cancel, "Cancel");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(go, "Create");
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, go } });
         void Create()
         {
             var n = GitAgent.TypedBranch(name.Text, whole: true);
             var from = rows.Where(r => r.On.IsChecked == true && r.From.Selected.Length > 0).ToDictionary(r => r.Repo, r => r.From.Selected, StringComparer.OrdinalIgnoreCase);
             if (n.Length == 0 || from.Count == 0) return;
             flyout.Hide();
-            _ = SwitchLinkAsync(n, from: from);
+            create(n, from);
         }
         go.Click += (_, _) => Create();
-        name.TextChanged += (_, _) => State();
+        name.TextChanged += (_, _) => { State(); Offer(); };
         name.KeyDown += (_, e) =>
         {
             if (e.Key != Windows.System.VirtualKey.Enter) return;
@@ -528,7 +614,61 @@ internal sealed partial class GitPage
         flyout.Content = body;
         flyout.Opened += (_, _) => { name.Focus(FocusState.Programmatic); name.SelectionStart = name.Text.Length; };
         State();
-        flyout.ShowAt(_branchCell);
+        Offer();
+        flyout.ShowAt(at);
+    }
+
+    /// <summary>Names for a new branch, from what is already here: the open chat, its issue and the uncommitted changes.</summary>
+    private IReadOnlyList<BranchIdea> Ideas(IReadOnlyList<PartState> parts)
+    {
+        var chat = Thread(_threadId);
+        if (chat?.ParentId is { } parent) chat = Thread(parent); // an agent's work is its conversation's
+        (string, string, string?)? issue = null;
+        if (chat?.IssueKey is { } key)
+        {
+            var known = _host.CachedIssue(key)?.Issue;
+            issue = (key, known?.Summary ?? IssueFlow.Topic(key, chat.Title), known?.Type);
+        }
+        var title = chat is { IssueKey: null, Turns.Count: > 0 } && !ThreadTitles.Needs(chat) ? chat.Title : null;
+        return BranchIdeas.For(issue, title, _linkSummary, [.. parts.SelectMany(s => s.Files ?? [])],
+            [.. parts.SelectMany(s => s.Branches.Select(b => b.Name).Concat(s.Remotes.Select(r => r.Branch)))]);
+    }
+
+    /// <summary>A suggested name and where it comes from; <c>Light</c> marks the one that is taken next, or is taken.</summary>
+    private static (FrameworkElement Root, Action<bool> Light) IdeaRow(BranchIdea idea, Action take)
+    {
+        var p = P;
+        var icon = BranchIcon();
+        var back = new Border { Background = Theme.B(p.Card2), CornerRadius = new CornerRadius(6) };
+        var words = new TextBlock { Text = idea.Name, FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var from = new TextBlock { Text = idea.From, FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var line = new Grid { ColumnSpacing = 10 };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) line.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        Grid.SetColumn(words, 1);
+        Grid.SetColumn(from, 2);
+        line.Children.Add(icon);
+        line.Children.Add(words);
+        line.Children.Add(from);
+        var press = new Button
+        {
+            Content = line,
+            Height = 32,
+            MinHeight = 0,
+            Padding = new Thickness(10, 0, 12, 0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        var none = Theme.B(p.Card2, 0);
+        Paint(press, none, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Text1), Theme.B(p.Text1), none, none);
+        press.Click += (_, _) => take();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(press, $"{idea.Name}, {idea.From}");
+        return (new Grid { Children = { back, press } }, on =>
+        {
+            back.Opacity = on ? 1 : 0;
+            icon.Foreground = Theme.B(on ? p.AccentText : p.Text3);
+        });
     }
 
     // ---- Pull and push ---------------------------------------------------------------------------------------------

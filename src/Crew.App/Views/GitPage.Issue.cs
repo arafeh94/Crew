@@ -266,7 +266,7 @@ internal sealed partial class GitPage
     {
         var issue = _host.CachedIssue(key)?.Issue;
         var name = GitBranches.Name(key, issue?.Summary ?? IssueFlow.Topic(key, Thread(repo, id)?.Title ?? ""), issue?.Type);
-        NewBranchBox(from, made: branch =>
+        NewBranchFrom(from, at, name, made: branch =>
         {
             Change(repo, id, t => t with { Branch = branch });
             // The issue's branch, as the branch dialog on its page records it: the board and the issue find it.
@@ -275,7 +275,7 @@ internal sealed partial class GitPage
             var onDisk = _host.SettingsStore.Load();
             onDisk.IssueBranches[key] = made;
             _host.SettingsStore.Save(onDisk);
-        }).ShowAt(at, name);
+        });
     }
 
     /// <summary>Into Auto for a step that changes code (Build, Test); false (with a toast) when the model has no Auto.</summary>

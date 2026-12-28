@@ -1222,6 +1222,41 @@ internal static partial class WindowHelpers
     /// </summary>
     public static Grid SearchPill(TextBox box) => SearchBox(box, pill: true, []);
 
+    /// <summary>
+    /// The one name asked for in a popup (New branch): 44 px high on the page's colour, a 1 px border all round that takes
+    /// the accent while typing, as the search box's, and no WinUI underline.
+    /// </summary>
+    public static TextBox NameField(TextBox box)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        FlatEdge(box, Hex(p.Page), Hex(p.Page), Hex(p.Border), Hex(p.AccentText), Hex(p.Text1), Hex(p.Text3), 1);
+        box.CornerRadius = new CornerRadius(6);
+        box.FontSize = 14;
+        box.Height = 44;
+        box.Padding = new Thickness(12, 11, 12, 0);
+        return box;
+    }
+
+    /// <summary>
+    /// WinUI's TextBox draws its bottom edge darker (and 2 px in the accent with focus) from these: the theme's in every
+    /// state instead, <paramref name="line"/> px all round.
+    /// </summary>
+    private static void FlatEdge(TextBox box, Brush fill, Brush lit, Brush edge, Brush focus, Brush ink, Brush muted, double line)
+    {
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver" }) box.Resources[key] = fill;
+        box.Resources["TextControlBackgroundFocused"] = lit;
+        foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush" }) box.Resources[key] = edge;
+        foreach (var key in new[] { "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" }) box.Resources[key] = focus;
+        foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
+        foreach (var key in new[] { "TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused" }) box.Resources[key] = muted;
+        box.PlaceholderForeground = muted; // the default style sets its own over the resources
+        box.Resources["TextControlBorderThemeThickness"] = new Thickness(line);
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(line);
+        box.Background = fill;
+        box.BorderBrush = edge; // over the style's elevation brush (its darker bottom line)
+        box.BorderThickness = new Thickness(line);
+    }
+
     private static Grid SearchBox(TextBox box, bool pill, UIElement[] over)
     {
         var height = pill ? 40 : SearchHeight;
@@ -1233,19 +1268,7 @@ internal static partial class WindowHelpers
         var focus = pill ? lit : Crew.App.Services.Theme.B(p.Accent);
         var ink = Crew.App.Services.Theme.B(p.Text1);
         var muted = Crew.App.Services.Theme.B(p.Text3);
-        // WinUI's TextBox draws its bottom edge darker (and 2 px in the accent with focus) from these: the theme's in
-        // every state instead, 1 px all round.
-        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver" }) box.Resources[key] = fill;
-        box.Resources["TextControlBackgroundFocused"] = lit;
-        foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlElevationBorderBrush" }) box.Resources[key] = edge;
-        foreach (var key in new[] { "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" }) box.Resources[key] = focus;
-        foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
-        foreach (var key in new[] { "TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused" }) box.Resources[key] = muted;
-        box.Resources["TextControlBorderThemeThickness"] = new Thickness(line);
-        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(line);
-        box.Background = fill;
-        box.BorderBrush = edge; // over the style's elevation brush (its darker bottom line)
-        box.BorderThickness = new Thickness(line);
+        FlatEdge(box, fill, lit, edge, focus, ink, muted, line);
         box.CornerRadius = new CornerRadius(pill ? 20 : 6);
         box.FontSize = pill ? 15 : 13;
         box.Height = height;

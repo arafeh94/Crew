@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The small box that asks for a name: a title, the name (typed, or given to edit with part of it picked), a line under
 /// it (a note, or why the name won't do), and one button; Enter does the same. The one box that asks for a name where no
-/// row shows it yet: New branch, the Git tab's Files (New file, New folder and Rename only when the tree can't show the row),
+/// row shows it yet: the Git tab's Files (New file, New folder and Rename only when the tree can't show the row),
 /// Pull Requests' Save view. Renaming something a list or tree shows is done in its row (<see cref="InlineRename"/>).
 /// It opens at the button or row that asked, or in the middle of the page when a key did (Ctrl+N in Files). With
 /// <see cref="Blank"/> nothing typed is fine too: the name it then takes shows as the placeholder.
@@ -49,23 +49,13 @@ internal sealed class NameBox
         set { _note = value; Show(null); }
     }
 
-    /// <param name="typed">Changes the text as it's typed (New branch: a space turns into "-").</param>
     /// <param name="problem">Why a name won't do (null: it will), shown under it as it's typed.</param>
-    public NameBox(string title, string placeholder, string button, Func<string, string?>? problem = null, Func<string, string>? typed = null)
+    public NameBox(string title, string placeholder, string button, Func<string, string?>? problem = null)
     {
         _problem = problem;
         _placeholder = placeholder;
         _name = new TextBox { PlaceholderText = placeholder, Width = NameWidth, IsSpellCheckEnabled = false };
         _go = CrewButton("", button, primary: true);
-        if (typed is not null)
-            _name.TextChanged += (_, _) =>
-            {
-                var kept = typed(_name.Text);
-                if (kept == _name.Text) return;
-                var caret = Math.Max(0, _name.SelectionStart - (_name.Text.Length - kept.Length));
-                _name.Text = kept;
-                _name.SelectionStart = Math.Min(caret, kept.Length);
-            };
         _name.TextChanged += (_, _) =>
         {
             var text = _name.Text.Trim();

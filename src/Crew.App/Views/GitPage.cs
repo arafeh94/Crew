@@ -645,7 +645,7 @@ internal sealed partial class GitPage
                 menu.Items.Add(compare);
             }
             menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
-            menu.Items.Add(Item("New branch\u2026", "\uE710", () => { NewBranchFlyout(name).ShowAt(_branchRows.TryGetValue(name, out var r) ? r.Root : _root); return Task.CompletedTask; }));
+            menu.Items.Add(Item("New branch\u2026", "\uE710", () => { NewBranchFrom(name, _branchRows.TryGetValue(name, out var r) ? r.Root : _root); return Task.CompletedTask; }));
             // Push to origin (design 27): any branch, checked out or not; one with no upstream gets one. Greyed with nothing to push.
             var b = _branches.FirstOrDefault(x => x.Name == name);
             var push = Item("Push to origin" + (b is { Ahead: > 0 } ? $"  \u2191{b.Ahead}" : ""), "\uE898", () => RunAsync($"Pushed {name} to origin", ct => _git.PushBranchAsync(_repo, name, ct)));
@@ -1234,32 +1234,6 @@ internal sealed partial class GitPage
             _pullAll.IsEnabled = true;
         }
         await RefreshAsync();
-    }
-
-    /// <summary>New branch: a name, from the branch checked out; creating it switches to it.</summary>
-    /// <summary>The New branch box, starting from <paramref name="from"/> (the branch right-clicked).</summary>
-    private Flyout NewBranchFlyout(string from) => NewBranchBox(from).Flyout;
-
-    /// <summary>The New branch box; <paramref name="made"/> hears the branch once it's created (and checked out).</summary>
-    private NameBox NewBranchBox(string from, Action<string>? made = null)
-    {
-        // Git takes no spaces: a space turns into "-" as it's typed, and what git refuses goes.
-        var box = new NameBox("New branch", "feature/my-change", "Create", typed: t => Crew.Core.Git.GitAgent.TypedBranch(t))
-        {
-            Note = $"From {from}; switches to it, your uncommitted changes come along.",
-        };
-        box.Done = async typed =>
-        {
-            var n = Crew.Core.Git.GitAgent.TypedBranch(typed, whole: true);
-            if (n.Length == 0) return;
-            await RunAsync("Created and switched to " + n, async ct =>
-            {
-                await _git.CreateBranchAsync(_repo, n, from, ct);
-                _selBranch = n;
-                made?.Invoke(n);
-            });
-        };
-        return box;
     }
 
     internal static string Ago(DateTimeOffset at, DateTimeOffset now)

@@ -558,7 +558,8 @@ internal sealed class AskBox
 
     private static Border Card(UIElement child) => new() { Background = Theme.B(Theme.Current.Card2), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 12, 14, 13), Child = child };
 
-    private static Border Key(string text) => new()
+    /// <summary>A key to press, as a small key cap.</summary>
+    internal static Border Key(string text) => new()
     {
         Background = Theme.B(Theme.Current.Card2), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 2, 7, 2), VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock { Text = text, FontSize = 11, Foreground = Theme.B(Theme.Current.Text2) },
