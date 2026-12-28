@@ -1609,11 +1609,11 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     private static int _relayIsOld;
 
-    /// <summary>Relay ran a question of Ask Claude's without the tools Crew sent along: said once, until Crew starts again.</summary>
+    /// <summary>Relay ran a question of Ask Claude's without the tools Crew sent along: said once until Crew starts again, and only when there is a newer Relay to install.</summary>
     private static void RelayIsOld()
     {
-        if (Interlocked.Exchange(ref _relayIsOld, 1) == 1) return;
         Log.Write("relay: it doesn't take Crew's tools yet, it needs an update");
+        if (Updates.Status?.Relay is null || Interlocked.Exchange(ref _relayIsOld, 1) == 1) return;
         Toasts.ShowText("Relay needs an update", "This Relay can't give Ask Claude Crew's tools (Jira, pull requests, the browser). Update it in Settings \u2192 General.", opensSettings: true);
     }
 
