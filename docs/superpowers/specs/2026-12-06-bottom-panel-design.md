@@ -20,7 +20,8 @@ user to another tab.
 ## Design (as built)
 
 - **Panel** (`MainWindow.Dock.cs`): a second TabView under the pages with its own pages grid, a drag handle
-  (`DockHandle`, height kept in `BottomPanelHeight`) and a minimize button. A docked tab stays in the main strip,
+  (`DockHandle`, height kept in `BottomPanelHeight`) and a – that hides it whole.
+  The sidebar's panel button (`MainWindow.PanelButton.cs`) brings it back and says what runs or failed meanwhile. A docked tab stays in the main strip,
   hidden, with a stand-in tab in the panel (title and icon follow it). Everything that opens or finds a tab works
   unchanged: selecting a docked tab shows it in the panel and the tab area keeps its tab (`TrackMainSelection`).
   Its page moves between the two grids; widgets there hear shown/hidden from the panel.

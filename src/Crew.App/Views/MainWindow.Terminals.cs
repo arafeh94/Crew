@@ -43,6 +43,7 @@ public sealed partial class MainWindow
             if (DockedTerminals.Contains(session.Id)) DockTab(tab, show: select);
         }
         if (select) _tabs.SelectedItem = item;
+        ShowPanelButton();
     }
 
     /// <summary>A linked project's runs, side by side in one tab of the bottom panel.</summary>
@@ -70,12 +71,13 @@ public sealed partial class MainWindow
             DockTab(tab, show: select);
         }
         else _runTabs[item].Add(session, repo);
+        ShowPanelButton();
         if (!select) return;
         // In the panel straight away: picking it in the tab area first (it goes back from there) sometimes left Home picked.
         if (_docked.TryGetValue(item, out var proxy))
         {
             _dock.SelectedItem = proxy;
-            FoldDock(false);
+            HideDock(false);
         }
         else _tabs.SelectedItem = item;
     }
@@ -144,13 +146,17 @@ public sealed partial class MainWindow
 
     private void SetupTerminalMenu() => _terminalMenu = TerminalMenuButton(dock: false);
 
+    /// <summary>The room a TabView keeps over its tabs and +: a button beside them needs it too, to sit on their line.</summary>
+    private const double StripTop = 8;
+
     /// <summary>A ⌄ listing every terminal (the tab bar's, and the bottom panel's, which opens them there).</summary>
     private Button TerminalMenuButton(bool dock)
     {
-        // A header's button (32, as the tab bar's +), as the bottom panel's Minimize beside it.
+        // A header's button (32, as the tab bar's +), as the bottom panel's – beside it.
         var button = TitleBarPanelButton.HeaderButton(new FontIcon { Glyph = "\uE70D", FontSize = 12 }, "Terminals");
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.VerticalAlignment = VerticalAlignment.Center;
+        button.Margin = new Thickness(0, StripTop, 0, 0);
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
         menu.Opening += (_, _) =>
         {
@@ -165,6 +171,8 @@ public sealed partial class MainWindow
             if (!dock) menu.Items.Add(MenuItem("Browser", "\uE774", () => OpenBrowserTab()));
             menu.Items.Add(MenuItem("Terminal settings…", "", () => OpenSettingsTab("Terminals")));
         };
+        // Its hover fill goes with the menu: the pointer left the button for the menu, which it doesn't hear.
+        menu.Closed += (_, _) => VisualStateManager.GoToState(button, "Normal", false);
         button.Flyout = menu;
         return button;
     }

@@ -12,6 +12,8 @@ namespace Crew.App.Views;
 /// in the tab area, with its own strip, + and ⌄ for terminals, and a handle to size it. Right-click a tab → Move to
 /// bottom panel (and back: Move back to tabs), or drag it between the two strips. Behind the scenes the tab stays in
 /// the main strip, hidden, so everything that opens or finds it works as before: selecting it shows it down here.
+/// Hidden (its –, a double-click on its strip, the sidebar's panel button), it takes no room at all; the button brings
+/// it back (MainWindow.PanelButton).
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -30,7 +32,7 @@ public sealed partial class MainWindow
     private ResizeGrip? _dockGrip;
     private static readonly SavedWidth DockHeight = new("bottom-panel-height.txt");
     private readonly Border _dropZone = new() { Visibility = Visibility.Collapsed };
-    private readonly Button _dockFold = TitleBarPanelButton.HeaderButton(new FontIcon { Glyph = "\uE70D", FontSize = 12 }, "Minimize panel"); // as the ⌄ beside +
+    private readonly Button _dockHide = TitleBarPanelButton.HeaderButton(new FontIcon { Glyph = "\uE738", FontSize = 12 }, "Hide panel"); // –, as the ⌄ beside +
     private Button _dockTerminalMenu = null!;
 
     /// <summary>A docked tab (hidden in the main strip) → its tab in the bottom panel.</summary>
@@ -43,11 +45,13 @@ public sealed partial class MainWindow
     private static readonly HashSet<string> DockedTerminals = [];
 
     /// <summary>The terminal about to open under <paramref name="id"/> opens in the bottom panel (e.g. Auto resolve's).</summary>
-    /// <param name="quiet">Nobody at this PC asked for it: when it's the panel's only tab, just the panel's strip shows.</param>
+    /// <param name="quiet">Nobody at this PC asked for it: a hidden or empty panel stays hidden, and only its button changes.</param>
     public static void OpenDocked(string id, bool quiet = false) { DockedTerminals.Add(id); if (quiet) QuietTerminals.Add(id); }
     private static readonly HashSet<string> QuietTerminals = [];
-    private static bool _dockFolded;
-    private long _dockOpenedAt;
+    private static bool _dockHidden;
+
+    /// <summary>The panel is on screen: it has tabs and isn't hidden.</summary>
+    private bool DockOpen => _docked.Count > 0 && !_dockHidden;
 
     /// <summary>The tab area's main tabs, most recently shown last (where a tab goes back to; current_tab's "before").</summary>
     private readonly List<TabViewItem> _tabHistory = [];
@@ -70,8 +74,10 @@ public sealed partial class MainWindow
         content.RowDefinitions.Add(pagesRow);
         content.RowDefinitions.Add(_dockRow);
         content.Children.Add(pages);
+        content.Children.Add(_sideFoot);
+        pages.GotFocus += (_, e) => _pageFocus = e.OriginalSource as Control;
 
-        // The panel: its strip (tabs, +, ⌄ … minimize), then the docked pages.
+        // The panel: its strip (tabs, +, ⌄ … –), then the docked pages.
         var p = Theme.Current;
         var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _dock.Background = Theme.B(p.Card);
@@ -87,20 +93,18 @@ public sealed partial class MainWindow
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         strip.Children.Add(_dock);
-        _dockFold.VerticalAlignment = VerticalAlignment.Center;
-        _dockFold.Margin = new Thickness(0, 0, 8, 0);
-        _dockFold.Click += (_, _) => FoldDock(!_dockFolded);
-        Grid.SetColumn(_dockFold, 1);
-        strip.Children.Add(_dockFold);
-        // Double-click the strip (a tab or the empty part, not a button): minimize, or bring it back up.
+        _dockHide.VerticalAlignment = VerticalAlignment.Center;
+        _dockHide.Margin = new Thickness(0, StripTop, 8, 0);
+        _dockHide.Click += (_, _) => HideDock(true);
+        Grid.SetColumn(_dockHide, 1);
+        strip.Children.Add(_dockHide);
+        // Double-click the strip (a tab or the empty part, not a button): hide the panel.
         strip.DoubleTapped += (_, e) =>
         {
             for (var d = e.OriginalSource as DependencyObject; d is not null && !ReferenceEquals(d, strip); d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d))
                 if (d is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return;
             e.Handled = true;
-            // A double-click on a tab while minimized: its first click already brought the panel up.
-            if (Environment.TickCount64 - _dockOpenedAt < 800) return;
-            FoldDock(!_dockFolded);
+            HideDock(true);
         };
         _dockPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _dockPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -298,20 +302,14 @@ public sealed partial class MainWindow
             t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => proxy.IconSource = WidgetIcon.Copy(t.IconSource)));
         WidgetIcon.Follow(proxy);
         proxy.ContextFlyout = new MenuFlyout { Items = { MenuItem("Move back to tabs", "\uE740", () => UndockTab(t)) } };
-        proxy.Tapped += (_, _) => // the shown tab clicked while minimized
-        {
-            if (!_dockFolded) return;
-            FoldDock(false);
-            _dockOpenedAt = Environment.TickCount64;
-        };
         _docked[t] = proxy;
         t.Visibility = Visibility.Collapsed;
         if (_tabPages.TryGetValue(t, out var page)) MovePage(page, _dockPages);
-        if (TerminalId(t) is { } id) { DockedTerminals.Add(id); if (QuietTerminals.Remove(id) && _docked.Count == 1) _dockFolded = true; }
+        if (TerminalId(t) is { } id) { DockedTerminals.Add(id); if (QuietTerminals.Remove(id) && _docked.Count == 1) _dockHidden = true; }
         _dock.TabItems.Insert(Math.Clamp(at ?? _dock.TabItems.Count, 0, _dock.TabItems.Count), proxy);
         UpdateDock();
         if (show || _dock.SelectedItem is null) _dock.SelectedItem = proxy; // the panel never shows no page
-        if (show) FoldDock(false);
+        if (show) HideDock(false);
         SizeTabs();
         ShowDockPage();
     }
@@ -366,37 +364,58 @@ public sealed partial class MainWindow
         to.Children.Add(page);
     }
 
-    /// <summary>Shown when it has tabs; its share of the height (dragged last time), or just its strip when minimized.</summary>
+    /// <summary>On screen at its share of the height (dragged last time), or gone, with no room kept: no tabs, or hidden.</summary>
     private void UpdateDock()
     {
-        var any = _docked.Count > 0;
-        _dockPanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        if (_dockGrip is not null) _dockGrip.Visibility = any && !_dockFolded ? Visibility.Visible : Visibility.Collapsed;
-        _dockPages.Visibility = _dockFolded ? Visibility.Collapsed : Visibility.Visible;
-        _dockFold.Content = new FontIcon { Glyph = _dockFolded ? "\uE70E" : "\uE70D", FontSize = 12 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_dockFold, _dockFolded ? "Restore panel" : "Minimize panel");
-        if (!any) _dockRow.Height = new GridLength(0);
-        else if (_dockFolded) _dockRow.Height = GridLength.Auto;
-        else _dockRow.Height = ResizeGrip.Size(DockHeight, new GridLength(Math.Max(DockMin, _host.Settings.BottomPanelHeight)));
+        var shown = DockOpen ? Visibility.Visible : Visibility.Collapsed;
+        _dockPanel.Visibility = shown;
+        if (_dockGrip is not null) _dockGrip.Visibility = shown;
+        _dockRow.Height = DockOpen ? ResizeGrip.Size(DockHeight, new GridLength(Math.Max(DockMin, _host.Settings.BottomPanelHeight))) : new GridLength(0);
+        ShowPanelButton();
+        ShowSideFoot();
     }
 
-    /// <summary>Minimized: only the panel's strip (a click on a tab brings it back up).</summary>
-    private void FoldDock(bool fold)
+    /// <summary>Hides the panel (its tabs and terminals stay as they are) or shows it again.</summary>
+    private void HideDock(bool hide)
     {
-        if (_dockFolded == fold && _dockRow.Height.IsAuto == fold) { ShowDockPage(); return; }
-        _dockFolded = fold;
-        UpdateDock();
+        if (_dockHidden != hide)
+        {
+            if (hide) FocusPage();
+            _dockHidden = hide;
+            UpdateDock();
+        }
         ShowDockPage();
     }
 
-    /// <summary>Shows the panel's selected tab's page (none while minimized); a widget there hears it shows or hides.</summary>
+    /// <summary>What last had the keyboard in the tab area.</summary>
+    private Control? _pageFocus;
+
+    /// <summary>
+    /// The keyboard goes from the panel to the page before the panel hides: left there, Windows gave it to the window's
+    /// first tab, which selected it, so Crew jumped to its home page.
+    /// </summary>
+    private void FocusPage()
+    {
+        static bool In(DependencyObject? at, DependencyObject root)
+        {
+            for (; at is not null; at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
+                if (ReferenceEquals(at, root)) return true;
+            return false;
+        }
+        if (_dockPanel.XamlRoot is not { } root || !In(FocusManager.GetFocusedElement(root) as DependencyObject, _dockPanel)) return;
+        if (_tabs.SelectedItem is not TabViewItem t || !_tabPages.TryGetValue(t, out var page)) return;
+        if (_pageFocus is { } last && In(last, page) && last.Focus(FocusState.Programmatic)) return;
+        (FocusManager.FindFirstFocusableElement(page) as Control)?.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Shows the panel's selected tab's page (none while hidden); a widget there hears it shows or hides.</summary>
     private void ShowDockPage()
     {
         var selected = (_dock.SelectedItem as TabViewItem)?.Tag as TabViewItem;
         foreach (var (t, _) in _docked)
             if (_tabPages.TryGetValue(t, out var page))
                 page.Visibility = ReferenceEquals(t, selected) ? Visibility.Visible : Visibility.Collapsed;
-        var shown = _dockFolded ? null : selected;
+        var shown = DockOpen ? selected : null;
         if (ReferenceEquals(shown, _dockShown)) return;
         if (_dockShown is { } before) WidgetShown(before, false);
         _dockShown = shown;
@@ -411,7 +430,7 @@ public sealed partial class MainWindow
         {
             _tabs.SelectedItem = e.RemovedItems.OfType<TabViewItem>().FirstOrDefault(r => _tabs.TabItems.Contains(r) && !_docked.ContainsKey(r)) ?? PreviousMainTab(t);
             _dock.SelectedItem = proxy;
-            FoldDock(false);
+            HideDock(false);
             return;
         }
         _tabHistory.Remove(t);

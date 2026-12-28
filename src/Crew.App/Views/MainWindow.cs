@@ -163,7 +163,7 @@ public sealed partial class MainWindow : Window
         var pinned = items.Where(IsPinnedTab).ToList();
         var others = items.Where(t => !IsPinnedTab(t)).ToList();
         var footer = (_tabs.TabStripFooter as FrameworkElement)?.MinWidth ?? TitleDragMin;
-        var room = _tabs.ActualWidth - footer - 48 /* the + button */ - pinned.Sum(t => t.ActualWidth > 0 ? t.ActualWidth : 44);
+        var room = _tabs.ActualWidth - footer - 48 /* the + button */ - (SidebarHidden ? PanelButtonRoom : 0) - pinned.Sum(t => t.ActualWidth > 0 ? t.ActualWidth : 44);
         var width = others.Count == 0 || _tabs.ActualWidth <= 0 ? TabWidth : Math.Clamp(Math.Floor(room / others.Count), TabMinWidth, TabWidth);
         // TabView (SizeToContent) sets each tab's Width itself; MinWidth and MaxWidth it leaves alone, so they pin it.
         foreach (var t in others)
@@ -323,11 +323,13 @@ public sealed partial class MainWindow : Window
         var root = new Grid { Background = Brush("CrewPageBackground") }; // short pages don't show the backdrop
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // the open file's status line (MainWindow.StatusLine)
         // The pinned tabs' sidebar on the left, under its toggle at the strip's start (MainWindow.Sidebar).
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var (sidebar, corner) = Sidebar();
         Grid.SetRow((FrameworkElement)sidebar, 1);
+        Grid.SetRowSpan((FrameworkElement)sidebar, 2);
         _tabs.TabItemsChanged += (_, _) => SyncSidebar();
         var content = DockLayout(_pages);
         Grid.SetRow(content, 1);
@@ -339,18 +341,20 @@ public sealed partial class MainWindow : Window
         root.Children.Add(_tabs);
         root.Children.Add(content);
         root.Children.Add(corner); // over the page's top-left
+        root.Children.Add(StatusLine());
         // The widget launcher, over the tab strip and the page (right of the sidebar, which stays usable), while open.
         var launcher = (FrameworkElement)LauncherLayer();
-        Grid.SetRowSpan(launcher, 2);
+        Grid.SetRowSpan(launcher, 3);
         Grid.SetColumn(launcher, 1);
         root.Children.Add(launcher);
         // Ask Crew, over everything while open.
         var ask = (FrameworkElement)AskLayer(root);
-        Grid.SetRowSpan(ask, 2);
+        Grid.SetRowSpan(ask, 3);
         Grid.SetColumnSpan(ask, 2);
         root.Children.Add(ask);
         SyncSidebar();
-        if (_dockFolded) FoldDock(true);
+        Hook(() => Terminals.Changed += TerminalsChanged, () => Terminals.Changed -= TerminalsChanged);
+        ShowPanelButton();
         return root;
     }
 
@@ -885,6 +889,7 @@ public sealed partial class MainWindow : Window
         if (_gitPage is not null) return _gitPage;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         _gitPage = new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
+        ShowFootOf(_gitPage);
         _gitHolder ??= Page(_gitPage.Root); // a kept holder (as the Pull Requests tab: re-parenting threw)
         _gitBuiltAhead = _gitTab is null;
         Log.Write($"timing: git page built in {watch.ElapsedMilliseconds} ms{(_gitBuiltAhead ? " (ahead)" : "")}");

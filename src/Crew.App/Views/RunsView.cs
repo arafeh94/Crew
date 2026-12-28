@@ -44,6 +44,9 @@ internal sealed class RunsView
 
     public UIElement Root => _root;
 
+    /// <summary>The terminals in its columns.</summary>
+    public IEnumerable<TerminalSession> Sessions => _columns.Values.Select(c => c.Session).OfType<TerminalSession>();
+
     /// <summary>The tab's title: the project, and how many of its runs are ready.</summary>
     public string Title { get; private set; } = "";
 

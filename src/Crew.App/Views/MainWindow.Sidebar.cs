@@ -10,7 +10,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The pinned tabs (pinned issues, reports, widgets…) in a sidebar down the window's left, as in Firefox: the toggle
 /// at the start of the tab strip, then under it the widget launcher (every installed widget, where widgets pin), one
-/// button per pinned tab, and + (the Marketplace). The strip and the sidebar share a colour, so together they frame
+/// button per pinned tab, and + (the Marketplace); at its foot, the bottom panel's button (MainWindow.PanelButton). The strip and the sidebar share a colour, so together they frame
 /// the page, whose top-left corner is rounded.
 /// The toggle never moves: it slides the sidebar shut (the page takes the width) and open again, and Crew remembers
 /// which. The pinned tabs stay tabs underneath (their pages, menus, saving and reopening as before), hidden in the
@@ -27,9 +27,14 @@ public sealed partial class MainWindow
     private readonly Border _sideRule = new() { Width = 20, Height = 1, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false };
     /// <summary>The page's rounded top-left corner, drawn in the frame's colour (shown with the sidebar).</summary>
     private readonly Microsoft.UI.Xaml.Shapes.Path _sideCorner = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+    /// <summary>The same at its bottom-left, while the bottom panel or the status line is under the page.</summary>
+    private readonly Microsoft.UI.Xaml.Shapes.Path _sideFoot = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed };
     private Storyboard? _sideSlide;
-    /// <summary>The buttons' column: it slides and fades (on the GPU) while the sidebar opens or shuts.</summary>
+    /// <summary>The buttons (their column, the panel button at the foot): they slide and fade (on the GPU) while the sidebar opens or shuts.</summary>
+    private readonly Grid _sideBody = new();
     private readonly StackPanel _sideColumn = new() { Spacing = 4, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+    /// <summary>The tab strip's start: the toggle, then the panel button while the sidebar is hidden.</summary>
+    private readonly Grid _stripHeader = new();
     private readonly TranslateTransform _sideShift = new();
 
     /// <summary>A pinned tab's place in the sidebar: the cell in the stack, the open tab's background and mark, the button.</summary>
@@ -47,7 +52,10 @@ public sealed partial class MainWindow
         var toggle = SideButton(new FontIcon { Glyph = "\uE90C", FontSize = 16 }, "Hide sidebar");
         toggle.Click += (_, _) => SetSidebarHidden(!SidebarHidden, toggle);
         // As wide as the sidebar, so the tabs start where the page does.
-        _tabs.TabStripHeader = new Grid { Width = SideWidth, Children = { toggle } };
+        _stripHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SideWidth) });
+        _stripHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _stripHeader.Children.Add(toggle);
+        _tabs.TabStripHeader = _stripHeader;
         toggle.VerticalAlignment = VerticalAlignment.Center;
         _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "Marketplace");
         _sideAdd.Click += (_, _) => OpenWidgetStoreTab(); // + adds a widget from the Marketplace (pinned when installed)
@@ -59,17 +67,29 @@ public sealed partial class MainWindow
         _sideColumn.Children.Add(_sideRule);
         _sideColumn.Children.Add(_sidePins);
         _sideColumn.Children.Add(_sideAdd);
-        _sideColumn.RenderTransform = _sideShift;
-        _sidebar.Children.Add(_sideColumn);
+        // The pins take what the panel button at the foot leaves (many of them are cut there, never under it).
+        _sideBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _sideBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _sideBody.RenderTransform = _sideShift;
+        _sideBody.Children.Add(_sideColumn);
+        _sidebar.Children.Add(_sideBody);
+        BuildPanelButton();
+        PlacePanelButton();
         _sidebar.Width = SidebarHidden ? 0 : SideWidth;
         _sidebar.Opacity = SidebarHidden ? 0 : 1;
         _sideCorner.Fill = Brush("CrewStripBackground");
         _sideCorner.Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), "M0,0 H10 A10,10 0 0 0 0,10 Z");
-        _sideCorner.Opacity = _sidebar.Opacity;
+        _sideFoot.Fill = _sideCorner.Fill;
+        _sideFoot.Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), "M0,0 A10,10 0 0 0 10,10 H0 Z");
+        _sideFoot.Opacity = _sideCorner.Opacity = _sidebar.Opacity;
         Named(toggle, SidebarHidden ? "Show sidebar" : "Hide sidebar");
         _tabs.SelectionChanged += (_, _) => ShowSideSelection();
         return (_sidebar, _sideCorner);
     }
+
+    /// <summary>The page's bottom-left corner is rounded only over something in the frame's colour, not at the window's edge.</summary>
+    private void ShowSideFoot() =>
+        _sideFoot.Visibility = _fullView is null && (DockOpen || _statusLine.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>A sidebar button: flat and rounded, the icon bright, a soft fill on hover (the caption buttons' paint).</summary>
     private static Button SideButton(UIElement icon, string name)
@@ -125,7 +145,8 @@ public sealed partial class MainWindow
         if (!hidden)
         {
             _sidebar.Width = SideWidth;
-            _sidebar.Opacity = _sideCorner.Opacity = 1;
+            _sidebar.Opacity = _sideCorner.Opacity = _sideFoot.Opacity = 1;
+            PlacePanelButton();
             SizeTabs();
         }
         var time = TimeSpan.FromMilliseconds(hidden ? 90 : 120);
@@ -134,7 +155,7 @@ public sealed partial class MainWindow
         Storyboard.SetTarget(move, _sideShift);
         Storyboard.SetTargetProperty(move, "X");
         var fade = new DoubleAnimation { From = hidden ? 1 : 0, To = hidden ? 0 : 1, Duration = time, EasingFunction = ease };
-        Storyboard.SetTarget(fade, _sideColumn);
+        Storyboard.SetTarget(fade, _sideBody);
         Storyboard.SetTargetProperty(fade, "Opacity");
         var slide = _sideSlide = new Storyboard { Children = { move, fade } };
         slide.Completed += (_, _) =>
@@ -144,7 +165,8 @@ public sealed partial class MainWindow
             _sideSlide = null;
             if (!hidden) return;
             _sidebar.Width = 0;
-            _sidebar.Opacity = _sideCorner.Opacity = 0;
+            _sidebar.Opacity = _sideCorner.Opacity = _sideFoot.Opacity = 0;
+            PlacePanelButton();
             SizeTabs();
         };
         slide.Begin();
@@ -208,24 +230,27 @@ public sealed partial class MainWindow
             _tabs.SelectedItem = t;
         };
         button.ContextFlyout = t.ContextFlyout; // right-click: the tab's own menu (Unpin, the widget's items…)
-        var mark = new Border
-        {
-            Width = 3,
-            Height = 16,
-            CornerRadius = new CornerRadius(1.5),
-            Background = Theme.B(Theme.Current.Accent),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(-6, 0, 0, 0),
-            Visibility = Visibility.Collapsed,
-            IsHitTestVisible = false,
-        };
+        var mark = SideMark();
         var back = new Border { CornerRadius = new CornerRadius(7), Child = button };
         var entry = new SideEntry(new Grid { Children = { back, mark } }, back, mark, button);
         _sideButtons[t] = entry;
         AddSideDrag(t, entry);
         return entry;
     }
+
+    /// <summary>The accent mark at the sidebar's edge beside the button of what's open (hidden until it is).</summary>
+    private static Border SideMark() => new()
+    {
+        Width = 3,
+        Height = 16,
+        CornerRadius = new CornerRadius(1.5),
+        Background = Theme.B(Theme.Current.Accent),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(-6, 0, 0, 0),
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false,
+    };
 
     /// <summary>
     /// Drag a pinned tab's button up or down to reorder (as in the strip): past a few pixels it follows the pointer and

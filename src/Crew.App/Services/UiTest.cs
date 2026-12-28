@@ -13,7 +13,7 @@ namespace Crew.App.Services;
 /// <summary>
 /// Only in the test copy (build\test-copy.ps1, "Crew Test"): its window is off the screen and never takes the focus,
 /// and it's driven in code over http://127.0.0.1:4893, so a test needs neither the mouse nor the user's own Crew.
-/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window" | "switcher", "name": regex, "nth": 0, "text": ""}.
+/// POST {"do": "press" | "menu" | "type" | "drag" (text: px) | "list" | "window" | "switcher" | "theme" | "terminal", "name": regex, "nth": 0, "text": ""}.
 /// </summary>
 internal static class UiTest
 {
@@ -33,15 +33,23 @@ internal static class UiTest
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
 
-    public static void Start(Window window)
+    /// <summary>Puts Crew's main window off the screen, for good: it never fills the screen by itself, as Crew does when a terminal opens.</summary>
+    public static void Hide(Window window)
     {
-        _window = window;
+        if (window is not Views.MainWindow main || ReferenceEquals(_window, main)) return;
+        _window = main;
+        main.OpenMaximized = false;
         var at = window.AppWindow;
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         SetWindowLongPtr(hwnd, ExStyle, GetWindowLongPtr(hwnd, ExStyle) | NoActivate); // Windows never gives it the keyboard
         at.IsShownInSwitchers = false;
         at.MoveAndResize(new Windows.Graphics.RectInt32(-12000, 0, 2400, 1500));
-        at.Show(activateWindow: false);
+    }
+
+    public static void Start(Window window)
+    {
+        Hide(window);
+        window.AppWindow.Show(activateWindow: false);
         var listener = new HttpListener();
         listener.Prefixes.Add(Address);
         listener.Start();
@@ -103,6 +111,13 @@ internal static class UiTest
             return $"{at0.Presenter.Kind} {(at0.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State} {at0.Position.X},{at0.Position.Y} {at0.Size.Width}x{at0.Size.Height} pointer {(All().OfType<Views.GameWebView>().Any(w => w.ActualWidth > 0 && w.PointerHidden) ? "hidden" : "shown")}";
         }
         if (what == "path") { Environment.SetEnvironmentVariable("PATH", Text(body, "text") + ";" + Environment.GetEnvironmentVariable("PATH")); return "ok"; } // a stand-in gh first
+        if (what == "theme") { App.ApplyTheme(Text(body, "text")); return "ok"; } // a new window, as Settings does
+        if (what == "terminal") // the text's command in the bottom panel, unasked for (a phone's merge): the panel stays as it is
+        {
+            var id = Terminals.NewId();
+            Views.MainWindow.OpenDocked(id, quiet: true);
+            return Terminals.OpenProfile(new() { Name = Text(body, "name"), Command = Text(body, "text") }, id: id, show: false) ?? "ok " + id;
+        }
         if (what == "size")
         {
             var wh = Text(body, "text").Split('x');

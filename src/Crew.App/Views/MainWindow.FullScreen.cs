@@ -52,11 +52,12 @@ public sealed partial class MainWindow
         return false;
     }
 
-    /// <summary>The tab strip, the sidebar, the page's corner and the bottom panel's grip.</summary>
+    /// <summary>The tab strip, the sidebar, the page's corner, the bottom panel's grip and the status line.</summary>
     private void Around(Visibility v)
     {
         _tabs.Visibility = _sidebar.Visibility = _sideCorner.Visibility = v;
         if (_dockGrip is not null) _dockGrip.Visibility = v;
+        ShowStatus();
     }
 
     /// <summary>The widget is in the bottom panel: the panel takes the whole window, without its strip and gaps.</summary>

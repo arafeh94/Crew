@@ -41,7 +41,10 @@ public sealed class TerminalSession
     public Action? Fix { get; set; }
 
     /// <summary>Whether its tab shows Fix: a run of Crew's that failed.</summary>
-    public bool ShowsFix => Fix is not null && !Running && ExitCode is not (null or 0);
+    public bool ShowsFix => Fix is not null && Failed;
+
+    /// <summary>Its last run ended with an exit code other than 0.</summary>
+    public bool Failed => !Running && ExitCode is not (null or 0);
 
     internal TerminalSession(string title, Func<ProcessStartInfo> make, string? id = null)
     {
@@ -231,6 +234,9 @@ public static class Terminals
     /// <summary>A session ended (or closed) and none is running now. On a background thread.</summary>
     public static event Action? AllDone;
 
+    /// <summary>A session started again, ended or closed. On a background thread.</summary>
+    public static event Action? Changed;
+
     /// <summary>
     /// Runs it in a new Terminal tab (Crew comes to the front). <paramref name="make"/> is called for each run (Run
     /// again too), so one-shot files it writes are written again. Returns why it couldn't start, or null.
@@ -247,6 +253,7 @@ public static class Terminals
         if (session.Start() is { } error) return error;
         lock (Sessions) Sessions.Add(session);
         session.Changed += () => { if (!session.Running && RunningCount == 0) AllDone?.Invoke(); };
+        session.Changed += () => Changed?.Invoke();
         App.RunOnUi(() => App.OpenTerminal(session, show));
         return null;
     }

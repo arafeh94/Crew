@@ -22,8 +22,8 @@ namespace Crew.App.Views;
 /// shows (Markdown, PDF, Word, images … from the Marketplace) opens in its viewer, with Code beside Preview, and Editor
 /// too when the viewer brings one (the .env table): all three show and edit the same text, saved the same way. Show
 /// changes and Compare open a diff in a tab too. Each repo keeps its own tabs; Branches or PRs hide them, Files shows
-/// them again. A slim line at the foot says where the file is, the cursor's line and column, the language, encoding and
-/// line endings. The folder is watched: what changes there (another editor, Claude, Explorer) shows in the tree, and
+/// them again. A slim line at the window's foot (<see cref="Foot"/>) says where the file is, the cursor's line and column,
+/// the language, encoding and line endings. The folder is watched: what changes there (another editor, Claude, Explorer) shows in the tree, and
 /// in an open file with no unsaved edits.
 /// </summary>
 internal sealed partial class GitPage
@@ -43,6 +43,12 @@ internal sealed partial class GitPage
     private readonly StackPanel _fileNote = new() { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Visibility = Visibility.Collapsed };
     private readonly TextBlock _footPath = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _footInfo = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>The open file's status line: the window shows it at its very bottom, under the bottom panel (MainWindow.StatusLine).</summary>
+    public Grid Foot { get; } = new() { Padding = new Thickness(12, 0, 16, 0), ColumnSpacing = 16 };
+    /// <summary>A file (a diff, a page) is on screen, so <see cref="Foot"/> is about something.</summary>
+    public bool FootShown => _dirShown is not null && !WorkDiffOpen;
+    /// <summary><see cref="FootShown"/> may have changed.</summary>
+    public event Action? FootChanged;
     private Button _wrapButton = null!;
     /// <summary>
     /// Preview | Code, for a file a viewer shows that has text too (Markdown, SVG, CSV …); | Editor when the viewer has an
@@ -146,12 +152,11 @@ internal sealed partial class GitPage
         else _ = InPartAsync(t.Repo, then);
     }
 
-    /// <summary>The middle column's cover for the open files: the tab strip, the file, and its foot.</summary>
+    /// <summary>The middle column's cover for the open files: the tab strip and the file (its foot is the window's status line).</summary>
     private void FileViewIn(Grid middle)
     {
         var p = P;
-        _footPath.Foreground = _footInfo.Foreground = Theme.B(p.Text3);
-        _footPath.FontFamily = SettingsKit.Mono;
+        _footPath.Foreground = _footInfo.Foreground = Theme.B(p.Text2);
 
         // The strip: the tabs (scrolling sideways when they don't fit), then the file's actions.
         var strip = new Grid { Padding = new Thickness(8, 6, 6, 0), ColumnSpacing = 6 };
@@ -202,7 +207,7 @@ internal sealed partial class GitPage
         // could show the file, offered once.
         var body = new Grid
         {
-            Margin = new Thickness(8, 0, 8, 0),
+            Margin = new Thickness(8, 0, 8, 10),
             CornerRadius = new CornerRadius(0, 8, 8, 8),
             Background = Theme.B(p.Card),
             Children = { _offerBar, _fileCode.Root, _fileNote, _runsHost },
@@ -212,21 +217,18 @@ internal sealed partial class GitPage
         foreach (var e in new UIElement[] { _fileCode.Root, _fileNote, _runsHost }) Grid.SetRow((FrameworkElement)e, 1);
         BuildOfferBar();
 
-        var foot = new Grid { Padding = new Thickness(18, 4, 18, 6), ColumnSpacing = 16 };
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_footInfo, 1);
-        foot.Children.Add(_footPath);
-        foot.Children.Add(_footInfo);
+        Foot.Children.Add(_footPath);
+        Foot.Children.Add(_footInfo);
+        foreach (var over in new[] { _fileView, _workView }) over.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => FootChanged?.Invoke());
 
         _fileView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _fileView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _fileView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(body, 1);
-        Grid.SetRow(foot, 2);
         _fileView.Children.Add(strip);
         _fileView.Children.Add(body);
-        _fileView.Children.Add(foot);
         _fileView.Background = Theme.B(p.Page);
         _fileView.PreviewKeyDown += FileKeys;
         Grid.SetRowSpan(_fileView, 3);
@@ -575,6 +577,7 @@ internal sealed partial class GitPage
         if (at is null && t.Resume is { } resume) (at, t.Resume) = ((resume.Line, resume.Col, 0), null);
         if (was is not null && was != t) PaintTab(was);
         PaintTab(t);
+        ShowFoot(); // this file's at once, not the last one's until this one is read
         if (FilesShown) _fileView.Visibility = Visibility.Visible;
         t.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         if (t.Root.ActualWidth == 0) // just put in the strip: once it has its place
@@ -903,7 +906,7 @@ internal sealed partial class GitPage
 
     private void ShowFoot()
     {
-        _footInfo.Foreground = Theme.B(P.Text3);
+        _footInfo.Foreground = Theme.B(P.Text2);
         if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
         if (t.Web is { } web) { _footPath.Text = web.Page.Core?.Source ?? web.Page.Start ?? ""; _footInfo.Text = "Crew's browser · " + web.Page.Id; return; }
         _footPath.Text = Name(t.Repo) + "/" + t.Path;
@@ -931,7 +934,7 @@ internal sealed partial class GitPage
             }
         }
         if (t.Dirty) parts.Add("Unsaved");
-        _footInfo.Text = string.Join("    ", parts);
+        _footInfo.Text = string.Join("\u2003\u2003", parts); // two em spaces between them
     }
 
     private static string SizeText(long bytes) => bytes switch

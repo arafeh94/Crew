@@ -233,6 +233,7 @@ internal sealed class TitleBarPanelButton
 /// The mark on a title-bar button: a count (the chats' unread, the Git tab's threads at work) or a dot with words (a
 /// meeting soon, a thread waiting), in the accent colour at the icon's corner, and the button's name with it. One for
 /// every title-bar button: <see cref="TitleBarPanelButton"/> holds one, a plain caption button (Git) gets one of its own.
+/// The sidebar's panel button has it too, with a ring in the sidebar's colour around it (<c>side</c>).
 /// </summary>
 internal sealed class TitleBadge
 {
@@ -248,10 +249,41 @@ internal sealed class TitleBadge
         Visibility = Visibility.Collapsed,
     };
 
-    public TitleBadge(Button button, string name)
+    /// <summary>The badge's ring on a sidebar button (it sits on the icon there); null in the title bar.</summary>
+    private readonly Border? _ring;
+
+    public TitleBadge(Button button, string name, bool side = false)
     {
         (_button, _name) = (button, name);
-        Root = new Grid { Children = { button, _badge } };
+        if (side)
+        {
+            _badge.Margin = default;
+            _badge.Foreground = Theme.B(Theme.Current.OnAccent);
+            _ring = new Border
+            {
+                Background = Brush("CrewStripBackground"),
+                Padding = new Thickness(2),
+                CornerRadius = new CornerRadius(9),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Child = _badge,
+            };
+        }
+        Root = new Grid { Children = { button, (UIElement?)_ring ?? _badge } };
+    }
+
+    /// <summary>Puts the badge at its place on the button, or takes it off.</summary>
+    private void Place(bool shown, Thickness title, Thickness side)
+    {
+        if (_ring is null) _badge.Margin = title;
+        else
+        {
+            _ring.Margin = side;
+            _ring.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _badge.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>The button with its badge, for the title bar's row.</summary>
@@ -260,23 +292,25 @@ internal sealed class TitleBadge
     /// <summary>The count on the badge (none at 0), and the button's name with it ("Chats, 3 unread").</summary>
     public void SetBadge(int count, string what = "unread")
     {
-        _badge.Width = _badge.Height = double.NaN; // a count's size, not a mark's (SetMark)
-        _badge.Margin = new Thickness(0, 4, 6, 0);
+        _badge.Width = double.NaN; // a count's size, not a mark's (SetMark)
+        _badge.Height = _ring is null ? double.NaN : 14; // smaller on the sidebar: it covers less of the icon
+        _badge.Background = Theme.B(Theme.Current.Accent);
         _badge.Value = count;
-        _badge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Place(count > 0, new Thickness(0, 4, 6, 0), new Thickness(0, 1, -2, 0));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, count > 0 ? $"{_name}, {count} {what}" : _name);
     }
 
     /// <summary>
     /// A dot on the button in place of a count (the calendar's "a meeting soon"), and what it means as the button's
-    /// name and its hint on a long hover ("Standup in 6 min"); null takes the dot and the hint away.
+    /// name and its hint on a long hover ("Standup in 6 min"); null takes the dot and the hint away. Red when
+    /// <paramref name="failed"/>, else the accent.
     /// </summary>
-    public void SetMark(string? words)
+    public void SetMark(string? words, bool failed = false)
     {
         _badge.Value = -1; // no number: InfoBadge draws a dot
         _badge.Width = _badge.Height = 8;
-        _badge.Margin = new Thickness(0, 6, 10, 0); // at the icon's top-right corner
-        _badge.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
+        _badge.Background = Theme.B(failed ? Theme.Current.Critical : Theme.Current.Accent);
+        Place(words is not null, new Thickness(0, 6, 10, 0), new Thickness(0, 3, 2, 0)); // at the icon's top-right corner
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, words is null ? _name : $"{_name}, {words}");
         Hint(_button, words ?? "");
     }

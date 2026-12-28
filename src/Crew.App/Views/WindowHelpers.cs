@@ -206,6 +206,7 @@ internal static partial class WindowHelpers
     public static void BringToFront(Window w)
     {
 #if CREW_TEST
+        Crew.App.Services.UiTest.Hide(w); // a theme change's new window goes off the screen too
         w.AppWindow.Show(activateWindow: false); // the test copy never takes the keyboard
 #else
         ToFront(w);
