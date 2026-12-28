@@ -340,15 +340,16 @@ function addFileActions(ed) {
   fileEditor = ed;
   runKey = ed.createContextKey('crewRun', '');
   formatKey = ed.createContextKey('crewFormat', false);
+  roomForSuggestions(ed);
   const { KeyMod, KeyCode } = monaco;
   const run = { contextMenuGroupId: '0_crew', keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.F10], run: () => send({ type: 'key', key: 'runFile' }) };
-  ed.addAction({ ...run, id: 'crew.run', label: 'Run', precondition: "crewRun == 'run'", contextMenuOrder: 1 });
+  ed.addAction({ ...run, id: 'crew.run', label: 'Run', precondition: "crewRun == 'run' || crewRun == 'query'", contextMenuOrder: 1 });
   ed.addAction({ ...run, id: 'crew.runTests', label: 'Run Tests', precondition: "crewRun == 'test'", contextMenuOrder: 1 });
   ed.addAction({
     id: 'crew.format', label: 'Format Document', precondition: 'crewFormat', contextMenuGroupId: '1_crew', contextMenuOrder: 2,
     keybindings: [KeyMod.Shift | KeyMod.Alt | KeyCode.KeyF, KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn), // the last is shown
   });
-  ed.addAction({ id: 'crew.blame', label: 'Git Blame', contextMenuGroupId: '1_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
+  ed.addAction({ id: 'crew.blame', label: 'Git Blame', precondition: "crewRun != 'query'", contextMenuGroupId: '1_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
   addRunWith(ed);
 }
 
@@ -484,7 +485,7 @@ function ago(when) {
 }
 
 /**
- * Whether the file runs ('run', 'test' or '') and formats, as Crew found when its tab loaded; formatOnSave: Ctrl+S
+ * Whether the file runs ('run', 'test', 'query': the Database panel's box, or '') and formats, as Crew found when its tab loaded; formatOnSave: Ctrl+S
  * formats it first (the project's Format on save).
  */
 function setTools(path, run, format, formatOnSave) {
@@ -496,8 +497,24 @@ function setTools(path, run, format, formatOnSave) {
   if (docOn === path) showTools(d);
 }
 
+/** The Database panel's box is only a few lines high: Crew makes the page taller while the suggestions show, so the list isn't cut off. */
+function roomForSuggestions(ed) {
+  const suggest = ed.getContribution('editor.contrib.suggestController');
+  if (!suggest?.model) return;
+  let open = false;
+  const tell = (on) => {
+    if (open === on || (on && docs.get(docOn)?.run !== 'query')) return;
+    open = on;
+    send({ type: 'suggesting', on });
+  };
+  suggest.model.onDidSuggest((e) => tell(e.completionModel.items.length > 0));
+  suggest.model.onDidCancel((e) => { if (!e.retrigger) tell(false); });
+  window.addEventListener('resize', () => { if (open) suggest.widget.value._layout(); }); // the list takes the new room
+}
+
 function showTools(d) {
   runKey?.set(d?.run ?? '');
+  if (d?.run === 'query') one?.updateOptions({ lineNumbers: 'off', glyphMargin: false, folding: false, renderLineHighlight: 'none', lineDecorationsWidth: 4, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, padding: { top: 8, bottom: 8 } });
   formatKey?.set(!!d?.format);
   showViewerCommands(d);
 }
@@ -3465,7 +3482,7 @@ function addRunWith(ed) {
     runMenuAt = b ? { x: Math.round(b.clientX), y: Math.round(b.clientY) } : null;
   });
   ed.addAction({
-    id: 'crew.runWith', label: 'Run with…', precondition: "crewRun != ''", contextMenuGroupId: '0_crew', contextMenuOrder: 1.5,
+    id: 'crew.runWith', label: 'Run with…', precondition: "crewRun != '' && crewRun != 'query'", contextMenuGroupId: '0_crew', contextMenuOrder: 1.5,
     run: () => {
       let at = runMenuAt;
       if (!at) {
@@ -3561,6 +3578,7 @@ window.addEventListener('keydown', (e) => {
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveKey(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyL') { formatDoc(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && e.key === 'F10') key = 'runFile';
+  else if (tabs && e.ctrlKey && !e.shiftKey && !e.altKey && e.key === 'Enter' && docs.get(docOn)?.run === 'query') { fileEditor?.trigger('crew', 'hideSuggestWidget'); key = 'runFile'; } // the Database panel's box
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W') && !codeKeys()) key = 'closeTab';
   else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
   else if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) key = 'switcher'; // every code view: Crew's palette, never the browser's print

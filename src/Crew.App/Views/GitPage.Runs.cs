@@ -287,7 +287,17 @@ internal sealed partial class GitPage
 
     internal static Task<SqlSchemaInfo?> SchemaOf(RunConfigStore runs, string repo, string rel, bool fresh = false)
     {
-        if (runs.For(repo).SqlFor(rel) is not var (_, connection)) return Task.FromResult<SqlSchemaInfo?>(null);
+        return runs.For(repo).SqlFor(rel) is var (_, connection) ? SchemaOf(runs, repo, connection, fresh) : Task.FromResult<SqlSchemaInfo?>(null);
+    }
+
+    /// <summary>A connection's tables if they're being read or were read lately; never connects.</summary>
+    internal static Task<SqlSchemaInfo?>? KeptSchema(SqlConnectionInfo connection)
+    {
+        lock (SqlSchemas) return SqlSchemas.TryGetValue(SqlKey(connection), out var kept) ? kept.Read : null;
+    }
+
+    internal static Task<SqlSchemaInfo?> SchemaOf(RunConfigStore runs, string repo, SqlConnectionInfo connection, bool fresh = false)
+    {
         var key = SqlKey(connection);
         lock (SqlSchemas)
         {

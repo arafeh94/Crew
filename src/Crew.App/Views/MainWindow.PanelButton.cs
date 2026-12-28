@@ -7,7 +7,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The bottom panels' buttons at the sidebar's foot (in the tab strip, beside the sidebar's toggle, while the sidebar is
-/// hidden): agents, and the panel with the terminals. They share one place: a click shows its panel instead of the one
+/// hidden): agents, databases, and the panel with the terminals. They share one place: a click shows its panel instead of the one
 /// there, or hides it when it's the one there. The terminals' button opens the default terminal when there is none, and
 /// says what goes on in them while they aren't on screen: how many are running, or a red dot when one failed meanwhile.
 /// The agents' has a dot while one needs an answer.
@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     /// <summary>Over the window's bottom edge: where the last button stays, whether or not the status line shows.</summary>
     private const double PanelButtonFoot = 37;
 
-    private enum BottomPanel { Agents, Terminal }
+    private enum BottomPanel { Agents, Database, Terminal }
 
     private sealed class PanelButton
     {
@@ -43,6 +43,7 @@ public sealed partial class MainWindow
     private void BuildPanelButtons()
     {
         Add(BottomPanel.Agents, "Agents", AgentsBlock.Mark(Theme.Current.Text1));
+        Add(BottomPanel.Database, "Database", new FontIcon { Glyph = SqlResultsView.Glyph, FontSize = 16 });
         Add(BottomPanel.Terminal, "Terminal panel", new FontIcon { Glyph = TerminalView.Glyph, FontSize = 16 });
 
         void Add(BottomPanel kind, string name, UIElement icon)
@@ -98,7 +99,7 @@ public sealed partial class MainWindow
             b.Mark.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             b.Hover.Color = Theme.Parse(open ? Theme.Current.Card2 : Theme.Current.Card);
             if (b.Kind == BottomPanel.Agents) ShowAgentsMark(b, open);
-            else ShowTerminalsMark(b, open);
+            else if (b.Kind == BottomPanel.Terminal) ShowTerminalsMark(b, open);
         }
     }
 

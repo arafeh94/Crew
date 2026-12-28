@@ -47,6 +47,9 @@ internal sealed class MonacoDiffView
 
     public UIElement Root => _root;
 
+    /// <summary>The colour behind the text, when it isn't a card's (the Database panel's query box).</summary>
+    public string? Ground { get; init; }
+
     /// <summary>Monaco's changes: the one shown (−1: none yet) and how many there are.</summary>
     public event Action<int, int>? Position;
     /// <summary>Reply in a thread (its key, the text).</summary>
@@ -152,6 +155,8 @@ internal sealed class MonacoDiffView
     public event Action<string, string, int>? DocImports;
     /// <summary>The cursor in the open file: line, column, language, line endings (0 and "": a viewer shows).</summary>
     public event Action<int, int, string, string>? DocCursor;
+    /// <summary>The Database panel's box opened (or closed) its suggestions: the view needs room for the list.</summary>
+    public event Action<bool>? Suggesting;
     /// <summary>A viewer's link to another file of the repo (path from the top, line or 0).</summary>
     public event Action<string, int>? ViewerOpen;
     /// <summary>
@@ -312,7 +317,7 @@ internal sealed class MonacoDiffView
 
     /// <summary>
     /// What the file's right-click menu offers: Run or Run Tests (<paramref name="run"/> "run", "test" or ""), Format
-    /// Document; <paramref name="formatOnSave"/>: Ctrl+S formats it first (Project settings → Format on save).
+    /// Document ("query": the Database panel's box, which Ctrl+Enter runs too); <paramref name="formatOnSave"/>: Ctrl+S formats it first (Project settings → Format on save).
     /// </summary>
     public void DocTools(string path, string run, bool format, bool formatOnSave = false)
     {
@@ -553,7 +558,7 @@ internal sealed class MonacoDiffView
 
     private async void Start()
     {
-        var web = _web = new WebView2 { DefaultBackgroundColor = Theme.Parse(Theme.Current.Card) };
+        var web = _web = new WebView2 { DefaultBackgroundColor = Theme.Parse(Ground ?? Theme.Current.Card) };
         _ready = false;
         web.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(WheelSeen), handledEventsToo: true);
         _root.Children.Insert(0, web);
@@ -666,6 +671,7 @@ internal sealed class MonacoDiffView
                 case "blameCommit": BlameCommit?.Invoke(S("path"), S("hash"), S("action")); break;
                 case "conflictDecide": ConflictDecided?.Invoke(S("path"), I("spot"), S("choice"), S("text")); break;
                 case "askSelection": AskSelection?.Invoke(new SelectionAsk(S("action"), S("path"), B("file"), I("from"), I("to"), S("text"), S("language"))); break;
+                case "suggesting": Suggesting?.Invoke(B("on")); break;
                 case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
                 case "viewerSaveBytes":
@@ -822,7 +828,7 @@ internal sealed class MonacoDiffView
     /// Crew's theme for the page: its surfaces, text and status colours, and the code colours (PyCharm's dark ones,
     /// see <see cref="Syntax"/>; IntelliJ Light's on a light theme, where the dark ones are too pale to read).
     /// </summary>
-    private static string ThemeMessage()
+    private string ThemeMessage()
     {
         var p = Theme.Current;
         object syntax = p.Dark
@@ -844,7 +850,7 @@ internal sealed class MonacoDiffView
             theme = new
             {
                 css = Crew.Core.Widgets.WidgetContext.CssVariables(WidgetHost.CurrentTheme()), // a viewer's --crew-* colours
-                dark = p.Dark, page = p.Page, card = p.Card, card2 = p.Card2, border = p.Border,
+                dark = p.Dark, page = p.Page, card = Ground ?? p.Card, card2 = p.Card2, border = p.Border,
                 text1 = p.Text1, text2 = p.Text2, text3 = p.Text3,
                 accent = p.Accent, accentHover = p.AccentHover, accentPressed = p.AccentPressed, accentText = p.AccentText, onAccent = p.OnAccent,
                 success = p.Success, warning = p.Warning, critical = p.Critical, info = p.Info,

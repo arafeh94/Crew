@@ -93,8 +93,16 @@ internal sealed partial class SqlResultsView
     /// </summary>
     private static bool MustAsk(SqlJob job) => SqlGuard.AsksOnProd(job.Connection, job.Options, job.Writes);
 
-    public SqlResultsView()
+    /// <summary>Under the Database panel's query box, which has the database's name and Run itself.</summary>
+    private readonly bool _inPanel;
+    private readonly Button _copy = CrewButton("\uE8C8", "Copy");
+    /// <summary>In the panel, which is low, the filter's row shows only when it's asked for (or filters).</summary>
+    private readonly Button _filter = ToolButton("\uE721", "Filter rows");
+    private bool _filterShown;
+
+    public SqlResultsView(bool inPanel = false)
     {
+        _inPanel = inPanel;
         var p = Theme.Current;
         _title.Foreground = Theme.B(p.Text1);
         _status.Foreground = Theme.B(p.Text2);
@@ -126,7 +134,7 @@ internal sealed partial class SqlResultsView
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _stop, _export, _rerun } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _stop, _filter, _copy, _export, _rerun } };
         Grid.SetColumn(_title, 1);
         Grid.SetColumn(_status, 2);
         Grid.SetColumn(buttons, 3);
@@ -135,12 +143,29 @@ internal sealed partial class SqlResultsView
         head.Children.Add(_status);
         head.Children.Add(buttons);
         _head.Child = head;
-        Grid.SetRow(_tabsHost, 1);
+        _copy.Click += (_, _) => CopyShown();
+        _filter.Click += (_, _) =>
+        {
+            _filterShown = !_filterShown;
+            foreach (var grid in _grids) grid.ShowBar(focus: _filterShown);
+        };
+        _copy.Visibility = _filter.Visibility = Visibility.Collapsed;
+        if (_inPanel)
+        {
+            (_root.Padding, _title.Visibility, _pills.Visibility) = (new Thickness(12, 0, 12, 8), Visibility.Collapsed, Visibility.Collapsed);
+            foreach (var b in new[] { _stop, _copy, _export }) b.Padding = new Thickness(12, 4, 12, 4);
+            Grid.SetColumn(_tabsHost, 0); // the tabs beside the status: one line, not two
+            head.Children.Add(_tabsHost);
+        }
+        else
+        {
+            Grid.SetRow(_tabsHost, 1);
+            _root.Children.Add(_tabsHost);
+        }
         Grid.SetRow(_body, 2);
         _body.Background = Theme.B(p.Card);
         _body.CornerRadius = new CornerRadius(8);
         _root.Children.Add(_head);
-        _root.Children.Add(_tabsHost);
         _root.Children.Add(_body);
     }
 
@@ -202,8 +227,8 @@ internal sealed partial class SqlResultsView
         _job = job;
         ShowHead(job);
         _status.Text = "";
-        _stop.Visibility = _export.Visibility = Visibility.Collapsed;
-        _rerun.Visibility = Visibility.Visible;
+        _stop.Visibility = _copy.Visibility = _filter.Visibility = _export.Visibility = Visibility.Collapsed;
+        _rerun.Visibility = _inPanel ? Visibility.Collapsed : Visibility.Visible;
         Toast(_root, "Not run");
     }
 
@@ -237,7 +262,7 @@ internal sealed partial class SqlResultsView
         Log.Write($"timing: sql {RepoFileOps.NameOf(job.File)} on {job.Connection.Name} ({SqlConnectionInfo.EngineName(job.Connection.Engine)}): " +
             $"{result.Ran}/{result.Total} statements, {result.Results.Sum(r => r.Rows.Count)} rows in {ran} ms, drawn in {watch.ElapsedMilliseconds} ms" +
             (result.Error is not null ? " (error)" : result.Cancelled ? " (stopped)" : ""));
-        if (result.Error is { } e) Toast(_root, e.Line > 0 ? $"{RepoFileOps.NameOf(job.File)}, line {e.Line}: {e.Message}" : e.Message, error: true);
+        if (result.Error is { } e && !_inPanel) Toast(_root, e.Line > 0 ? $"{RepoFileOps.NameOf(job.File)}, line {e.Line}: {e.Message}" : e.Message, error: true);
     }
 
     private void ShowHead(SqlJob job)
@@ -259,7 +284,7 @@ internal sealed partial class SqlResultsView
         }
         if (job.Options.ReadOnly) _pills.Children.Add(SettingsKit.Pill("Read only", p.Info, p.InfoText));
         else if (job.Options.Rollback) _pills.Children.Add(SettingsKit.Pill("Roll back", p.Info, p.InfoText));
-        _pills.Visibility = _pills.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _pills.Visibility = _pills.Children.Count > 0 && !_inPanel ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowRunning(SqlJob job)
@@ -268,7 +293,7 @@ internal sealed partial class SqlResultsView
         _status.Foreground = Theme.B(p.Text2);
         _status.Text = $"Running {job.What} · {Count(job.Statements.Count, "statement")}";
         _stop.Visibility = Visibility.Visible;
-        _rerun.Visibility = _export.Visibility = Visibility.Collapsed;
+        _rerun.Visibility = _copy.Visibility = _filter.Visibility = _export.Visibility = Visibility.Collapsed;
         _tabsHost.Child = null;
         _tabsHost.Visibility = Visibility.Collapsed;
         if (_grids.Count > 0) _filters = _grids.Select(g => (Named(g.Set), g.Filter)).ToList();
@@ -296,7 +321,7 @@ internal sealed partial class SqlResultsView
     {
         var p = Theme.Current;
         _stop.Visibility = Visibility.Collapsed;
-        _rerun.Visibility = Visibility.Visible;
+        _rerun.Visibility = _inPanel ? Visibility.Collapsed : Visibility.Visible;
         _body.Children.Clear();
         _pages.Clear();
         _grids.Clear();
@@ -335,6 +360,7 @@ internal sealed partial class SqlResultsView
     {
         for (var i = 0; i < _pages.Count; i++) _pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
         _export.Visibility = index < _grids.Count ? Visibility.Visible : Visibility.Collapsed;
+        _copy.Visibility = _filter.Visibility = _inPanel ? _export.Visibility : Visibility.Collapsed;
     }
 
     /// <summary>A result set's rows changed (Load more): its tab's count.</summary>
@@ -422,6 +448,15 @@ internal sealed partial class SqlResultsView
         }
     }
 
+    /// <summary>Copy: the result on screen with its column names (the rows its filter leaves), as a spreadsheet takes it.</summary>
+    private void CopyShown()
+    {
+        if (_segments is not { } tabs || tabs.Selected >= _grids.Count) return;
+        var set = _grids[tabs.Selected].Shown();
+        Copy(string.Join("\n", set.Rows.Select(r => SqlExport.Tsv(r)).Prepend(string.Join("\t", set.Columns.Select(c => c.Name)))));
+        Toast(_root, $"Copied {Count(set.Rows.Count, "row")}");
+    }
+
     private static void Copy(string text)
     {
         var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
@@ -487,7 +522,7 @@ internal sealed partial class SqlResultsView
             _names = new TextBlock[_widths.Length];
             _funnels = new Button[_widths.Length];
             _bar = new SqlFilterBar(set.Columns, () => (_first?.Rows ?? Set.Rows), filter);
-            _bar.Changed += () => { _filterChanges++; Refilter(restore: true); };
+            _bar.Changed += () => { _filterChanges++; Refilter(restore: true); ShowBar(); };
             var sample = set.Rows.Take(200).ToList();
             for (var c = 0; c < _widths.Length; c++)
             {
@@ -577,13 +612,21 @@ internal sealed partial class SqlResultsView
             Grid.SetRow(_foot, 3);
             Grid.SetRow(_none, 2);
             _none.Foreground = Theme.B(p.Text2);
-            _bar.Root.Visibility = set.Rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ShowBar();
             Root.Children.Add(_bar.Root);
             Root.Children.Add(headerHost);
             Root.Children.Add(scroll);
             Root.Children.Add(_foot);
             Root.Children.Add(_none);
             Refilter();
+        }
+
+        /// <summary>The filter's row: always over a .sql file's rows; in the Database panel once it's asked for, or filters.</summary>
+        public void ShowBar(bool focus = false)
+        {
+            var on = Set.Rows.Count + (_first?.Rows.Count ?? 0) > 0 && (!_view._inPanel || _view._filterShown || Filter.On);
+            _bar.Root.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (focus && on) _bar.Focus();
         }
 
         /// <summary>

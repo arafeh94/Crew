@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Crew.App.Services;
+using Crew.Core.Git;
 using Crew.Core.Runs;
 using Crew.Core.Sql;
 using Microsoft.UI.Xaml;
@@ -16,7 +17,7 @@ namespace Crew.App.Views;
 internal sealed partial class GitPage
 {
     /// <summary>A database's tables, keys and engine as the code page and the SQL package take them.</summary>
-    private static object SqlWire(SqlSchemaInfo s, SqlEngine engine) => new
+    internal static object SqlWire(SqlSchemaInfo s, SqlEngine engine) => new
     {
         engine = engine.ToString(),
         tables = s.Tables.Select(x => new
@@ -26,6 +27,49 @@ internal sealed partial class GitPage
         }),
         keys = s.Keys.Select(k => new { table = k.Table, column = k.Column, refTable = k.RefTable, refColumn = k.RefColumn }),
     };
+
+    /// <summary>
+    /// The Database panel's query as a file of the repository: the box asks its name, and it opens in Files with a run
+    /// configuration on that database.
+    /// </summary>
+    internal void SqlAsFile(string text, SqlConnectionInfo connection, FrameworkElement at, Action show)
+    {
+        var repo = _repo;
+        if (repo.Length == 0) return;
+        bool Taken(string name) => File.Exists(RepoFileOps.Full(repo, name));
+        var box = new NameBox("New SQL file", "File name", "Create", RepoFileOps.NameProblem)
+        {
+            Note = "In " + Name(repo) + " \u00B7 a/b.sql makes folders",
+            Blank = () => Enumerable.Range(1, 999).Select(n => n == 1 ? "query.sql" : $"query-{n}.sql").First(n => !Taken(n)),
+        };
+        box.Done = async name =>
+        {
+            var rel = name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) ? name : name + ".sql";
+            try
+            {
+                var made = await Task.Run(() =>
+                {
+                    var file = RepoFileOps.NewFile(repo, rel);
+                    File.WriteAllText(RepoFileOps.Full(repo, rel), text);
+                    return file;
+                });
+                if (repo == _repo) _undo.Push([made]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                Toast(_root, First(ex.Message), error: true);
+                return;
+            }
+            Runs.For(repo).Configs.Add(new RunConfig { Name = RepoFileOps.NameOf(rel), File = rel, Kind = RunKinds.Sql, Connection = connection.Id });
+            Runs.Save(repo);
+            show();
+            if (repo != _repo) return;
+            OpenParents(rel);
+            await LoadDirAsync();
+            JumpTo(repo, rel, 1);
+        };
+        box.ShowAt(at);
+    }
 
     private void ViewerSqlIn()
     {

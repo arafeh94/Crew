@@ -103,6 +103,18 @@ internal static class UiTest
                 catch (Exception ex) { _page = "failed: " + ex.Message; }
             }
         }
+        if (what == "cdp") // a DevTools command (its name in "text", its input in "args") for the page whose address has "name": keys and text for an editor, never the user's keyboard
+        {
+            var web = All().OfType<WebView2>().First(w => w.ActualWidth > 0 && w.CoreWebView2?.Source.Contains(Text(body, "name")) == true);
+            _page = "waiting";
+            _ = Call(web);
+            return "ok";
+            async Task Call(WebView2 w)
+            {
+                try { _page = await w.CoreWebView2.CallDevToolsProtocolMethodAsync(Text(body, "text"), Text(body, "args")); }
+                catch (Exception ex) { _page = "failed: " + ex.Message; }
+            }
+        }
         if (what == "said") return _page;
         if (what == "cloak") { var yes = 1; return DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(_window), 13, ref yes, 4) + ""; } // invisible and out of the way, also in full screen
         if (what == "state") // the window's kind and size, and whether a widget on screen has the pointer hidden

@@ -108,6 +108,27 @@ public sealed class RunConfigStore
         else _secrets.Set(ProjectSecretName(repo, variable), value);
     }
 
+    /// <summary>
+    /// Adds a connection, or keeps its changes; <paramref name="password"/> goes to the locker (null: the one there
+    /// stays). False: the file couldn't be written, and nothing changed.
+    /// </summary>
+    public bool SaveConnection(string repo, SqlConnectionInfo connection, string? password)
+    {
+        var all = For(repo).Connections;
+        var at = all.FindIndex(c => c.Id == connection.Id);
+        var was = at >= 0 ? all[at] : null;
+        if (at >= 0) all[at] = connection.Copy();
+        else all.Add(connection.Copy());
+        // The password first: who hears of the change may connect.
+        var before = password is null ? null : Password(connection.Id);
+        if (password is not null) SetPassword(connection.Id, password);
+        if (Save(repo)) return true;
+        if (was is not null) all[at] = was;
+        else all.RemoveAll(c => c.Id == connection.Id);
+        if (password is not null) SetPassword(connection.Id, before);
+        return false;
+    }
+
     /// <summary>Removes a connection and its password; configurations that used it need another.</summary>
     public void RemoveConnection(string repo, string id)
     {

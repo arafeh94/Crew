@@ -81,6 +81,8 @@ internal sealed class SqlFilterBar
         Raise();
     }
 
+    public void Focus() => _search.Focus(FocusState.Programmatic);
+
     /// <summary>"8 of 500 rows", or "500 rows" with no filter.</summary>
     public void ShowCount(string text) => _count.Text = text;
 

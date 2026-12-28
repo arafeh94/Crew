@@ -712,30 +712,6 @@ internal sealed class RunConfigView : ITabPage
     // ---- A .sql file's form ----------------------------------------------------------------------------------------
 
     // The form's short fixed choices (engine, SSL, environment, transaction, how it runs) are all SettingsKit.Segmented.
-    private static readonly IReadOnlyList<(string Key, string Label)> Engines =
-    [
-        (nameof(SqlEngine.PostgreSql), "PostgreSQL"),
-        (nameof(SqlEngine.MySql), "MySQL / MariaDB"),
-        (nameof(SqlEngine.SqlServer), "SQL Server"),
-        (nameof(SqlEngine.Sqlite), "SQLite"),
-    ];
-
-    private static readonly IReadOnlyList<(string Key, string Label)> SslChoices =
-    [
-        (nameof(SqlSsl.Default), "Default"),
-        (nameof(SqlSsl.Disable), "Off"),
-        (nameof(SqlSsl.Prefer), "Prefer"),
-        (nameof(SqlSsl.Require), "Require"),
-        (nameof(SqlSsl.VerifyFull), "Verify"),
-    ];
-
-    private static string? SslHint(string key) => key switch
-    {
-        nameof(SqlSsl.Default) => "The engine's own; Verify on Prod",
-        nameof(SqlSsl.VerifyFull) => "Certificate and host checked",
-        _ => null,
-    };
-
     /// <summary>
     /// A .sql file's form: the database (the repo's connections, the ones the project names, New connection) and how
     /// it runs; under it the picked connection's own form (shared by every configuration that uses it), with Test.
@@ -825,210 +801,29 @@ internal sealed class RunConfigView : ITabPage
             RowOf("Time limit", timeout, seconds).Root));
 
         // The picked connection's form (hidden until one is picked).
-        var card = ConnectionForm(c, Conn, fills);
-        column.Children.Add(card);
+        var form = new SqlConnectionForm(_repo, _store, Conn, _passwords, () => Changed(c), Root) { Remove = (x, button) => RemoveConnectionAsync(c, x, button) };
+        fills.Add(form.Fill);
+        column.Children.Add(form.Root);
     }
 
-    private string FreeConnectionName(string wanted)
+    private string FreeConnectionName(string wanted) => SqlConsole.FreeName(_connections, wanted);
+
+    /// <summary>A connection's Remove, in its form: gone at Save, with its password.</summary>
+    private async Task RemoveConnectionAsync(RunConfig c, SqlConnectionInfo x, Button remove)
     {
-        var taken = _connections.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (!taken.Contains(wanted)) return wanted;
-        for (var n = 2; ; n++)
-            if (!taken.Contains($"{wanted} ({n})")) return $"{wanted} ({n})";
-    }
-
-    /// <summary>The connection's own form: name, engine, where, who, SSL, its environment, read only; Test and Remove.</summary>
-    private StackPanel ConnectionForm(RunConfig c, Func<SqlConnectionInfo?> conn, List<Action> fills)
-    {
-        var holder = new StackPanel();
-        void Edit(Action<SqlConnectionInfo> change)
+        var others = _store.For(_repo).Configs.Count(o => o.Connection == x.Id && !SameFile(o.File));
+        var note = others switch
         {
-            if (_filling || conn() is not { } x) return;
-            change(x);
-            Changed(c);
-        }
-        TextBox Field(string placeholder, double width, Func<SqlConnectionInfo, string> read, Action<SqlConnectionInfo, string> write)
-        {
-            var box = new TextBox { PlaceholderText = placeholder, Width = width };
-            AutomationName(box, placeholder);
-            box.TextChanged += (_, _) =>
-            {
-                var value = box.Text.Trim();
-                if (conn() is { } now && value != read(now)) Edit(x => write(x, value));
-            };
-            fills.Add(() => { if (conn() is { } x && box.Text.Trim() != read(x)) box.Text = read(x); });
-            return box;
-        }
-
-        var name = Field("Name", 300, x => x.Name, (x, v) => x.Name = v);
-        // What the engine shows and hides (set once the rows below are built).
-        Action<SqlEngine> showEngine = _ => { };
-        var (engine, pickEngine) = SettingsKit.Segmented(Engines, nameof(SqlEngine.PostgreSql), v =>
-        {
-            if (conn() is not { } now || now.Engine.ToString() == v) return;
-            Edit(x =>
-            {
-                x.Engine = Enum.Parse<SqlEngine>(v);
-                showEngine(x.Engine);
-            });
-        });
-        var host = Field("localhost", 230, x => x.Host, (x, v) => x.Host = v);
-        var port = new NumberBox { Minimum = 0, Maximum = 65535, Width = 120, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
-        AutomationName(port, "Port");
-        port.ValueChanged += (_, e) =>
-        {
-            var value = double.IsNaN(e.NewValue) ? 0 : (int)e.NewValue;
-            if (conn()?.Port != value) Edit(x => x.Port = value);
+            0 => null,
+            1 => "1 configuration of another file uses it",
+            _ => $"{others} configurations of other files use it",
         };
-        var database = Field("Database", 300, x => x.Database, (x, v) => x.Database = v);
-        var browseFile = BrowseButton("Browse", async () =>
-        {
-            if (await PickFileAsync([".db", ".sqlite", ".sqlite3", "*"]) is { } path) database.Text = InRepo(path);
-        });
-        var user = Field("User", 300, x => x.User, (x, v) => x.User = v);
-        // The server's databases, once host and user are in: a list to pick from beside the box (typing stays free).
-        var databases = new SearchPicker("\uE1D3", "Search databases") { Placeholder = "Database" };
-        var listDatabases = ToolButton("\uE70D", "Databases on the server");
-        listDatabases.Click += (_, _) =>
-        {
-            if (conn() is { } x && (x.Host.Trim().Length == 0 || x.User.Trim().Length == 0))
-            {
-                Toast(Root, "Fill in the host and user first", error: true);
-                return;
-            }
-            databases.OpenAt(database);
-        };
-        databases.Opening += async () =>
-        {
-            if (conn() is not { } x) return;
-            var password = _passwords.TryGetValue(x.Id, out var typed) ? typed : _store.Password(x.Id);
-            var copy = x.Copy();
-            databases.Set([], "");
-            databases.Loading(true);
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(SqlEngines.ConnectTimeout + 10));
-            var (names, error) = await Task.Run(() => SqlEngines.DatabasesAsync(copy, password, _repo, cts.Token));
-            databases.Loading(false);
-            if (error is not null) Toast(Root, "Couldn't list the databases: " + error, error: true);
-            databases.Set([.. names.Select(n => new SearchPicker.Choice(n, n))], database.Text);
-        };
-        databases.Changed += tag => { if (tag.Length > 0 && database.Text != tag) database.Text = tag; };
-        var password = new PasswordBox { Width = 300 };
-        AutomationName(password, "Password");
-        password.PasswordChanged += (_, _) =>
-        {
-            if (_filling || conn() is not { } x || password.Password == (_passwords.TryGetValue(x.Id, out var typed) ? typed : "")) return;
-            _passwords[x.Id] = password.Password;
-            Changed(c);
-        };
-        var (ssl, pickSsl) = SettingsKit.Segmented(SslChoices, nameof(SqlSsl.Default),
-            v => { if (conn()?.Ssl.ToString() != v) Edit(x => x.Ssl = Enum.Parse<SqlSsl>(v)); }, hint: SslHint);
-        var (env, pickEnv) = SettingsKit.Segmented([("", "None"), (SqlConnectionInfo.Dev, "Dev"), (SqlConnectionInfo.Staging, "Staging"), (SqlConnectionInfo.Prod, "Prod")],
-            "", v => { if (conn()?.Environment != v) Edit(x => x.Environment = v); });
-        var readOnly = SettingsKit.Switch(new ToggleSwitch(), "Read only");
-        readOnly.Toggled += (_, _) => { if (conn()?.ReadOnly != readOnly.IsOn) Edit(x => x.ReadOnly = readOnly.IsOn); };
-        var test = CrewButton("\uE9D9", "Test");
-        test.Click += async (_, _) => { if (conn() is { } x) await TestAsync(x, test); };
-        var remove = CrewButton("\uE74D", "Remove", text: true);
-        remove.Click += async (_, _) =>
-        {
-            if (conn() is not { } x) return;
-            var others = _store.For(_repo).Configs.Count(o => o.Connection == x.Id && !SameFile(o.File));
-            var note = others switch
-            {
-                0 => null,
-                1 => "1 configuration of another file uses it",
-                _ => $"{others} configurations of other files use it",
-            };
-            if (!await InlineConfirm.AtAsync(remove, $"Remove {x.Name}?", "Remove", note) || !_connections.Contains(x)) return;
-            _connections.Remove(x);
-            _passwords.Remove(x.Id);
-            _removed.Add(x.Id);
-            Changed(c);
-            FillPicked();
-        };
-
-        var hostRow = RowOf("Host", host, port);
-        var databaseRow = RowOf("Database", database, browseFile, listDatabases);
-        var userRow = RowOf("User", user);
-        var passwordRow = RowOf("Password", password);
-        var sslRow = RowOf("SSL", ssl);
-        var readOnlyRow = RowOf("Read only", readOnly);
-        showEngine = e =>
-        {
-            var file = e == SqlEngine.Sqlite;
-            // SQL Server has no read-only session: its Read only is a run rolled back at the end (and Prod still asks).
-            Hint(readOnlyRow.Root, SqlGuard.HasReadOnlySession(e) ? "Can't write, and rolled back at the end" : "SQL Server has no read-only session: only rolled back at the end");
-            // Each row's divider border when it has one (every row of a group but the first), else the row itself.
-            foreach (var r in new[] { hostRow, userRow, passwordRow, sslRow })
-                ((r.Root.Parent as FrameworkElement) ?? r.Root).Visibility = file ? Visibility.Collapsed : Visibility.Visible;
-            databaseRow.Label.Text = file ? "File" : "Database";
-            database.PlaceholderText = file ? "app.db" : "Database";
-            browseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
-            listDatabases.Visibility = file ? Visibility.Collapsed : Visibility.Visible;
-            port.PlaceholderText = file ? "" : SqlConnectionInfo.DefaultPort(e).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        };
-
-        var group = SettingsKit.Group(
-            RowOf("Name", name).Root,
-            RowOf("Engine", engine).Root,
-            hostRow.Root,
-            databaseRow.Root,
-            userRow.Root,
-            passwordRow.Root,
-            sslRow.Root,
-            RowOf("Environment", env).Root,
-            readOnlyRow.Root);
-        holder.Children.Add(SettingsKit.SectionLabel("Connection"));
-        holder.Children.Add(group);
-        holder.Children.Add(new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(0, 12, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { remove, test },
-        });
-        fills.Add(() =>
-        {
-            if (conn() is not { } x)
-            {
-                holder.Visibility = Visibility.Collapsed;
-                return;
-            }
-            holder.Visibility = Visibility.Visible;
-            pickEngine(x.Engine.ToString());
-            showEngine(x.Engine);
-            port.Value = x.Port > 0 ? x.Port : double.NaN;
-            pickSsl(x.Ssl.ToString());
-            pickEnv(x.Environment);
-            readOnly.IsOn = x.ReadOnly;
-            // The password itself never shows: whether one is kept (or typed, not saved yet).
-            var typed = _passwords.TryGetValue(x.Id, out var t) ? t : null;
-            if (password.Password != (typed ?? "")) password.Password = typed ?? "";
-            password.PlaceholderText = typed is { Length: > 0 } ? "Not saved yet" : _store.Password(x.Id) is { Length: > 0 } ? "Saved" : "None";
-        });
-        return holder;
-    }
-
-    /// <summary>Test: connects with the form's values (the password typed, else the one kept) and says what answered.</summary>
-    private async Task TestAsync(SqlConnectionInfo x, Button button)
-    {
-        button.IsEnabled = false;
-        var password = _passwords.TryGetValue(x.Id, out var typed) ? typed : _store.Password(x.Id);
-        var copy = x.Copy();
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(SqlEngines.ConnectTimeout + 10));
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            var (ok, text) = await Task.Run(() => SqlEngines.TestAsync(copy, password, _repo, cts.Token));
-            Log.Write($"sql: test {copy.Name} ({SqlConnectionInfo.EngineName(copy.Engine)}) in {watch.ElapsedMilliseconds} ms: {(ok ? "ok" : "failed")}");
-            Toast(Root, ok ? $"Connected · {text}" : $"Couldn't connect: {text}", error: !ok);
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or ArgumentException)
-        {
-            Toast(Root, "Couldn't connect: " + ex.Message, error: true);
-        }
-        finally { button.IsEnabled = true; }
+        if (!await InlineConfirm.AtAsync(remove, $"Remove {x.Name}?", "Remove", note) || !_connections.Contains(x)) return;
+        _connections.Remove(x);
+        _passwords.Remove(x.Id);
+        _removed.Add(x.Id);
+        Changed(c);
+        FillPicked();
     }
 
     // ---- Pickers ---------------------------------------------------------------------------------------------------

@@ -34,6 +34,9 @@ internal sealed partial class GitPage
     private readonly Grid _root = new();
 
     private string _repo = "";
+    /// <summary>The repository it shows ("": none yet); <see cref="RepoShown"/>: another one.</summary>
+    internal string Repo => _repo;
+    internal event Action? RepoShown;
 
     /// <summary>The repository open here, by name, and its branch.</summary>
     public (string Repo, string Branch) Where => (_repo.Length > 0 ? Name(_repo) : "", _current);
@@ -884,6 +887,7 @@ internal sealed partial class GitPage
         var started = Stopwatch.StartNew();
         Remember();
         _repo = path;
+        RepoShown?.Invoke();
         LinkFor(path);
         ShowRun();
         _lastRepo = path;
