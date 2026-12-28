@@ -19,12 +19,12 @@ public static class GitSide
         using var label = AiLog.As("Git", Path.GetFileName(folder.TrimEnd('/', '\\')));
         if (session is { Id.Length: > 0 })
         {
-            var known = await relay.AskAsync(new AskRequest(Prompt(question, [], steps), null, session.Provider, session.Model, "readonly", null, Cwd: folder, Agents: 0) { SideOf = session.Id }, ct);
+            var known = await relay.AskAsync(new AskRequest(Prompt(question, [], steps), null, session.Provider, session.Model, "readonly", null, Cwd: folder, Agents: 0) { SideOf = session.Id, OwnTools = true }, ct);
             if (known is { Error: null, Answer.Length: > 0 }) return (known.Answer, null);
         }
         var auto = model.IsAuto;
         var fresh = await relay.AskAsync(new AskRequest(Prompt(question, history, steps), auto ? BriefService.Route : null, auto ? null : model.Provider, auto ? null : model.Model,
-            "readonly", null, Cwd: folder, Agents: auto ? null : 0), ct);
+            "readonly", null, Cwd: folder, Agents: auto ? null : 0) { OwnTools = true }, ct);
         return fresh is { Error: null, Answer.Length: > 0 } ? (fresh.Answer, null) : (null, fresh.Error ?? "No answer.");
     }
 

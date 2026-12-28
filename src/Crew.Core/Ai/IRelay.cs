@@ -52,6 +52,12 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
     /// </summary>
     public bool Lasts { get; init; }
 
+    /// <summary>
+    /// The model gets Crew's own tools (<see cref="Ai.OwnTools"/>: issues, pull requests, the browser), in a read-only
+    /// mode those that only read. For the user's own questions in Ask Claude; nothing else of Crew's sends them.
+    /// </summary>
+    public bool OwnTools { get; init; }
+
     /// <summary>Asks nothing: waits for this one, asked with <see cref="Lasts"/>, and hears all of it from its start.</summary>
     public string? Follow { get; init; }
 }
@@ -101,7 +107,11 @@ public record AskResult(string? Answer, JsonElement? Json, string? Provider, str
     long TokensIn = 0, long TokensOut = 0, long TokensCached = 0, int Calls = 0, long Context = 0, string? Session = null);
 
 /// <param name="Mode">Relay lowers it to the provider's max.</param>
-public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model, string Mode = "allow");
+public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model, string Mode = "allow")
+{
+    /// <summary>As <see cref="AskRequest.OwnTools"/>.</summary>
+    public bool OwnTools { get; init; }
+}
 
 /// <param name="State">Relay's task state: queued, running, needs_input, done, failed, cancelled.</param>
 public record RelayTaskResult(string TaskId, string State, string? Answer, string? Error, IReadOnlyList<string> Added, IReadOnlyList<string> Modified);

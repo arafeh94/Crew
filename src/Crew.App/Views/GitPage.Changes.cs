@@ -376,7 +376,7 @@ internal sealed partial class GitPage
             run.Start = await _git.AddWorktreeAsync(repo, run.Folder, plan.Branch, plan.From, run.Stop.Token);
             made = true;
             Log.Write($"git: Claude works on {plan.From} in {run.Folder}");
-            taskId = await tasks.RunTaskAsync(new RelayTaskRequest(GitAgent.TaskPrompt(Name(repo), plan, card.Request, Crew.Core.Handlers.FileSkills.List(FileHandlerHost.Installed)), run.Folder, null, model.Provider, model.Model, "auto"), CancellationToken.None);
+            taskId = await tasks.RunTaskAsync(new RelayTaskRequest(GitAgent.TaskPrompt(Name(repo), plan, card.Request, Crew.Core.Handlers.FileSkills.List(FileHandlerHost.Installed)), run.Folder, null, model.Provider, model.Model, "auto") { OwnTools = true }, CancellationToken.None);
             run.Task = taskId;
             AgentsMoved();
             var result = await agent.WaitAsync(taskId, 0, step => App.RunOnUi(() => card.Step(step)), run.Stop.Token);

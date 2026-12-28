@@ -368,6 +368,7 @@ public class GitAssistTests
 
     [Theory]
     [InlineData("readonly = [\"--tools\", \"Read,Grep,Glob,Bash\", \"--permission-mode\", \"default\"]", true)]
+    [InlineData("readonly = [\"--tools\", \"Read,Grep,Glob,Bash,ToolSearch\",\n            \"--setting-sources\", \"\"]", true)] // as Relay ships it
     [InlineData("readonly = [\"--tools\", \"Read,Grep,Glob\"]", false)]
     [InlineData("readonly = [\"--sandbox\", \"read-only\"]", false)]
     [InlineData("max = \"auto\"", false)]
@@ -391,6 +392,7 @@ public class GitAssistTests
             relay.Results.Enqueue(new AskResult(reply, null, provider, "m", null, 0));
             var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef(provider, "m"), GitAskReadOnly = readOnly };
             var answer = (await GitAssist.AskAsync(relay, on ?? state, [], "edit it", s, CancellationToken.None, folder: "C:/repo")).Answer;
+            Assert.True(relay.Requests[0].OwnTools); // Relay gives a read-only mode the ones that only read
             return (relay.Requests[0].Mode, answer?.Run?.Count ?? 0);
         }
         Assert.Equal(("auto", 1), await Ask("claude", readOnly: false));

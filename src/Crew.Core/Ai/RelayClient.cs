@@ -26,6 +26,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     /// <summary>Where asks without tools run (<see cref="NoTools.Folder"/>); null: in Relay's empty folder, as any other.</summary>
     public string? NoToolsFolder { get; init; }
 
+    /// <summary>Crew's own tools as they are reached now, for the requests that bring them; null (or null from it): Crew's API is off.</summary>
+    public Func<OwnTools?>? Tools { get; init; }
+
+    /// <summary>Called (from a background thread) when Relay answered without looking at the tools a request brought: it's older than that.</summary>
+    public Action? ToolsIgnored { get; init; }
+
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private McpClient? _client;
 
@@ -129,6 +135,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Attachments is { Count: > 0 } files) args["attachments"] = files.Select(f => new Dictionary<string, object?> { ["path"] = f }).ToList();
         var cwd = r.Cwd ?? (r.Tools || NoToolsFolder is null ? null : NoTools.Folder(NoToolsFolder));
         if (cwd is not null) args["cwd"] = cwd;
+        var brought = Bring(args, r.OwnTools, r.Tools);
         if (r.Session is { Length: > 0 } session) args["session"] = session;
         if (r.SideOf is { Length: > 0 } side) args["btw"] = side;
         if (r.OnText is not null || r.OnStep is not null || r.OnEvent is not null) args["stream"] = true; // else Relay sends nothing before the answer
@@ -159,7 +166,11 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             var (text, isError) = await PickUpAsync(() => job is null ? CallAsync("ask", args, ct, r.OnText, r.OnStep, limit, heard)
                 : CallAsync("follow", new Dictionary<string, object?> { ["job"] = job, ["stream"] = true, ["events"] = true }, ct, r.OnText, r.OnStep, limit, heard),
                 () => job is not null, () => r.OnEvent?.Invoke(new RelayEvent { Again = true }), ct);
-            if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
+            if (!isError)
+            {
+                if (brought && r.Follow is null && !SaysServers(text)) ToolsIgnored?.Invoke();
+                return ParseAsk(text, sw.ElapsedMilliseconds);
+            }
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
             return new AskResult(null, null, refused.Provider ?? r.Provider, refused.Model ?? r.Model, refused.Error ?? text, sw.ElapsedMilliseconds,
@@ -184,6 +195,35 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             };
             return new AskResult(null, null, r.Provider, r.Model, message, sw.ElapsedMilliseconds);
         }
+    }
+
+    /// <summary>
+    /// Adds what the request has to say about tools: Crew's own servers, or for one that needs none, no tools at all. Both
+    /// optional: a provider that can't do it answers all the same, and an older Relay doesn't read them. The key goes
+    /// nowhere else, not into the AI log either.
+    /// </summary>
+    private bool Bring(Dictionary<string, object?> args, bool own, bool any)
+    {
+        if (!any)
+        {
+            args["tools"] = Array.Empty<string>();
+            args["optional"] = new[] { "tools" };
+        }
+        if (!any || !own || Tools?.Invoke() is not { } tools) return false;
+        args["mcp_servers"] = tools.Servers();
+        args["optional"] = new[] { "mcp_servers" };
+        return true;
+    }
+
+    /// <summary>A Relay that takes servers names those a run had in its result, also when that's none.</summary>
+    private static bool SaysServers(string result)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(result);
+            return doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.TryGetProperty("mcp_servers", out _);
+        }
+        catch (JsonException) { return true; }
     }
 
     /// <summary>How long an ask that lasts waits for a Relay that is there but turns Crew away. One that isn't there is waited for until Stop: it goes on with the ask when it's back.</summary>
@@ -312,6 +352,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Route != null) args["route"] = r.Route;
         if (r.Provider != null) args["provider"] = r.Provider;
         if (r.Model != null) args["model"] = r.Model;
+        Bring(args, r.OwnTools, any: true);
         var call = AiLog.Current?.Start("task", r.Prompt, r.Route, r.Provider, r.Model, r.Mode);
         try
         {

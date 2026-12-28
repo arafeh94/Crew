@@ -1607,6 +1607,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         catch (Exception ex) { Log.Write("couldn't read your Jira name: " + ex.Message); }
     }
 
+    private static int _relayIsOld;
+
+    /// <summary>Relay ran a question of Ask Claude's without the tools Crew sent along: said once, until Crew starts again.</summary>
+    private static void RelayIsOld()
+    {
+        if (Interlocked.Exchange(ref _relayIsOld, 1) == 1) return;
+        Log.Write("relay: it doesn't take Crew's tools yet, it needs an update");
+        Toasts.ShowText("Relay needs an update", "This Relay can't give Ask Claude Crew's tools (Jira, pull requests, the browser). Update it in Settings \u2192 General.", opensSettings: true);
+    }
+
     /// <summary>Jeff again from the stored key (Settings' Test saves a key that works, before Save).</summary>
     public void ReloadJeff() => Jeff = new JeffClient(_jeffHttp, Secrets.Get(SecretNames.Jeff));
 
@@ -1631,11 +1641,11 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         {
             var at = File.ReadAllLines(Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "test-relay.txt"));
             Environment.SetEnvironmentVariable("RELAY_HOME", at[2]);
-            _relay = new RelayClient(new Uri(at[0]), at[1]) { NoToolsFolder = Paths.NoTools };
+            _relay = new RelayClient(new Uri(at[0]), at[1]) { NoToolsFolder = Paths.NoTools, Tools = LocalApi.ForRelay, ToolsIgnored = RelayIsOld };
         }
         else
 #endif
-        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools, StopsFile = Path.Combine(Paths.LocalState, "relay-stops.txt") };
+        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools, Tools = LocalApi.ForRelay, ToolsIgnored = RelayIsOld, StopsFile = Path.Combine(Paths.LocalState, "relay-stops.txt") };
         (_relay as RelayClient)?.ResumeStops();
         Health = new ModelHealth(State, (title, body, model) =>
         {

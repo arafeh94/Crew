@@ -73,6 +73,67 @@ public class RelayStreamTests
     }
 
     [Fact]
+    public async Task Crews_tools_go_with_the_requests_that_ask_for_them_and_no_other()
+    {
+        using var relay = new StreamingRelay { TakesServers = true };
+        var old = 0;
+        await using var client = new RelayClient(relay.Address, "key") { Tools = () => new OwnTools(4792, "secret"), ToolsIgnored = () => old++ };
+        var ask = new AskRequest("hi", null, "claude", null, "readonly", null);
+
+        await client.AskAsync(ask with { OwnTools = true }, CancellationToken.None);
+        var servers = relay.Args.GetProperty("mcp_servers");
+        Assert.Equal(["crew", "crew_read"], servers.EnumerateObject().Select(s => s.Name));
+        Assert.Equal("http://127.0.0.1:4792/mcp/entry/read", servers.GetProperty("crew_read").GetProperty("url").GetString());
+        Assert.Equal(["readonly"], servers.GetProperty("crew_read").GetProperty("modes").EnumerateArray().Select(m => m.GetString()!));
+        Assert.DoesNotContain("readonly", servers.GetProperty("crew").GetProperty("modes").EnumerateArray().Select(m => m.GetString()));
+        Assert.Equal(3, servers.GetProperty("crew_read").GetProperty("allow").GetArrayLength());
+        Assert.Equal(["crew_find_tools", "crew_describe_tool", "terminal_output", "database_schema", "search_issues", "get_issue"],
+            servers.GetProperty("crew").GetProperty("allow").EnumerateArray().Select(t => t.GetString()!)); // not crew_call_tool: it can delete issues
+        Assert.Equal("Bearer secret", servers.GetProperty("crew").GetProperty("headers").GetProperty("Authorization").GetString());
+        Assert.Equal("mcp_servers", relay.Args.GetProperty("optional")[0].GetString()); // a provider that can't still answers
+
+        await client.RunTaskAsync(new RelayTaskRequest("do it", "C:/repo", null, "claude", null, "auto") { OwnTools = true }, CancellationToken.None);
+        Assert.True(relay.Args.TryGetProperty("mcp_servers", out _));
+
+        await client.AskAsync(ask, CancellationToken.None);
+        Assert.False(relay.Args.TryGetProperty("mcp_servers", out _));
+        await client.RunTaskAsync(new RelayTaskRequest("build it", "C:/widget", null, "claude", null), CancellationToken.None);
+        Assert.False(relay.Args.TryGetProperty("mcp_servers", out _));
+
+        await client.AskAsync(ask with { Tools = false }, CancellationToken.None); // from the prompt alone: none at all
+        Assert.Equal(0, relay.Args.GetProperty("tools").GetArrayLength());
+        Assert.Equal("tools", relay.Args.GetProperty("optional")[0].GetString());
+        Assert.False(relay.Args.TryGetProperty("mcp_servers", out _));
+        Assert.Equal(0, old);
+        Assert.DoesNotContain("secret", new OwnTools(4792, "secret").ToString());
+    }
+
+    [Fact]
+    public async Task A_Relay_that_does_not_know_them_answers_and_is_reported()
+    {
+        using var relay = new StreamingRelay();
+        var old = 0;
+        await using var client = new RelayClient(relay.Address, "key") { Tools = () => new OwnTools(4792, "secret"), ToolsIgnored = () => old++ };
+        var ask = new AskRequest("hi", null, "claude", null, "auto", null);
+
+        await client.AskAsync(ask, CancellationToken.None);
+        Assert.Equal(0, old); // it brought none
+        Assert.Equal("Which → repos?", (await client.AskAsync(ask with { OwnTools = true }, CancellationToken.None)).Answer);
+        Assert.Equal(1, old);
+    }
+
+    [Fact]
+    public async Task With_Crews_api_off_there_is_nothing_to_bring()
+    {
+        using var relay = new StreamingRelay();
+        var old = 0;
+        await using var client = new RelayClient(relay.Address, "key") { Tools = () => null, ToolsIgnored = () => old++ };
+        await client.AskAsync(new AskRequest("hi", null, "claude", null, "auto", null) { OwnTools = true }, CancellationToken.None);
+        Assert.False(relay.Args.TryGetProperty("mcp_servers", out _));
+        Assert.Equal(0, old);
+    }
+
+    [Fact]
     public async Task An_ask_with_no_limit_ends_when_Relay_goes_away()
     {
         using var relay = new StreamingRelay { Hangs = true };
@@ -189,6 +250,10 @@ public class RelayStreamTests
         public bool Streamed { get; private set; }
         /// <summary>The folder the last ask named.</summary>
         public string? Cwd { get; private set; }
+        /// <summary>What the last ask or task sent along.</summary>
+        public JsonElement Args { get; private set; }
+        /// <summary>It takes a request's own servers, and says so in its result.</summary>
+        public bool TakesServers { get; init; }
 
         /// <summary>An ask starts and never ends.</summary>
         public bool Hangs { get; init; }
@@ -256,6 +321,7 @@ public class RelayStreamTests
                             return;
                         }
                         var messages = new List<object>();
+                        Args = about.Clone();
                         Cwd = p.GetProperty("arguments").TryGetProperty("cwd", out var cwd) ? cwd.GetString() : null;
                         if (p.GetProperty("arguments").TryGetProperty("stream", out var s) && s.GetBoolean())
                         {
@@ -273,7 +339,9 @@ public class RelayStreamTests
                             messages.Clear();
                             await Task.WhenAny(Heard.Task, Task.Delay(TimeSpan.FromSeconds(20)));
                         }
-                        var body = JsonSerializer.Serialize(new { answer = "Which → repos?", provider = "claude", model = "opus", duration_ms = 5 });
+                        var result = new Dictionary<string, object> { ["answer"] = "Which → repos?", ["provider"] = "claude", ["model"] = "opus", ["duration_ms"] = 5, ["task_id"] = "t1" };
+                        if (TakesServers) result["mcp_servers"] = Array.Empty<string>(); // it can, this provider can't
+                        var body = JsonSerializer.Serialize(result);
                         messages.Add(new { jsonrpc = "2.0", id, result = new { content = new[] { new { type = "text", text = body } } } });
                         await SendAsync(ctx, [.. messages]);
                         break;

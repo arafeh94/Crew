@@ -322,7 +322,7 @@ public static class GitAssist
             asked = (m, ask, carried);
             return r with
             {
-                Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named, reads: mode == "auto", s.GitAskAgentsAlways) : whole,
+                OwnTools = true, Mode = ask, Cwd = folder, Prompt = carried ? FollowUp(state, session!, missed ?? [], question, now, changes, agents, named, reads: mode == "auto", s.GitAskAgentsAlways) : whole,
                 Session = carried ? session!.Id : null, FreshPrompt = carried ? whole : null,
                 OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
                 TimeLimit = limit ?? (folder is null ? null : RelayClient.NoLimit), // reading a big repository or waiting for agents takes its time too

@@ -1,3 +1,4 @@
+using Crew.Core.Ai;
 using Crew.Core.Api;
 
 namespace Crew.App.Services;
@@ -19,12 +20,17 @@ public static class LocalApi
     public static string? McpConfigFile { get; private set; }
 
     /// <summary>
-    /// The entry point's config (crew-entry-mcp.json, Claude Code's format): three tools that load the rest when asked
-    /// (/mcp/entry). Relay's providers point at it, so Ask Claude's models reach Crew's tools without every tool's
-    /// description in their context. crew-entry-read-mcp.json is the same for a read-only mode: its server is "crew_read",
-    /// at /mcp/entry/read, reaching only the tools that read.
+    /// The entry point's config (crew-entry-mcp.json, Claude Code's format), and beside it crew-entry-read-mcp.json, for
+    /// Relay provider files somebody pointed at them by hand (a CLI whose config file is gone doesn't start). Crew itself
+    /// sends its tools with each request that needs them: <see cref="ForRelay"/>.
     /// </summary>
     public static string? EntryConfigFile { get; private set; }
+
+    /// <summary>Crew's tools for a request to Relay, as they are reached now; null while the API is off.</summary>
+    public static OwnTools? ForRelay()
+    {
+        lock (Gate) return _server is null || _key is null ? null : new OwnTools(_port, _key);
+    }
 
     /// <summary>"Running on http://127.0.0.1:4792", "Off", or why it couldn't start.</summary>
     public static string Status { get; private set; } = "Off";
