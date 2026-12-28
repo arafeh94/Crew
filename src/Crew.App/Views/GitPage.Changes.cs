@@ -10,7 +10,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude's changes and agents: a change runs in a worktree of its own and lands as one commit on the branch
+/// Ask AI's changes and agents: a change runs in a worktree of its own and lands as one commit on the branch
 /// (<see cref="GitChangeCard"/>); an agent Claude starts is a thread of its own under the one that started it, with its
 /// task and its change, and when it ends it reports back there.
 /// </summary>
@@ -178,7 +178,7 @@ internal sealed partial class GitPage
                         Children =
                         {
                             ClaudeMark(13),
-                            new TextBlock { Text = "Task from Claude", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text2) },
+                            new TextBlock { Text = "Task from Crew AI", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text2) },
                             new TextBlock { Text = "in " + turn.By, FontSize = 12, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
                         },
                     },
@@ -254,7 +254,7 @@ internal sealed partial class GitPage
     private void StartAgent(string repo, string parentId, GitThread child, GitAgentTask agent, string request, ModelRef? model = null)
     {
         var parent = Thread(repo, parentId);
-        var card = NewCard(repo, child.Id, agent.Plan, $"{agent.Task}\n\n(Claude handed you this from the developer's request: {request.Trim()})");
+        var card = NewCard(repo, child.Id, agent.Plan, $"{agent.Task}\n\n(Crew AI handed you this from the developer's request: {request.Trim()})");
         if (model is not null) _cardModel[card.Id] = model; // asked from the phone with a model of its own
         child = child with
         {
@@ -430,13 +430,13 @@ internal sealed partial class GitPage
             if (repo == _repo && files.Where(f => f.Status.StartsWith('A')).Take(GitAgent.MaxOpen).Select(f => new CodeRef(f.Path, 0, 0)).ToList() is { Count: > 0 } made
                 && made.Any(m => File.Exists(FullOf(m.Path))))
                 OpenAll(repo, made.Where(m => File.Exists(FullOf(m.Path))).ToList());
-            if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude committed \"{commit.Subject}\" on {plan.From}");
+            if (repo != _repo) Toast(_root, $"{Name(repo)}: Crew AI committed \"{commit.Subject}\" on {plan.From}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Error("git change commit", ex);
             card.Blocked(First(ex.Message));
-            if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude's change is on {plan.Branch}, not on {plan.From}. {First(ex.Message)}", error: true);
+            if (repo != _repo) Toast(_root, $"{Name(repo)}: Crew AI's change is on {plan.Branch}, not on {plan.From}. {First(ex.Message)}", error: true);
             return;
         }
         _runs.Remove(card);
@@ -473,7 +473,7 @@ internal sealed partial class GitPage
         });
     }
 
-    /// <summary>Review: the commit in its branch's graph, with its first file's diff open (Ask Claude steps back beside it).</summary>
+    /// <summary>Review: the commit in its branch's graph, with its first file's diff open (Ask AI steps back beside it).</summary>
     private async Task ReviewAsync(GitChangeCard card)
     {
         if (card.Commit is not { } c || !await OnRepoAsync(card.Repo)) return;

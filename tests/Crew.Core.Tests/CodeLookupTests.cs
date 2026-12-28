@@ -198,7 +198,7 @@ public class DiffDiscussTests
         var t = new ReviewThread("T1", f.Path, 96, false, null,
             [new ThreadNote(1, "Claude", DateTimeOffset.Now, "No tenant filter here.", true, "risk"), new ThreadNote(2, "arafeh", DateTimeOffset.Now, "TenantGuard adds it.", false)]);
         var prompt = DiffDiscuss.Prompt("PROJ-1", f, rows, t, new Dictionary<string, string> { ["app/core/tenant.py"] = "class TenantGuard:\n    pass" });
-        Assert.Contains("[Claude (you)] No tenant filter here.", prompt);
+        Assert.Contains("[Crew AI (you)] No tenant filter here.", prompt);
         Assert.Contains("[arafeh] TenantGuard adds it.", prompt);
         Assert.Contains("+ self._query_owned(None)", prompt);
         Assert.Contains("=== app/core/tenant.py", prompt);

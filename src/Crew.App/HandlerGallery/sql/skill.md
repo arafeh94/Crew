@@ -7,7 +7,7 @@ the repository's last SQL run configuration.
 
 ## You can't connect to it
 
-The connection (and its password) stays in Crew. When the open file is a `.sql`, Ask Claude's prompt carries its
+The connection (and its password) stays in Crew. When the open file is a `.sql`, Ask AI's prompt carries its
 database: the engine, the database name, its tables with their columns, and its foreign keys. Write SQL for **that
 engine** with **those names**. A table or column that isn't there won't work: say so, or create it in the script.
 Don't put connection strings or passwords in the file.

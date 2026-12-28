@@ -11,7 +11,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Commands Ask Claude offers to run (npm install, npm run dev, the tests): a card each in the thread with Run, which
+/// Commands Ask AI offers to run (npm install, npm run dev, the tests): a card each in the thread with Run, which
 /// starts it in a terminal in Crew's bottom panel, in the developer's own folder with the project's environment, as Run
 /// tests does. Never run without that click: the command is the model's words.
 /// </summary>

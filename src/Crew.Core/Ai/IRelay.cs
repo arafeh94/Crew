@@ -21,7 +21,7 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// <param name="Tools">False: a one-shot answer from the prompt alone, with no tools loaded (<see cref="NoTools"/>).</param>
 /// <param name="TimeLimit">
 /// How long the ask may take (default <see cref="RelayClient.CallTimeout"/>); <see cref="RelayClient.NoLimit"/> for one
-/// that works in a folder (Ask Claude: it builds, runs tests, waits for its agents).
+/// that works in a folder (Ask AI: it builds, runs tests, waits for its agents).
 /// </param>
 /// <param name="Session">Carry on this session of the provider (an earlier answer's <see cref="AskResult.Session"/>, asked
 /// in the same <paramref name="Cwd"/>): the prompt then holds only what's new.</param>
@@ -54,7 +54,7 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 
     /// <summary>
     /// The model gets Crew's own tools (<see cref="Ai.OwnTools"/>: issues, pull requests, the browser), in a read-only
-    /// mode those that only read. For the user's own questions in Ask Claude; nothing else of Crew's sends them.
+    /// mode those that only read. For the user's own questions in Ask AI; nothing else of Crew's sends them.
     /// </summary>
     public bool OwnTools { get; init; }
 

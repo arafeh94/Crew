@@ -5,7 +5,7 @@ using Crew.Core.Settings;
 namespace Crew.Core.Git;
 
 /// <summary>
-/// "/btw" in Ask Claude: a question on the side, answered while the thread goes on working. It's asked of a copy of the
+/// "/btw" in Ask AI: a question on the side, answered while the thread goes on working. It's asked of a copy of the
 /// thread's session (Relay's btw), which knows all it did so far; without one, a new read-only ask gets the
 /// conversation and the steps. Nothing of it goes into the thread.
 /// </summary>

@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The uncommitted changes' right-click menu, one for every list of them (the Files tab's Changes pane, Commit's list;
 /// Files' tree takes the same items for a changed file): <see cref="FileOpenItems"/> (Open, Run, Run with…, Open with
-/// app, Show changes, Ask Claude, as the tree has them), Rollback, Locate, Show in Explorer, the paths, and for a file
+/// app, Show changes, Ask AI, as the tree has them), Rollback, Locate, Show in Explorer, the paths, and for a file
 /// git doesn't track yet Add to .gitignore and Delete. A folder's row: Rollback (everything under it) and Show in
 /// Explorer.
 /// Rollback (Ctrl+Alt+Z, as in PyCharm) asks at the row (<see cref="InlineConfirm"/>), then puts the files back as the
@@ -30,7 +30,7 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// A file's own items, the same in every menu the file has (Files' tree, the Changes pane, Commit's list): Open, Run,
-    /// Run with… (<see cref="AddRunItems"/>), Open with app, Show changes (when it changed), Ask Claude.
+    /// Run with… (<see cref="AddRunItems"/>), Open with app, Show changes (when it changed), Ask AI.
     /// <paramref name="leaving"/> runs first for each (the Commit panel closes before the file opens or runs).
     /// </summary>
     private void FileOpenItems(MenuFlyout menu, string path, string status, Action? leaving = null)
@@ -42,7 +42,7 @@ internal sealed partial class GitPage
         if (there) AddRunItems(menu.Items, path, leaving);
         if (there) Add("Open with app", "\uE7AC", () => OpenWithApp(FullOf(path)));
         if (status is "M" or "R") Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(path));
-        Add("Ask Claude", "\uE8BD", () => _ = AskAboutAsync(path));
+        Add("Ask AI", "\uE8BD", () => _ = AskAboutAsync(path));
     }
 
     /// <summary>Rollback for the picked rows (files and folders): off when none of them has a change.</summary>
@@ -151,12 +151,12 @@ internal sealed partial class GitPage
     private static string Left(IReadOnlyList<(string Path, string Why)> left) =>
         left.Count == 1 ? $"{RepoFileOps.NameOf(left[0].Path)} is {left[0].Why}: left as it is" : $"{left.Count} left as they are ({string.Join(", ", left.Select(l => l.Why).Distinct())})";
 
-    /// <summary>Rollback leaves a file in conflict alone: the toast says to finish the merge, and Ask Claude helps.</summary>
+    /// <summary>Rollback leaves a file in conflict alone: the toast says to finish the merge, and Ask AI helps.</summary>
     private void ConflictToast(IReadOnlyList<WorkChange> conflicted)
     {
         var what = conflicted.Count == 1 ? RepoFileOps.NameOf(conflicted[0].Path) + " is" : $"{conflicted.Count} files are";
         Toast(_root, $"{what} in conflict: finish the merge first (resolve, or abort it).", error: true,
-            ("Ask Claude", () => Ask($"{string.Join(", ", conflicted.Select(c => c.Path))} {(conflicted.Count == 1 ? "is" : "are")} in conflict from a merge under way. Help me resolve it, or abort the merge.")));
+            ("Ask AI", () => Ask($"{string.Join(", ", conflicted.Select(c => c.Path))} {(conflicted.Count == 1 ? "is" : "are")} in conflict from a merge under way. Help me resolve it, or abort the merge.")));
     }
 
     /// <summary>Rollback all (the Changes pane's ⋯): asked in the pane's header itself, which the question takes for a moment.</summary>

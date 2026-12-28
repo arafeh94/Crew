@@ -75,7 +75,7 @@ public static class IssueFlow
     }
 
     /// <summary>Post plan's comment on the issue: the plan as Claude wrote it, said to come from Crew.</summary>
-    public static string PlanComment(string plan) => "Plan (from Crew's Ask Claude):\n\n" + plan.Trim();
+    public static string PlanComment(string plan) => "Plan (from Crew AI):\n\n" + plan.Trim();
 
     /// <summary>
     /// What the thread's model is asked for Update Jira: a short comment for the issue from the conversation (what

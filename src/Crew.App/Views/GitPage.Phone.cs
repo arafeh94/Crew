@@ -10,7 +10,7 @@ using Crew.Core.Widgets;
 namespace Crew.App.Views;
 
 /// <summary>
-/// What the phone asks of the Git tab: Ask Claude's threads and a project's run, through the same code as the page's own
+/// What the phone asks of the Git tab: Ask AI's threads and a project's run, through the same code as the page's own
 /// buttons, whichever repository is on screen and also when the tab isn't open. UI thread only.
 /// </summary>
 internal sealed partial class GitPage
@@ -68,7 +68,7 @@ internal sealed partial class GitPage
         {
             if (Thread(repo, threadId) is not { } thread) return PhoneOutcome.Failed(PhoneNoThread);
             if (thread.IsAgent) return PhoneOutcome.Failed("This is an agent's thread. Write in the thread that started it.");
-            if (PhoneWaits().ContainsKey(threadId)) return PhoneOutcome.Failed("Claude waits for a permission in this thread. Answer it in Crew on your PC, or stop it first.");
+            if (PhoneWaits().ContainsKey(threadId)) return PhoneOutcome.Failed("Crew AI waits for a permission in this thread. Answer it in Crew on your PC, or stop it first.");
             if (thread.Link is { } id && (link = Links().FirstOrDefault(l => l.Id == id)) is null) return PhoneOutcome.Failed("This thread's projects aren't linked on your PC any more.");
         }
         else if (linked is not null && (link = Links().FirstOrDefault(l => l.Id == linked)) is null) return PhoneOutcome.Failed("These projects aren't linked on your PC any more.");
@@ -93,7 +93,7 @@ internal sealed partial class GitPage
             QueueOf(repo, threadId).Add(new(Guid.NewGuid().ToString("N"), text, Phone: (new(repo, link, settings), went)));
             ShowQueue();
             Log.Write("git ask: from the phone, next in its thread");
-            return PhoneOutcome.Waits("Next, when Claude is done.", went.Task);
+            return PhoneOutcome.Waits("Next, when Crew AI is done.", went.Task);
         }
         Log.Write("git ask: from the phone");
         Ask(text, followUp: true, into: threadId, away: new(repo, link, settings));
@@ -119,7 +119,7 @@ internal sealed partial class GitPage
     {
         ThreadsReady(repo);
         if (Thread(repo, id) is null) return PhoneOutcome.Failed(PhoneNoThread);
-        if (!Busy(repo, id)) return PhoneOutcome.Done("Claude wasn't working any more.");
+        if (!Busy(repo, id)) return PhoneOutcome.Done("Crew AI wasn't working any more.");
         StopThread(repo, id);
         return PhoneOutcome.Done();
     }

@@ -1170,7 +1170,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
-    /// <summary>Ask Claude's mode (the Git tab): Read only or Auto, saved at once on its own.</summary>
+    /// <summary>Ask AI's mode (the Git tab): Read only or Auto, saved at once on its own.</summary>
     public void SaveGitAskReadOnly(bool readOnly)
     {
         Settings.GitAskReadOnly = readOnly;
@@ -1179,10 +1179,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
-    /// <summary>How many agents Ask Claude may have at once, and whether every question uses them; saved at once on their own.</summary>
+    /// <summary>How many agents Ask AI may have at once, and whether every question uses them; saved at once on their own.</summary>
     public void SaveGitAskAgents(int most, bool always) => SaveProjectEdits(s => (s.GitAskAgents, s.GitAskAgentsAlways) = (most, always));
 
-    /// <summary>Ask Claude's agents (names, roles, models), and the roles the user defined; saved at once on their own.</summary>
+    /// <summary>Ask AI's agents (names, roles, models), and the roles the user defined; saved at once on their own.</summary>
     public void SaveGitAskTeam(IReadOnlyList<Crew.Core.Git.AgentMember> team) => SaveProjectEdits(s => s.GitAskTeam = [.. team]);
     public void SaveAgentRoles(IReadOnlyList<Crew.Core.Git.AgentRole> roles) => SaveProjectEdits(s => s.AgentRoles = [.. roles]);
 
@@ -1490,13 +1490,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public IssueHub Issues { get; } = new();
 
-    /// <summary>Ask Claude's threads in the Git tab, one file a repo.</summary>
+    /// <summary>Ask AI's threads in the Git tab, one file a repo.</summary>
     public Crew.Core.Git.GitThreadStore GitThreads { get; } = new(System.IO.Path.Combine(Paths.LocalState, "git-threads"));
 
-    /// <summary>Ask Claude's Compare: each repo's models and how often each was picked.</summary>
+    /// <summary>Ask AI's Compare: each repo's models and how often each was picked.</summary>
     public Crew.Core.Git.CompareStore GitCompare { get; } = new(System.IO.Path.Combine(Paths.LocalState, "git-compare.json"));
 
-    /// <summary>What the developer taught Ask Claude in each repo (spec 8), sent with every thread there.</summary>
+    /// <summary>What the developer taught Ask AI in each repo (spec 8), sent with every thread there.</summary>
 
     /// <summary>The saved in-progress board gained or lost an issue (the board places its rows again, building none it has).</summary>
     public event Action<string>? BoardIssueChanged;
@@ -1609,12 +1609,12 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     private static int _relayIsOld;
 
-    /// <summary>Relay ran a question of Ask Claude's without the tools Crew sent along: said once until Crew starts again, and only when there is a newer Relay to install.</summary>
+    /// <summary>Relay ran a question of Ask AI's without the tools Crew sent along: said once until Crew starts again, and only when there is a newer Relay to install.</summary>
     private static void RelayIsOld()
     {
         Log.Write("relay: it doesn't take Crew's tools yet, it needs an update");
         if (Updates.Status?.Relay is null || Interlocked.Exchange(ref _relayIsOld, 1) == 1) return;
-        Toasts.ShowText("Relay needs an update", "This Relay can't give Ask Claude Crew's tools (Jira, pull requests, the browser). Update it in Settings \u2192 General.", opensSettings: true);
+        Toasts.ShowText("Relay needs an update", "This Relay can't give Crew AI its tools (Jira, pull requests, the browser). Update it in Settings \u2192 General.", opensSettings: true);
     }
 
     /// <summary>Jeff again from the stored key (Settings' Test saves a key that works, before Save).</summary>

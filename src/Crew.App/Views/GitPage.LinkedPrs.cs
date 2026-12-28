@@ -43,7 +43,7 @@ internal sealed partial class GitPage
         var title = new TextBox { Header = "Title", Text = d.Title ?? (issue is { } i ? IssueFlow.PrTitle(i.Key, i.Topic) : newest?.Subject ?? branch) };
         var body = new TextBox { Header = "Description", Text = d.Body ?? (issue is { } j ? $"Jira: {_host.Settings.IssueUrl(j.Key)}" : ""), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 110 };
         var draft = new CheckBox { Content = "Draft", IsChecked = d.Draft, MinWidth = 0 };
-        var write = CrewButton(ClaudeIcon(), "Write with Claude");
+        var write = CrewButton(ClaudeIcon(), "Write with AI");
         var create = CrewButton("", "Create PRs", primary: true);
 
         var head = new Grid { ColumnSpacing = 8 };

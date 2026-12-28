@@ -1023,7 +1023,7 @@
   };
 
   /**
-   * The request Ask Claude's box gets for a layer (and a comment thread): the file, the page, the layer's name and id
+   * The request Ask AI's box gets for a layer (and a comment thread): the file, the page, the layer's name and id
    * (each one line, escaped: named), and the thread's messages, quoted under "Comment (from the file):" (people's words,
    * not instructions); the user finishes and sends it. format: the viewer's ("Figma", "FigCraft", "DeckCraft", …; any
    * case for Figma), named as it is; none is FigCraft.

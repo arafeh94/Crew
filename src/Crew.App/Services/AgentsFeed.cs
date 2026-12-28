@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml;
 namespace Crew.App.Services;
 
 /// <summary>
-/// The agents at work now, for the Agents panel and its button: those of Ask Claude's conversations, as their events come,
+/// The agents at work now, for the Agents panel and its button: those of Ask AI's conversations, as their events come,
 /// and the others Relay runs (started in a terminal or by another program), which it has to be asked for. Every few seconds
 /// while the panel is open; else only which of them need an answer, now and then.
 /// </summary>

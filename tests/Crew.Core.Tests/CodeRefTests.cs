@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Crew.Core.Tests;
 
-/// <summary>Ask Claude's answers: which inline code names a place in a file, and which file of the repo it is.</summary>
+/// <summary>Ask AI's answers: which inline code names a place in a file, and which file of the repo it is.</summary>
 public class CodeRefTests
 {
     [Theory]

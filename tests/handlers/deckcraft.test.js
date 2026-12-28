@@ -327,7 +327,7 @@ test("a deck made by python-pptx: layouts, bullets, a picture, a table, shapes a
   assert.deepEqual(model.warnings, []);
 });
 
-test("Ask Claude names the file as a DeckCraft file, not a FigCraft one", () => {
+test("Ask AI names the file as a DeckCraft file, not a FigCraft one", () => {
   assert.match(D.askText({ format: "DeckCraft", path: "talks/q1.pptx", page: "Slides", node: { id: "slide-2", name: "2 · Agenda" } }),
     /^In the DeckCraft file talks\/q1\.pptx, page "Slides", layer "2 · Agenda" \(id slide-2\): $/);
 });

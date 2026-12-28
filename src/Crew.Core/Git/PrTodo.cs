@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Crew.Core.Git;
 
 /// <summary>
-/// One open review comment of the branch's pull request, as a row of Ask Claude's to-do list (spec 5): the thread, its
+/// One open review comment of the branch's pull request, as a row of Ask AI's to-do list (spec 5): the thread, its
 /// first comment (what a reply goes under), where it is, who wrote it and what, and how far it got.
 /// </summary>
 /// <param name="Talk">The whole thread as "Author: text" lines (what Fix sends).</param>

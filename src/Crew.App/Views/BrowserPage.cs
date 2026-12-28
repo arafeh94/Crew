@@ -9,7 +9,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// One page of Crew's browser: a real Chromium (WebView2) with back, forward, reload, an address box, Ask Claude and
+/// One page of Crew's browser: a real Chromium (WebView2) with back, forward, reload, an address box, Ask AI and
 /// DevTools. Every page shares one profile, its own folder (LocalState\Browser), kept between runs like a browser's:
 /// cookies, local storage, IndexedDB, service workers, sign-ins. It shows in a Crew tab or in the Git tab's files (a
 /// project's run): its <see cref="Host"/> says where. Agents drive it through the DevTools protocol (the MCP tool
@@ -111,7 +111,7 @@ public sealed class BrowserPage
         _back = ToolButton("\uE72B", "Back");
         _forward = ToolButton("\uE72A", "Forward");
         _reload = ToolButton("\uE72C", "Reload");
-        _ask = ToolButton(ClaudeMark(14), "Ask Claude");
+        _ask = ToolButton(ClaudeMark(14), "Ask AI");
         _console = ToolButton("\uE756", "Console");
         _devtools = ToolButton("\uEC7A", "DevTools");
         _back.Click += (_, _) => { if (Core?.CanGoBack == true) Core.GoBack(); };
@@ -120,7 +120,7 @@ public sealed class BrowserPage
         _devtools.Click += (_, _) => Core?.OpenDevToolsWindow();
         _console.Click += (_, _) => Core?.OpenDevToolsWindow(); // DevTools opens where it was last: the console for most
         _ask.Click += (_, _) => AskClaude();
-        Hint(_ask, "Ask Claude about this page");
+        Hint(_ask, "Ask AI about this page");
 
         _address.PlaceholderText = "Address";
         _address.VerticalAlignment = VerticalAlignment.Center;
@@ -150,11 +150,11 @@ public sealed class BrowserPage
                 Children =
                 {
                     ClaudeMark(12, accent: true),
-                    new TextBlock { Text = "Claude", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.AccentText) },
+                    new TextBlock { Text = "Crew AI", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.AccentText) },
                 },
             },
         };
-        Hint(_driving, "Claude is using this page");
+        Hint(_driving, "Crew AI is using this page");
 
         var bar = new Grid { Padding = new Thickness(8, 6, 8, 6), ColumnSpacing = 4, Background = Theme.B(Theme.Current.Page) };
         foreach (var w in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
@@ -382,7 +382,7 @@ public sealed class BrowserPage
         op.BytesReceivedChanged += (_, _) => Guard("download bytes", () => { if (op.State == CoreWebView2DownloadState.InProgress) BrowserPages.Downloaded(Now("downloading")); });
     }
 
-    /// <summary>Ask Claude about the page: the Git tab's box gets it (not sent), with what's wrong on it.</summary>
+    /// <summary>Ask AI about the page: the Git tab's box gets it (not sent), with what's wrong on it.</summary>
     private void AskClaude()
     {
         if (Core is not { } core) return;

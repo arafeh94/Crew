@@ -96,7 +96,7 @@ public static partial class PhoneMap
     public static PhoneRecord Card(ActionCard c, string? personId) => PhoneRecord.Of("card", ActionTaken.TargetOf(c.IssueKey, c.Person), ("title", c.Action), ("why", c.Issue),
         ("issueKey", c.IssueKey), ("personId", personId), ("reply", c.Comment ?? c.Actions?.FirstOrDefault(a => a.Comment is { Length: > 0 })?.Comment));
 
-    // ---- Ask Claude ------------------------------------------------------------------------------------------------
+    // ---- Ask AI ------------------------------------------------------------------------------------------------
 
     private const string ChangeRole = "change", AgentRole = "agent", ReportRole = "report";
 
@@ -118,7 +118,7 @@ public static partial class PhoneMap
     {
         var agent = runs.Asks is null ? runs.All.FirstOrDefault(a => a.Asks is not null) : null;
         if ((runs.Asks ?? agent?.Asks) is not { What: { Length: > 0 } what }) return null;
-        return $"{(agent is null ? "Claude" : agent.Name ?? agent.Title)} {char.ToLowerInvariant(what[0])}{what[1..]}. Answer it in Crew on your PC.";
+        return $"{(agent is null ? "Crew AI" : agent.Name ?? agent.Title)} {char.ToLowerInvariant(what[0])}{what[1..]}. Answer it in Crew on your PC.";
     }
 
     /// <param name="link">The linked project it is about; <paramref name="project"/> is then its name.</param>

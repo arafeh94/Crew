@@ -343,16 +343,16 @@ public class CrewSettings
     /// <summary>The Git button and tab (branches, pull, stash, cherry-pick, AI help): on unless turned off in Settings → Git.</summary>
     public bool GitUi { get; set; } = true;
 
-    /// <summary>Ask Claude in the Git tab only reads. Off: Auto, for the models that have it (<see cref="Git.GitAssist.ModeFor"/>).</summary>
+    /// <summary>Ask AI in the Git tab only reads. Off: Auto, for the models that have it (<see cref="Git.GitAssist.ModeFor"/>).</summary>
     public bool GitAskReadOnly { get; set; }
 
     /// <summary>How many days of AI calls the AI log keeps on this PC.</summary>
     public int AiLogDays { get; set; } = Ai.AiLog.DefaultKeepDays;
 
-    /// <summary>How many agents Ask Claude may have at once for parts of its work; 0: it works alone.</summary>
+    /// <summary>How many agents Ask AI may have at once for parts of its work; 0: it works alone.</summary>
     public int GitAskAgents { get; set; } = 3;
 
-    /// <summary>Ask Claude gives its agents a part of every question; else only for big work, or when they're asked for.</summary>
+    /// <summary>Ask AI gives its agents a part of every question; else only for big work, or when they're asked for.</summary>
     public bool GitAskAgentsAlways { get; set; }
 
     /// <summary>Those agents: their names, roles and models (<see cref="Git.AgentTeam"/>). More than work now are kept for when they do.</summary>

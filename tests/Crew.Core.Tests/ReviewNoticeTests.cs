@@ -13,7 +13,7 @@ public class ReviewNoticeTests
     public void Finished_review_reads_like_the_inbox_rows()
     {
         var (title, body, target) = ReviewNotice.For(P(ReviewState.Done, 3, 2, "Mostly good. Two things to fix before merging.\nMore detail."));
-        Assert.Equal("Claude finished reviewing INSTRUCT-1091: Add help tickets", title);
+        Assert.Equal("Crew AI finished reviewing INSTRUCT-1091: Add help tickets", title);
         Assert.Equal("Mostly good.\n3 comments added on 2 files", body);
         Assert.Equal("pr:C:/r/schools_web#895", target);
         Assert.Equal(("C:/r/schools_web", 895), ReviewNotice.ParsePr(target));
@@ -26,9 +26,9 @@ public class ReviewNoticeTests
     {
         Assert.Equal("No comments added", ReviewNotice.For(P(ReviewState.Done, 0, 0, null)).Body);
         var failed = ReviewNotice.For(P(ReviewState.Failed, 0, 0, null, "Relay is not running"));
-        Assert.Equal(("Claude couldn't review INSTRUCT-1091: Add help tickets", "Relay is not running"), (failed.Title, failed.Body));
+        Assert.Equal(("Crew AI couldn't review INSTRUCT-1091: Add help tickets", "Relay is not running"), (failed.Title, failed.Body));
         var issue = new ReviewProgress("INSTRUCT-7", 1, DateTimeOffset.Now, ReviewState.Done, 1, 1, 0, 1, 1, [], null, null, null, 0);
-        Assert.Equal(("Claude finished reviewing INSTRUCT-7", "INSTRUCT-7"), (ReviewNotice.For(issue).Title, ReviewNotice.For(issue).Target));
+        Assert.Equal(("Crew AI finished reviewing INSTRUCT-7", "INSTRUCT-7"), (ReviewNotice.For(issue).Title, ReviewNotice.For(issue).Target));
         Assert.Null(ReviewNotice.ParsePr("INSTRUCT-7"));
     }
 }

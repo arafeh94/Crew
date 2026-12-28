@@ -71,7 +71,7 @@ public class IssueFlowTests : IDisposable
         Assert.StartsWith("Write a short summary of what was done in this conversation, to share", share);
         Assert.Contains("Then these commit lines as they are:\na1b2c3d Route files\n", share);
         Assert.Equal("### Route files\n\nRoutes moved.\n- tests pass\n- docs\n", IssueFlow.Markdown(" Route files ", "Routes moved.\r\n\u00B7 tests pass\n  \u00B7 docs\n"));
-        Assert.StartsWith("Plan (from Crew's Ask Claude):\n\n1.", IssueFlow.PlanComment(" 1. Pick it "));
+        Assert.StartsWith("Plan (from Crew AI):\n\n1.", IssueFlow.PlanComment(" 1. Pick it "));
     }
 
     [Fact]

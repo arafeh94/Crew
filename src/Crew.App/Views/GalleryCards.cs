@@ -398,7 +398,7 @@ internal static class GalleryCards
 
     /// <summary>
     /// The tags beside a widget's name: FEATURED (in its card colour, else the accent), then its type, then SKILL for a
-    /// file handler that tells Ask Claude how to read and make its files.
+    /// file handler that tells Ask AI how to read and make its files.
     /// </summary>
     internal static IEnumerable<Border> Tags(GalleryItem item)
     {
@@ -407,7 +407,7 @@ internal static class GalleryCards
         if (item.Skill)
         {
             var skill = Tag("Skill", Theme.Current.Review);
-            Hint(skill, "Guides Ask Claude");
+            Hint(skill, "Guides Crew AI");
             yield return skill;
         }
     }
@@ -442,7 +442,7 @@ internal static class GalleryCards
         _ => null,
     };
 
-    /// <summary>What it is, in one quiet line: "Game · v1.5"; a file handler that guides Ask Claude adds "Skill".</summary>
+    /// <summary>What it is, in one quiet line: "Game · v1.5"; a file handler that guides Ask AI adds "Skill".</summary>
     internal static string Meta(GalleryItem item, string? installed) => string.Join(" · ", new[]
     {
         item.Type is { Length: > 0 } t ? char.ToUpperInvariant(t[0]) + t[1..] : "",

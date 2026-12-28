@@ -390,7 +390,7 @@ public sealed class GitWorkbench(IGitRunner git)
         IReadOnlyList<(string Path, string Text)> files, CancellationToken ct)
     {
         if (await Rev(folder, "HEAD", ct) != before.Head)
-            throw new GitConflictException("Claude made a commit of its own in the resolve: discard it and resolve again.");
+            throw new GitConflictException("Crew AI made a commit of its own in the resolve: discard it and resolve again.");
         var mine = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
         var strays = new List<string>();
         foreach (var (path, entry) in await IndexAsync(folder, ct))
@@ -838,7 +838,7 @@ public sealed class GitWorkbench(IGitRunner git)
         var at = (await BranchesAsync(repo, ct)).FirstOrDefault(b => b.Name == branch)?.Worktree ?? "";
         if (at.Length == 0)
         {
-            await git.RunAsync(repo, ["update-ref", "-m", "crew: Ask Claude", "refs/heads/" + branch, to, from], ct);
+            await git.RunAsync(repo, ["update-ref", "-m", "crew: Ask AI", "refs/heads/" + branch, to, from], ct);
             return;
         }
         try { await git.RunAsync(at, ["merge", "--ff-only", "--quiet", to], CancellationToken.None); }

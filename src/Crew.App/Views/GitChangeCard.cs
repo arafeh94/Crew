@@ -11,7 +11,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A change Ask Claude makes, in the Git tab's conversation: the agent's steps as it works (what it's on now, and
+/// A change Ask AI makes, in the Git tab's conversation: the agent's steps as it works (what it's on now, and
 /// Stop, are the panel's status line and box: <see cref="Activity"/>); then the commit it became, with Review and Undo;
 /// or why there's none, with Try again. The page does the work (<see cref="GitPage"/>); the card shows each state in place.
 /// </summary>

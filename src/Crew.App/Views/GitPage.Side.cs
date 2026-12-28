@@ -9,7 +9,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// "/btw …" in Ask Claude (<see cref="GitSide"/>): a question on the side, its answer in a card over the box while the
+/// "/btw …" in Ask AI (<see cref="GitSide"/>): a question on the side, its answer in a card over the box while the
 /// thread goes on. One card a thread, until its × or the next one; nothing of it goes into the conversation.
 /// </summary>
 internal sealed partial class GitPage

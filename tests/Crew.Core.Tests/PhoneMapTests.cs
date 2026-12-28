@@ -134,7 +134,7 @@ public sealed class PhoneMapTests
         runs.Apply(new RelayEvent { Agent = "a1", Answered = true }, T0);
         Assert.Null(PhoneMap.Waits(runs));
         runs.Apply(new RelayEvent { Task = "t0", Asks = new RelayQuestion("Edit", "Wants to change a file", "a.cs") }, T0);
-        Assert.StartsWith("Claude wants to change a file.", PhoneMap.Waits(runs));
+        Assert.StartsWith("Crew AI wants to change a file.", PhoneMap.Waits(runs));
     }
 
     [Fact]

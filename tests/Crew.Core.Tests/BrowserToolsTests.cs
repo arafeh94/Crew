@@ -6,7 +6,7 @@ using Crew.Core.Git;
 
 namespace Crew.Core.Tests;
 
-/// <summary>Crew's browser beyond the log: routes (Fetch), emulation, the page scripts' answers, tabs and Ask Claude's text.</summary>
+/// <summary>Crew's browser beyond the log: routes (Fetch), emulation, the page scripts' answers, tabs and Ask AI's text.</summary>
 public sealed class BrowserToolsTests
 {
     private static JsonElement J(string json) => JsonDocument.Parse(json).RootElement.Clone();

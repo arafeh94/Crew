@@ -1,10 +1,10 @@
 {
   "name": "React component",
-  "version": "1.0",
+  "version": "1.1",
   "type": "viewer",
   "icon": "\uecaa",
   "color": "info",
-  "description": "React components drawn live by the project's own Vite, in the states Claude writes for them: phone, tablet and desktop widths, light and dark.",
+  "description": "React components drawn live by the project's own Vite, in the states Crew AI writes for them: phone, tablet and desktop widths, light and dark.",
   "extensions": [
     ".tsx",
     ".jsx"

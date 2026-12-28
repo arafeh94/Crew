@@ -108,7 +108,7 @@ internal sealed partial class GitPage
         _fileCode.ViewerReply(req, r.Ok, r.Ok ? null : r.Error, saved is not null, saved, r.Code);
     }
 
-    /// <summary>A viewer's Ask Claude: the request goes in the box (after what's typed there), for the user to read and send.</summary>
+    /// <summary>A viewer's Ask AI: the request goes in the box (after what's typed there), for the user to read and send.</summary>
     private void ViewerAsk(string text)
     {
         text = text.Trim();

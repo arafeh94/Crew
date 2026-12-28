@@ -12,7 +12,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude's agents, in its box after the model: when it uses them, how many may work at once, and who they are
+/// Ask AI's agents, in its box after the model: when it uses them, how many may work at once, and who they are
 /// (<see cref="AgentTeam"/>). A click on one opens it, in the same popup, to change its name, role or model.
 /// Everything is saved as it's changed, for every thread's next question.
 /// </summary>
@@ -145,7 +145,7 @@ internal sealed class AgentTeamPicker
         _fill.Color = (always ? Theme.Soft(Theme.Current.AccentText) : Theme.B(Theme.Current.Card2, 0)).Color;
         Named(_button, most == 0 ? "Agents, off" : always ? $"Agents, {most}, always" : $"Agents, {most}");
         _when.Select(most == 0 ? 0 : always ? 2 : 1);
-        _says.Text = most == 0 ? "Claude works alone." : always ? "Every question is shared out. Takes longer." : "For big work, or when you ask for them.";
+        _says.Text = most == 0 ? "Crew AI works alone." : always ? "Every question is shared out. Takes longer." : "For big work, or when you ask for them.";
         _atOnce.Visibility = most > 0 ? Visibility.Visible : Visibility.Collapsed;
         _fewer.IsEnabled = most > Fewest;
         _more.IsEnabled = most < GitAgent.MaxAgents;

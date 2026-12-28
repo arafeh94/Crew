@@ -1,7 +1,7 @@
 // Diagrams drawn from text (Mermaid, Graphviz, draw.io): the page gives a render(text, colours) that answers an SVG's
 // text, and this shows it in the picture viewer (crew-zoom.js: fit, 100 %, zoom, pan), draws it again as the Code view
 // is typed in and when the theme changes, says what's wrong when it can't be drawn, and saves it as SVG or PNG. The
-// viewers only show: a diagram is changed through its text (Code, or Ask Claude).
+// viewers only show: a diagram is changed through its text (Code, or Ask AI).
 // save() is the one export of a drawing as SVG or PNG: the SQL viewer's UML saves through it too.
 // Loaded by the pages (window.CrewDiagram, after crew-handler.js and crew-zoom.js) and by the node tests (the pure parts).
 (function (root, make) {

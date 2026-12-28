@@ -488,7 +488,7 @@ internal sealed partial class GitPage
         foreach (var (n, kept) in _prRows) kept.Mark.Visibility = n == number ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>The pull request's ⤢: it takes the whole page (the branches and Ask Claude step aside), or gives it back.</summary>
+    /// <summary>The pull request's ⤢: it takes the whole page (the branches and Ask AI step aside), or gives it back.</summary>
     private void WidenPrView(bool wide)
     {
         _prWide = wide;

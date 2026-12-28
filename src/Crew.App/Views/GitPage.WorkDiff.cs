@@ -309,7 +309,7 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>A file an agent of Ask Claude changed, over the middle: as it was when it began, beside what it made of it.</summary>
+    /// <summary>A file an agent of Ask AI changed, over the middle: as it was when it began, beside what it made of it.</summary>
     private async Task ShowAgentFileAsync(string repo, string who, AgentChanges changes, AgentFile file)
     {
         if (_aiWide) WidenAssistant(false);

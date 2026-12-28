@@ -12,8 +12,8 @@ public static partial class ReviewNotice
     /// <summary>The start of a target naming a pull request: "pr:{repo folder}#{number}".</summary>
     public const string PrPrefix = "pr:";
 
-    public const string Finished = "Claude finished reviewing ";
-    public const string Couldnt = "Claude couldn't review ";
+    public const string Finished = "Crew AI finished reviewing ";
+    public const string Couldnt = "Crew AI couldn't review ";
 
     /// <summary>The longest assessment shown; Claude's full verdict is on the diff.</summary>
     public const int AssessmentMax = 220;
@@ -61,7 +61,9 @@ public static partial class ReviewNotice
     public static string Label((string Repo, int Number) pr) => $"{Path.GetFileName(pr.Repo.TrimEnd('/', '\\'))}#{pr.Number}";
 
     public static bool IsReview(string title) =>
-        title.StartsWith(Finished, StringComparison.Ordinal) || title.StartsWith(Couldnt, StringComparison.Ordinal);
+        title.StartsWith(Finished, StringComparison.Ordinal) || title.StartsWith(Couldnt, StringComparison.Ordinal)
+        // Rows kept from before the AI was called Crew AI.
+        || title.StartsWith("Claude finished reviewing ", StringComparison.Ordinal) || title.StartsWith("Claude couldn't review ", StringComparison.Ordinal);
 
     [GeneratedRegex(@"[.!?](\s|$)")]
     private static partial Regex Sentence();

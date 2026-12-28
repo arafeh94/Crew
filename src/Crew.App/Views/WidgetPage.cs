@@ -138,7 +138,7 @@ public sealed partial class WidgetPage
         var (buildRow, agentArrow) = SplitButton(_build, "Builder agent", primary: true);
         BuilderAgents.Arrow(agentArrow);
         _build.Click += (_, _) => _ = BuildAsync();
-        _bar = new AgentBar("Ask Claude…", buildRow);
+        _bar = new AgentBar("Ask AI…", buildRow);
         _bar.Send += () => _ = AskAsync(_bar.Request(), fromBar: true);
         _bar.Input.TextChanged += (_, _) => UpdateBuild();
         _bar.Files.Changed += UpdateBuild;
@@ -509,7 +509,7 @@ public sealed partial class WidgetPage
     private async Task AskAsync(string text, bool fromBar = false)
     {
         if (text.Length == 0) return;
-        if (_asking) { Toast(_root, "Claude is still answering."); return; }
+        if (_asking) { Toast(_root, "Crew AI is still answering."); return; }
         if (_mode == Mode.Working) { Toast(_root, "Wait for the build to finish."); return; }
         var chat = _host.Chat();
         if (fromBar) _bar.Clear();

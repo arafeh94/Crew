@@ -126,7 +126,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     public static readonly IReadOnlyList<string> EntryToolNames = ["crew_find_tools", "crew_describe_tool", "crew_call_tool"];
 
     /// <summary>
-    /// The tools the entry offers as they are, beside the three: the ones an agent in Ask Claude uses again and again,
+    /// The tools the entry offers as they are, beside the three: the ones an agent in Ask AI uses again and again,
     /// where a find and a describe before every call cost a whole round trip each (the conversation sent again).
     /// </summary>
     public static readonly IReadOnlyList<string> DirectTools =

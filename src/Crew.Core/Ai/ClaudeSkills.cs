@@ -2,11 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace Crew.Core.Ai;
 
-/// <summary>A command typed after "/" in Ask Claude: Crew's own (run in Crew) or a Claude skill (sent to Claude).</summary>
+/// <summary>A command typed after "/" in Ask AI: Crew's own (run in Crew) or a Claude skill (sent to Claude).</summary>
 public record SlashCommand(string Name, string Description, bool Crew);
 
 /// <summary>
-/// The "/" commands Ask Claude offers (design S1): Crew's own (/new, /clear, /threads, /model, /btw), then Claude's skills, read
+/// The "/" commands Ask AI offers (design S1): Crew's own (/new, /clear, /threads, /model, /btw), then Claude's skills, read
 /// from SKILL.md files: the repo's .claude/skills, the skills of the Claude profile the Relay provider runs with
 /// (its CLAUDE_CONFIG_DIR, else ~/.claude), and Claude Code's built-in review skills.
 /// </summary>
@@ -18,7 +18,7 @@ public static partial class ClaudeSkills
         new("clear", "Start a new thread", true),
         new("threads", "Show or hide the conversations", true),
         new("model", "Pick the model, from a fresh list", true),
-        new("btw", "Ask on the side, while Claude works", true),
+        new("btw", "Ask on the side, while Crew AI works", true),
     ];
 
     public static readonly IReadOnlyList<SlashCommand> BuiltIn =

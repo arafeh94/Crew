@@ -1,7 +1,7 @@
 // A draw.io (diagrams.net) file drawn with draw.io's own offline viewer (vendor/viewer-static.min.js): each page of the
 // .drawio as an SVG on white paper (as draw.io shows it: its colours are chosen for a white page), in the picture
 // viewer, with ‹ › for a file of several pages. Pages packed by draw.io (deflated, base64) are read too. Only shown: a
-// diagram is changed through its text (Code, or Ask Claude).
+// diagram is changed through its text (Code, or Ask AI).
 (function () {
   "use strict";
   const PAPER = "#ffffff"; // not a theme colour: draw.io's page, which the diagram's own colours are made for

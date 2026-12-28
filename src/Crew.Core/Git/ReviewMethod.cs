@@ -3,7 +3,7 @@ namespace Crew.Core.Git;
 /// <summary>
 /// How Crew has a whole change reviewed, in Crew's own words, so it works with every Relay provider and agent: Claude
 /// Code's code-review skill exists only there, and not in its read only mode. The Diff tab's review, a pull request's
-/// AI review and Ask Claude's /code-review (for a model without the skill) all use it.
+/// AI review and Ask AI's /code-review (for a model without the skill) all use it.
 /// </summary>
 public static class ReviewMethod
 {

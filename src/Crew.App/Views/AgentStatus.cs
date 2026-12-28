@@ -34,7 +34,7 @@ internal sealed class AgentStatus
             Orientation = Orientation.Horizontal,
             Spacing = 7,
             Margin = new Thickness(0, 0, 0, 4),
-            Children = { WindowHelpers.ClaudeMark(13, accent: true), new TextBlock { Text = "Claude", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) } },
+            Children = { WindowHelpers.ClaudeMark(13, accent: true), new TextBlock { Text = "Crew AI", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) } },
         };
         _meta.Foreground = Theme.B(p.Text3);
         _now.Root.Margin = new Thickness(-StepRow.Side, 0, 0, 0);

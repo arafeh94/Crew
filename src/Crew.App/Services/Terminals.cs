@@ -35,7 +35,7 @@ public sealed class TerminalSession
     public event Action? Changed;
 
     /// <summary>
-    /// Ask Claude's Fix for a run Crew started (a run configuration, the tests): its tab shows Fix beside its name once
+    /// Ask AI's Fix for a run Crew started (a run configuration, the tests): its tab shows Fix beside its name once
     /// it ends with an exit code other than 0, until it runs again. Null: no Fix.
     /// </summary>
     public Action? Fix { get; set; }

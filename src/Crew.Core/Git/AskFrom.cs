@@ -1,7 +1,7 @@
 namespace Crew.Core.Git;
 
 /// <summary>
-/// Asking from where you are (spec 4): what's on screen goes to Ask Claude's thread as a chip, with that exact context
+/// Asking from where you are (spec 4): what's on screen goes to Ask AI's thread as a chip, with that exact context
 /// (a selection in the editor or a diff, a commit from blame or the log). The text goes in <see cref="GitState.Context"/>
 /// for the answer and with the request for a change.
 /// </summary>

@@ -6,12 +6,12 @@ using Crew.Core.Ai;
 namespace Crew.Core.Git;
 
 /// <summary>
-/// A change Ask Claude makes: the branch it works on meanwhile, the branch it starts from and commits to, its steps and
+/// A change Ask AI makes: the branch it works on meanwhile, the branch it starts from and commits to, its steps and
 /// the commit's message.
 /// </summary>
 public sealed record GitPlan(string Branch, string From, IReadOnlyList<string> Steps, string Message);
 
-/// <summary>A command Ask Claude offers to run in the developer's own folder: Crew runs it in a terminal on a click.</summary>
+/// <summary>A command Ask AI offers to run in the developer's own folder: Crew runs it in a terminal on a click.</summary>
 /// <param name="Repo">In a linked project: the name of the repository it runs in.</param>
 public sealed record GitCommand(string Title, string Command, string? Repo = null);
 
@@ -19,7 +19,7 @@ public sealed record GitCommand(string Title, string Command, string? Repo = nul
 public sealed record GitReport(string Text, string? Tests);
 
 /// <summary>
-/// What Ask Claude answered: its words, a plan when the question asked for a change, the agents it starts for parts of
+/// What Ask AI answered: its words, a plan when the question asked for a change, the agents it starts for parts of
 /// the work that can run beside it, and the follow-ups it offers.
 /// </summary>
 public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgentTask>? Agents = null, IReadOnlyList<string>? Next = null,
@@ -59,7 +59,7 @@ public sealed record GitSession(string Id, string Provider, string? Model, strin
         && Mode == mode && now - At < Keep && Context is > 0 and < MaxContext;
 }
 
-/// <summary>What Ask Claude is told while a question runs, beside its text and steps (from background threads).</summary>
+/// <summary>What Ask AI is told while a question runs, beside its text and steps (from background threads).</summary>
 /// <param name="HasAgents">Whether a provider can have agents (<see cref="RelayAgents.HasAgents"/>).</param>
 /// <param name="Happened">What the model says before it goes on, and news of its agents.</param>
 /// <param name="Began">The session it runs in, as soon as it's known.</param>
@@ -87,7 +87,7 @@ public sealed record GitJob(string Id, string Provider, string? Model, bool Read
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
 
 /// <summary>
-/// Ask Claude acting on a repo, in Auto: an agent task (Relay) works in a new worktree of the branch on screen, on a
+/// Ask AI acting on a repo, in Auto: an agent task (Relay) works in a new worktree of the branch on screen, on a
 /// branch of its own, so the developer's files aren't touched meanwhile. What it changed becomes one commit on the branch
 /// on screen, for the developer to review (or undo). Push and Create PR stay the developer's clicks.
 /// </summary>
@@ -291,7 +291,7 @@ public static partial class GitAgent
     /// <summary>Files opened for the developer from one answer, at most.</summary>
     public const int MaxOpen = 5;
 
-    /// <summary>How Ask Claude points at code and opens files in the Git tab's Files.</summary>
+    /// <summary>How Ask AI points at code and opens files in the Git tab's Files.</summary>
     public const string CodeGuide = """
         Point at code by its place, repo-relative, in backticks: `app/main.py:42` (or `app/main.py`). Crew turns it into
         a link that opens the file at that line. When the developer asks to open, show or go to a file, a function or a
@@ -327,7 +327,7 @@ public static partial class GitAgent
     public const string ReadOnlyGuide =
         "You can't change code or run commands now: the developer has you on Read only. If they ask for a change, say what you'd change, and that in Auto you'd do it in their folder.";
 
-    /// <summary>Reads Ask Claude's reply: the answer, and the plan (from <paramref name="from"/>) if it made one.</summary>
+    /// <summary>Reads Ask AI's reply: the answer, and the plan (from <paramref name="from"/>) if it made one.</summary>
     public static GitAnswer? Parse(AskResult r, string from, IReadOnlyCollection<string> branches)
     {
         if (DiffReview.Root(r, out var doc) is not { } root)

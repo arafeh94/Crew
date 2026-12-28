@@ -32,7 +32,7 @@ internal sealed class ProjectSettingsView : ITabPage
         public required Action<IReadOnlyCollection<string>> SetHidden { get; init; }
         /// <summary>Saved: the open files learn the formatter and Format on save.</summary>
         public required Action Saved { get; init; }
-        /// <summary>Puts words in the Git tab's Ask Claude box (not sent): the AI sets up the run settings with project_run.</summary>
+        /// <summary>Puts words in the Git tab's Ask AI box (not sent): the AI sets up the run settings with project_run.</summary>
         public required Action<string> Ask { get; init; }
         /// <summary>The linked project's repositories when this one is open as part of it, else none.</summary>
         public Func<IReadOnlyList<string>> Linked { get; init; } = () => [];
@@ -491,8 +491,8 @@ internal sealed class ProjectSettingsView : ITabPage
         var test = Box("Test command", BoxWidth, () => _edit.TestCommand, v => _edit.TestCommand = v, () => _guessTest.Length > 0 ? _guessTest : "None");
         rows.Add(Row("Tests", "Files ⋯ → Run tests", test, Gutter()).Root);
 
-        // The AI sets them up: the words go in the Git tab's Ask Claude box (not sent); it uses project_run.
-        var ask = CrewButton("\uE99A", "Ask Claude", text: true);
+        // The AI sets them up: the words go in the Git tab's Ask AI box (not sent); it uses project_run.
+        var ask = CrewButton("\uE99A", "Ask AI", text: true);
         Hint(ask, "Sets up ▶ and tests");
         ask.Click += (_, _) => _host.Ask(
             $"Set up how {_name} runs in Crew. Read the project, then use Crew's project_run tool (get first) to set what ▶ runs " +

@@ -46,7 +46,7 @@ namespace Crew.Core.Handlers;
 /// </param>
 /// <param name="Skill">
 /// The handler's skill for AI agents: the full path of its folder's skill.md (how to read, create and change its
-/// files), or null. Ask Claude lists every installed one and gives the open file's (<see cref="FileSkills"/>).
+/// files), or null. Ask AI lists every installed one and gives the open file's (<see cref="FileSkills"/>).
 /// </param>
 /// <param name="Formats">
 /// Its <paramref name="Completion"/> script formats its files too (meta.json "format": true, a <c>format(text, engine)</c>):

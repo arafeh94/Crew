@@ -923,7 +923,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// An issue's Start plan: the Git tab in front on the repo and branch, its Ask Claude planning read only. False when
+    /// An issue's Start plan: the Git tab in front on the repo and branch, its Ask AI planning read only. False when
     /// the Git tab can't show the repo (Git UI off in Settings, or not one of the project repos).
     /// </summary>
     public bool PlanInGit(string repo, string branch, string question, string title, string? issueKey = null)
@@ -935,12 +935,12 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Ask Claude about something seen elsewhere in Crew (a page of its browser): the Git tab in front, on the project
+    /// Ask AI about something seen elsewhere in Crew (a page of its browser): the Git tab in front, on the project
     /// (or the repo it shows), the text in its box to read and send. Why it can't, or null.
     /// </summary>
     public string? AskClaudeAbout(string text, string? repo)
     {
-        if (!_host.Settings.GitUi) return "Ask Claude is in the Git tab: turn it on in Settings";
+        if (!_host.Settings.GitUi) return "Ask AI is in the Git tab: turn it on in Settings";
         if (repo is not null && !_host.Settings.GitRepos().Contains(repo)) repo = null;
         OpenGitTab();
         return _gitPage!.AskAbout(text, repo);

@@ -11,11 +11,11 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The bar at the bottom of an agent's page (a widget being tried, a Self heal or Idea! change, Ask Claude): one
+/// The bar at the bottom of an agent's page (a widget being tried, a Self heal or Idea! change, Ask AI): one
 /// rounded box, the look of every box you ask an agent in (<see cref="ComposerKit"/>). In it, top to bottom: what the
-/// agent works with, as chips (the page sets them: Ask Claude's branch, commit and file), attached files, the prompt
+/// agent works with, as chips (the page sets them: Ask AI's branch, commit and file), attached files, the prompt
 /// (as many lines as it takes: Enter sends, Shift+Enter starts a new line; pasted or dropped screenshots and files
-/// attach), then a row with the paperclip, the page's own tools (Ask Claude's mode and model), the page's buttons for
+/// attach), then a row with the paperclip, the page's own tools (Ask AI's mode and model), the page's buttons for
 /// that step (Build; Restart, Drop…) and the round Send (Stop while the agent works). The page makes its buttons once
 /// and shows or hides them; the bar only lays them out.
 /// </summary>
@@ -56,7 +56,7 @@ internal sealed class AgentBar
     public bool Working => _stop is not null;
 
     /// <summary>
-    /// A page that queues (Ask Claude, design Q3): while the agent works and something is typed, Send's arrow is
+    /// A page that queues (Ask AI, design Q3): while the agent works and something is typed, Send's arrow is
     /// back beside Stop; it and Enter queue, Ctrl+Enter sends now. A page that doesn't handle it keeps Stop alone.
     /// </summary>
     public event Action? Queue;
@@ -65,7 +65,7 @@ internal sealed class AgentBar
     public event Action? SendNow;
 
     /// <summary>
-    /// Compare, beside Send, on a page that handles it (Ask Claude): the request on several models at once. The page
+    /// Compare, beside Send, on a page that handles it (Ask AI): the request on several models at once. The page
     /// opens its list of models at the button it's given.
     /// </summary>
     public event Action<FrameworkElement>? Compare
@@ -246,7 +246,7 @@ internal sealed class AgentBar
         _send.IsEnabled = _compare.IsEnabled = HasRequest;
     }
 
-    /// <summary>A control of the page's own beside the paperclip (Ask Claude's mode and model).</summary>
+    /// <summary>A control of the page's own beside the paperclip (Ask AI's mode and model).</summary>
     /// <param name="shrinks">This one gives way when the row is short of room, cutting its words (the model's name): Send always shows whole.</param>
     public void AddTool(FrameworkElement tool, bool shrinks = false)
     {

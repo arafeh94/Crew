@@ -284,7 +284,7 @@ public sealed partial class IssuePage
 
     // ---------------------------------------------------------------- Plan card
 
-    /// <summary>"Plan this task with Claude": Ask Claude plans it read only in the Git tab, on the issue's branch (see PlanButton).</summary>
+    /// <summary>"Plan this task with Claude": Ask AI plans it read only in the Git tab, on the issue's branch (see PlanButton).</summary>
     private UIElement PlanCard()
     {
         var plan = PlanButton();
@@ -306,8 +306,8 @@ public sealed partial class IssuePage
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Plan this task with Claude", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = "Claude plans before any code.", FontSize = 12, Foreground = Theme.B(P.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = "Plan this task with AI", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = "Crew AI plans before any code.", FontSize = 12, Foreground = Theme.B(P.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
             },
         };
         var g = new Grid { ColumnSpacing = 10 };

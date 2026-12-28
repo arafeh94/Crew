@@ -22,7 +22,7 @@ internal sealed partial class GitPage
         WorkingAgent Entry(string key, string repo, string id, Func<string, AgentRun> run, Func<Task<bool>>? stop)
         {
             var thread = Thread(repo, id);
-            var title = thread?.Title ?? "Ask Claude";
+            var title = thread?.Title ?? "Ask AI";
             if (!_live.TryGetValue(key, out var agent))
                 agent = _live[key] = new WorkingAgent(key, run(title))
                 {
@@ -45,14 +45,14 @@ internal sealed partial class GitPage
                 Entry(id + "/" + a.Id, ask.Repo, id, _ => a, a.CanStop ? () => _host.Relay.StopAgentAsync(a.Id, CancellationToken.None) : null);
             if (ask.Agents.Asks is null && ask.Agents.Running > 0) continue; // it waits for them
             var (on, since, by) = Now(id);
-            var lead = Entry(id, ask.Repo, id, title => AgentRun.Of(id, title, since, "Claude", by), () => { StopThread(ask.Repo, id); return Task.FromResult(true); });
+            var lead = Entry(id, ask.Repo, id, title => AgentRun.Of(id, title, since, "Crew AI", by), () => { StopThread(ask.Repo, id); return Task.FromResult(true); });
             lead.Run.Now(ask.Agents.Task ?? ask.Job, ask.Agents.Asks);
             lead.On = _steps.GetValueOrDefault(id) is [.., { Took: null } step] ? step.Title : on;
         }
         foreach (var (card, change) in _runs)
         {
             if (!card.IsWorking || !_cardThread.TryGetValue(card.Id, out var at)) continue;
-            var agent = Entry(card.Id, at.Repo, at.Id, title => AgentRun.Of(card.Id, title, change.Since, "Claude", card.By), () => { change.Stop.Cancel(); return Task.FromResult(true); });
+            var agent = Entry(card.Id, at.Repo, at.Id, title => AgentRun.Of(card.Id, title, change.Since, "Crew AI", card.By), () => { change.Stop.Cancel(); return Task.FromResult(true); });
             agent.Run.Now(change.Task, null);
             agent.On = Now(at.Id).On;
         }

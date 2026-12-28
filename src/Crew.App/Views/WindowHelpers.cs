@@ -613,7 +613,7 @@ internal static partial class WindowHelpers
 
     /// <summary>
     /// Claude's spark at <paramref name="size"/>, centred on the line it sits in: in the accent where it says "this is
-    /// Claude's" (Ask Claude's title, an answer's header, a follow-up), or in the text colour around it.
+    /// Claude's" (Ask AI's title, an answer's header, a follow-up), or in the text colour around it.
     /// </summary>
     public static Viewbox ClaudeMark(double size, bool accent = false)
     {

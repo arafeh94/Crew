@@ -15,7 +15,7 @@ internal readonly record struct FileLook(string Path, string Status, int Added, 
 
 /// <summary>
 /// A changed file in a list: status letter, the file's type icon (<see cref="FileIcons"/>), name, +added −removed; the
-/// picked one is tinted. The one row for changed files everywhere (the Diff tab, a commit's files, Ask Claude's
+/// picked one is tinted. The one row for changed files everywhere (the Diff tab, a commit's files, Ask AI's
 /// changes, the Git tab's Files), as is <see cref="Folder"/> for their folders. One row can show any file or folder
 /// again (<see cref="ShowFile"/>, <see cref="ShowFolder"/>): <see cref="FileTreeView{T}"/> keeps a screenful of them
 /// and fills them as the list scrolls or a folder opens, the way an editor's file tree does, instead of building a row
@@ -306,7 +306,7 @@ internal sealed class ChangedFileRow
 }
 
 /// <summary>
-/// Files as folders that fold (<see cref="FileTree{T}"/>): a commit's files, Ask Claude's changes, the Git tab's Files.
+/// Files as folders that fold (<see cref="FileTree{T}"/>): a commit's files, Ask AI's changes, the Git tab's Files.
 /// As an editor's file tree: a screenful of rows (<see cref="ChangedFileRow"/>) is built and filled with the lines on
 /// screen as the list scrolls; opening or folding a folder puts in or takes out only its lines. Building a row for
 /// every line as it scrolled in, and setting the whole list again for a folder opened, made the tree stutter. The

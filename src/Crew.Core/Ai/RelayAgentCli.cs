@@ -33,11 +33,11 @@ public sealed record RelayAgentCli(string Provider, string? Model, string Cli, I
 
     /// <summary>
     /// Who answered, as an answer's header says it: "Claude" and its model ("Opus 5.5") for a Claude model or provider;
-    /// another model by its own name, alone. Nobody named (Relay didn't say): Claude.
+    /// another model by its own name, alone. Nobody named (Relay didn't say): Crew AI.
     /// </summary>
     public static (string Name, string? Model, bool IsClaude) Speaker(string? by)
     {
-        if (string.IsNullOrWhiteSpace(by)) return ("Claude", null, true);
+        if (string.IsNullOrWhiteSpace(by)) return ("Crew AI", null, true);
         var model = ModelName(by);
         var claude = by.Contains("claude", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(model, @"^(Opus|Sonnet|Haiku|Fable)\b");
         if (!claude) return (model, null, false);

@@ -65,7 +65,7 @@ public sealed partial class DiffPage
     private MergeButton _merge = null!;
     private bool _opened; // the review opened a commented file already
 
-    private const string ReviewIdle = "REVIEW WITH CLAUDE";
+    private const string ReviewIdle = "AI REVIEW";
     private const string ReviewAgain = "REVIEW AGAIN";
 
     /// <summary>Claude reviewed this change already (a verdict, or comments of its own): the button says "again".</summary>
@@ -77,7 +77,7 @@ public sealed partial class DiffPage
         if (_reviewing) return;
         var again = Reviewed;
         _reviewLabel.Text = again ? ReviewAgain : ReviewIdle;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, again ? "Review again" : "Review with Claude");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, again ? "Review again" : "AI review");
     }
     private readonly Button _review;
     private readonly LiquidMorphText _reviewLabel = new(ReviewIdle, Theme.B(Theme.Current.OnAccent).Color);
@@ -98,7 +98,7 @@ public sealed partial class DiffPage
         // The label's melt never shows outside the button's rounded shape.
         b.SizeChanged += (_, _) => b.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, b.ActualWidth, b.ActualHeight) };
         b.IsEnabled = false; // until the branches are compared
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Review with Claude");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "AI review");
         b.Click += async (_, _) => await ReviewAsync();
         return b;
     }
@@ -214,7 +214,7 @@ public sealed partial class DiffPage
     {
         if (_files.Count == 0 || _reviewing) return; // never two reviews from a double click; the button keeps its look
         var files = _files.Where(DiffReview.Reviewable).ToList();
-        if (files.Count == 0) { Toast(_review, "Nothing for Claude to review: only docs and generated files changed"); return; }
+        if (files.Count == 0) { Toast(_review, "Nothing for Crew AI to review: only docs and generated files changed"); return; }
         StartReviewing("READING THE TASK");
         string? task = null;
         var title = _pr?.Pr.Title; // for the notification when it's done
@@ -227,7 +227,7 @@ public sealed partial class DiffPage
         }
         catch (Exception ex) { Log.Write($"diff {_key}: review: task: {ex.Message}"); } // review the code alone
         await _prsLoaded;
-        if (OpenPrs().Count == 0) Toast(_review, "No open pull request for this branch: Claude's comments stay in Crew");
+        if (OpenPrs().Count == 0) Toast(_review, "No open pull request for this branch: Crew AI's comments stay in Crew");
         var prs = OpenPrs().ToDictionary(x => x.RepoPath, x => x.Pr.Number, StringComparer.OrdinalIgnoreCase);
         if (BackgroundReviews.Start(new ReviewJob(_key, task, files, prs, title)) is { } error)
         {
@@ -252,7 +252,7 @@ public sealed partial class DiffPage
         _opened = false;
         Steps(step);
         _reviewSpin(true);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, "Reviewing with Claude"); // not every word change
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, "AI review under way"); // not every word change
         _cycleStop = new CancellationTokenSource();
         _cycling = CycleAsync(_cycleStop.Token);
     }
@@ -271,7 +271,7 @@ public sealed partial class DiffPage
     /// <summary>Follows the key's running review: progress on the button, comments as they come, the verdict at the end.</summary>
     private void Follow(int total)
     {
-        Steps("CLAUDE IS REVIEWING", $"0 OF {total} FILES");
+        Steps("AI IS REVIEWING", $"0 OF {total} FILES");
         if (_following) return;
         _following = true;
         _seen = null;
@@ -344,7 +344,7 @@ public sealed partial class DiffPage
             var repo = Repo(repoPath);
             var words = PrComments.Words(c); // the text, then the recommendation (shown apart)
             if (repo.Threads.Any(t => t.Local && t.Path == c.Path && t.Line == c.Line && t.Notes[0].Text == words)) continue;
-            repo.Threads.Add(new ReviewThread("", c.Path, c.Line, false, null, [new ThreadNote(0, "Claude", DateTimeOffset.Now, words, true, c.Severity)]));
+            repo.Threads.Add(new ReviewThread("", c.Path, c.Line, false, null, [new ThreadNote(0, "Crew AI", DateTimeOffset.Now, words, true, c.Severity)]));
         }
     }
 
@@ -355,7 +355,7 @@ public sealed partial class DiffPage
         ApplyLocal(last);
         if (last.Verdict is { } v && last.VerdictAt is { } at && (Review.Verdict is null || at > Review.At)) (Review.Verdict, Review.At) = (v, at);
         if (!last.Running || _reviewing) return;
-        StartReviewing("CLAUDE IS REVIEWING");
+        StartReviewing("AI IS REVIEWING");
         Follow(last.Total);
         _ = ApplyAsync(last);
     }
@@ -474,7 +474,7 @@ public sealed partial class DiffPage
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var who = new TextBlock { Text = "Claude", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
+        var who = new TextBlock { Text = "Crew AI", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
         // Folded: the verdict's start on Claude's line; open: when it was written, the whole verdict below.
         var after = folded
             ? new TextBlock { Text = text, FontSize = 12.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center }
@@ -619,13 +619,13 @@ public sealed partial class DiffPage
             var (answer, error) = await Task.Run(() => DiffDiscuss.AnswerAsync(_host.Relay, _key, f, rows, thread, files, _host.Settings, CancellationToken.None, _host.Health));
             if (answer is null)
             {
-                Toast(_review, "Claude couldn't answer: " + error, error: true);
+                Toast(_review, "Crew AI couldn't answer: " + error, error: true);
                 return;
             }
             var repo = Repo(repoPath);
             var now = Find(repoPath, thread) ?? thread;
             if (now.Local || repo.Pr is null)
-                Swap(repo, now, now with { Notes = [.. now.Notes, new ThreadNote(0, "Claude", DateTimeOffset.Now, answer, true, "answer")] });
+                Swap(repo, now, now with { Notes = [.. now.Notes, new ThreadNote(0, "Crew AI", DateTimeOffset.Now, answer, true, "answer")] });
             else
             {
                 await Task.Run(() => Gh.ReplyAsync(repoPath, repo.Pr.Number, now.Notes[0].Id, PrComments.AnswerBody(answer), CancellationToken.None));
@@ -636,7 +636,7 @@ public sealed partial class DiffPage
         catch (Exception ex)
         {
             Log.Write($"diff {_key}: discuss: {ex.Message}");
-            Toast(_review, "Claude's answer didn't go through: " + ex.Message, error: true);
+            Toast(_review, "Crew AI's answer didn't go through: " + ex.Message, error: true);
         }
         finally
         {

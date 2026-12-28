@@ -10,8 +10,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Asking from where you are (spec 4): the editor's selection (Ask Claude, Fix this, Write a test), a blamed line or a
-/// commit of the log (Why this change?) and a failed run (Fix on its terminal's tab) go to Ask Claude's thread with that
+/// Asking from where you are (spec 4): the editor's selection (Ask AI, Fix this, Write a test), a blamed line or a
+/// commit of the log (Why this change?) and a failed run (Fix on its terminal's tab) go to Ask AI's thread with that
 /// exact context, as a chip in the box.
 /// </summary>
 internal sealed partial class GitPage
@@ -29,7 +29,7 @@ internal sealed partial class GitPage
         _fileCode.WhyLine += (key, hash, line) => { if (TabOf(key) is { } t) _ = WhyLineAsync(t, hash, line); };
     }
 
-    /// <summary>The selection, attached: Ask Claude leaves the box to finish (never sends); Fix this and Write a test send at once.</summary>
+    /// <summary>The selection, attached: Ask AI leaves the box to finish (never sends); Fix this and Write a test send at once.</summary>
     private void SelectionAsked(MonacoDiffView.SelectionAsk s, string? path)
     {
         if (_repo.Length == 0 || path is null) return;

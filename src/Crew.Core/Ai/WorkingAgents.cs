@@ -99,7 +99,7 @@ public static class WorkingAgents
         var conversations = all.Where(a => !a.Outside).Select(a => a.Conversation).Distinct().Count();
         var notes = new List<string>();
         if (conversations > 0) notes.Add(conversations == 1 ? "The answer they work on stops too." : $"The {conversations} answers they work on stop too.");
-        if (outside > 0) notes.Add(outside == 1 ? "1 of them isn't from Ask Claude." : $"{outside} of them aren't from Ask Claude.");
+        if (outside > 0) notes.Add(outside == 1 ? "1 of them isn't from Ask AI." : $"{outside} of them aren't from Ask AI.");
         return (all.Count == 1 ? "Stop 1 agent?" : $"Stop {all.Count} agents?", notes.Count == 0 ? null : string.Join(" ", notes));
     }
 }

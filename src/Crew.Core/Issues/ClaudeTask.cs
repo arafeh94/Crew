@@ -82,7 +82,7 @@ public static partial class ClaudeTask
     }
 
     /// <summary>
-    /// Start plan's question to Ask Claude in the Git tab: the same planning prompt the terminal gets (the task with
+    /// Start plan's question to Ask AI in the Git tab: the same planning prompt the terminal gets (the task with
     /// "let's plan", then the guidance it gets as its system prompt, after the task as for an agent without one), with the
     /// downloaded images attached so the model is handed them. No branch line: the Git tab names the branch on screen.
     /// </summary>
@@ -96,7 +96,7 @@ public static partial class ClaudeTask
         return images.Count == 0 ? text : text + "\n\n" + Ai.AgentAttachments.Heading + "\n" + string.Join("\n", images.Select(p => "- " + p));
     }
 
-    /// <summary>Start plan's thread title in Ask Claude: "Plan KEY: summary", cut as a thread's title is.</summary>
+    /// <summary>Start plan's thread title in Ask AI: "Plan KEY: summary", cut as a thread's title is.</summary>
     public static string PlanTitle(IssueDetail i) => Git.GitThread.TitleOf($"Plan {i.Key}: {i.Summary.Trim()}");
 
     /// <summary>"AI review": the task as above, then which pull request to review.</summary>

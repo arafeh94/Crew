@@ -7,7 +7,7 @@ using Crew.Core.Sql;
 
 namespace Crew.Core.Tests;
 
-/// <summary>Ask Claude's follow-ups carry on the session behind the thread's last answer.</summary>
+/// <summary>Ask AI's follow-ups carry on the session behind the thread's last answer.</summary>
 public class GitSessionTests
 {
     private static readonly GitState State = new("app", "dev", false, [], []);

@@ -20,7 +20,7 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    private readonly AgentBar _ask = new("Ask Claude…");
+    private readonly AgentBar _ask = new("Ask AI…");
 
     /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
     private readonly SearchPicker _mode = new("", "") { NoSearch = true };
@@ -97,7 +97,7 @@ internal sealed partial class GitPage
     /// <summary>The picked commit's diff for the assistant, and the open file it starts with (null: not read yet).</summary>
     private (string Commit, string? Open, bool Whole, string Text)? _commitDiffForAi;
 
-    // Ask Claude folds to a strip on the right edge (kept between runs).
+    // Ask AI folds to a strip on the right edge (kept between runs).
     private readonly ColumnDefinition _aiColumn = new();
     private Grid _aiPanel = null!;
     private Border _aiStrip = null!;
@@ -155,9 +155,9 @@ internal sealed partial class GitPage
         _newThread = IconButton("\uE710", "New thread");
         _newThread.Click += (_, _) => NewThread();
         // Across the middle too (the graph and commit step aside), or back.
-        var wide = IconButton(_wideIcon, "Expand Ask Claude");
+        var wide = IconButton(_wideIcon, "Expand Ask AI");
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
-        var fold = FoldButton(toLeft: false, "Fold Ask Claude", ToggleAssistant);
+        var fold = FoldButton(toLeft: false, "Fold Ask AI", ToggleAssistant);
         var column = 0;
         foreach (var e in new FrameworkElement[] { lead, words, _agentChip, ShareButton(), _newThread, wide, fold })
         {
@@ -230,7 +230,7 @@ internal sealed partial class GitPage
         _aiPanel = whole;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), ToggleAssistant);
+        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask AI", new Thickness(0, 12, 12, 12), ToggleAssistant);
         PlaceSide();
         var holder = new Grid { Children = { whole, _aiStrip } };
         // A double click on the strip's mark: its second press comes down on the panel, which opened under it.
@@ -260,7 +260,7 @@ internal sealed partial class GitPage
         AiFolded.Save(_aiFolded ? 1 : 0);
     }
 
-    /// <summary>A side panel folded (Ask Claude, the branches): an arrow and the panel's icon, and either opens it again.</summary>
+    /// <summary>A side panel folded (Ask AI, the branches): an arrow and the panel's icon, and either opens it again.</summary>
     /// <summary>
     /// Folds a side panel, the same for both: Fluent's ClosePane (an arrow into the panel's bar), mirrored for the left
     /// one (the font has no left ClosePane). Its folded <see cref="FoldedStrip"/> opens with the matching OpenPane.
@@ -300,7 +300,7 @@ internal sealed partial class GitPage
         };
     }
 
-    /// <summary>Folds Ask Claude to its strip (the middle takes the room) or opens it at its kept width.</summary>
+    /// <summary>Folds Ask AI to its strip (the middle takes the room) or opens it at its kept width.</summary>
     private void FoldAssistant(bool fold)
     {
         if (fold && _aiWide) WidenAssistant(false);
@@ -311,7 +311,7 @@ internal sealed partial class GitPage
         _aiColumn.Width = fold ? GridLength.Auto : ResizeGrip.ColumnWidth(AiWidth, 440, 280, 760);
     }
 
-    /// <summary>Ask Claude across the middle too (the branch's graph and commit step aside), or back beside them.</summary>
+    /// <summary>Ask AI across the middle too (the branch's graph and commit step aside), or back beside them.</summary>
     private void WidenAssistant(bool wide)
     {
         _aiWide = wide;
@@ -320,7 +320,7 @@ internal sealed partial class GitPage
         Grid.SetColumnSpan(_aiHolder, wide ? 2 : 1);
         if (_aiGrip is not null) _aiGrip.Visibility = wide || _aiFolded ? Visibility.Collapsed : Visibility.Visible;
         _wideIcon.Glyph = wide ? "\uE73F" : "\uE740";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName((UIElement)_wideIcon.Parent ?? _wideIcon, wide ? "Back beside the graph" : "Expand Ask Claude");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName((UIElement)_wideIcon.Parent ?? _wideIcon, wide ? "Back beside the graph" : "Expand Ask AI");
     }
 
     /// <summary>The header's "repo · branch" over the thread's title (the branch Claude is looking at for a new one).</summary>
@@ -561,7 +561,7 @@ internal sealed partial class GitPage
             _crumb.Text = _repo.Length == 0 ? "" : ChatLink is { } link ? $"{link.Name} · {link.Repos.Count} repos" : branch is { Length: > 0 } ? $"{ChatName} · {branch}" : ChatName;
             _crumb.Foreground = Theme.B(p.Text3);
         }
-        _title.Text = thread is { Turns.Count: > 0 } ? thread.Title : "Ask Claude";
+        _title.Text = thread is { Turns.Count: > 0 } ? thread.Title : "Ask AI";
     }
 
     /// <summary>The box for the thread on screen: an agent takes its work from Claude, so its box only stops it.</summary>
@@ -571,8 +571,8 @@ internal sealed partial class GitPage
         var agent = thread?.IsAgent == true;
         _ask.Input.IsReadOnly = agent;
         _ask.Input.PlaceholderText = agent ? "Agent thread"
-            : _ask.Working ? "Claude is working…"
-            : "Ask Claude…";
+            : _ask.Working ? "Crew AI is working…"
+            : "Ask AI…";
     }
 
     // ---- What Claude sees: the chips over the box ----------------------------------------------------------------------
@@ -615,7 +615,7 @@ internal sealed partial class GitPage
     private string? NearFile(string repo) => _activeTab is { Diff: false, Project: null } t && t.Repo == repo ? t.Path : null;
 
     /// <summary>
-    /// A file of the repo in Files, in front, at a line (0: where it was): an answer's link, a file Ask Claude opened or
+    /// A file of the repo in Files, in front, at a line (0: where it was): an answer's link, a file Ask AI opened or
     /// made. Files comes forward if another left tab was showing.
     /// </summary>
     private void ShowCode(string rel, int line = 0, int col = 0)
@@ -826,7 +826,7 @@ internal sealed partial class GitPage
                     (run.Block ??= AgentsOf(repo)).Show(run.Agents, working: true);
                     // Also once it wrote something: some say what they're about to do as the start of their answer.
                     var (label, detail) = run.Agents.Running switch { 0 => run.Writing ? ("Writing", "the answer") : ("Thinking", ""), 1 => ("Waiting", "for 1 agent"), var n => ("Waiting", $"for {n} agents") };
-                    if (run.Agents.Waits is { } who) (label, detail) = (who.Length > 0 ? who : "Claude", "is waiting for you");
+                    if (run.Agents.Waits is { } who) (label, detail) = (who.Length > 0 ? who : "Crew AI", "is waiting for you");
                     if (e.Asks is { } question) _ = SayWaitsAsync(question, label);
                     _activity[id] = _activity[id] with { Label = label, Detail = detail };
                     AgentsMoved();
@@ -1057,7 +1057,7 @@ internal sealed partial class GitPage
     private static string Files(int n) => n == 1 ? "1 file" : $"{n} files";
 
     /// <summary>
-    /// An issue's Start plan: <paramref name="repo"/> on screen with <paramref name="branch"/> picked, then Ask Claude asked
+    /// An issue's Start plan: <paramref name="repo"/> on screen with <paramref name="branch"/> picked, then Ask AI asked
     /// <paramref name="question"/> in a new thread, read only whatever the box's mode (planning changes nothing). A branch
     /// that isn't a local one isn't picked (taking it from origin checks it out, which is the user's click): the toast
     /// says which branch the thread is on instead.
@@ -1083,7 +1083,7 @@ internal sealed partial class GitPage
         if (_selCommit is { } c) _dropCommit = c.Hash;
         if (ViewedFile is { } f) _dropFile = f;
         ShowAskContext();
-        Toast(_root, local ? "Claude plans read only: nothing changes." : $"{branch} isn't a local branch: Claude plans read only on {_selBranch ?? _current}.");
+        Toast(_root, local ? "Crew AI plans read only: nothing changes." : $"{branch} isn't a local branch: Crew AI plans read only on {_selBranch ?? _current}.");
         Ask(question, readOnly: true, title: title, issueKey: issueKey);
     }
 
@@ -1098,7 +1098,7 @@ internal sealed partial class GitPage
         TouchedRole => "",
         FailedRole => t.Plan is { Count: > 4 } failed ? $"({t.Text} failed: {string.Join(", ", failed.Skip(4))})" : "",
         TodoRole => $"(The open review comments on pull request #{t.Text}, as a list.)",
-        ResolveRole => $"({t.Text}: its conflicts, resolved with Claude one by one.)",
+        ResolveRole => $"({t.Text}: its conflicts, resolved with AI one by one.)",
         _ => t.Text,
     };
 
@@ -1404,7 +1404,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Do it: Ask Claude goes to Auto (as picking it in the box does, kept for the next asks), then asks in the same thread
+    /// Do it: Ask AI goes to Auto (as picking it in the box does, kept for the next asks), then asks in the same thread
     /// for the answer to be carried out, sending it whole. The change runs as any in Auto: one commit on the branch on
     /// screen, never a push.
     /// </summary>
@@ -1516,7 +1516,7 @@ internal sealed partial class GitPage
         var state = ChatState();
         var auto = GitAssist.Auto(_host.Settings);
         var branch = ChatBranch;
-        _startTitle.Text = state.Linked is { } linked ? $"What should Claude do in {linked.Name}?" : branch.Length > 0 ? $"What should Claude do on {branch}?" : "What should Claude do?";
+        _startTitle.Text = state.Linked is { } linked ? $"What should Crew AI do in {linked.Name}?" : branch.Length > 0 ? $"What should Crew AI do on {branch}?" : "What should Crew AI do?";
         _startSub.Text = state.Linked is { } all ? (auto ? $"It works across all {all.Parts.Count} repos." : $"It reads all {all.Parts.Count} repos and answers. Read only changes nothing.") : auto ? "It reads the repo. In Auto it commits each change for you to review." : "It reads the repo and answers. Read only changes nothing.";
 
         var starters = state is { Linked: { } its, SelectedCommit: null } ? GitAssist.LinkedStarters(its, auto) : _repo.Length > 0 ? GitAssist.Starters(state, MainBranch(), auto) : new GitStarters("", []);

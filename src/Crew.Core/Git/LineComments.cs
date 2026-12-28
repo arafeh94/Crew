@@ -1,7 +1,7 @@
 namespace Crew.Core.Git;
 
 /// <summary>
-/// A comment written on lines of a commit's diff in the Git tab: it isn't posted anywhere, it waits in Ask Claude's
+/// A comment written on lines of a commit's diff in the Git tab: it isn't posted anywhere, it waits in Ask AI's
 /// thread until sent as a follow-up. <see cref="Old"/>: on the left side (the lines before the commit).
 /// </summary>
 public sealed record LineComment(string Commit, string Short, string Path, bool Old, int Start, int End, string Code, string Text)

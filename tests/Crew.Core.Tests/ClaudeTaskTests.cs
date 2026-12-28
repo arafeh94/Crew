@@ -125,7 +125,7 @@ public class ClaudeTaskTests
         Assert.StartsWith(ClaudeTask.Prompt(Issue(), "https://x/browse/INSTRUCT-1107", local) + "\n\n---\n\n" + ClaudeTask.SystemPrompt("INSTRUCT-1107", 4792), q);
         Assert.Contains("Let's start planning how to execute it", q);
         Assert.DoesNotContain("git switch", q); // the Git tab names the branch on screen
-        // The images go as attachments (Ask Claude hands them to the model); the bubble shows the words before them.
+        // The images go as attachments (Ask AI hands them to the model); the bubble shows the words before them.
         Assert.Equal([@"C:\t\mock.png"], Crew.Core.Ai.AgentAttachments.Paths(q));
         Assert.StartsWith("I'm building this Jira task: INSTRUCT-1107", Crew.Core.Ai.AgentAttachments.Words(q));
         Assert.DoesNotContain(Crew.Core.Ai.AgentAttachments.Heading, ClaudeTask.PlanQuestion(Issue(), "u"));

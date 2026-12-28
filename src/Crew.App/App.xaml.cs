@@ -477,7 +477,7 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Crew's browser hands a page to Ask Claude: the Git tab in front, on <paramref name="project"/> when given, its box
+    /// Crew's browser hands a page to Ask AI: the Git tab in front, on <paramref name="project"/> when given, its box
     /// holding <paramref name="text"/> (not sent). Why it can't, or null.
     /// </summary>
     public static string? AskClaudeAbout(string text, string? project)

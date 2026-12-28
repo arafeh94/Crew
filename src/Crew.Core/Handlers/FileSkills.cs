@@ -9,7 +9,7 @@ public sealed record FileSkill(string Slug, string Name, IReadOnlyList<string> T
 /// <summary>
 /// File skills: a Marketplace handler can ship a skill.md beside its meta.json that tells an AI agent how to read,
 /// create and change its kind of file (FigCraft's document format, the SQL viewer's database). Only installed handlers
-/// count, so a skill comes and goes with its handler. Ask Claude's prompt lists them and carries in full the open file's
+/// count, so a skill comes and goes with its handler. Ask AI's prompt lists them and carries in full the open file's
 /// and those the request is about: the files are outside the repository, where an agent may not be allowed to read.
 /// Crew's MCP tool get_file_skill gives any of them.
 /// </summary>

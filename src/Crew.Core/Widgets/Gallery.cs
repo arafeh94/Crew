@@ -7,7 +7,7 @@ namespace Crew.Core.Widgets;
 /// <param name="Version">meta.json's "version" (1.2, 2.0.1), shown on its card and in the widget.</param>
 /// <param name="Type">meta.json's "type" (game, chat, utility, report), lower-case, shown as a tag on its card.</param>
 /// <param name="Featured">Its place in the gallery's featured.json (0 first), or null when it isn't featured.</param>
-/// <param name="Skill">A file handler with a skill.md: it tells Ask Claude how to read and make its files (FileSkills).</param>
+/// <param name="Skill">A file handler with a skill.md: it tells Ask AI how to read and make its files (FileSkills).</param>
 /// <param name="Preinstalled">meta.json's "preinstalled": true: installed by itself once (<see cref="WidgetStore.InstallPreinstalled"/>).</param>
 public record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir, string? Color = null, string? Version = null, string? Type = null, int? Featured = null,
     bool Skill = false, bool Preinstalled = false);

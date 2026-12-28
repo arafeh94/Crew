@@ -67,7 +67,7 @@ public sealed class PaneShareTests
     [Fact]
     public void On_a_small_window_the_line_still_drags()
     {
-        // Ask Claude on a 610 px Git tab: at least 280, leaving the rest 440, can't both hold. They give way, so the
+        // Ask AI on a 610 px Git tab: at least 280, leaving the rest 440, can't both hold. They give way, so the
         // panel moves both ways instead of sitting at 280.
         var wider = PaneShare.Dragged(300, 60, 610, 280, 760, 440);
         var narrower = PaneShare.Dragged(300, -60, 610, 280, 760, 440);

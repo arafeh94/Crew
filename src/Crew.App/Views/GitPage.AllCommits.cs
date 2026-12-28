@@ -196,7 +196,7 @@ internal sealed partial class GitPage
         var (rows, lanes) = await Task.Run(() => AllCommits.Lay(shown, SharedNames(), _allLimit, lanesEach: shown.Count == 1 ? 8 : _allNarrow ? 3 : 5));
         if (load != _allLoad) return;
         var narrow = _allNarrow;
-        string WhoOf(AllRow r) => r.Commit.ByClaude && r.Commit.Author == shown[r.Part].User ? "Claude" : r.Commit.Author;
+        string WhoOf(AllRow r) => r.Commit.ByClaude && r.Commit.Author == shown[r.Part].User ? "Crew AI" : r.Commit.Author;
         var more = rows.Count >= _allLimit;
         if (words.Length > 0)
             rows = rows.Where(r => words.All(w => $"{r.Commit.Subject} {r.Branch} {WhoOf(r)} {r.Commit.Short} {Name(shown[r.Part].Repo)}".Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToList();
@@ -293,7 +293,7 @@ internal sealed partial class GitPage
             Text = text, FontSize = size, Foreground = Theme.B(hex), FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
             TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
         };
-        var claude = who == "Claude";
+        var claude = who == "Crew AI";
         var sha = Text(r.Commit.Short, 12, p.AccentText, bold: true);
         sha.FontFamily = Mono;
         var icon = BranchIcon();

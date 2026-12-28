@@ -310,7 +310,7 @@ body { display: flex; flex-direction: column; }
    cursors, and grab / grabbing (the open and closed hands) came out as the arrow. */
 .crew-panning, .crew-panning * { cursor: pointer !important; }
 
-/* A change Ask Claude made, under review: a bar over each hunk (Keep · Drop), and the foot while some are marked. */
+/* A change Ask AI made, under review: a bar over each hunk (Keep · Drop), and the foot while some are marked. */
 .hunk-zone { padding: 2px 16px 2px 0; }
 .hunk-bar {
   display: flex; align-items: center; gap: 10px; height: 30px; box-sizing: border-box; padding: 0 4px 0 12px;

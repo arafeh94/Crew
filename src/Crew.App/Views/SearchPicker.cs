@@ -65,7 +65,7 @@ public sealed class SearchPicker : IPicker
     public SearchPicker(string glyph, string searchHint)
     {
         _icon.Glyph = glyph;
-        if (glyph.Length == 0) _icon.Visibility = Visibility.Collapsed; // the label alone (Ask Claude's mode)
+        if (glyph.Length == 0) _icon.Visibility = Visibility.Collapsed; // the label alone (Ask AI's mode)
         _search.PlaceholderText = searchHint;
         _button = PickerButton(_icon, _label);
         _button.Flyout = _flyout;
@@ -157,10 +157,10 @@ public sealed class SearchPicker : IPicker
 
     public UIElement Root => _button;
 
-    /// <summary>A drawn icon on the button, in place of a glyph (Ask Claude's agents).</summary>
+    /// <summary>A drawn icon on the button, in place of a glyph (Ask AI's agents).</summary>
     public UIElement? Drawn { init { if (value is not null) ((StackPanel)_button.Content).Children.Insert(0, value); } }
 
-    /// <summary>The button without a fill until the pointer is on it, as the text buttons beside it (Ask Claude's agents).</summary>
+    /// <summary>The button without a fill until the pointer is on it, as the text buttons beside it (Ask AI's agents).</summary>
     public bool Quiet
     {
         init
@@ -251,7 +251,7 @@ public sealed class SearchPicker : IPicker
     public void Open() => _flyout.ShowAt(_button);
 
     /// <summary>
-    /// The button's icon from now on, for a picker whose icon follows its pick (Ask Claude's mode: Auto's lightning in
+    /// The button's icon from now on, for a picker whose icon follows its pick (Ask AI's mode: Auto's lightning in
     /// the accent, Read only's eye); empty hides it, a null colour gives the button's own.
     /// </summary>
     public void ShowGlyph(string glyph, Microsoft.UI.Xaml.Media.Brush? color = null)
@@ -271,7 +271,7 @@ public sealed class SearchPicker : IPicker
     public string Selected { get; private set; } = "";
 
     /// <summary>
-    /// Several picks (Ask Claude's Compare: two or three models): a click ticks or unticks a row and the list stays open;
+    /// Several picks (Ask AI's Compare: two or three models): a click ticks or unticks a row and the list stays open;
     /// the none choice (no tag) clears them. At most <see cref="MaxPicks"/>.
     /// </summary>
     public bool Multiple { get; init; }

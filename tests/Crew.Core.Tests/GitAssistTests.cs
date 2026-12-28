@@ -523,7 +523,7 @@ public class GitAssistTests
     {
         Assert.Equal(("Claude", "Opus 5.5", true), RelayAgentCli.Speaker("claude-work · claude-opus-5-5"));
         Assert.Equal(("Claude", null, true), RelayAgentCli.Speaker("claude"));
-        Assert.Equal(("Claude", null, true), RelayAgentCli.Speaker(null));
+        Assert.Equal(("Crew AI", null, true), RelayAgentCli.Speaker(null));
         Assert.Equal(("Claude", "Sonnet", true), RelayAgentCli.Speaker("work · sonnet"));
         Assert.Equal(("qwen3:8b", null, false), RelayAgentCli.Speaker("ollama · qwen3:8b"));
     }

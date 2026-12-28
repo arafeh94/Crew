@@ -106,7 +106,7 @@ internal sealed partial class GitPage
                 + (skipped.Count == 0 ? "" : " · skipped " + string.Join(", ", skipped.Select(s => $"{s.Branch} ({s.Reason})")));
             if (skipped.Count > 0)
                 Toast(_root, text, error: skipped.Count == results.Count,
-                    action: ("Ask Claude", () => Ask($"Update skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
+                    action: ("Ask AI", () => Ask($"Update skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
             else Toast(_root, text);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

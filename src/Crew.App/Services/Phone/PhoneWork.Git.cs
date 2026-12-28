@@ -6,7 +6,7 @@ using Crew.Core.Widgets;
 
 namespace Crew.App.Services;
 
-/// <summary>Ask Claude's threads, the projects and their runs, and the pull requests.</summary>
+/// <summary>Ask AI's threads, the projects and their runs, and the pull requests.</summary>
 internal sealed partial class PhoneWork
 {
     private const int ThreadsKept = 200, ThreadsWithTurns = 30;

@@ -2,7 +2,7 @@
 // Left: pages, the layers tree (search, fold) and Assets (components with their variants, colour, text and effect
 // styles, variables by collection). Middle: the canvas (frames with their names, drawn by design-render.js; pan, zoom,
 // select, measure with Alt). Right: Inspect (size, layout, fills, strokes, effects, type, component, CSS, export) and
-// Comments (pins on the canvas, threads, replies, resolve, Ask Claude). Nothing in the design can be changed here.
+// Comments (pins on the canvas, threads, replies, resolve, Ask AI). Nothing in the design can be changed here.
 // A handler page loads crew-handler.js, crew-zoom.js, design-core.js, design-render.js, design-zip.js, its loader and
 // this file, then calls CrewDesignViewer.mount({ format, load, comments }).
 (function (root, make) {
@@ -1049,7 +1049,7 @@
       const kind = D.KIND_NAMES[D.iconKind(n)] || "Layer";
       const flags = [n.visible ? "" : "Hidden", n.locked ? "Locked" : ""].filter(Boolean).join(" · ");
       parts.push(`<div class="dv-hero"><span class="dv-ico${isComp(n) ? " dv-comp-ico" : ""}">${iconOf(n)}</span><b>${esc(n.name || kind)}</b>`
-        + `${canAsk() ? `<button type="button" class="crew-ibtn" data-act="ask" aria-label="Ask Claude" data-hint="Ask Claude">${ico(G.ask)}</button>` : ""}</div>`
+        + `${canAsk() ? `<button type="button" class="crew-ibtn" data-act="ask" aria-label="Ask AI" data-hint="Ask AI">${ico(G.ask)}</button>` : ""}</div>`
         + `<div class="dv-kind">${esc(kind)}${flags ? ` · ${esc(flags)}` : ""}</div>`);
 
       // Component
@@ -1432,7 +1432,7 @@
       el.style.top = `${Math.round(ty)}px`;
     }
 
-    // A thread's card beside its pin: its messages, a reply box, Resolve and Ask Claude.
+    // A thread's card beside its pin: its messages, a reply box, Resolve and Ask AI.
     let card = null;
     function openCard(id, focusReply) {
       const t = threadById(id);
@@ -1479,7 +1479,7 @@
       const writable = canWrite();
       const where = t.anchor != null && model.nodes.has(String(t.anchor)) ? model.nodes.get(String(t.anchor)).name : pageName(t.page);
       card.innerHTML = `<div class="dv-pop-bar"><span class="dv-pop-title">${esc(where || "Comment")}</span>`
-        + `${canAsk() ? `<button type="button" class="crew-ibtn" data-act="ask" aria-label="Ask Claude" data-hint="Ask Claude">${ico(G.ask)}</button>` : ""}`
+        + `${canAsk() ? `<button type="button" class="crew-ibtn" data-act="ask" aria-label="Ask AI" data-hint="Ask AI">${ico(G.ask)}</button>` : ""}`
         + `${writable ? `<button type="button" class="crew-ibtn" data-act="resolve" aria-label="${t.resolved ? "Reopen" : "Resolve"}" data-hint="${t.resolved ? "Reopen" : "Resolve"}">${ico(t.resolved ? G.reopen : G.check)}</button>` : ""}`
         + `<button type="button" class="crew-ibtn" data-act="close" aria-label="Close">${ico(G.close)}</button></div>`
         + `${t.resolved ? `<div class="dv-banner">${ico(G.check)}Resolved</div>` : ""}`
@@ -1685,7 +1685,7 @@
       const p = thread && thread.page != null ? model.pages.find((x) => x.id === String(thread.page)) : page();
       const text = D.askText({ format, path: file ? file.path : "", page: p ? p.name : "", node: node ? { id: node.id, name: node.name } : null, thread });
       const ok = canAsk() ? H().ask(text) : false;
-      if (!ok) toast("Ask Claude isn't available here.", true);
+      if (!ok) toast("Ask AI isn't available here.", true);
     }
 
     // ---------------------------------------------------------------- panels and tabs

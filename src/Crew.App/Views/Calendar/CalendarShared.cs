@@ -278,7 +278,7 @@ internal sealed class MeetingDetails
         _more = new ShowMore(_preview);
         _more.Button.Margin = new Thickness(-10, -2, 0, -2); // the chevron under the words' first letter
         _more.Toggled += open => _preview.MaxLines = open ? 0 : FoldedLines;
-        // Long from the layout (as Ask Claude's questions): folded, the words were cut; open, they're taller than the fold.
+        // Long from the layout (as Ask AI's questions): folded, the words were cut; open, they're taller than the fold.
         var folded = 0.0;
         void Measure()
         {

@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The agents that help with an answer (Ask Claude): "3 agents · 1 done" over a row for each, with its time, what it's
+/// The agents that help with an answer (Ask AI): "3 agents · 1 done" over a row for each, with its time, what it's
 /// on now (or for how long nothing happened) and a button that stops it alone. A click on a row opens its steps and what it reported back. Open while they work; over a finished answer
 /// it's one line, which a click opens. A row is built once, when its agent starts, and changed in place. An open row has
 /// its log and the files it changed (GitPage opens their diffs); one that waits for a permission shows what it wants to
@@ -88,7 +88,7 @@ internal sealed class AgentsBlock
 
     private void Arrange()
     {
-        _own.Show(_runs.Task, _runs.Asks, "Claude");
+        _own.Show(_runs.Task, _runs.Asks, "Crew AI");
         _head.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed; // the asked model's own question alone
         _body.Visibility = IsOpen ? Visibility.Visible : Visibility.Collapsed;
         _chevron.Glyph = IsOpen ? "\uE70E" : "\uE70D";

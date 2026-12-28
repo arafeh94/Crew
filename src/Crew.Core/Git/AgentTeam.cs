@@ -2,7 +2,7 @@ using Crew.Core.Settings;
 
 namespace Crew.Core.Git;
 
-/// <summary>One of Ask Claude's agents, kept between chats: what it's called, its role (by name) and what it runs on.</summary>
+/// <summary>One of Ask AI's agents, kept between chats: what it's called, its role (by name) and what it runs on.</summary>
 public sealed class AgentMember
 {
     public string Name { get; set; } = "";
@@ -30,7 +30,7 @@ public sealed class AgentRole
 }
 
 /// <summary>
-/// The agents Ask Claude leads (<see cref="CrewSettings.GitAskTeam"/>): the first <see cref="CrewSettings.GitAskAgents"/>
+/// The agents Ask AI leads (<see cref="CrewSettings.GitAskTeam"/>): the first <see cref="CrewSettings.GitAskAgents"/>
 /// of them work with it. The chat's model gives each a part that fits its role (Relay's named agents).
 /// </summary>
 public static class AgentTeam

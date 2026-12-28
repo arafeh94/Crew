@@ -263,7 +263,7 @@ public static partial class PhoneCommands
     [GeneratedRegex(@"\A[A-Za-z0-9_=+/-]{1,1000}\z")] private static partial Regex LongId();
 }
 
-/// <summary>What Ask Claude may do in a thread: the two modes the Git tab has.</summary>
+/// <summary>What Ask AI may do in a thread: the two modes the Git tab has.</summary>
 public static class PhoneModes
 {
     public const string Auto = "auto", ReadOnly = "readonly";

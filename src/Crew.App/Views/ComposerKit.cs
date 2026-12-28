@@ -8,7 +8,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The look of a box you type to an agent in, the same for each: the widget builder's start (<see cref="WidgetComposer"/>)
-/// and the ask bar of every agent page (<see cref="AgentBar"/>: Ask Claude, a widget, Self heal, Idea!). A prompt with no
+/// and the ask bar of every agent page (<see cref="AgentBar"/>: Ask AI, a widget, Self heal, Idea!). A prompt with no
 /// box of its own inside a rounded frame, which takes an accent border and a soft accent ring while you type in it; and
 /// round chips for what the agent works with.
 /// </summary>

@@ -21,7 +21,7 @@ internal sealed partial class GitPage
     private string? _selBranch;
     private LogCommit? _selCommit;
     private IReadOnlyList<CommitFile> _commitFiles = [];
-    /// <summary>The picked commit's file whose diff is on screen (Ask Claude is told it).</summary>
+    /// <summary>The picked commit's file whose diff is on screen (Ask AI is told it).</summary>
     private string? _openFile;
     private int _commitLoad, _branchLoad;
     private CancellationTokenSource? _branchCts;
@@ -85,7 +85,7 @@ internal sealed partial class GitPage
 
     /// <summary>A commit Claude made for me: its dot is filled and it goes by Claude's name. A teammate's keeps theirs.</summary>
     private bool Claudes(LogCommit c) => c.ByClaude && c.Author == _me.Name;
-    private string Who(LogCommit c) => Claudes(c) ? "Claude" : c.Author;
+    private string Who(LogCommit c) => Claudes(c) ? "Crew AI" : c.Author;
     /// <summary>The commit's files, as folders that fold.</summary>
     private FileTreeView<CommitFile> _files = null!;
     private readonly MonacoDiffView _diff = new();
@@ -530,7 +530,7 @@ internal sealed partial class GitPage
                 : c.Parents.Count > 0 ? new CodePlace(repo, c.Parents[0], parent, InCommit) : null);
             _openInDiff = path => files.FirstOrDefault(x => x.Path == path) is { } other ? ShowFileAsync(c, other) : Task.CompletedTask;
             _shownDiff = (c, f, oldText, newText);
-            // A comment on a line waits in Ask Claude's thread; a change Claude made is a review, Keep · Drop per hunk.
+            // A comment on a line waits in Ask AI's thread; a change Claude made is a review, Keep · Drop per hunk.
             _diff.Show(f.Path, parent, c.Short, oldText, newText, DiffPage.WholeFile, CommentDrafts(c.Hash, f.Path), commentable: true, toThread: true,
                 review: ReviewCard(c.Hash) is null ? null : ReviewOf(c.Hash, f.Path));
         }
@@ -634,7 +634,7 @@ internal sealed partial class GitPage
         var title = new TextBox { Header = "Title", Text = d.Title ?? (issue is { } i ? IssueFlow.PrTitle(i.Key, i.Topic) : b?.Subject ?? branch) };
         var body = new TextBox { Header = "Description", Text = d.Body ?? (issue is { } j ? $"Jira: {_host.Settings.IssueUrl(j.Key)}" : ""), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150 };
         var draft = new CheckBox { Content = "Draft", IsChecked = d.Draft };
-        var write = CrewButton(ClaudeIcon(), "Write with Claude");
+        var write = CrewButton(ClaudeIcon(), "Write with AI");
         var create = CrewButton("", "Create PR", primary: true);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { create, write, draft } };
         // One width for the whole box (a flyout is at most 456 wide): a long branch name, on either side, is cut short
@@ -728,11 +728,11 @@ internal sealed partial class GitPage
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { failed = First(ex.Message); }
         finally { d.Writing = false; }
-        if (failed is not null) Toast(_root, $"Claude couldn't write the pull request for {branch}: {failed}", error: true);
+        if (failed is not null) Toast(_root, $"Crew AI couldn't write the pull request for {branch}: {failed}", error: true);
         if (d.Done is { } open) { open(); return; }
         if (failed is not null || !_prDrafts.ContainsKey((link ?? repo, branch))) return;
         // The box was closed meanwhile: what Claude wrote waits in the draft.
-        Toast(_root, $"Claude wrote the pull request for {branch}", action: ("Open", () =>
+        Toast(_root, $"Crew AI wrote the pull request for {branch}", action: ("Open", () =>
         {
             if (link is not null ? _link?.Tag != link : _repo != repo) { Toast(_root, $"It's in {(link is null ? Name(repo) : Links().FirstOrDefault(l => l.Tag == link)?.Name)}: open that, then Create PR on {branch}."); return; }
             CreatePr(anchor.XamlRoot is not null ? anchor : _root, branch);

@@ -21,7 +21,7 @@ internal sealed partial class GitPage
 {
     private static string? _lastRepo; // the repo shown last, while Crew runs
 
-    // Sizes the user dragged, kept between runs (LocalState), and whether Ask Claude and the branches are folded.
+    // Sizes the user dragged, kept between runs (LocalState), and whether Ask AI and the branches are folded.
     private static readonly SavedWidth LeftWidth = new("git-left-width.txt"), AiWidth = new("git-assistant-width.txt"),
         GraphHeight = new("git-graph-height.txt"), FilesWidth = new("git-files-width.txt"), AiFolded = new("git-assistant-folded.txt"),
         LeftFolded = new("git-branches-folded.txt");
@@ -115,7 +115,7 @@ internal sealed partial class GitPage
         _root.PreviewKeyDown += NewFileKey; // Ctrl+N anywhere on the tab while Files shows: a new file
         // Every panel resizes: drag the line between two (the sizes are kept).
         _leftGrip = ResizeGrip.LeftColumn(body, () => _leftColumn, LeftWidth, 220, 600, 420, "Resize branches");
-        _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 440, "Resize Ask Claude");
+        _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 440, "Resize Ask AI");
         FoldAssistant(AiFolded.Value == 1);
         FoldBranches(LeftFolded.Value == 1);
         Grid.SetRow(body, 1);
@@ -374,7 +374,7 @@ internal sealed partial class GitPage
 
     // ---- Left column --------------------------------------------------------------------------------------------
 
-    // The branches and stashes fold to a strip on the left edge (kept between runs), as Ask Claude does on the right.
+    // The branches and stashes fold to a strip on the left edge (kept between runs), as Ask AI does on the right.
     private readonly ColumnDefinition _leftColumn = new();
     private Grid _leftPanel = null!;
     private FrameworkElement _leftRoot = null!;
@@ -900,7 +900,7 @@ internal sealed partial class GitPage
         ShowParts();
         ShowRun();
         ShowRepoCaption();
-        // Ask Claude's threads: a fault there mustn't keep the repo from showing.
+        // Ask AI's threads: a fault there mustn't keep the repo from showing.
         try { ResetAssistant(); }
         catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }
         ResetPrs(path);
@@ -1064,7 +1064,7 @@ internal sealed partial class GitPage
         {
             var question = askOnConflict ?? ex.Message + " Why, and what should I do?";
             if (resolve is not null) Toast(_root, ex.Message, error: true, ("Resolve", () => _ = ResolveAsync(resolve)));
-            else Toast(_root, ex.Message, error: true, ("Ask Claude", () => Ask(question)));
+            else Toast(_root, ex.Message, error: true, ("Ask AI", () => Ask(question)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1219,7 +1219,7 @@ internal sealed partial class GitPage
             var text = pulled.Count == 0 && skipped.Count == 0 ? "Every branch is up to date"
                 : $"Pulled {pulled.Count} branch{(pulled.Count == 1 ? "" : "es")}" + (skipped.Count == 0 ? "" : " · skipped " + string.Join(", ", skipped.Select(s => $"{s.Branch} ({s.Reason})")));
             Log.Write($"git: pull all {Name(_repo)}: " + string.Join(", ", results.Select(r => $"{r.Branch} {r.Outcome}{(r.Reason is { } why ? " " + why : "")}")));
-            if (skipped.Count > 0) Toast(_root, text, action: ("Ask Claude", () => Ask($"Pull all skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
+            if (skipped.Count > 0) Toast(_root, text, action: ("Ask AI", () => Ask($"Pull all skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
             else Toast(_root, text);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

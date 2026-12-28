@@ -7,7 +7,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Show more / Show less under long content that is folded (an issue's description, Home's deadlines past six, a long
-/// question in Ask Claude): a text button with a chevron, down while folded and up while open. The one fold for long
+/// question in Ask AI): a text button with a chevron, down while folded and up while open. The one fold for long
 /// content everywhere.
 /// It shows only while the content is long, which the content's own layout says (<see cref="Long"/>: text cut, a
 /// height past the fold), so it comes and goes as the width changes. Folding is the owner's (<see cref="Toggled"/>);

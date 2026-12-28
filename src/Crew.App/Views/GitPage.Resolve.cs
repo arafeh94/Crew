@@ -122,7 +122,7 @@ internal sealed partial class GitPage
                 throw new InvalidOperationException($"{whole.Path} conflicts as a whole file (deleted, renamed or binary): resolve it in a terminal.");
             run.Before = await _git.SnapshotAsync(run.Folder, CancellationToken.None);
             run.Stop.Token.ThrowIfCancellationRequested(); // discarded while it started
-            SetResolveLine(run, $"Claude is resolving {files.Count} file{(files.Count == 1 ? "" : "s")}");
+            SetResolveLine(run, $"Crew AI is resolving {files.Count} file{(files.Count == 1 ? "" : "s")}");
             run.TaskId = await tasks.RunTaskAsync(new RelayTaskRequest(LocalResolve.Prompt(op, files), run.Folder, null, model.Provider, model.Model, "auto"), CancellationToken.None);
             var result = await new AgentTask(tasks).WaitAsync(run.TaskId, 0,
                 step => App.RunOnUi(() => SetResolveLine(run, step.Detail.Length > 0 ? $"{step.Title} · {step.Detail}" : step.Title)), run.Stop.Token);
@@ -141,7 +141,7 @@ internal sealed partial class GitPage
             FillResolveRows(run);
             PaintResolve(run);
             if (repo == _repo) OpenResolveFile(run, run.Files[0]);
-            else Toast(_root, $"{Name(repo)}: Claude resolved {op.Label}, check each conflict");
+            else Toast(_root, $"{Name(repo)}: Crew AI resolved {op.Label}, check each conflict");
         }
         catch (Exception) when (run.Stop.IsCancellationRequested)
         {
@@ -195,7 +195,7 @@ internal sealed partial class GitPage
                 (run.Committed, strays) = await _git.FinishResolveAsync(run.Folder, run.Before, files, CancellationToken.None);
             }
             await _git.LandResolvedAsync(run.Repo, run.Folder, run.Op.Branch, CancellationToken.None);
-            var left = strays.Count > 0 ? $"; Claude's other changes ({string.Join(", ", strays.Take(3))}{(strays.Count > 3 ? "…" : "")}) left out" : "";
+            var left = strays.Count > 0 ? $"; Crew AI's other changes ({string.Join(", ", strays.Take(3))}{(strays.Count > 3 ? "…" : "")}) left out" : "";
             Log.Write($"git: resolved {run.Op.Label} as {run.Committed}{left}");
             Toast(_root, $"{run.Op.Label}: resolved and committed{left}");
             CloseResolveTabs(run);
@@ -294,7 +294,7 @@ internal sealed partial class GitPage
             finish.Click += async (_, _) => await FinishResolveAsync(run);
             discard.Click += async (_, _) =>
             {
-                if (await InlineConfirm.InPlaceAsync(actions, "Discard Claude's resolution?", "Discard")) await DiscardResolveAsync(run);
+                if (await InlineConfirm.InPlaceAsync(actions, "Discard Crew AI's resolution?", "Discard")) await DiscardResolveAsync(run);
             };
             FillResolveRows(run);
             PaintResolve(run);

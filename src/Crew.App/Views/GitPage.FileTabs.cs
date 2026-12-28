@@ -133,7 +133,7 @@ internal sealed partial class GitPage
     }
 
     private FileTab? _activeTab => _tabsHere.Active;
-    /// <summary>The file on screen from Files (Ask Claude's file chip): the picked tab while the tabs show.</summary>
+    /// <summary>The file on screen from Files (Ask AI's file chip): the picked tab while the tabs show.</summary>
     private FileTab? _dirShown => _fileView.Visibility == Visibility.Visible ? _activeTab : null;
     private bool FilesShown => _tabs.Selected == FilesTab;
 
@@ -565,7 +565,7 @@ internal sealed partial class GitPage
         if (t.Repo != _repo && t.Repo.Length > 0 && _link?.Has(t.Repo) == true)
         {
             // Another of the linked project's: the page goes to it (at once; its read goes on behind), so what the tab
-            // does (save, run, Ask Claude) is about its own repository.
+            // does (save, run, Ask AI) is about its own repository.
             _ = InPartAsync(t.Repo, () => { });
             if (t.Repo != _repo || !_tabsHere.Tabs.Contains(t)) return;
         }
@@ -741,7 +741,7 @@ internal sealed partial class GitPage
     /// <summary>
     /// Where a viewer reads the file and what's beside it (https://repo.crew/…); the Crew user's name (a comment's
     /// author); whether the viewer may write (its meta.json declares "writes": <see cref="ViewerWrites.CanWrite"/>; which
-    /// write is checked again on each, in <see cref="ViewerRequestsIn"/>), and that Ask Claude takes its requests.
+    /// write is checked again on each, in <see cref="ViewerRequestsIn"/>), and that Ask AI takes its requests.
     /// </summary>
     private object FileOf(FileTab t)
     {
@@ -1302,7 +1302,7 @@ internal sealed partial class GitPage
         }
     }
 
-    // ---- Diffs, Ask Claude -------------------------------------------------------------------------------------------
+    // ---- Diffs, Ask AI -------------------------------------------------------------------------------------------
 
     /// <summary>The file's changes since the last commit, in a tab of their own.</summary>
     private async Task ShowChangesAsync(string rel)
@@ -1354,7 +1354,7 @@ internal sealed partial class GitPage
         _ = ShowTabAsync(t, null);
     }
 
-    /// <summary>Ask Claude about a file: it opens, Ask Claude opens with the file on its chip, and the box takes the question.</summary>
+    /// <summary>Ask AI about a file: it opens, Ask AI opens with the file on its chip, and the box takes the question.</summary>
     private async Task AskAboutAsync(string rel)
     {
         await OpenTabAsync(rel);

@@ -22,7 +22,7 @@ public class PrCommentsTests
     public void Claudes_comments_are_marked_and_read_back_as_people_see_them()
     {
         var body = PrComments.Body(Risk);
-        Assert.StartsWith("**Claude** · Risk\n\nA key only in the source is dropped.", body);
+        Assert.StartsWith("**Crew AI** · Risk\n\nA key only in the source is dropped.", body);
         Assert.Equal(("A key only in the source is dropped.", true, "risk", 165), PrComments.Read(body));
         Assert.Equal(("A key only in the source is dropped.", true, "risk", 165), PrComments.Read(PrComments.Body(Risk, onFile: true)));
         Assert.Equal(("Good catch, fixed.", false, null, null), PrComments.Read(" Good catch, fixed. "));
@@ -67,7 +67,7 @@ public class PrCommentsTests
         Assert.Contains("repos/{owner}/{repo}/pulls/12/comments", gh.Calls[0]);
         Assert.Contains("subject_type=file", gh.Calls[1]);
         Assert.DoesNotContain("line=165", gh.Calls[1]);
-        Assert.Contains(gh.Calls[1], a => a.StartsWith("body=**Claude** · Risk · line 165"));
+        Assert.Contains(gh.Calls[1], a => a.StartsWith("body=**Crew AI** · Risk · line 165"));
     }
 
     [Fact]

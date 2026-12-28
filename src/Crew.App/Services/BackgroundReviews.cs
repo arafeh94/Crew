@@ -128,9 +128,9 @@ public static class BackgroundReviews
     /// <summary>"Claude left 3 comments on 2 files", or why it couldn't review.</summary>
     public static string Summary(ReviewProgress p)
     {
-        if (p.State == ReviewState.Failed) return "Claude couldn't review: " + p.Error;
+        if (p.State == ReviewState.Failed) return "Crew AI couldn't review: " + p.Error;
         static string S(int n, string what) => $"{n} {what}{(n == 1 ? "" : "s")}";
-        var text = p.Comments == 0 ? "Claude found nothing worth raising" : $"Claude left {S(p.Comments, "comment")} on {S(p.CommentedFiles, "file")}";
+        var text = p.Comments == 0 ? "Crew AI found nothing worth raising" : $"Crew AI left {S(p.Comments, "comment")} on {S(p.CommentedFiles, "file")}";
         if (p.Failed > 0) text += $"; {S(p.Failed, "file")} couldn't be read";
         if (p.Refused > 0) text += $"; GitHub didn't take {p.Refused}, kept in Crew";
         if (p.FilesOnly) text += "; the check across files didn't finish";

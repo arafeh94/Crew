@@ -9,7 +9,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude over a linked project: one chat for all its repositories, which stays while the page goes from one to
+/// Ask AI over a linked project: one chat for all its repositories, which stays while the page goes from one to
 /// another. The box's first chip narrows it to one of them, whose own threads show then. The project's threads are kept
 /// with its first repository's (marked with <see cref="GitThread.Link"/>); Claude starts in that folder and reaches the others by path.
 /// </summary>

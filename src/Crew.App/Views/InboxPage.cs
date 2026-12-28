@@ -461,9 +461,9 @@ public sealed class InboxPage
         var pr = Crew.Core.Git.ReviewNotice.ParsePr(t.IssueKey);
         var section = Crew.Core.Changes.InboxTarget.SettingsSection(t.IssueKey);
         var brief = t.IssueKey == Crew.Core.Changes.InboxTarget.Actions; // the daily brief: Home's Actions panel
-        var thread = Crew.Core.Changes.InboxTarget.ParseThread(t.IssueKey); // an Ask Claude thread: the Git tab
+        var thread = Crew.Core.Changes.InboxTarget.ParseThread(t.IssueKey); // an Ask AI thread: the Git tab
         var issueKey = pr is null && section is null && !brief && thread is null ? t.IssueKey : null;
-        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : brief ? "Actions" : thread is not null ? "Ask Claude" : issueKey) is { } key)
+        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : brief ? "Actions" : thread is not null ? "Ask AI" : issueKey) is { } key)
         {
             var k = Text(key, "CaptionTextBlockStyle");
             k.Foreground = Theme.B(Theme.Current.AccentText);

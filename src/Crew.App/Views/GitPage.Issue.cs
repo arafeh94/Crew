@@ -211,7 +211,7 @@ internal sealed partial class GitPage
     private async void RunStep(IssueStep step, FrameworkElement at)
     {
         if (_issueShown is not { } s || s.Repo != ChatRepo || Thread(s.Repo, s.Id) is not { } thread) return;
-        if (thread.IsWorking || Busy(s.Repo, s.Id)) { Toast(_root, "Claude is still working on this thread."); return; }
+        if (thread.IsWorking || Busy(s.Repo, s.Id)) { Toast(_root, "Crew AI is still working on this thread."); return; }
         // A branch and a pull request are made on the page: on the thread's repository, not another of its project.
         if (step is IssueStep.Build or IssueStep.Pr && (!await OnRepoAsync(s.Repo) || _threadId != s.Id)) return;
         var done = IssueFlow.Done(thread, ChangeRole);
@@ -244,7 +244,7 @@ internal sealed partial class GitPage
     {
         if (thread.Turns.LastOrDefault(t => t.Role == ChatTurn.Claude && t.ReadOnly && t.Error is null && t.Text.Length > 0) is not { } plan)
         {
-            Toast(_root, "Claude plans first: there's no plan to post yet.");
+            Toast(_root, "Crew AI plans first: there's no plan to post yet.");
             return;
         }
         var again = thread.Marked(IssueFlow.PlanPosted);
@@ -290,7 +290,7 @@ internal sealed partial class GitPage
         {
             PickMode(readOnly: false);
             var branch = _selBranch ?? _current;
-            Toast(_root, branch.Length > 0 ? $"Switched to Auto: Claude commits the change on {branch}." : "Switched to Auto.");
+            Toast(_root, branch.Length > 0 ? $"Switched to Auto: Crew AI commits the change on {branch}." : "Switched to Auto.");
         }
         return true;
     }
@@ -367,7 +367,7 @@ internal sealed partial class GitPage
             var text = box.Text.Trim();
             if (text.Length == 0) { Toast(_root, "Nothing to copy yet."); return; }
             var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            data.SetText(IssueFlow.Markdown(Thread(repo, id)?.Title ?? "Ask Claude", text));
+            data.SetText(IssueFlow.Markdown(Thread(repo, id)?.Title ?? "Ask AI", text));
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
             flyout.Hide();
             Toast(_root, "Copied as Markdown");
@@ -438,12 +438,12 @@ internal sealed partial class GitPage
             var state = State();
             var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, IssueFlow.ReportQuestion(key, prLine, commits), _host.Settings,
                 CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q), limit: RelayClient.CallTimeout)); // no Stop here
-            if (answer is null) Toast(_root, $"Claude couldn't write the {(key is null ? "summary" : "comment for " + key)}: {error ?? "no answer"}", error: true);
+            if (answer is null) Toast(_root, $"Crew AI couldn't write the {(key is null ? "summary" : "comment for " + key)}: {error ?? "no answer"}", error: true);
             else _reports[slot] = answer.Text.Trim();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Toast(_root, $"Claude couldn't write the {(key is null ? "summary" : "comment for " + key)}: {First(ex.Message)}", error: true);
+            Toast(_root, $"Crew AI couldn't write the {(key is null ? "summary" : "comment for " + key)}: {First(ex.Message)}", error: true);
         }
         finally
         {

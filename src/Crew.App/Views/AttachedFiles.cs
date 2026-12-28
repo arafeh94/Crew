@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Files attached to a box before it is sent (a Jira comment, a request to the widget builder, Self heal, Idea! or
-/// Ask Claude): an image as a thumbnail, any other file as its name, each with an × and a click to open it (an image
+/// Ask AI): an image as a thumbnail, any other file as its name, each with an × and a click to open it (an image
 /// in the image viewer). One element per file, built when it is added and removed alone; nothing else is redrawn.
 /// </summary>
 internal sealed class AttachedFiles

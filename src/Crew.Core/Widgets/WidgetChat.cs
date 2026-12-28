@@ -11,7 +11,7 @@ namespace Crew.Core.Widgets;
 /// <param name="Plan">A build turn's plan, one line a step; null while it is being made, empty when none could be made.</param>
 /// <param name="Done">False while a build turn's round runs (or a build Crew was closed during: see <see cref="WidgetChat.Interrupted"/>).</param>
 /// <param name="ReadOnly">
-/// An answer of Ask Claude (the Git tab) given read only: the box on Read only, a model without Auto, or a question
+/// An answer of Ask AI (the Git tab) given read only: the box on Read only, a model without Auto, or a question
 /// asked read only (an issue's Start plan). It changed nothing; Do it under it carries it out in Auto.
 /// </param>
 public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IReadOnlyList<string>? Plan = null, string? Error = null, bool Done = true,
@@ -29,7 +29,7 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IRead
     /// <summary>What the model did for an answer, step by step; null when it did nothing, or the answer is older than this.</summary>
     public IReadOnlyList<KeptStep>? Steps { get; init; }
 
-    /// <summary>The files an answer of Ask Claude changed in its one repository, repo-relative; null: none, or a linked project's (a turn of their own).</summary>
+    /// <summary>The files an answer of Ask AI changed in its one repository, repo-relative; null: none, or a linked project's (a turn of their own).</summary>
     public IReadOnlyList<string>? Touched { get; init; }
 
     public const string User = "user", Claude = "claude", Build = "build";

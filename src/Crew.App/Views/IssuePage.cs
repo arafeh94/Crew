@@ -143,7 +143,7 @@ public sealed partial class IssuePage
     }
 
     /// <summary>
-    /// Start plan (in the Plan card): the Git tab on the issue's branch, its Ask Claude planning read only (see
+    /// Start plan (in the Plan card): the Git tab on the issue's branch, its Ask AI planning read only (see
     /// <see cref="PlanIssue"/>). With no branch for the issue yet, the branch dialog makes one first (or takes one that
     /// exists). On the issue tab and in the home page's side panel alike. Clicked before the issue has loaded, its label
     /// fades into a spinner and it carries on by itself once the issue is here.
@@ -156,7 +156,7 @@ public sealed partial class IssuePage
 
     private Button PlanButton()
     {
-        var plan = CrewButton("", "Plan with Claude", primary: true);
+        var plan = CrewButton("", "Plan with AI", primary: true);
         var (icon, Spin) = SpinningClaudeIcon(); // turns while busy, then eases back upright
 
         var label = new LiquidMorphText(PlanIdle, Theme.B(Theme.Current.OnAccent).Color);
@@ -218,7 +218,7 @@ public sealed partial class IssuePage
         foreach (var b in live)
         {
             b.Spin(true);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b.Button, "Planning with Claude"); // not every word change
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b.Button, "Planning with AI"); // not every word change
         }
         async Task Cycle()
         {
@@ -256,7 +256,7 @@ public sealed partial class IssuePage
 
     /// <summary>
     /// Plan with Claude's last part, the button busy meanwhile: the task and its attachments gathered, then the Git tab on
-    /// the project and branch, where Ask Claude plans it read only (the plan is its answer). Where the Git tab can't show
+    /// the project and branch, where Ask AI plans it read only (the plan is its answer). Where the Git tab can't show
     /// the project (Git UI off in Settings → Git, or not a git repo), the coding agent in a terminal as before, and a
     /// toast says why.
     /// </summary>
@@ -268,11 +268,11 @@ public sealed partial class IssuePage
             _ = PlanBusyAsync([$"PREPARING {_key}", "OPENING GIT"], () => PlanInGitAsync(repo, branch));
             return;
         }
-        WindowHelpers.Toast(_title, s.GitUi ? $"{FolderName(project)} isn't in the Git tab, so Claude plans in a terminal." : "The Git tab is off (Settings → Git), so Claude plans in a terminal.");
+        WindowHelpers.Toast(_title, s.GitUi ? $"{FolderName(project)} isn't in the Git tab, so Crew AI plans in a terminal." : "The Git tab is off (Settings → Git), so Crew AI plans in a terminal.");
         _ = PlanBusyAsync([$"PREPARING {_key}", $"OPENING {ClaudeLauncher.Label(s.AgentProvider).ToUpperInvariant()}"], () => StartClaudeAsync(project));
     }
 
-    /// <summary>The planning prompt (the terminal's own: the task, then its guidance) asked in the Git tab's Ask Claude.</summary>
+    /// <summary>The planning prompt (the terminal's own: the task, then its guidance) asked in the Git tab's Ask AI.</summary>
     private async Task PlanInGitAsync(string repo, string branch)
     {
         if (_ctx is null) return;
@@ -542,7 +542,7 @@ public sealed partial class IssuePage
     /// to it (not when it has uncommitted changes: the toast says so), notes it on Jira, and remembers it so "Open with
     /// Claude" opens in that project on that branch.
     /// With <paramref name="plan"/> ("Plan with Claude"): a branch that already exists is used as it is, not created,
-    /// then Ask Claude plans the task in the Git tab on that project and branch, read only (<see cref="StartPlan"/>).
+    /// then Ask AI plans the task in the Git tab on that project and branch, read only (<see cref="StartPlan"/>).
     /// </summary>
     private void OpenBranchPicker(FrameworkElement anchor, bool plan = false)
     {
@@ -731,7 +731,7 @@ public sealed partial class IssuePage
         {
             Width = 420,
             Spacing = 14,
-            Children = { Text(plan ? "Plan with Claude" : "Create git branch", "BodyStrongTextBlockStyle"), panels, name, footer },
+            Children = { Text(plan ? "Plan with AI" : "Create git branch", "BodyStrongTextBlockStyle"), panels, name, footer },
         };
         flyout.Opened += (_, _) =>
         {
@@ -813,7 +813,7 @@ public sealed partial class IssuePage
             Refresh();
             if (error is not null) { status.Text = error; return; }
             flyout.Hide();
-            Done($"Claude is reviewing #{pr.Number} in {FolderName(project)}.");
+            Done($"Crew AI is reviewing #{pr.Number} in {FolderName(project)}.");
         };
         var mergeButton = new StackPanel { Orientation = Orientation.Horizontal, Children = { review, merge.Root } };
         var shown = 0;

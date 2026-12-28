@@ -18,7 +18,7 @@ public static class InboxTarget
 
     public const string ThreadPrefix = "thread:";
 
-    /// <summary>An Ask Claude thread in the Git tab (spec 7: it finished, waits or failed while Crew was behind): "thread:id|repo".</summary>
+    /// <summary>An Ask AI thread in the Git tab (spec 7: it finished, waits or failed while Crew was behind): "thread:id|repo".</summary>
     public static string Thread(string repo, string id) => ThreadPrefix + id + "|" + repo;
 
     /// <summary>The repo and thread a target opens; null for anything else.</summary>

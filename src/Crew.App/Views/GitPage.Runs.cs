@@ -318,7 +318,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// What Ask Claude is told about a .sql file's database: where it is and its run configuration, never the password nor
+    /// What Ask AI is told about a .sql file's database: where it is and its run configuration, never the password nor
     /// its tables, which it looks up itself (the database_schema tool). Null: no SQL configuration.
     /// </summary>
     internal static string? DatabaseOf(RunConfigStore runs, string repo, string rel) =>

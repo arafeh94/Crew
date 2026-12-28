@@ -73,7 +73,7 @@ public static class AutoResolve
            the other), resolve it, check the file still reads correctly, and git add it. Print: ✓ <file>: <what you did>
         4. When a conflict needs the author's decision (both sides changed the same behaviour in different ways), don't guess. Ask on the
            pull request, at the conflicting lines of {{j.Head}}'s side, with this body written to a temporary file (UTF-8):
-               **Claude** · Question
+               **Crew AI** · Question
 
                Conflict with {{j.Base}} in <file>, lines <a>–<b>: <what {{j.Base}} does> ; <what {{j.Head}} does>. <the question, with the options>
                Reply here, then pick Resume in Crew.

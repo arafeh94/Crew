@@ -10,7 +10,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Review comments and failed CI (spec 5): the branch's pull request comes into Ask Claude's thread as a to-do list,
+/// Review comments and failed CI (spec 5): the branch's pull request comes into Ask AI's thread as a to-do list,
 /// one row per open review comment, each with Fix (a change in Auto), Reply (drafted, edited, then posted by the user)
 /// and Resolve; failed checks are a suggestion, Fix CI, that sends the failed job's log. Nothing is pushed here.
 /// </summary>
@@ -367,12 +367,12 @@ internal sealed partial class GitPage
             var state = State();
             var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], PrTodo.ReplyQuestion(row), _host.Settings,
                 CancellationToken.None, _host.Health, repo, q => RelayAgents.ReadOnlyRunsGit(q), limit: RelayClient.CallTimeout)); // no Stop here
-            if (answer is null) Toast(_root, $"Claude couldn't draft the reply: {error ?? "no answer"}", error: true);
+            if (answer is null) Toast(_root, $"Crew AI couldn't draft the reply: {error ?? "no answer"}", error: true);
             else draft = answer.Text.Trim();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Toast(_root, $"Claude couldn't draft the reply: {First(ex.Message)}", error: true);
+            Toast(_root, $"Crew AI couldn't draft the reply: {First(ex.Message)}", error: true);
         }
         done(draft);
     }

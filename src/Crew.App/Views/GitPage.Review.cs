@@ -8,7 +8,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Reviewing what Ask Claude changed, from the code: a commit it made opens with Keep · Drop over each hunk, and Drop
+/// Reviewing what Ask AI changed, from the code: a commit it made opens with Keep · Drop over each hunk, and Drop
 /// N hunks takes the marked ones back with one new commit (the change's own commit is never rewritten). A comment on a
 /// line of any commit's diff isn't posted anywhere: it waits in the thread's queue, to be sent to Claude as a follow-up.
 /// </summary>

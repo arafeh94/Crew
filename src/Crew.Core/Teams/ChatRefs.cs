@@ -67,7 +67,7 @@ public static class ChatRefs
         if (files.Contains(path, StringComparer.Ordinal)) return [];
         var at = $"{repo}.{branch}.";
 
-        // Typed nothing yet: the top folders and files. Else folders and files with the words in them, as Ask Claude.
+        // Typed nothing yet: the top folders and files. Else folders and files with the words in them, as Ask AI.
         if (path.Length == 0)
         {
             var top = files.Select(f => f.IndexOf('/') is var slash and > 0 ? f[..(slash + 1)] : f).Distinct(StringComparer.Ordinal)

@@ -63,6 +63,6 @@ public class WorkingAgentsTests
     {
         var (question, note) = WorkingAgents.StopAllWords([Agent("a", 0, conversation: "t"), Agent("b", 0, conversation: "t"), Agent("c", 0, outside: true)]);
         Assert.Equal("Stop 3 agents?", question);
-        Assert.Equal("The answer they work on stops too. 1 of them isn't from Ask Claude.", note);
+        Assert.Equal("The answer they work on stops too. 1 of them isn't from Ask AI.", note);
     }
 }

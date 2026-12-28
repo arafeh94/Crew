@@ -4,7 +4,7 @@ namespace Crew.Core.Git;
 
 /// <summary>
 /// A place in a file as an answer names it: `app/main.py`, `app/main.py:42`, `app/main.py:42:7`, `app/main.py#L42`,
-/// `app/main.py line 42`. Ask Claude's answers turn the ones that name a file of the repo into links that open it in
+/// `app/main.py line 42`. Ask AI's answers turn the ones that name a file of the repo into links that open it in
 /// Files at that line. Line and column are 0 when not given.
 /// </summary>
 public sealed partial record CodeRef(string Path, int Line, int Col)

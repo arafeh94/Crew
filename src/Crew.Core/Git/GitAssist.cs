@@ -54,7 +54,7 @@ public static class GitAssist
     /// <summary>The model that answers, and makes the changes: the first of the Git tab's.</summary>
     public static ModelRef Model(CrewSettings s) => s.ChainFor(AiJob.Git)[0];
 
-    /// <summary>Whether Ask Claude is in Auto: not turned to Read only, and its model has an auto mode. Only then it changes code.</summary>
+    /// <summary>Whether Ask AI is in Auto: not turned to Read only, and its model has an auto mode. Only then it changes code.</summary>
     public static bool Auto(CrewSettings s) => ModeFor(Model(s), s.GitAskReadOnly) == "auto";
 
     /// <summary>Whether its model has an auto mode at all: without one, Read only is the box's only mode.</summary>

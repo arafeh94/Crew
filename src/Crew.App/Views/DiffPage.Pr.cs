@@ -29,7 +29,7 @@ public sealed partial class DiffPage
     private readonly (Action OpenInTab, Action Close)? _inPanel;
 
     /// <summary>
-    /// The page it's on can give it the whole page (the Git tab: the branches and Ask Claude step aside): its ⤢ then
+    /// The page it's on can give it the whole page (the Git tab: the branches and Ask AI step aside): its ⤢ then
     /// does that, and ⤡ gives the room back, instead of opening a tab.
     /// </summary>
     private readonly Action<bool>? _fullScreen;

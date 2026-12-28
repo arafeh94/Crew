@@ -135,7 +135,7 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   A viewer writes back only through `_shared/crew-handler.js` and only when `CrewHandler.canWrite`:
   `saveBytes(bytes)` replaces its own file (atomically; FigCraft's comments), `writeSidecar(suffix, text)` writes
   `<file><suffix>` beside it (a .fig's `.comments.json`), `saveAs(name, bytes)` saves where the user picks, `ask(text)`
-  fills the Git tab's Ask Claude box (never sends) and `timing(text)` logs a `timing:` line.
+  fills the Git tab's Ask AI box (never sends) and `timing(text)` logs a `timing:` line.
   A viewer with `"component": true` (React component, `.tsx` / `.jsx`) draws the file through the project's own Vite:
   `component/server.mjs`, one process per project (`PreviewServers`), stopped by closing its stdin. Claude writes each
   component's example once (`PreviewPrompt`), kept in LocalState\previews and never in the repository.
@@ -198,9 +198,9 @@ and never change one copy without the others: a duplicate is a bug. Changing the
 - asking for a name where no row exists yet (New branch, New file, New folder, Pull Requests' Save view): `NameBox`
 - renaming something shown in a list or tree (the Git tab's Files, Pull Requests' saved filters): `InlineRename`, the
   name turned into a box in its row (`FileTreeView.Rename` in trees)
-- files as folders that fold (a commit's files, Ask Claude's changes, the Git tab's Files): `FileTreeView` with
+- files as folders that fold (a commit's files, Ask AI's changes, the Git tab's Files): `FileTreeView` with
   `ChangedFileRow`
-- folding long text with Show more / Show less (Ask Claude's questions, an issue's description, Home's deadlines):
+- folding long text with Show more / Show less (Ask AI's questions, an issue's description, Home's deadlines):
   `ShowMore`
 - confirming an action started in a popup, flyout or row (Drop, Rollback, Delete): `InlineConfirm` (`InPlaceAsync` in
   the row itself, `AtAsync` a light flyout at the row when it came from a menu); never a dialog. A page's own button
@@ -262,8 +262,8 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
 - Crew works on the real Jira: a click while testing posts a real comment, moves a real issue or assigns a real
   person. Use a test issue.
 - Git: Crew reads the configured repos and only ever runs `fetch` (plus merges the user starts in the UI). Don't add
-  anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask Claude makes
-  commits from a click in a thread, never a push. In Auto, Ask Claude works in the checkout: it edits files and runs
+  anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask AI makes
+  commits from a click in a thread, never a push. In Auto, Ask AI works in the checkout: it edits files and runs
   commands (install, build, tests) and leaves its changes uncommitted; it commits only when asked, and never pushes,
   resets or cleans. A click in the thread can also commit a revert of
   dropped hunks (Review), the merge commit Resolve made in its own worktree (Finish), or one revert of the later
@@ -271,7 +271,7 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
   Ctrl+Alt+Z) restores files to HEAD only after its confirm; it keeps them first in `LocalState\rollback` (two weeks)
   and the toast's Undo brings them back.
 - The design viewers (FigCraft, Figma) change a file only when someone comments: FigCraft's `document.json` comments,
-  or a .fig's `<name>.fig.comments.json` beside it. The design itself is never changed there (Ask Claude does that).
+  or a .fig's `<name>.fig.comments.json` beside it. The design itself is never changed there (Ask AI does that).
 - The FigCraft viewer's **Play** runs a design's prototype: `_shared/design/design-play.js` has the rules (links,
   variables, component states, smart animate; tested in node), `design-player.js` shows them. It draws a changed copy
   of the model and never writes the file. Not played: video actions, controller buttons, scrolling inside a frame.

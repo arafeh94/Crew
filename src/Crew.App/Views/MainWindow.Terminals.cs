@@ -86,7 +86,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<TerminalSession, List<Button>> _fixes = [];
 
     /// <summary>
-    /// A failed run of Crew's (a run configuration, the tests): Fix beside its name, to Ask Claude's thread. Shown once
+    /// A failed run of Crew's (a run configuration, the tests): Fix beside its name, to Ask AI's thread. Shown once
     /// it ends with an exit code other than 0; gone when it runs again.
     /// </summary>
     private Button FixButton(TerminalSession session)
@@ -97,7 +97,7 @@ public sealed partial class MainWindow
         fix.VerticalAlignment = VerticalAlignment.Center;
         fix.Visibility = session.ShowsFix ? Visibility.Visible : Visibility.Collapsed;
         fix.Click += (_, _) => session.Fix?.Invoke();
-        Hint(fix, "Ask Claude to fix it");
+        Hint(fix, "Ask AI to fix it");
         if (!_fixes.TryGetValue(session, out var all)) _fixes[session] = all = [];
         all.Add(fix);
         return fix;

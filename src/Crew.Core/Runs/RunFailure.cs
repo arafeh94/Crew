@@ -7,7 +7,7 @@ namespace Crew.Core.Runs;
 public sealed record StackRef(string Path, int Line);
 
 /// <summary>
-/// A run that failed (a run configuration or the tests exited non-zero), read for Ask Claude's Fix: the end of its
+/// A run that failed (a run configuration or the tests exited non-zero), read for Ask AI's Fix: the end of its
 /// output, the files of the repository its stack traces name, the tests that failed by name, and the request.
 /// </summary>
 public static partial class RunFailure

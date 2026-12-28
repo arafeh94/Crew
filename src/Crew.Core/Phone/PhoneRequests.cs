@@ -264,7 +264,7 @@ public sealed class PhoneRequests
         "issue.comment" => "Crew can't tell if the comment was sent. Look at the issue before you send it again.",
         "issue.move" or "issue.assign" => "Crew can't tell if the issue was changed. Look at it first.",
         "issue.create" => "Crew can't tell if the issue was made. Look for it in Jira first.",
-        "ask.send" or "ask.answer" => "Crew can't tell if Claude got this. Look at the thread first.",
+        "ask.send" or "ask.answer" => "Crew can't tell if Crew AI got this. Look at the thread first.",
         "ask.undo" => "Crew can't tell if the change was undone. Look at the thread first.",
         "pr.merge" => "Crew can't tell if it was merged. Look at the pull request first.",
         "project.start" or "project.stop" => "Crew can't tell if the project was started or stopped. Look at it first.",

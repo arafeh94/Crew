@@ -41,7 +41,7 @@ public sealed partial class PrComments(IGitRunner gh)
     [GeneratedRegex(@"<!--\s*crew-review\s+severity=(\w+)(?:\s+line=(\d+))?\s*-->")]
     private static partial Regex MarkRx();
 
-    [GeneratedRegex(@"\A\s*\*\*Claude\*\*[^\n]*\n")]
+    [GeneratedRegex(@"\A\s*\*\*(?:Crew AI|Claude)\*\*[^\n]*\n")]
     private static partial Regex HeadRx();
 
     /// <summary>
@@ -51,7 +51,7 @@ public sealed partial class PrComments(IGitRunner gh)
     public static string Body(ReviewComment c, bool onFile = false)
     {
         var label = char.ToUpperInvariant(c.Severity[0]) + c.Severity[1..];
-        return $"**Claude** · {label}{(onFile ? $" · line {c.Line}" : "")}\n\n{Words(c)}\n\n<!-- crew-review severity={c.Severity} line={c.Line} -->";
+        return $"**Crew AI** · {label}{(onFile ? $" · line {c.Line}" : "")}\n\n{Words(c)}\n\n<!-- crew-review severity={c.Severity} line={c.Line} -->";
     }
 
     /// <summary>A comment's words as people read them (on GitHub, and kept in Crew without a pull request): the text, then the recommendation's paragraph.</summary>
@@ -97,7 +97,7 @@ public sealed partial class PrComments(IGitRunner gh)
     }
 
     /// <summary>The body posted for Claude's answer in a thread (Discuss): marked as Claude's, like its comments.</summary>
-    public static string AnswerBody(string text) => $"**Claude**\n\n{text.Trim()}\n\n<!-- crew-review severity=answer -->";
+    public static string AnswerBody(string text) => $"**Crew AI**\n\n{text.Trim()}\n\n<!-- crew-review severity=answer -->";
 
     /// <summary>A comment's text as people read it, and whether Claude wrote it (with its severity and line).</summary>
     public static (string Text, bool Claude, string? Severity, int? Line) Read(string body)
@@ -248,7 +248,7 @@ public sealed partial class PrComments(IGitRunner gh)
 
     /// <summary>Posts Claude's verdict as a comment on the pull request.</summary>
     public Task PostVerdictAsync(string repo, int number, string verdict, CancellationToken ct) =>
-        gh.RunAsync(repo, ["pr", "comment", number.ToString(), "--body", $"**Claude's review**\n\n{verdict}\n\n{Summary}"], ct);
+        gh.RunAsync(repo, ["pr", "comment", number.ToString(), "--body", $"**AI review**\n\n{verdict}\n\n{Summary}"], ct);
 
     /// <summary>Claude's latest verdict among the pull request's comments (oldest first), if any.</summary>
     private static (string Text, DateTimeOffset At)? Verdict(JsonElement comments)
@@ -258,7 +258,7 @@ public sealed partial class PrComments(IGitRunner gh)
         {
             var body = Str(c, "body");
             if (!body.Contains(Summary)) continue;
-            var text = body.Replace(Summary, "").Replace("**Claude's review**", "").Trim();
+            var text = body.Replace(Summary, "").Replace("**AI review**", "").Replace("**Claude's review**", "").Trim();
             var at = DateTimeOffset.TryParse(Str(c, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : DateTimeOffset.MinValue;
             last = (text, at);
         }

@@ -453,7 +453,7 @@ function showBlameCard(d, c, x, y, line) {
     show.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'show' }); };
     const copy = el('button', 'btn', 'Copy hash');
     copy.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'copy' }); };
-    // To Ask Claude's thread: the commit, its message and issue, and this line.
+    // To Ask AI's thread: the commit, its message and issue, and this line.
     const why = el('button', 'btn', 'Why this change?');
     why.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'why', line }); };
     acts.append(why, show, copy);
@@ -999,7 +999,7 @@ function sendFile(f, d) {
     readOnly: !d.model || !!d.readOnly,
     theme: viewerTheme(),
     fontSize,
-    // Crew's user (a comment's author), whether the viewer may write its file or one beside it, and Ask Claude here.
+    // Crew's user (a comment's author), whether the viewer may write its file or one beside it, and Ask AI here.
     user: d.file?.user ?? '',
     write: !!d.file?.write && !d.readOnly,
     ask: !!d.file?.ask,
@@ -2078,10 +2078,10 @@ const ASSIST = [
   { id: 'validate', label: 'Validate', prose: false, replaces: false },
   { id: 'explain', label: 'Explain', prose: false, replaces: false },
 ];
-// Above them, the ones that go to Ask Claude's thread (spec 4): the selection as a chip in its box. Ask Claude leaves
+// Above them, the ones that go to Ask AI's thread (spec 4): the selection as a chip in its box. Ask AI leaves
 // the box to finish; Fix this and Write a test send at once. Named apart from the inline ones (Explain answers here).
 const TO_THREAD = [
-  { id: 'ask', label: 'Ask Claude' },
+  { id: 'ask', label: 'Ask AI' },
   { id: 'fix', label: 'Fix this' },
   { id: 'test', label: 'Write a test' },
 ];
@@ -2127,7 +2127,7 @@ function assist(ed, a) {
   send({ type: 'assist', req, action: a.id, text, language: model.getLanguageId(), x, y });
 }
 
-/** The selection to Ask Claude's thread: its file (a diff's, or the open file's key), its lines and text. */
+/** The selection to Ask AI's thread: its file (a diff's, or the open file's key), its lines and text. */
 function askSelection(ed, action) {
   const model = ed.getModel();
   const range = ed.getSelection();
@@ -2510,7 +2510,7 @@ function note(n, first, onEdit) {
   row.appendChild(avatar(n, 26));
   const text = el('div', 'text');
   const head = el('div', 'head');
-  head.appendChild(el('span', 'who', n.claude ? 'Claude' : n.author));
+  head.appendChild(el('span', 'who', n.claude ? 'Crew AI' : n.author));
   head.appendChild(el('span', 'when', n.when));
   if (first && n.claude && n.severity) head.appendChild(chip(n.severity.label, n.severity.color));
   text.appendChild(head);
@@ -2568,7 +2568,7 @@ function threadCard(t) {
   const card = el('div', 'thread' + (t.resolved ? ' resolved' : '') + (t.pending ? ' pending' : ''));
   const first = t.notes[0];
   card.setAttribute('role', 'group');
-  card.setAttribute('aria-label', `${first.claude ? 'Claude' : first.author}, line ${t.line}${t.resolved ? ', resolved' : ''}`);
+  card.setAttribute('aria-label', `${first.claude ? 'Crew AI' : first.author}, line ${t.line}${t.resolved ? ', resolved' : ''}`);
   const notes = el('div', 'notes');
   const editable = !t.pending && !t.thinking;
   t.notes.forEach((n, i) => notes.appendChild(note(n, i === 0, n.mine && editable ? (at) => editNote(t, i, n, at) : null)));
@@ -2576,7 +2576,7 @@ function threadCard(t) {
   if (t.resolved) {
     const line = el('button', 'fold');
     line.appendChild(avatar(first, 20));
-    line.appendChild(el('span', 'who dim', first.claude ? 'Claude' : first.author));
+    line.appendChild(el('span', 'who dim', first.claude ? 'Crew AI' : first.author));
     if (first.claude && first.severity) line.appendChild(chip(first.severity.label, first.severity.color));
     line.appendChild(chip(t.resolvedBy ? `Resolved by ${t.resolvedBy}` : 'Resolved', themeData?.success ?? '#6AAB73'));
     const chevron = el('span', 'codicon codicon-chevron-down chevron');
@@ -2602,7 +2602,7 @@ function threadCard(t) {
     row.appendChild(avatar({ claude: true }, 26));
     const text = el('div', 'text');
     const head = el('div', 'head');
-    head.append(el('span', 'who', 'Claude'), el('span', 'when', t.thinking));
+    head.append(el('span', 'who', 'Crew AI'), el('span', 'when', t.thinking));
     text.appendChild(head);
     for (const w of [90, 75, 50]) { const b = el('div', 'bone'); b.style.width = w + '%'; text.appendChild(b); }
     row.appendChild(text);
@@ -2623,18 +2623,18 @@ function threadCard(t) {
     send({ type: 'resolve', thread: t.key });
   };
 
-  // Reply posts a comment; Discuss posts it, then Claude answers in the thread.
+  // Reply posts a comment; Discuss posts it, then Crew AI answers in the thread.
   reply.onclick = () => compose(false);
   discuss.onclick = () => compose(true);
   const compose = (withClaude) => {
     const c = composeBox({
       key: t.key,
       placeholder: withClaude
-        ? 'Answer Claude, or ask it about this code'
+        ? 'Answer Crew AI, or ask it about this code'
         : t.local ? 'Reply (kept in Crew: no pull request)' : 'Reply on the pull request',
-      label: withClaude ? 'Message to Claude' : 'Reply',
-      primary: withClaude ? button('Send to Claude', 'sparkle', true) : button('Comment', 'send', true),
-      hint: withClaude ? (t.local ? 'Kept in Crew; Claude answers here' : 'Posts your reply, then Claude answers') : null,
+      label: withClaude ? 'Message to Crew AI' : 'Reply',
+      primary: withClaude ? button('Send to Crew AI', 'sparkle', true) : button('Comment', 'send', true),
+      hint: withClaude ? (t.local ? 'Kept in Crew; Crew AI answers here' : 'Posts your reply, then Crew AI answers') : null,
       onSend: (text) => send({ type: withClaude ? 'discuss' : 'reply', thread: t.key, text }),
       onClose: () => card.replaceChild(actions, c.editor),
     });
@@ -2804,7 +2804,7 @@ function newComment(ed, start, end) {
     el('span', 'when', start === end ? `on line ${end}` : `on lines ${start}\u2013${end}`));
   const c = composeBox({
     key,
-    placeholder: toThread ? 'What should Claude change here?' : 'Comment on the pull request',
+    placeholder: toThread ? 'What should AI change here?' : 'Comment on the pull request',
     label: 'Comment',
     primary: toThread ? button('Comment', 'sparkle', true) : button('Comment', 'send', true),
     hint: toThread ? 'Waits in the thread until you send it \u00b7 Ctrl+Enter' : 'Posts on the pull request \u00b7 @ to mention \u00b7 Ctrl+Enter',
@@ -2842,12 +2842,12 @@ const failed = new Map();
 // ---------------------------------------------------------------- reviewing Claude's change: Keep or Drop each hunk
 
 /**
- * A change Ask Claude made, shown for review (Crew's message), or null: the hunks of this file marked to drop (their
+ * A change Ask AI made, shown for review (Crew's message), or null: the hunks of this file marked to drop (their
  * keys), and how many are marked in all the change's files. Each hunk gets a bar over it, Keep · Drop; nothing changes
  * until Drop N hunks at the foot, which Crew makes into one new commit taking those back.
  */
 let review = null;
-/** Comments here go to Ask Claude's thread (the Git tab), not to a pull request. */
+/** Comments here go to Ask AI's thread (the Git tab), not to a pull request. */
 let toThread = false;
 const hunkZones = []; // { id, node }
 let hunkDim = null; // the dropped hunks' lines, dimmed
@@ -2986,7 +2986,7 @@ function setConflict(c) {
         beforeZone(m, spot.right, c.rightName, spot.before, c),
       ]);
     }
-    // A local resolve: under the conflict, Claude's resolution and the decision; a spacer keeps the other side level.
+    // A local resolve: under the conflict, Crew AI's resolution and the decision; a spacer keeps the other side level.
     if (spot.decide) levelled([decideZone(m, spot, i, c.spots.length), spacerZone(o, spot.left)]);
   });
   for (const [ed, side] of [[o, 'left'], [m, 'right']]) {
@@ -3058,7 +3058,7 @@ function decideZone(ed, spot, i, n) {
   const card = el('div', 'decide');
   const bar = el('div', 'hunk-bar decide-bar');
   const state = el('span', 'hunk-state');
-  const why = d.claude == null ? 'Claude left this one to you' : d.why ? `Claude: ${d.why}` : "Claude's resolution";
+  const why = d.claude == null ? 'Crew AI left this one to you' : d.why ? `Crew AI: ${d.why}` : "Crew AI's resolution";
   const whyEl = el('span', 'hunk-lines', why);
   whyEl.title = why;
   bar.append(el('span', 'hunk-count', `${i + 1} of ${n}`), whyEl, state);

@@ -111,9 +111,9 @@ internal sealed class MonacoDiffView
     /// <summary>Shows a file side by side: the base's version on the left, the branch's on the right.</summary>
     /// <param name="commentable">A pull request's diff: a + on a line's gutter writes a comment on it (design C1-C3).</param>
     /// <param name="conflict">A pull request's conflicts (DiffPage.ConflictView): the lines before at each one.</param>
-    /// <param name="toThread">The Git tab's commits: a comment goes to Ask Claude's thread, not to a pull request.</param>
+    /// <param name="toThread">The Git tab's commits: a comment goes to Ask AI's thread, not to a pull request.</param>
     /// <param name="review">
-    /// A change Ask Claude made, under review: Keep · Drop over each hunk (<see cref="HunkMarked"/>, <see cref="DropHunks"/>).
+    /// A change Ask AI made, under review: Keep · Drop over each hunk (<see cref="HunkMarked"/>, <see cref="DropHunks"/>).
     /// <c>{ dropped: ["oldStart,oldEnd,newStart,newEnd", …], count }</c>: this file's hunks marked, and how many in all.
     /// </param>
     public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false,
@@ -173,7 +173,7 @@ internal sealed class MonacoDiffView
     public event Action<int, string, string, string, string>? ViewerSidecar;
     /// <summary>A viewer's export to save where the user picks: the request, a name for it, the bytes. Answered with <see cref="ViewerReply"/>.</summary>
     public event Action<int, string, byte[]>? ViewerSaveAs;
-    /// <summary>A viewer's Ask Claude: the text goes in the Ask box, not sent.</summary>
+    /// <summary>A viewer's Ask AI: the text goes in the Ask box, not sent.</summary>
     public event Action<string>? ViewerAsk;
     /// <summary>
     /// A database viewer's request (meta.json "database", CrewHandler.sql): the request, the tab's key, the operation
@@ -280,7 +280,7 @@ internal sealed class MonacoDiffView
     public event Action<string, string, int>? WhyLine;
 
     /// <summary>
-    /// The editor's Ask Claude, Fix this or Write a test on a selection (spec 4): the action, the file (an open file's
+    /// The editor's Ask AI, Fix this or Write a test on a selection (spec 4): the action, the file (an open file's
     /// key when <c>File</c>, else the diff's path), the first and last line, the text and its language.
     /// </summary>
     public event Action<SelectionAsk>? AskSelection;

@@ -3,7 +3,7 @@ namespace Crew.Core.Git;
 /// <summary>
 /// Changed files as a folder tree, as in PyCharm's changes view: each level under its parent, a chain of folders with
 /// nothing else in them on one line ("app/modules"), folders before files, both by name. The Diff tab, a commit's files
-/// and Ask Claude's changes all list their files with it.
+/// and Ask AI's changes all list their files with it.
 /// </summary>
 public sealed class FileTree<T>
 {

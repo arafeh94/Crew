@@ -30,7 +30,7 @@ public static class Toasts
     private const string SendAction = "send"; // Send replies with what was typed in ReplyBox, Crew staying where it is
     private const string ReplyBox = "reply"; // a chat notification's Reply box
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
-    private const string ThreadArg = "thread"; // an Ask Claude thread (InboxTarget.Thread): a click opens it in the Git tab
+    private const string ThreadArg = "thread"; // an Ask AI thread (InboxTarget.Thread): a click opens it in the Git tab
     private const string PhoneAction = "phone"; // Crew was opened on a phone: its button opens the account in My Apps
     private const string RestartAction = "restart"; // Crew's window stopped drawing (a layout cycle): restart it now
     private const string LayoutTag = "layout-stopped"; // the one "window stopped drawing" notification
@@ -306,7 +306,7 @@ public static class Toasts
             .AddButton(new AppNotificationButton("Open").AddArgument(ChatArg, chatId)).BuildNotification());
 
     /// <summary>
-    /// An Ask Claude thread ended while Crew was behind (spec 7); a click opens it in the Git tab. One that finished is
+    /// An Ask AI thread ended while Crew was behind (spec 7); a click opens it in the Git tab. One that finished is
     /// a passing note (<see cref="ShowPassing"/>); one that waits for a decision or failed is kept for the Inbox too.
     /// </summary>
     public static void ShowThread(string repo, string id, string title, string body, bool keep)

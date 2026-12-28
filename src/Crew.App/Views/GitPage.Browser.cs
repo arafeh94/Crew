@@ -9,7 +9,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// A project's run in Crew's browser: ▶ opens the app (its dev server's address, or its plain pages served from the
 /// folder) in a page of Crew's browser shown as one of the Git tab's file tabs, beside the code. The page is the
-/// project's: the agent's browser tool lists it with the project, and Ask Claude in that repo is told about it. A page
+/// project's: the agent's browser tool lists it with the project, and Ask AI in that repo is told about it. A page
 /// it opens (a popup, target=_blank) is another tab beside it.
 /// </summary>
 internal sealed partial class GitPage : IBrowserHost
@@ -159,12 +159,12 @@ internal sealed partial class GitPage : IBrowserHost
         else page.Close();
     }
 
-    /// <summary>The repo's pages in Crew's browser, for Ask Claude's prompt (the agent reaches them by id).</summary>
+    /// <summary>The repo's pages in Crew's browser, for Ask AI's prompt (the agent reaches them by id).</summary>
     private static IReadOnlyList<BrowserTabInfo>? BrowserOfRepo(string repo) =>
         BrowserPages.Of(repo) is { Count: > 0 } pages ? pages.Select(BrowserPages.Info).ToList() : null;
 
     /// <summary>
-    /// Something seen elsewhere in Crew (a page of its browser) for Ask Claude: the box gets it (after what's typed
+    /// Something seen elsewhere in Crew (a page of its browser) for Ask AI: the box gets it (after what's typed
     /// there), on <paramref name="repo"/> when given. Why it can't, or null.
     /// </summary>
     public string? AskAbout(string text, string? repo)

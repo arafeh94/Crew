@@ -5,7 +5,7 @@ namespace Crew.Core.Browser;
 
 /// <summary>
 /// Links to an app running on this PC (localhost, 127.x, [::1], a ▶ of plain pages at name.test): Crew opens them in
-/// its own browser, beside the code and reachable by Ask Claude, never in the system browser.
+/// its own browser, beside the code and reachable by Ask AI, never in the system browser.
 /// </summary>
 public static class LocalLinks
 {

@@ -138,7 +138,7 @@ internal sealed partial class PhoneWork
         return PhoneOutcome.Done(made: made.Key);
     }
 
-    // ---- Ask Claude and the projects --------------------------------------------------------------------------------
+    // ---- Ask AI and the projects --------------------------------------------------------------------------------
 
     private const string NoGit = "Turn on the Git tab in Crew on your PC first.";
 

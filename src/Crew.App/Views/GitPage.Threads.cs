@@ -8,7 +8,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Ask Claude's conversations at the side: the repo's threads, newest first under Today / Yesterday / Earlier, each agent
+/// Ask AI's conversations at the side: the repo's threads, newest first under Today / Yesterday / Earlier, each agent
 /// under the thread that started it. Three sizes, the header's list button going from one to the next: hidden, a strip of
 /// small boxes, the whole list (beside the conversation when the panel has the room, over it when it's narrow). A row is built once a thread and changed in place; the search
 /// only re-arranges the kept rows.
@@ -378,7 +378,7 @@ internal sealed partial class GitPage
         Place(_rowsPanel, wanted);
         // Rows of threads that are gone (deleted, trimmed) aren't kept.
         foreach (var gone in _threadRows.Keys.Where(id => all.All(t => t.Id != id)).ToList()) _threadRows.Remove(gone);
-        _noThreads.Text = all.Count == 0 ? "No threads yet: ask Claude something, and it's kept here." : "No threads match.";
+        _noThreads.Text = all.Count == 0 ? "No threads yet: ask something, and it's kept here." : "No threads match.";
         _noThreads.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

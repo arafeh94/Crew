@@ -14,7 +14,7 @@
 // A binary viewer that keeps something in its file (FigCraft's comments) sends the file's whole new bytes (saveBytes);
 // one that keeps it beside the file (a .fig's comments) writes "<file><suffix>" (writeSidecar). Each only for a viewer
 // whose meta.json declares it ("writes": "self" for saveBytes, "sidecar" for writeSidecar; Crew refuses the other), and
-// crew:file then says write: true. saveAs saves bytes where the user picks (an export); ask puts text in Ask Claude's
+// crew:file then says write: true. saveAs saves bytes where the user picks (an export); ask puts text in Ask AI's
 // box (not sent) when crew:file says ask: true; timing puts a "timing:" line in crew.log. crew:file's user is the Crew
 // user's name. A database viewer (meta.json "database": true) asks its file's database through sql(op, args): info,
 // schema, rows, preview, apply, choose (Crew holds the connection and its password; the page only sees results).
@@ -546,7 +546,7 @@
     return request({ type: "crew:saveAs", name: String(name || "export"), bytes: b }).then((r) => ({ saved: r.saved === true, name: str(r.name) }));
   }
 
-  /** Puts text in Ask Claude's box (not sent: the user reads it and sends). False when Crew has no Ask Claude here. */
+  /** Puts text in Ask AI's box (not sent: the user reads it and sends). False when Crew has no Ask AI here. */
   function ask(text) {
     if (!canAsk || !text) return false;
     post({ type: "crew:ask", text: String(text) });

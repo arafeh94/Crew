@@ -12,7 +12,7 @@ public static class GitThreadState
 }
 
 /// <summary>
-/// One conversation with Ask Claude in a repo: its turns, the branch it's about, and where it stands. An agent Claude
+/// One conversation with Ask AI in a repo: its turns, the branch it's about, and where it stands. An agent Claude
 /// started for part of the work is a thread too, with <see cref="ParentId"/> (the thread that started it) and
 /// <see cref="Task"/> (what it was asked).
 /// </summary>
@@ -64,7 +64,7 @@ public sealed partial record GitThread(string Id, string Title, string Branch, D
 }
 
 /// <summary>
-/// Ask Claude's threads, one file a repo (git-threads\&lt;repo&gt;-&lt;hash&gt;.json), newest first. Kept in memory after the
+/// Ask AI's threads, one file a repo (git-threads\&lt;repo&gt;-&lt;hash&gt;.json), newest first. Kept in memory after the
 /// first read; every change writes the repo's file again (a temp file then a move, so a crash leaves the old one).
 /// </summary>
 public sealed class GitThreadStore(string folder)

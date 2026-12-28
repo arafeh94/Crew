@@ -19,7 +19,7 @@ public sealed record BrowserDialog(string Type, string Message, string? DefaultP
 /// <summary>A file the browser downloaded (or is downloading).</summary>
 public sealed record BrowserDownload(string Path, string Url, string State, long Bytes, long Total, DateTimeOffset At, string? Tab, string? Why = null);
 
-/// <summary>Replies about tabs, dialogs and downloads, and what the Browser tab hands Ask Claude.</summary>
+/// <summary>Replies about tabs, dialogs and downloads, and what the Browser tab hands Ask AI.</summary>
 public static class BrowserText
 {
     public static string Tabs(IReadOnlyList<BrowserTabInfo> tabs)
@@ -51,7 +51,7 @@ public static class BrowserText
     }
 
     /// <summary>
-    /// What the Browser tab's Ask Claude puts in the Git tab's box (not sent): the page, what's wrong on it (the last
+    /// What the Browser tab's Ask AI puts in the Git tab's box (not sent): the page, what's wrong on it (the last
     /// errors, the failed requests), and that the browser tool reaches it.
     /// </summary>
     public static string Ask(string tab, string url, string title, IReadOnlyList<BrowserConsoleEntry> console, IReadOnlyList<BrowserRequest> requests)
