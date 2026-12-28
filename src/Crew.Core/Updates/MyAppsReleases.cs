@@ -27,7 +27,7 @@ public static class UpdateOrigins
 /// </summary>
 public sealed class MyAppsReleases(HttpClient http, string server = MyAppsReleases.Server)
 {
-    public const string Server = "https://ocivm0.tail663633.ts.net:10000", Crew = "com.arafeh.crew", Relay = "com.arafeh.relay";
+    public const string Server = "https://apps.ngrol.de", Crew = "com.arafeh.crew", Relay = "com.arafeh.relay";
 
     /// <summary>The newest version of an app; null when My Apps doesn't install it.</summary>
     public async Task<Release?> LatestAsync(string package, CancellationToken ct)

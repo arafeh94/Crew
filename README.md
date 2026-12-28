@@ -60,7 +60,7 @@ latest release.)
 
 ### 2. Crew from My Apps (easiest)
 
-1. Get [My Apps](https://ocivm0.tail663633.ts.net:10000/get) and open it.
+1. Get [My Apps](https://apps.ngrol.de/get) and open it.
 2. Find **Crew** and press **Install**. The first time, Windows asks for permission: for .NET 8 when it's missing, and to
    trust Crew's certificate.
 3. **Relay** is there too (instead of step 1).
