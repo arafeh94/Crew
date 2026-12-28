@@ -183,11 +183,7 @@ internal sealed class AgentsBlock
             top.Children.Add(head);
             if (relay is not null && agent is { CanStop: true, IsRunning: true })
             {
-                _stop = WindowHelpers.ToolButton(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 9, Height = 9, RadiusX = 1.5, RadiusY = 1.5, Fill = Theme.B(p.Text1) }, "Stop: " + (agent.Name ?? agent.Title), 24);
-                _stop.Background = Theme.B(p.Card2);
-                _stop.BorderBrush = Theme.B(p.Border);
-                _stop.BorderThickness = new Thickness(1);
-                _stop.VerticalAlignment = VerticalAlignment.Top;
+                _stop = WindowHelpers.StopButton("Stop: " + (agent.Name ?? agent.Title));
                 _stop.Margin = new Thickness(8, 0, 0, 0);
                 _stop.Click += async (_, _) =>
                 {

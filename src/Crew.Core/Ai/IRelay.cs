@@ -70,8 +70,8 @@ public sealed record NamedAgent(string Name, string Role, string About, string? 
 
 /// <summary>
 /// Something that happened while an ask runs, beside its text and steps (Relay's events; from a background thread). One of:
-/// the <paramref name="Session"/> it runs in; a sentence the model <paramref name="Said"/> before it goes on; or news of
-/// one of the agents it started, by <paramref name="Agent"/> id.
+/// the <paramref name="Session"/> it runs in; a sentence the model <paramref name="Said"/> before it goes on; news of
+/// one of the agents it started, by <paramref name="Agent"/> id; or of a <see cref="Command"/> of its own.
 /// </summary>
 /// <param name="State">The agent's: running, done, failed or stopped; null when it didn't change.</param>
 /// <param name="Step">What the agent started doing ("Reading src/app.rs").</param>
@@ -84,6 +84,14 @@ public sealed record RelayEvent(string? Session = null, string? Said = null, str
     public string? Name { get; init; }
     public string? Role { get; init; }
     public string? Model { get; init; }
+
+    /// <summary>
+    /// A shell command of the model's own that runs for a while, by id: <see cref="State"/> running, done, failed or stopped;
+    /// with its start <see cref="Step"/> (the step it is, as told), <see cref="CanStop"/> and <see cref="Log"/>. Applied by <see cref="WorkStep.Apply"/>.
+    /// </summary>
+    public string? Command { get; init; }
+    /// <summary>The file on this PC a command's output goes to while it runs; null when there is none.</summary>
+    public string? Log { get; init; }
 
     /// <summary>The ask's own id (<see cref="AskRequest.Lasts"/>).</summary>
     public string? Job { get; init; }
@@ -145,8 +153,8 @@ public interface IRelay
     Task<AskResult> AskAsync(AskRequest r, CancellationToken ct);
 
     /// <summary>
-    /// Stops one agent of an ask that is running; the others and the answer go on. False when it couldn't (it just ended).
-    /// Its end comes as any agent's, with the ask's events.
+    /// Stops one agent, or one command (<see cref="RelayEvent.Command"/>), of an ask that is running; the rest and the
+    /// answer go on. False when it couldn't (it just ended). Its end comes with the ask's events, as when it ends by itself.
     /// </summary>
     Task<bool> StopAgentAsync(string agent, CancellationToken ct) => Task.FromResult(false);
 

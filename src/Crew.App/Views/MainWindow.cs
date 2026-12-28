@@ -890,6 +890,7 @@ public sealed partial class MainWindow : Window
         var watch = System.Diagnostics.Stopwatch.StartNew();
         _gitPage = new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
         ShowFootOf(_gitPage);
+        _gitPage.ChangesMoved += ShowPanelButtons;
         _gitHolder ??= Page(_gitPage.Root); // a kept holder (as the Pull Requests tab: re-parenting threw)
         _gitBuiltAhead = _gitTab is null;
         Log.Write($"timing: git page built in {watch.ElapsedMilliseconds} ms{(_gitBuiltAhead ? " (ahead)" : "")}");
@@ -1949,6 +1950,7 @@ public sealed partial class MainWindow : Window
         {
             var on = _host.Settings.GitUi && _host.Settings.GitRepos().Count > 0;
             _gitButton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            ShowPanelButtons();
             SizeTitleDrag();
             if (!on && _gitTab is not null && _tabs.TabItems.Contains(_gitTab))
             {

@@ -388,6 +388,7 @@ internal sealed partial class GitPage
         _leftStrip.Visibility = fold ? Visibility.Visible : Visibility.Collapsed;
         if (_leftGrip is not null) _leftGrip.Visibility = _leftPanel.Visibility;
         _leftColumn.Width = fold ? GridLength.Auto : ResizeGrip.ColumnWidth(LeftWidth, 320, 220, 600);
+        ChangesMoved?.Invoke();
     }
 
     private Grid LeftColumn()
@@ -461,13 +462,13 @@ internal sealed partial class GitPage
         if (!prs && _prShown is not null) ClosePrView();
         CloseWorkDiff();
         ShowFileCover(files); // the open files belong to Files: hidden (kept) while another tab shows
-        WatchWhile(files);
         if (prs)
         {
             ArrangePrs();
             _ = LoadPrsAsync();
         }
         if (files) _ = LoadDirAsync();
+        ChangesMoved?.Invoke();
     }
 
     private void Empty(string text)
